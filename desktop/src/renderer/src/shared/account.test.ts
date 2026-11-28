@@ -117,6 +117,14 @@ describe("the account store", () => {
     expect(taken(event({ what: "portal", ok: false, message: "You don't have a plan yet. Choose one first.", pick: true })).picking).toBe(true);
   });
 
+  it("drops good news about a plan once the plan is no longer that", () => {
+    fromBrain(event({ what: "plan", ok: true, message: "You're on the Starter plan now. Pyxi is ready.", account: account({ plan: "starter", status: "active" }) }));
+    fromBrain(event({ account: account({ plan: "starter", status: "active" }) })); // the same plan, asked again
+    expect(useAccount.getState().note?.text).toBe("You're on the Starter plan now. Pyxi is ready.");
+    fromBrain(event({ account: account({ plan: null, status: "ended" }) })); // cancelled on Stripe's page
+    expect(useAccount.getState().note).toBeNull();
+  });
+
   it("asks about the allowance after a turn, only when signed in", () => {
     useAccount.setState({ account: account() });
     wire.sent.length = 0;

@@ -39,11 +39,14 @@ export function showPlans(open = true): void {
 }
 
 /** What an `account` event changes in the store. */
-export function taken(e: AccountEvent): Partial<AccountStore> {
+export function taken(e: AccountEvent, before: Pick<AccountStore, "account" | "note"> = useAccount.getState()): Partial<AccountStore> {
   const next: Partial<AccountStore> = { account: e.account };
   if (e.what === "config") return next; // only what the server offers: nothing to say
   if (e.message) next.note = { ok: !!e.ok, text: e.message, retry: e.retry ? last : null };
   else if (e.what && e.cancelled) next.note = null;
+  // Good news about a plan that has since changed is no longer true. Live: a cancelled plan
+  // read "Your plan has ended" with "You're on the Starter plan now" still under it.
+  else if (before.note?.ok && before.account && (before.account.plan !== e.account?.plan || before.account.status !== e.account?.status)) next.note = null;
   if (e.pick) next.picking = true;
   // The plan is theirs now (they paid in the browser): the picker has done its work.
   if (e.what === "plan" && e.ok) next.picking = false;
