@@ -69,8 +69,19 @@ MONEY = ToolSpec(
     "money",
     "Penny, the money teammate. action 'summary': what they spent in a month, from the "
     "receipts in their Gmail, by category and against their budget ('how much did I spend last "
-    "month?', 'where's my money going?', 'am I over budget?'); monthly=true also sends that "
-    "summary on the 1st of every month. action 'sheet': that month's receipts into a "
+    "month?', 'am I over budget?'); monthly=true also sends that "
+    "summary on the 1st of every month. action 'merchant': everything paid to ONE company, "
+    "year by year, with `merchant` as they said it and `month` as the period in their words "
+    "('how much have I paid Uber since 2021?', 'what has Netflix cost me?', 'my Amazon "
+    "spending this year'; leave `month` out for all time). action 'top': the companies their "
+    "money went to, ranked ('where does my money go this year?', 'who do I spend the most "
+    "with?'), `month` as the period. For 'merchant' and 'top', `file` is a bank or card "
+    "statement on this PC (.csv or .pdf, full path; search_files first if they only named it) "
+    "to read instead of their mail ('how much Uber on this statement?', 'where did my money "
+    "go' with a statement attached or named), and page=true reads the list in the browser tab "
+    "they are on instead (their trips, their orders: 'total my Uber trips' with that page "
+    "open). Penny adds it up in code and shows how: never add amounts up yourself. action "
+    "'sheet': that month's receipts into a "
     "spreadsheet (a new Excel file, or `target`: their own .xlsx path or a Google Sheet link "
     "or name, which Ledger adds the rows to). action 'budget': set a monthly budget (`amount`, "
     "optional `category` like 'groceries' or 'eating out'; amount 0 removes it). Summary and "
@@ -79,11 +90,18 @@ MONEY = ToolSpec(
     {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["summary", "sheet", "budget", "monthly_off"]},
+            "action": {
+                "type": "string",
+                "enum": ["summary", "merchant", "top", "sheet", "budget", "monthly_off"],
+            },
             "month": {
                 "type": "string",
-                "description": "In their words: 'this month', 'last month', 'October', '2026-09'.",
+                "description": "In their words: 'this month', 'last month', 'October', '2026-09'. "
+                "For merchant and top also 'since 2021', 'this year', '2024', 'last 2 years'.",
             },
+            "merchant": {"type": "string", "description": "The company, as they said it: 'Uber'."},
+            "file": {"type": "string", "description": "A statement's full path (.csv or .pdf)."},
+            "page": {"type": "boolean", "description": "Read the tab they are on instead."},
             "monthly": {"type": "boolean"},
             "amount": {"type": "number"},
             "category": {"type": "string"},
@@ -216,8 +234,51 @@ FIND = ToolSpec(
     },
 )
 
+SPLIT = ToolSpec(
+    "split_bill",
+    "Split a bill between people ('split this three ways', 'who owes what?', 'Sam had the "
+    "pasta, we shared the wine') from a receipt you can see: on screen, in a photo or in a PDF "
+    "you were given. You read the receipt and pass what is on it; the sums are done in code, to "
+    "the cent, and shown on a card. Never work the shares out yourself. Give every line of the "
+    "receipt as an item with its printed line total, and `who` had it (leave `who` out for "
+    "something everyone shared). Tax and tip are amounts as printed, shared in proportion to "
+    "what each person had. If they didn't say who had what, split everything evenly: give the "
+    "items with no `who`. Ask first only when you can't tell who was there.",
+    {
+        "type": "object",
+        "properties": {
+            "people": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Everyone splitting it, by name ('Me' for the user if unnamed).",
+            },
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "price": {"type": "number", "description": "The line's total."},
+                        "qty": {"type": "integer"},
+                        "who": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["name", "price"],
+                },
+            },
+            "tax": {"type": "number"},
+            "tip": {"type": "number"},
+            "tip_percent": {"type": "number", "description": "When they give a percent, not an amount."},
+            "discount": {"type": "number"},
+            "total": {"type": "number", "description": "The total printed on the receipt, to check against."},
+            "paid_by": {"type": "string", "description": "Who paid, if they said."},
+            "currency": {"type": "string", "description": "As printed: '$', 'CA$', '€'."},
+        },
+        "required": ["people", "items"],
+    },
+)
+
 ROLES = set(RUNNERS)  # their jobs' notifications come from job.data (title, body)
-SPECS: list[ToolSpec] = [TRAVEL, MONEY, MEETING, FLASHCARDS, QUIZ, FIX_CODE, WATCH, FIND]
+SPECS: list[ToolSpec] = [TRAVEL, MONEY, MEETING, FLASHCARDS, QUIZ, FIX_CODE, WATCH, FIND, SPLIT]
 TOOLS = {s.name for s in SPECS}
 INFO: set[str] = {"quiz"}  # tools whose result goes back to the model for another round
 
@@ -231,6 +292,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         return await _meeting(brain, args)
     if name == "find_again":
         return await _find(brain, args)
+    if name == "split_bill":
+        return await _split(brain, args)
     if name == "watch_me":
         return await _watch(brain, args)
     if name == "fix_code":
@@ -398,6 +461,8 @@ async def _money(brain: Brain, args: dict[str, Any]) -> str:
             brain.routines.remove(r.id)
         await brain.hub.emit("routines", routines=brain.routines.public())
         return "money: the monthly summary is off. Say so in a few words."
+    if action in ("merchant", "top"):
+        return await _money_long(brain, action, args)
     if not _share_google(brain):
         return (
             "money: Gmail isn't connected, so Penny can't read their receipts. Tell them to "
@@ -422,6 +487,98 @@ async def _money(brain: Brain, args: dict[str, Any]) -> str:
     return (
         f"Started {job.id}: {job.agent_name} is reading their receipts in the background. "
         "Say one short line that names the job; the result comes as a notification."
+    )
+
+
+async def _split(brain: Brain, args: dict[str, Any]) -> str:
+    """Who owes what (companion/splitbill.py). The card carries every person's lines; what the
+    model gets back is the one thing to say."""
+    from pyxi.companion import splitbill
+
+    def number(key: str) -> float:
+        try:
+            return float(args.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    people = [str(p) for p in args.get("people") or []]
+    items = [i for i in args.get("items") or [] if isinstance(i, dict)]
+    printed = args.get("total")
+    try:
+        got = splitbill.split(
+            items,
+            people,
+            tax=number("tax"),
+            tip=number("tip"),
+            tip_percent=number("tip_percent"),
+            discount=number("discount"),
+            total=float(printed) if printed not in (None, "") else None,
+            paid_by=str(args.get("paid_by") or ""),
+            currency=str(args.get("currency") or "$"),
+        )
+    except (splitbill.SplitError, TypeError, ValueError) as exc:
+        return f"split_bill: not done. {exc} Ask them for what's missing, in one short line."
+    body = got.body() + (f" {got.note}" if got.note else "")
+    await brain._notify("split-bill", ok=True, title=got.title(), body=body, changes=got.card_lines())
+    return (
+        f"split_bill: done, and the card shows each person's lines. {got.title()}. {body} Say "
+        "that in one or two short sentences, with these exact amounts."
+    )
+
+
+STATEMENTS = (".csv", ".pdf")
+
+
+async def _money_long(brain: Brain, action: str, args: dict[str, Any]) -> str:
+    """One company over the years, or the companies ranked (agents/penny_history.py): from
+    their mail, or with no mailbox at all from a statement file or the page they are on."""
+    name = str(args.get("merchant") or "").strip().strip('"')
+    if action == "merchant" and not name:
+        return "money: which company? Ask them in a few words."
+    params: dict[str, Any] = {"action": action, "month": str(args.get("month") or "").strip()}
+    if name:
+        params["merchant"] = name
+    file = str(args.get("file") or "").strip().strip('"')
+    if file:
+        path = Path(file).expanduser()
+        if not path.is_file():
+            return f"money: there's no file at {file}. Find it with search_files first."
+        if path.suffix.lower() not in STATEMENTS:
+            return (
+                f"money: {path.name} isn't a statement Penny can read. It needs the .csv (best) "
+                "or .pdf from their bank's site. Tell them in one sentence."
+            )
+        params["file"] = str(path)
+    elif args.get("page"):
+        from pyxi.companion import tabwork
+
+        page = str(await tabwork.handle(brain, "read_tab", {}) or "")
+        if page.startswith(("read_tab:", "use_tab:")) or len(page) < 80:
+            return page or "money: the page couldn't be read. Tell them in one sentence."
+        params["page"] = page
+    else:
+        if not _share_google(brain):
+            return (
+                "money: not started. Gmail isn't connected, so Penny can't read their receipts. "
+                "Tell them in two short sentences that she can do this from a bank or card "
+                "statement instead (the .csv from their bank's site), or from the page if they "
+                "open the company's own list of orders or trips."
+            )
+        if not brain.connectors.google.has_mail():
+            return (
+                "money: not started. Pyxi can't read a whole mailbox yet. Tell them in two short "
+                "sentences that Penny can do this from a bank or card statement instead (the "
+                ".csv from their bank's site), or from the page if they open the company's own "
+                "list of orders or trips. Don't tell them to connect Google: it is connected."
+            )
+        if note := await brain.google_run_out("money"):
+            return note
+    what = f"{name} spending" if name else "Where the money goes"
+    job = await brain.jobs.start("penny", f"{what}: {params['month'] or 'all time'}", params=params)
+    return (
+        f"Started {job.id}: {job.agent_name} is adding it up in the background. Say one short "
+        "line that names the job; the result comes as a notification, with a spreadsheet of "
+        "every line."
     )
 
 

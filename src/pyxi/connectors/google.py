@@ -976,6 +976,7 @@ class GoogleConnector(Connector):
                     "date": _when(msg, h),
                     "text": _tidy_text(text or _strip_html(raw)),
                     "links": links,
+                    "unread": "UNREAD" in (msg.get("labelIds") or []),
                 }
             )
         return out

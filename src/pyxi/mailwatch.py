@@ -627,6 +627,22 @@ class Subscription:
     # "CA$519.63 a month, last charged 6 Nov".
     kind: str = "subscription"
     unpaid: bool = False  # the latest bill has no word that it was paid
+    # A price rise: what it charged before (0 when the price has not gone up) and the ISO
+    # date of the first charge at the new price.
+    was: float = 0.0
+    rose_on: str = ""
+    # How many of its newest receipts in a row were never opened. That is all it says: the
+    # mail was not opened, not that the service goes unused.
+    unopened: int = 0
+
+    @property
+    def rose(self) -> bool:
+        return self.was > 0 and self.kind == "subscription" and self.cadence != "once"
+
+    @property
+    def maybe_forgotten(self) -> bool:
+        """Three receipts in a row left unopened: worth asking about, no more than that."""
+        return self.unopened >= UNOPENED_MIN and self.charges >= UNOPENED_MIN and self.kind == "subscription"
 
     @property
     def monthly(self) -> float:
@@ -654,7 +670,53 @@ class Subscription:
         if self.kind == "bill":
             paid = ", not marked as paid" if self.unpaid else ""
             return f"{self.service}: a bill of {money(self.amount, self.currency)}, sent {last.day} {last:%b}{paid}"
-        return f"{self.service}: {self.price()}, last charged {last.day} {last:%b}"
+        more = ""
+        if self.rose:
+            at = datetime.fromisoformat(self.rose_on) if self.rose_on else last
+            year = "" if at.year == last.year else f" {at.year}"
+            more += f", up from {money(self.was, self.currency)} in {at:%B}{year}"
+        if self.maybe_forgotten:
+            more += f", you haven't opened its last {self.unopened} receipts"
+        return f"{self.service}: {self.price()}, last charged {last.day} {last:%b}{more}"
+
+
+# This many receipts in a row left unopened before anything is said about it. One or two
+# is anyone's mailbox.
+UNOPENED_MIN = 3
+# A rise smaller than this share of the old price is tax or rounding, not a new price.
+RISE_MIN = 0.02
+
+
+def _rise(charges: list[_Seen]) -> tuple[float, str]:
+    """The price before the latest one and the ISO date the new one was first charged, or
+    (0.0, "") when the price did not go up. ``charges`` is newest first.
+
+    The old price has to have been charged at least twice in a row: one odd amount (a part
+    month, a refund taken off) is not a price. Amounts that change nearly every time are a
+    bill by use, and its newest amount being higher is not a rise either."""
+    if len(charges) < 3:
+        return 0.0, ""
+
+    def same(a: _Seen, b: _Seen) -> bool:
+        return abs(a.amount - b.amount) < 0.005 and a.currency == b.currency
+
+    pairs = list(itertools.pairwise(charges))
+    changes = sum(1 for a, b in pairs if not same(a, b))
+    if changes * 2 > len(pairs):
+        return 0.0, ""
+    new = charges[0]
+    at = next((i for i, c in enumerate(charges) if not same(c, new)), None)
+    if at is None:
+        return 0.0, ""
+    old = charges[at]
+    times = 0
+    for c in charges[at:]:
+        if not same(c, old):
+            break
+        times += 1
+    if times < 2 or old.currency != new.currency or new.amount < old.amount * (1 + RISE_MIN):
+        return 0.0, ""
+    return old.amount, charges[at - 1].mail["date"].date().isoformat()
 
 
 def money(amount: float, currency: str) -> str:
@@ -821,18 +883,30 @@ def find_subscriptions(
     subs = []
     for g in groups.values():
         charges: list[_Seen] = []
+        opened: list[bool] = []  # per charge: was any mail about it opened?
         for c in sorted(g["charges"], key=lambda c: c.mail["date"], reverse=True):
             # PayPal's receipt and the service's own, a day apart, are one charge: nothing
             # charges the same amount twice within three days.
-            again = any(
-                abs(k.amount - c.amount) < 0.005
-                and k.mail["date"] - c.mail["date"] <= (SAME_BILL if c.unpaid_bill and k.unpaid_bill else SAME_CHARGE)
-                for k in charges
+            again = next(
+                (
+                    i
+                    for i, k in enumerate(charges)
+                    if abs(k.amount - c.amount) < 0.005
+                    and k.mail["date"] - c.mail["date"]
+                    <= (SAME_BILL if c.unpaid_bill and k.unpaid_bill else SAME_CHARGE)
+                ),
+                None,
             )
-            if not again:
+            # Only Gmail's own "unread" counts: a mail that doesn't say is taken as read.
+            read = c.mail.get("unread") is not True
+            if again is None:
                 charges.append(c)
+                opened.append(read)
+            elif read:
+                opened[again] = True  # one of the two mails about this charge was opened
         if not charges:
             continue
+        unopened = next((i for i, was_read in enumerate(opened) if was_read), len(opened))
         dates = [c.mail["date"] for c in charges]
         amounts = [c.amount for c in charges]
         says_so = any(c.says for c in charges)
@@ -877,6 +951,14 @@ def find_subscriptions(
         if (now - latest["date"]).days > stale:
             continue  # stopped coming: probably over already
         url, source = _cancel_link(g["name"], g["mails"])
+        kind = (
+            "bill"
+            if LOAN.search(f"{g['name']} {latest.get('subject') or ''}")
+            or (any(c.bill for c in charges) and not any(c.about_sub for c in charges))
+            else "subscription"
+        )
+        # A bill's amount is whatever was used, and one charge has no price before it.
+        was, rose_on = _rise(charges) if kind == "subscription" and cadence != "once" else (0.0, "")
         subs.append(
             Subscription(
                 service=g["name"],
@@ -892,13 +974,11 @@ def find_subscriptions(
                 every_days=round(every, 1),
                 # A bill by any of its mails (the others are its reminders and "payment
                 # received" notes), unless one of them calls it a subscription or membership.
-                kind=(
-                    "bill"
-                    if LOAN.search(f"{g['name']} {latest.get('subject') or ''}")
-                    or (any(c.bill for c in charges) and not any(c.about_sub for c in charges))
-                    else "subscription"
-                ),
+                kind=kind,
                 unpaid=charges[0].unpaid_bill,
+                was=was,
+                rose_on=rose_on,
+                unopened=unopened,
             )
         )
     # A Canadian's receipts print "$" and "CA$" for the same dollars: one currency, one total.
@@ -939,6 +1019,12 @@ def find_subscriptions(
     found.read_back_to = read_back_to(emails)
     found.not_read = not_read(emails)
     return found
+
+
+def _and(names: Iterable[str]) -> str:
+    """ "A", "A and B", "A, B and C"."""
+    items = list(names)
+    return " and ".join([", ".join(items[:-1]), items[-1]]) if len(items) > 1 else "".join(items)
 
 
 def subscriptions_report(subs: list[Subscription]) -> tuple[str, str, list[str]]:
@@ -995,6 +1081,8 @@ def subscriptions_report(subs: list[Subscription]) -> tuple[str, str, list[str]]
             by_currency[s.currency] = by_currency.get(s.currency, 0.0) + s.monthly
     once = len([s for s in subs_only if s.cadence == "once"])
     n = len(subs_only)
+    rose = [s for s in subs_only if s.rose]
+    forgotten = [s for s in subs_only if s.maybe_forgotten]
     others: list[str] = []
     if by_currency:
         main = max(by_currency, key=by_currency.get)  # type: ignore[arg-type]
@@ -1022,6 +1110,21 @@ def subscriptions_report(subs: list[Subscription]) -> tuple[str, str, list[str]]
         )
         + billed
         + not_now
+        + (
+            f"{len(rose)} went up in price: "
+            + _and(f"{s.service} ({money(s.was, s.currency)} to {money(s.amount, s.currency)})" for s in rose)
+            + ". "
+            if rose
+            else ""
+        )
+        # Unopened mail is all that is known. Whether they still use it is theirs to say.
+        + (
+            f"You may have forgotten {len(forgotten)}: "
+            + _and(f"{s.service} (its last {s.unopened} receipts are unopened)" for s in forgotten)
+            + ". "
+            if forgotten
+            else ""
+        )
         + "I only see what sends a receipt to this mailbox, so a service that mails none "
         "(or mails another address) isn't here. "
         + 'Say "cancel" and the name, and I\'ll open its cancel page.'

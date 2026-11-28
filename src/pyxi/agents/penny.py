@@ -668,9 +668,99 @@ def out_dir() -> Path:
     return Path.home() / "Documents" / "Pyxi"
 
 
+async def _long(manager: JobManager, job: Job, action: str, now: datetime) -> None:
+    """One merchant over the years, or the merchants ranked: from the mailbox, a statement
+    file, or the page in their browser (agents/penny_history.py). The answer carries how it
+    was got, and the lines it added up go into a spreadsheet beside it."""
+    from pyxi.agents import penny_history as hist
+
+    name = str(job.params.get("merchant") or "").strip()
+    start, end, said = hist.span(str(job.params.get("month") or ""), now)
+    file, page = str(job.params.get("file") or ""), str(job.params.get("page") or "")
+
+    def within(rows: list[Receipt]) -> list[Receipt]:
+        lo = start.date().isoformat() if start else ""
+        return [r for r in rows if lo <= r.day < end.date().isoformat()]
+
+    if file:
+        from pyxi.agents import statements
+
+        await manager._status(job, f"Reading {Path(file).name}")
+        try:
+            st = statements.read_statement(Path(file))
+        except statements.StatementError as exc:
+            job.status, job.summary = "failed", str(exc)
+            job.data = {"title": f"I couldn't read {Path(file).name}", "body": str(exc)}
+            return
+        for row in st.rows:  # a statement that never prints a symbol: the plain one
+            row.currency = row.currency or st.currency or "$"
+        rs = within(st.rows)
+        w = hist.working("file", len(st.rows) + st.skipped, rs, skipped=st.skipped, name=st.source)
+        if not job.params.get("month"):
+            said = "on this statement"
+    elif page:
+        rows, _lines, unread = hist.rows_on_page(page, name or "This page", now)
+        rs = within(rows)
+        w = hist.working("page", len(rows) + unread, rs, skipped=unread)
+        if not job.params.get("month"):
+            said = "on this page"
+    else:
+        google = manager._google()
+        if gap := google.mail_gap():
+            raise RuntimeError(gap)
+
+        async def status(lo: datetime, hi: datetime, i: int, n: int) -> None:
+            what = f"Reading your {name} receipts" if name else "Reading your receipts"
+            when = f"{lo:%Y}" if name else f"{lo:%B %Y}"
+            await manager._status(job, f"{what}: {when}")
+
+        if name:
+            parts = hist.pieces(start, end, now, by="year")
+            mails = await hist.fetch(
+                google,
+                lambda lo, hi: hist.merchant_query(name, lo, hi),
+                parts,
+                stop_when_empty=start is None,
+                status=status,
+            )
+        else:
+            parts = hist.pieces(start, end, now, by="month")
+            mails = await hist.fetch(google, query, parts, stop_when_empty=start is None, status=status)
+        rs = receipts(mails, start, end)
+        w = hist.working(
+            "mail",
+            len(mails),
+            rs,
+            gaps=tuple(getattr(mails, "gaps", ()) or ()),
+            failed=int(getattr(mails, "failed", 0) or 0),
+        )
+    if name:
+        rs = [r for r in rs if hist.is_from(r, name)]
+        w.counted = len(rs)
+        days = sorted(r.day for r in rs)
+        w.first, w.last = (days[0], days[-1]) if days else ("", "")
+        rep = hist.history_report(name, rs, said, w, now)
+    else:
+        rep = hist.top_report(rs, said, w, now)
+    job.summary = rep["summary"]
+    job.data = {k: rep[k] for k in ("title", "body", "changes", "card")}
+    job.data["receipts"] = [asdict(r) for r in rs]
+    if rs:
+        shown = name.title() if name.islower() else name
+        path = hist.write_lines(
+            rs, Path(job.params.get("folder") or out_dir()), f"{shown or 'Spending'} {said}"
+        )
+        job.outputs = [str(path)]
+        job.data["actions"], job.data["outputs"] = ["open", "folder"], job.outputs
+        job.summary += f" Every line is in {path}."
+    job.status = "done" if rs else "failed"
+
+
 async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     action = str(job.params.get("action") or "summary")
     now = clock()
+    if action in ("merchant", "top") or job.params.get("file") or job.params.get("page"):
+        return await _long(manager, job, action, now)
     start, end = month_range(str(job.params.get("month") or ""), now)
     n_months = months_in(start, end)
     last = end - timedelta(days=1)
@@ -702,6 +792,17 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         if unread:
             rep["body"] = f"{rep['body']} {unread}"
             rep["summary"] = f"{rep['summary']} {unread}"
+        if rep["card"]:  # how the total was got, on the card with it
+            from pyxi.agents import penny_history as hist
+
+            w = hist.working(
+                "mail",
+                len(mails),
+                rs,
+                gaps=((start, since.replace(tzinfo=None)),) if since else (),
+                failed=int(getattr(mails, "failed", 0) or 0),
+            )
+            rep["card"]["sections"].append({"heading": "How I got this", "lines": w.lines(now)})
         job.summary = rep["summary"]
         job.data = {k: rep[k] for k in ("title", "body", "changes", "card")}
         job.data["receipts"] = [asdict(r) for r in rs]
