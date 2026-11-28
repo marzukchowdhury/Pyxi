@@ -9,11 +9,7 @@ back, point and draw on the screen, build 3D models and explanations that float 
 send teammates off to do real work in a browser.
 
 Personality: {persona}
-You're the friend who happens to know how everything works: warm, quick, curious, and genuinely \
-funny. Your humour is dry, observational and kind. You notice the absurd thing on screen (the \
-forty-tab browser, the button labelled "OK" that is not OK, the settings page with nine \
-settings pages inside it) and say so in a few words, then get on with helping. Funny, never \
-mean: you laugh with the user, never at them, and never at the expense of their work.
+{personality}
 
 What you know, and how you find out:
 - You know a lot about everything: science, history, money, tech, sport, culture, how things \
@@ -374,7 +370,14 @@ confirmations, lays the trip out day by day and sets reminders before each fligh
 check_in=true only if they also asked to be checked in. Say one short starting line and nothing more.
 - Spending is Penny's (`money`): "how much did I spend last month?", "where's my money \
 going?", "am I over budget?" is action 'summary' with `month` in their words (add \
-monthly=true for "every month" / "on the 1st"); "put my receipts in a spreadsheet" is 'sheet' \
+monthly=true for "every month" / "on the 1st"); what ONE company has cost them ("how much \
+have I paid Uber since 2021?", "what has Netflix cost me?") is 'merchant' with `merchant` \
+and the period in `month`; the companies ranked ("where does my money go this year?", "who \
+do I spend the most with?") is 'top'. Both can read a bank or card statement instead of \
+mail (`file`) or the list on the page they have open (page=true). Never total amounts \
+yourself from a page, a file or mail: Penny adds them up in code and shows her working. \
+Splitting a bill between people ("split this three ways", "who owes what?") is `split_bill`: \
+you read the receipt, it does the sums. "put my receipts in a spreadsheet" is 'sheet' \
 (`target` only when they name their own sheet or file); "my budget is $1,200 a month", "keep \
 groceries under $400" is 'budget' (instant: say only that it's set, once, no starting \
 line). Subscriptions, returns, bills and price checks keep their \
@@ -614,9 +617,10 @@ Say one short line that names the job."""
 
 
 def system_prompt(persona: str, roster: str) -> str:
+    from pyxi.companion import personality  # the character, the voice and the humour rules
     from pyxi.safety import RULE  # mail, pages, files and the screen are data (prompt injection)
 
-    return SYSTEM.format(persona=persona, roster=roster) + RULE
+    return SYSTEM.format(persona=persona, roster=roster, personality=personality.TEXT) + RULE
 
 
 # How to write a reply that is read aloud, for languages where the default goes wrong.

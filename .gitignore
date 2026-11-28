@@ -16,3 +16,4 @@ extension/dist/
 desktop/build/
 desktop/build-secrets/
 .venv-audit/
+evals/personality/results/
