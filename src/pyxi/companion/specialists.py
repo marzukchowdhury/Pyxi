@@ -260,6 +260,17 @@ async def after_job(brain: Brain, job: Job) -> None:
         log.exception("after %s's job", job.agent_name)
 
 
+def _no_mailbox(tool: str, what: str) -> str:
+    """Google is connected, but not for reading mail (connectors/google.py, AUDITED): what the
+    model says in place of starting a job that would fail a second later."""
+    return (
+        f"{tool}: not started. Pyxi can't read a whole mailbox yet, so {what}. Say so in one "
+        "short sentence, and that this is coming later. Don't tell them to connect Google: it "
+        "is connected. If they have the email or the page open in their browser, offer to "
+        "work from that."
+    )
+
+
 def _share_google(brain: Brain) -> bool:
     """The teammates' jobs read mail through the brain's own Google connection."""
     if not brain.connectors.google.connected():
@@ -275,6 +286,8 @@ async def _travel(brain: Brain, args: dict[str, Any]) -> str:
             "travel: Gmail isn't connected, so Atlas can't read their bookings. Tell them to "
             "connect Google in Settings, in one sentence."
         )
+    if not brain.connectors.google.has_mail():
+        return _no_mailbox("travel", "Atlas can't read their bookings from their mail")
     if note := await brain.google_run_out("travel"):
         return note
     trip = str(args.get("trip") or "").strip()
@@ -390,6 +403,8 @@ async def _money(brain: Brain, args: dict[str, Any]) -> str:
             "money: Gmail isn't connected, so Penny can't read their receipts. Tell them to "
             "connect Google in Settings, in one sentence."
         )
+    if not brain.connectors.google.has_mail():
+        return _no_mailbox("money", "Penny can't read their receipts")
     if note := await brain.google_run_out("money"):
         return note
     month = str(args.get("month") or "this month").strip()
@@ -455,13 +470,17 @@ async def after_meeting(brain: Brain, job: Job) -> bool:
     to = [str(t) for t in job.params.get("to") or []]
     if job.status != "done" or not draft.get("body") or not to:
         return False
-    if not brain.connectors.google.connected():
+    if not brain.connectors.google.has_mail():
         # They asked for it to be sent: silence here read as "the card is coming" (audit).
+        linked = brain.connectors.google.connected()
         await brain._notify(
             job.id,
             ok=False,
-            title="The follow-up needs Gmail connected",
-            body="I can't put the follow-up on a card to send until Gmail is connected in "
+            title="I can't send the follow-up from here" if linked else "The follow-up needs Gmail connected",
+            body="I can't send mail for you yet. The draft is in the notes: copy it into an "
+            "email, or ask me to write it in your Gmail tab."
+            if linked
+            else "I can't put the follow-up on a card to send until Gmail is connected in "
             "Settings. The draft is in the notes.",
             say=True,
         )

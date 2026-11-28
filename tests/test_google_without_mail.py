@@ -1,0 +1,77 @@
+"""Google connected without the mailbox: what the app the installer ships asks for, until
+Google's security audit for Gmail is done (connectors/google.py, AUDITED)."""
+
+from __future__ import annotations
+
+import pytest
+
+from pyxi import secretstore
+from pyxi.companion import tabroute
+from pyxi.connectors.google import (
+    AUDITED,
+    MAIL_SCOPE,
+    NAMES_SCOPE,
+    NO_MAIL,
+    NOT_CONNECTED,
+    SCOPES,
+    GoogleConnector,
+)
+
+
+@pytest.fixture
+def google(tmp_path, monkeypatch):
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
+    store = tmp_path / "connectors"
+    store.mkdir()
+    return GoogleConnector(store, tmp_path)
+
+
+def connect(google: GoogleConnector, scopes: list[str]) -> None:
+    secretstore.write_json(google.token_path, {"token": "t", "scopes": scopes, "pyxi_email": "sam@example.com"})
+
+
+def test_the_shipped_app_asks_for_nothing_google_audits(google):
+    assert not set(AUDITED) & set(SCOPES)
+    assert not any("gmail" in s or "drive.metadata" in s for s in google.wanted_scopes())
+    # A developer's own Google client still asks for all of it.
+    google.client_path.write_text("{}", encoding="utf-8")
+    assert {MAIL_SCOPE, NAMES_SCOPE} <= set(google.wanted_scopes())
+
+
+def test_connected_without_mail_offers_everything_but_gmail(google):
+    assert google.mail_gap() == NOT_CONNECTED and google.tools() != []
+    connect(google, list(SCOPES))
+    names = [t.spec.name for t in google.tools()]
+    assert not any(n.startswith("gmail_") for n in names)
+    assert {"calendar_list", "calendar_add", "docs_read", "docs_create", "sheets_read"} <= set(names)
+    assert (google.has_mail(), google.has_names(), google.mail_gap()) == (False, False, NO_MAIL)
+    assert google.missing_scopes() == []  # nothing to nag about: no "Allow" button in Settings
+
+
+def test_someone_who_granted_mail_before_keeps_it(google):
+    connect(google, [*SCOPES, *AUDITED])
+    assert google.has_mail() and google.has_names() and google.mail_gap() == ""
+    assert "gmail_send" in [t.spec.name for t in google.tools()]
+    # A token from before scopes were recorded had them all.
+    connect(google, [])
+    assert google.has_mail()
+
+
+def test_mail_goes_to_their_gmail_tab_and_nothing_else_does():
+    mail = tabroute.note("Reply to Sam's email that I'm running late", True, mail_only=True)
+    assert mail and "use_tab" in mail and "mail.google.com" in mail
+    assert "Don't tell them to connect Google" in mail
+    no_browser = tabroute.note("email Sam the report", False, mail_only=True)
+    assert no_browser and "connect my browser" in no_browser and "use_tab" not in no_browser
+    # The calendar and their files go the direct way: those are connected.
+    assert tabroute.note("Add a meeting with Sam on Friday at 3", True, mail_only=True) is None
+    assert tabroute.note("Make a sheet of my expenses", True, mail_only=True) is None
+
+
+def test_the_prompt_says_so_only_when_it_is_so(google):
+    assert tabroute.prompt_note(google) == ""  # not connected: the usual route
+    connect(google, list(SCOPES))
+    assert "NOT for Gmail" in tabroute.prompt_note(google)
+    connect(google, [*SCOPES, *AUDITED])
+    assert tabroute.prompt_note(google) == ""

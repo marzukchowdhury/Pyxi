@@ -567,7 +567,7 @@ class Listening:
         await b._job_done(job)
         if result.ok and notes is not None and google:
             offers = []
-            if offer_mail:
+            if offer_mail and b.connectors.google.has_mail():  # it is sent through Gmail
                 offers.append(self._offer_mail(job.id, notes))
             if dated:
                 offers.append(self._offer_calendar(job.id, dated))

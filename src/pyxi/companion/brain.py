@@ -55,6 +55,7 @@ from pyxi.companion import (
     pricecheck,
     prompts,
     specialists,
+    tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
 )
 from pyxi.companion.actions import (
@@ -2356,7 +2357,7 @@ class Brain:
         daily check (quiet) only speaks up when there's a new order with a deadline."""
         from pyxi.mailwatch import find_orders, orders_query, reminder_day, returns_report
 
-        if not self.connectors.google.connected():
+        if not self.connectors.google.has_mail():
             return
         now = datetime.now().astimezone()
         job = None
@@ -3683,6 +3684,7 @@ class Brain:
                 pyxi.persona if pyxi else "", self.registry.roster_text()
             )
             system += tabwork.prompt(self)  # only while a browser is connected
+            system += tabroute.prompt_note(self.connectors.google)  # connected, but not for mail
             system += self.connectors.prompt_note()  # LinkedIn and Discord: on offer here, or not
             now_t = time.time()
             jobs = "\n".join(
@@ -5044,15 +5046,22 @@ class Brain:
                     "If they want it, write the text in a note they can copy."
                 )
             googles = ("gmail_", "calendar_", "docs_", "sheets_", "drive_")
-            if not self.connectors.google.connected() and not any(
-                t.spec.name.startswith(googles) for t in self.connectors.tools()
-            ):
+            names = [t.spec.name for t in self.connectors.tools()]
+            if not self.connectors.google.connected() and not any(n.startswith(googles) for n in names):
                 # Their mail, calendar and Google files are still within reach: in a tab of
                 # their own browser, which is signed in already (companion/tabroute.py).
                 from pyxi.companion import tabroute
 
                 link = getattr(self, "browser", None)
                 if route := tabroute.note(task, bool(link is not None and link.connected)):
+                    return route
+            elif not any(n.startswith("gmail_") for n in names):
+                # Google is connected, but not for mail (connectors/google.py, AUDITED): the
+                # calendar and their files go the direct way, mail goes to their Gmail tab.
+                from pyxi.companion import tabroute
+
+                link = getattr(self, "browser", None)
+                if route := tabroute.note(task, bool(link is not None and link.connected), mail_only=True):
                     return route
             if not self.connectors.tools():
                 return "errand: no accounts are connected yet; tell the user to connect one in Settings."
@@ -5074,6 +5083,12 @@ class Brain:
         if name in ("subscriptions", "returns"):
             if not self.connectors.google.connected():
                 return f"{name}: Gmail isn't connected yet; tell the user to connect Google in Settings."
+            if not self.connectors.google.has_mail():
+                return (
+                    f"{name}: not started. Pyxi can't read a whole mailbox yet, so it can't look "
+                    "through their receipts. Say so in one short sentence, and that this is coming "
+                    "later. Don't tell them to connect Google: it is connected."
+                )
             if note := await self.google_run_out(name):
                 return note
             if name == "returns":

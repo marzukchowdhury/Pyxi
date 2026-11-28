@@ -678,8 +678,8 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     if n_months > 1:  # "August to October 2026"
         label = f"{start:%B}{'' if start.year == last.year else f' {start.year}'} to {last:%B %Y}"
     google = manager._google()
-    if not google.connected():
-        raise RuntimeError("Gmail isn't connected. Connect Google in Settings and ask again.")
+    if gap := google.mail_gap():
+        raise RuntimeError(gap)
     await manager._status(job, f"Reading your receipts for {span_name(start, end, now)}")
     # Newest first, so when a busy month has more than this the first days are what's missing,
     # and the result says how far back it read (it used to stop at 100 without a word).

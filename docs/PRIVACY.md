@@ -1,6 +1,6 @@
 # Pyxi privacy policy
 
-*Draft, last updated 27 November 2026. It describes how the software works today. It isn't legal advice: have a lawyer review it before the public launch.*
+*Last updated 28 November 2026. It describes how the software works today.*
 
 Pyxi is a desktop assistant that can see your screen, read the files you point it at and work in the accounts you connect, so privacy is the core of the product, not a footnote. This page says plainly what Pyxi looks at, what leaves your computer, what is kept, and how to delete it.
 
@@ -82,11 +82,13 @@ Results are saved as new files beside the original, or in `Documents\Pyxi`. Orig
 
 ## Your email and accounts
 
-Connecting an account is optional. Until you connect one, Pyxi can't see it. You can connect Gmail, Google Calendar, Google Docs, Google Sheets, Discord and LinkedIn. Google and LinkedIn sign you in on their own websites; Pyxi never sees your password.
+Connecting an account is optional. Until you connect one, Pyxi can't see it. You can connect Google Calendar, Google Docs, Google Sheets, Google Slides, Discord and LinkedIn. Google and LinkedIn sign you in on their own websites; Pyxi never sees your password.
 
-**What Pyxi asks Google for:** reading, drafting and sending email (Gmail); your calendar events; your Docs and Sheets; the Drive files Pyxi creates or you open with it; and the names of your Drive files, so you can say "my sales sheet".
+**What Pyxi asks Google for:** your email address, so it knows which account is connected; your calendar events, to show what's coming up and add events you ask for; your Google Docs, Sheets and Slides, to read and edit the ones you ask about; and the Drive files Pyxi creates or you open with it.
 
-**What reads your mail, and why:**
+**Email today.** Pyxi does not ask Google for access to your Gmail mailbox. When you ask for something with your email, Pyxi does it in a Gmail tab of your own browser, through the Pyxi browser extension, if you have added it: it reads the page that is open and clicks and types the way you would, and it asks before anything is sent.
+
+**Mailbox access, later.** Some features need to read the mailbox itself, and are available only where Pyxi has been given Gmail access. Where it has, this is what reads your mail, and why:
 
 - **Atlas** finds airline and hotel confirmations to build your trips. It reads them on your computer; only a confirmation it can't read is sent to the AI model.
 - **Penny** and the money features read receipts, billing and order emails to total your spending, find subscriptions and catch return deadlines. This is all worked out on your computer, with no AI model.

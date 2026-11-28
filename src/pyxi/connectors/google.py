@@ -56,19 +56,33 @@ _SIGN_IN = threading.Lock()  # one sign-in at a time (the closing page is swappe
 class GoogleExpired(RuntimeError):
     """Google turned the saved sign-in down: only signing in again mends it."""
 
+# What everyone is asked for. None of these is one of Google's "restricted" permissions, so
+# Google's ordinary review is all the app needs to offer them to the public.
 SCOPES = [
-    "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/documents",
     "https://www.googleapis.com/auth/drive.file",
-    # Ledger edits Google Sheets, and finds a Sheet or Doc by its name ("my sales sheet").
+    # Ledger edits Google Sheets.
     "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive.metadata.readonly",
     # Ledger edits Google Slides decks the user already has (ones Pyxi makes need only drive.file).
     "https://www.googleapis.com/auth/presentations",
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
+# Google's "restricted" permissions: reading and sending mail, and finding any Drive file by its
+# name ("my sales sheet"). Google opens these to the public only after a yearly security audit of
+# the app, so the client the installer ships does not ask for them yet. A developer's own Google
+# client still does, and someone who granted them before keeps them (has_mail, has_names).
+# Until then mail is worked in their own browser tab (companion/tabroute.py).
+MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+NAMES_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
+AUDITED = [MAIL_SCOPE, NAMES_SCOPE]
+# Said when Google is connected but the mailbox is not within reach.
+NO_MAIL = (
+    "Pyxi can't read a whole mailbox yet: that part of Google access comes later. Open the "
+    "email in your browser and I can work with it there."
+)
+NOT_CONNECTED = "Gmail isn't connected. Connect Google in Settings and ask again."
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 CAL = "https://www.googleapis.com/calendar/v3/calendars/primary"
 DOCS = "https://docs.googleapis.com/v1/documents"
@@ -412,6 +426,14 @@ class GoogleConnector(Connector):
     id = "google"
     name = "Google (Gmail, Calendar, Docs, Sheets)"
 
+    def shown_name(self) -> str:
+        """What Settings calls it: Gmail is named only where the mailbox is within reach, or
+        will be once they sign in (a developer's own Google client)."""
+        if self.name != GoogleConnector.name:
+            return self.name
+        mail = self.has_mail() or (not self.connected() and self.own_client())
+        return self.name if mail else "Google (Calendar, Docs, Sheets, Slides)"
+
     def __init__(self, store: Path, downloads: Path) -> None:
         self.token_path = store / "google.json"
         self.client_path = store.parent / "google_client.json"
@@ -449,7 +471,8 @@ class GoogleConnector(Connector):
         """Is the Google client their own (a file in the data folder, or the two values in the
         environment)? That is a developer, who can open the Google Cloud console. Otherwise
         it is the one the installer ships, which only we can change."""
-        return self.client_path.exists() or bool(
+        path = getattr(self, "client_path", None)
+        return bool(path and path.exists()) or bool(
             os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")
         )
 
@@ -466,13 +489,13 @@ class GoogleConnector(Connector):
             detail = self._saved_email() or "Connected"
             if self.expired:
                 return Status(
-                    self.id, self.name, True, detail + ". The sign-in has run out", needs="Sign in again"
+                    self.id, self.shown_name(), True, detail + ". The sign-in has run out", needs="Sign in again"
                 )
             if label := self.needs_ok():
                 apps = label.removeprefix("Allow ")
                 detail += f". Press {label} so Pyxi can work in your Google {apps} too"
-                return Status(self.id, self.name, True, detail, needs=label)
-            return Status(self.id, self.name, True, detail)
+                return Status(self.id, self.shown_name(), True, detail, needs=label)
+            return Status(self.id, self.shown_name(), True, detail)
         setup = [
             "Open console.cloud.google.com and create a project (free).",
             "Enable the Gmail, Google Calendar, Google Docs, Google Sheets and Google Drive APIs.",
@@ -485,7 +508,7 @@ class GoogleConnector(Connector):
             if self.client_config()
             else "Needs a Google OAuth client (5 minutes, free)"
         )
-        return Status(self.id, self.name, False, detail, setup)
+        return Status(self.id, self.shown_name(), False, detail, setup)
 
     def _saved_email(self) -> str | None:
         return (self._saved() or {}).get("pyxi_email")
@@ -521,7 +544,32 @@ class GoogleConnector(Connector):
         granted = self.granted_scopes()
         if not granted:
             return []  # an old token that didn't record its scopes: let Google decide
-        return [s for s in SCOPES if s not in granted and s != "openid"]
+        return [s for s in self.wanted_scopes() if s not in granted and s != "openid"]
+
+    def wanted_scopes(self) -> list[str]:
+        """What a sign-in asks Google for: the audited permissions too, on a developer's own
+        Google client only (see AUDITED)."""
+        return [*AUDITED, *SCOPES] if self.own_client() else list(SCOPES)
+
+    def _has(self, scope: str) -> bool:
+        if not self.connected():
+            return False
+        granted = self.granted_scopes()
+        return not granted or scope in granted  # an old token that recorded none had them all
+
+    def has_mail(self) -> bool:
+        """Can Pyxi read and send their Gmail itself (not through a browser tab)?"""
+        return self._has(MAIL_SCOPE)
+
+    def has_names(self) -> bool:
+        """Can Pyxi find any of their Drive files by name, not only the ones it made?"""
+        return self._has(NAMES_SCOPE)
+
+    def mail_gap(self) -> str:
+        """Why the mailbox can't be read, in words for them ("" when it can)."""
+        if self.has_mail():
+            return ""
+        return NO_MAIL if self.connected() else NOT_CONNECTED
 
     def sign_in(self) -> str:
         """Run Google's sign-in in the browser (blocking; call in a thread)."""
@@ -530,7 +578,7 @@ class GoogleConnector(Connector):
         config = self.client_config()
         if config is None:
             raise RuntimeError("No Google OAuth client yet: save it as .pyxi/google_client.json.")
-        flow = InstalledAppFlow.from_client_config(config, SCOPES)
+        flow = InstalledAppFlow.from_client_config(config, self.wanted_scopes())
         # The library ends the sign-in on a line of plain text; Pyxi's own page goes there
         # instead (connectors/signin_page.py). If a later version of the library has no such
         # part to swap, its plain line is what shows: the sign-in itself is untouched.
@@ -1436,6 +1484,13 @@ class GoogleConnector(Connector):
                     break
         if not found:
             what = {"doc": "Doc", "sheet": "Sheet", "slides": "Slides deck"}[kind]
+            if not self.has_names():
+                # Without the Drive names permission, Google shows Pyxi only the files it made.
+                raise LedgerError(
+                    f"I couldn't find a Google {what} called {ref!r} among the files I made. "
+                    "For one of your own, open it in your browser or give me its link, and "
+                    "ask again."
+                )
             raise LedgerError(f"I couldn't find a Google {what} called {ref!r}.")
         return made_of[kind](self, found[0]["id"])
 
@@ -1451,6 +1506,11 @@ class GoogleConnector(Connector):
 
     # ------------------------------------------------------------------ tools
     def tools(self) -> list[Tool]:
+        """The tools on offer. Connected without the mailbox: all but the Gmail ones."""
+        mail = self.has_mail() or not self.connected()
+        return [t for t in self._all_tools() if mail or not t.spec.name.startswith("gmail_")]
+
+    def _all_tools(self) -> list[Tool]:
         return [
             Tool(
                 tool(
