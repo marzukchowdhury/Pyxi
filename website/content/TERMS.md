@@ -1,6 +1,6 @@
 # Pyxi terms of use
 
-*Draft for the Pyxi beta, last updated 7 November 2026. It isn't legal advice: have a lawyer review it before the public launch.*
+*Last updated 28 November 2026.*
 
 These terms are an agreement between you and Marzuk Haider Chowdhury, British Columbia, Canada ("we"), the maker of Pyxi. By installing or using Pyxi, or using an invite code, you agree to them. If you don't agree, please don't use Pyxi. How Pyxi handles your information is in the [privacy policy](/privacy).
 
