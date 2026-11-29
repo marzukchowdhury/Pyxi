@@ -1110,9 +1110,45 @@ async def offer(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         if not addon_known():
             return None
     brain._setup_offered = True  # once while Pyxi runs, whatever the answer
+    # The job they asked for starts now, the usual way, and the offer comes when it is done.
+    # It used to come first and wait up to 45 seconds for an answer: live, "zoom in on this
+    # page a bit" took 48 seconds, nearly all of it this card.
+    brain._offer_task = asyncio.ensure_future(_offer_after(brain, browser, state))
+    brain._offer_task.add_done_callback(_log_failure)
+    return None
+
+
+def _log_failure(task: asyncio.Future[Any]) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        log.error("the browser offer failed", exc_info=task.exception())
+
+
+BUSY_S = 240.0  # how long the offer waits for the job in hand to finish before giving up
+AFTER_S = 1.5  # and how long it gives the tool that prompted it to start its work
+
+
+def _busy(brain: Brain) -> bool:
+    if getattr(brain, "_operator", None) is not None or getattr(brain, "_tab_operator", None) is not None:
+        return True
+    jobs = getattr(getattr(brain, "jobs", None), "jobs", None) or {}
+    return any(getattr(j, "status", "") in ("queued", "running") for j in jobs.values())
+
+
+async def _offer_after(brain: Brain, browser: Any, state: dict[str, Any]) -> None:
+    """The offer, once the job that prompted it is done: said once, on a card that waits for
+    an answer without anything waiting on it."""
+    began = time.monotonic()
+    await asyncio.sleep(AFTER_S)
+    while _busy(brain) and time.monotonic() - began < BUSY_S:
+        await asyncio.sleep(1.0)
+    if _busy(brain) or getattr(brain, "_browser_setup", False):
+        return  # still working after four minutes, or setup began another way: not now
+    link = getattr(brain, "browser", None)
+    if link is None or link.connected:
+        return
     brain._speak(
-        f"I could do that inside your {browser.name} tab, without taking your mouse, if your "
-        "browser were connected."
+        f"Next time I can do that inside your {browser.name} tab, without taking your mouse, "
+        "if your browser is connected."
     )
     asked = time.monotonic()
     ok = await _ask(
@@ -1123,15 +1159,9 @@ async def offer(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     )
     if ok:
         start(brain, browser.key)
-        return (
-            f"{name}: they chose to connect their browser first, and Pyxi is walking them "
-            "through that now. Don't start this task and don't call another tool: say at most "
-            "one short line, that they can ask again once it's connected."
-        )
-    if ok is False:
+    elif ok is False:
         _remember(brain, declined=time.time())
     elif brain.hub.connected and time.monotonic() - asked >= OFFER_S * 0.9:
         # The card stayed up its whole time with a window there to show it, and nobody
         # answered. A card that was closed by Stop, or that no window showed, doesn't count.
         _remember(brain, ignored=int(state.get("ignored") or 0) + 1)
-    return None

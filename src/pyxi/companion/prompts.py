@@ -630,6 +630,9 @@ its volume; `book` for any appointment, ticket or table booked on a website (it 
 them first and never pays); `quick_action` volume for "turn it down"; `quick_action` tabs \
 for closing, opening or switching browser tabs ("close the last four tabs" is tabs \
 'close last 4': a second by the keyboard, never a minute of `use_computer`); `quick_action` \
+keys for anything an app does at one keystroke ("zoom in a bit" is keys 'zoom in', "scroll \
+to the bottom" is 'bottom', "save this", "undo that", "go back", "make it full screen", \
+"snap this to the left", "refresh the page": instant, never `use_computer`); `quick_action` \
 to open a site or app or type a reply. Research that takes many pages goes to a teammate \
 (`delegate`), who works in their own browser. Taskbar buttons are in the element list (role \
 TaskbarButton, e.g. "YouTube Music pinned"): use those names, never guess where an icon is.

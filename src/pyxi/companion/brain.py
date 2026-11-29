@@ -1105,6 +1105,30 @@ class Brain:
             )
         where = str(args.get("where") or "").strip()
         url = str(args.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")) and not getattr(self, "_synthetic", False):
+            # Find first (booking_find.py): a second or two, no browser. The place they named
+            # is gone to directly; with no place named they choose from what was found, in
+            # the time a search takes, instead of hearing nothing for a minute.
+            from pyxi import booking_find
+
+            try:
+                city = await self._home_city()
+            except Exception:
+                city = ""
+            found = await booking_find.find(what, where, city)
+            if found.direct is not None:
+                url = found.direct.url
+                args = {**args, "url": url}
+            elif len(found.options) >= 2 and not where:
+                await self._notify(
+                    "book-options",
+                    ok=True,
+                    title=f"Where to book {what}",
+                    body="Tell me which one, and I'll start the booking there.",
+                    changes=booking_find.lines(found),
+                    link=found.options[0].url,
+                )
+                return booking_find.note(what, found)
         place = f" at {where}" if where else ""
         if not await self._within_limits("booking", f"Book {what}{place}"):
             return "book: they stopped at the hourly limit for bookings, so nothing was booked. Say so, briefly."
@@ -1257,6 +1281,8 @@ class Brain:
             return None
         if action == "tabs":
             return await self._tabs(value)
+        if action == "keys":
+            return await self._keys(value)
         if action == "listening":
             # Live: the founder read the switch's name aloud ("Turn my speech into text on this
             # PC only"), and Pyxi could only say it didn't know where its own ears were.
@@ -1458,6 +1484,43 @@ class Brain:
                 f"tabs: closed {done} of {count}; the window went away or another one came to "
                 "the front, so I stopped there."
             )
+        return None
+
+    async def _keys(self, value: str) -> str | None:
+        """One of the everyday shortcuts (companion/shortcuts.py), pressed in the window they
+        mean. Live: "zoom in on this page a bit" went to the mouse and took 48 seconds."""
+        from pyxi.companion import shortcuts
+
+        got = shortcuts.parse(value)
+        if got is None:
+            return (
+                f"keys: {value!r} isn't one of the shortcuts I press ({shortcuts.offered()}). "
+                "Do it with use_computer instead, in this reply."
+            )
+        name, keys = got
+        if not (windows.available() and hands.available()):
+            return "keys: this only works on Windows."
+        target = self._named_window(self._user_text or "", None) or (
+            self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
+        )
+        if name not in shortcuts.ANYWHERE:
+            if not target:
+                return "keys: I can't tell which window they mean. Ask, in a few words."
+            windows.focus(target)
+            await asyncio.sleep(0.2)
+            if windows.foreground() != target:
+                return "keys: Windows wouldn't bring that window to the front, so nothing was pressed. Do it with use_computer instead."
+        typist = hands.Hands()
+        for key in keys:
+            # Each key goes to that window or to nothing: if another came to the front, stop.
+            if name not in shortcuts.ANYWHERE and windows.foreground() != target:
+                return f"keys: another window came to the front, so I stopped at {name}."
+            try:
+                await asyncio.to_thread(typist.press, key)
+            except hands.Interrupted:
+                return "keys: they moved the mouse just then, so I stopped."
+            await asyncio.sleep(0.1)
+        self.audit.add("clicked", f"Pressed {' '.join(keys)} ({name})", agent="Pyxi (mouse and keyboard)")
         return None
 
     def _paste_target(self) -> int | None:

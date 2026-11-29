@@ -692,7 +692,13 @@ COMPANION_TOOLS += [
         "like -15, or lower, a bit lower, higher, low, mute), or tabs (the tabs of the browser in "
         "front, by its own keys, instant, no mouse: value close (the tab they're on), "
         "'close last 4' (that many tabs counted from the right end), new, reopen (the tab "
-        "just closed), next, previous), or listening (where their speech is turned into text: "
+        "just closed), next, previous), or keys (an everyday shortcut pressed in the window in "
+        "front, instant, no mouse: value is one of zoom in, zoom out, zoom reset, fullscreen, "
+        "refresh, find, top, bottom, page down, page up, back, forward, save, undo, redo, select "
+        "all, copy, cut, paste, bold, italic, underline, print, new window, rename, maximize, "
+        "minimize, snap left, snap right, show desktop, screenshot, address bar, downloads, "
+        "history, bookmark; add a number to repeat ('zoom in 3', 'undo 2')), "
+        "or listening (where their speech is turned into text: "
         "value 'this pc' keeps their voice on this PC so nothing they say is sent, 'cloud' is the "
         "usual way; for 'turn my speech into text on this PC only', 'stop sending my voice to "
         "the cloud', 'listen offline'). Only when they asked for it.",
@@ -708,6 +714,7 @@ COMPANION_TOOLS += [
                     "volume",
                     "screen_playpause",
                     "tabs",
+                    "keys",
                     "listening",
                 ],
             },
@@ -742,7 +749,10 @@ COMPANION_TOOLS += [
     _tool(
         "book",
         "Book something for them in a browser they can watch: a dentist, chiropractor, doctor or "
-        "clinic appointment, a haircut, movie tickets, a restaurant table. Scout finds the slot, fills "
+        "clinic appointment, a haircut, movie tickets, a restaurant table. Call it at once with what "
+        "they said: when they named no place it comes straight back with a few places to choose "
+        "from (say them and ask which, then call it again with that one's `url`); when they named "
+        "the place it finds that place's own booking page itself. Scout finds the slot, fills "
         "the form from their saved details, asks them before the final booking click, and never pays: "
         "it hands them the browser at the payment page. Use this for any 'book', 'reserve', 'get me "
         "tickets' or 'make an appointment' that happens on a website (not calendar invites: errand).",

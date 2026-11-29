@@ -701,7 +701,7 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
     real_quick = brain._quick_action
 
     async def fake_quick(action, value):  # never pause their music, change volume or open apps
-        if action in ("media", "volume", "open_app", "insert", "tabs"):  # nor close their tabs
+        if action in ("media", "volume", "open_app", "insert", "tabs", "keys"):  # nor close their tabs, nor press keys
             background.append(f"{action}: {value}")
             return None
         if action == "open_url" and "amazon." in value and "/s?" in value:
@@ -1219,7 +1219,7 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
     from pyxi.companion.brain import drop_false_promises
 
     # Background work is quiet: a short "On it", not a running commentary.
-    busy = any(b.startswith(("book", "delegate", "errand", "hands", "play", "tidy", "arrange")) for b in background)
+    busy = any(b.startswith(("book", "delegate", "errand", "hands", "play", "tidy", "arrange", "keys", "tabs")) for b in background)
     if busy and expect != "told" and len(re.findall(r"[.!?](\s|$)", said)) > 2:  # asked to be told: it tells
         problems.append(f"talks too much while working ({len(said)} chars)")
     # "I'll look for a slot" is a kept promise when a teammate or booking really is off doing it.

@@ -1,0 +1,117 @@
+"""Things an app does at one keystroke, done at one keystroke.
+
+"Zoom in a bit", "save this", "undo that", "scroll to the bottom", "go back", "make this full
+screen", "snap this window to the left". Each of those went to the mouse: a look at the screen,
+a model answer, a click, another look. Live, "zoom in on this page a bit" took 48 seconds. The
+app already has a key for it, the same in nearly every app, and a key press takes a fifth of a
+second.
+
+Only what is on this list is pressed: plain, everyday keys that undo with one more key press
+or change nothing that matters. Nothing here closes a window, deletes, sends, or signs out:
+those stay with the mouse and its cards (companion/operator.py).
+"""
+
+from __future__ import annotations
+
+import re
+
+# What they may say -> the keys, in order. More than one entry is pressed one after another.
+KEYS: dict[str, list[str]] = {
+    # looking at a page or a document
+    "zoom in": ["ctrl+="],
+    "zoom out": ["ctrl+-"],
+    "zoom reset": ["ctrl+0"],
+    "fullscreen": ["f11"],
+    "refresh": ["f5"],
+    "find": ["ctrl+f"],
+    "top": ["ctrl+home"],
+    "bottom": ["ctrl+end"],
+    "page down": ["pagedown"],
+    "page up": ["pageup"],
+    "back": ["alt+left"],
+    "forward": ["alt+right"],
+    # working in one
+    "save": ["ctrl+s"],
+    "undo": ["ctrl+z"],
+    "redo": ["ctrl+y"],
+    "select all": ["ctrl+a"],
+    "copy": ["ctrl+c"],
+    "cut": ["ctrl+x"],
+    "paste": ["ctrl+v"],
+    "bold": ["ctrl+b"],
+    "italic": ["ctrl+i"],
+    "underline": ["ctrl+u"],
+    "print": ["ctrl+p"],  # opens the print box; nothing prints until they press Print
+    "new window": ["ctrl+n"],
+    "rename": ["f2"],
+    # the window itself
+    "maximize": ["win+up"],
+    "minimize": ["win+down"],
+    "snap left": ["win+left"],
+    "snap right": ["win+right"],
+    "show desktop": ["win+d"],
+    "screenshot": ["win+shift+s"],  # Windows' own snipping bar: they pick the area
+    # in a browser
+    "address bar": ["ctrl+l"],
+    "downloads": ["ctrl+j"],
+    "history": ["ctrl+h"],
+    "bookmark": ["ctrl+d"],
+}
+# These repeat sensibly ("zoom in 3", "page down twice", "undo the last two").
+REPEATS = {"zoom in", "zoom out", "page down", "page up", "undo", "redo", "back", "forward"}
+MAX_REPEAT = 8
+# The Windows key acts on whatever is in front and on the desktop: no window needs the focus.
+ANYWHERE = {"show desktop", "screenshot"}
+
+_ALIASES = {
+    "zoom in": ("zoomin", "bigger", "enlarge", "magnify", "zoom in a bit", "make it bigger"),
+    "zoom out": ("zoomout", "smaller", "shrink", "zoom out a bit", "make it smaller"),
+    "zoom reset": ("reset zoom", "normal zoom", "actual size", "zoom 100", "100%", "default zoom"),
+    "fullscreen": ("full screen", "full-screen", "exit fullscreen", "exit full screen"),
+    "refresh": ("reload", "refresh page", "reload page"),
+    "find": ("search in page", "find in page", "find on page"),
+    "top": ("scroll to top", "scroll to the top", "go to top", "go to the top", "start"),
+    "bottom": ("scroll to bottom", "scroll to the bottom", "go to bottom", "go to the bottom", "end"),
+    "page down": ("scroll down", "pagedown", "down"),
+    "page up": ("scroll up", "pageup", "up"),
+    "back": ("go back", "previous page"),
+    "forward": ("go forward", "next page"),
+    "select all": ("selectall",),
+    "maximize": ("maximise", "maximize window", "maximise window"),
+    "minimize": ("minimise", "minimize window", "minimise window"),
+    "snap left": ("left half", "window left", "snap to the left", "snap to left"),
+    "snap right": ("right half", "window right", "snap to the right", "snap to right"),
+    "show desktop": ("desktop", "minimize everything", "minimise everything"),
+    "screenshot": ("snip", "screen snip", "take a screenshot"),
+    "address bar": ("url bar", "focus address bar"),
+    "bookmark": ("bookmark this", "add bookmark"),
+}
+_BY_ALIAS = {alias: name for name, aliases in _ALIASES.items() for alias in aliases}
+_WORDS = {"once": 1, "twice": 2, "two": 2, "three": 3, "thrice": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "a few": 3, "a couple": 2, "a lot": 5, "a bit": 1, "a little": 1}  # fmt: skip
+
+
+def parse(value: str) -> tuple[str, list[str]] | None:
+    """(what it is called, the keys to press) for what the model asked for, or None when it
+    isn't one of the shortcuts here. "zoom in 3" and "undo twice" repeat."""
+    said = " ".join(str(value or "").lower().replace("_", " ").split()).strip(" .!")
+    if not said:
+        return None
+    count = 1
+    if m := re.search(r"(?:\s+|^)(?:x\s*)?(\d{1,2})(?:\s*(?:times|x))?$", said):
+        count, said = int(m.group(1)), said[: m.start()].strip()
+    else:
+        for word, n in sorted(_WORDS.items(), key=lambda kv: -len(kv[0])):
+            if said.endswith(" " + word):
+                count, said = n, said[: -len(word)].strip()
+                break
+    name = said if said in KEYS else _BY_ALIAS.get(said)
+    if name is None:
+        return None
+    if name not in REPEATS:
+        count = 1
+    return name, KEYS[name] * max(1, min(count, MAX_REPEAT))
+
+
+def offered() -> str:
+    """The names, for the tool's description and for a "not that one" note."""
+    return ", ".join(KEYS)
