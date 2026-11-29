@@ -128,7 +128,8 @@ def saved_lately(brain: Any, kinds: tuple[str, ...] = ALL, now: float | None = N
     """Files teammates saved in the last half hour, newest first."""
     now = now or time.time()
     out: list[Path] = []
-    for job in sorted(brain.jobs.jobs.values(), key=lambda j: -(j.ended_at or j.created_at)):
+    jobs = getattr(getattr(brain, "jobs", None), "jobs", None) or {}
+    for job in sorted(jobs.values(), key=lambda j: -(j.ended_at or j.created_at)):
         if not job.ended_at or now - job.ended_at > LATELY_S:
             continue
         for o in job.outputs or []:

@@ -538,7 +538,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             # is in front with a file behind it: that file is what they mean.
             w = brain._ctx.window if getattr(brain, "_ctx", None) else None
             in_browser = bool(w and re.search(r"(?i)chrome|firefox|msedge|brave|opera|vivaldi", getattr(w, "process", "") or ""))
-            if not in_browser:
+            on_google = bool(w and "google " in (getattr(w, "title", "") or "").lower())
+            if not in_browser and not on_google:
                 from pyxi.companion import opendoc
 
                 if await opendoc.find(brain) is not None:
