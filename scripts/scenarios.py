@@ -608,7 +608,13 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
     events: list[dict] = []
 
     async def record(text: str) -> None:
-        events.append(json.loads(text))
+        event = json.loads(text)
+        events.append(event)
+        # "Is this the address?" (companion/addresscheck.py): someone at the screen says yes
+        # to the address as shown. Nobody is at this screen, and unanswered the card waits
+        # five minutes and the errand is dropped (three scenarios failed on that alone).
+        if event.get("type") == "check_address" and event.get("request_id"):
+            hub.resolve(event["request_id"], {"addresses": [a.get("address") for a in event.get("addresses") or []]})
 
     hub.connect(record)
     brain = Brain(settings, hub, screen=Replay(screen_from(turn_id)))
