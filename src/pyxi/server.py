@@ -477,7 +477,9 @@ def create_app(
         connector = getattr(brain.connectors, service)
         try:
             who = await asyncio.to_thread(connector.sign_in)
-            message = f"Connected {connector.name} as {who}."
+            # Google's name says Gmail only when the mailbox was granted (shown_name).
+            shown = getattr(connector, "shown_name", None)
+            message = f"Connected {shown() if callable(shown) else connector.name} as {who}."
         except Exception as exc:
             # Why, and what to press: never the sign-in library's own error (a cancelled
             # Google sign-in read "(access_denied) ..." and LinkedIn's printed its whole reply).
