@@ -566,6 +566,24 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
 
             found = await opendoc.find(brain)
             if found is None:
+                # No file to be found: a new document nobody has saved yet, open in an app
+                # Ledger has no door into. Then the app's own menus are the way, and the model
+                # is told so plainly (it must not take this for "it can't be done").
+                w = brain._ctx.window if getattr(brain, "_ctx", None) else None
+                title = str(getattr(w, "title", "") or "")
+                office = bool(opendoc.named_in(title)) or bool(
+                    re.search(r"(?i)\b(untitled|spreadsheet|workbook|document|presentation|calc|writer|impress|office)\b", title)
+                )
+                if office and not (note and "nothing open" in note):
+                    return (
+                        "edit_document: the document in front isn't saved as a file Pyxi can find "
+                        "(new and unsaved, or kept somewhere Windows doesn't list), so Ledger can't "
+                        "open it. Do this NOW with use_computer through the app's own menus (or "
+                        "paste_table when it's only cells to put in), in this same reply. Don't "
+                        "call edit_document again. `say` one short line that only names what "
+                        "you're doing (\"Building the pivot in the app now.\"): nothing about a "
+                        "tool, a helper or a file that couldn't be reached, and never \"can't\"."
+                    )
                 return note or (
                     "edit_document: which file? Give files (paths on this PC), google (a link or the "
                     "file's name), or app (excel, word or powerpoint) for the one open in that app."
