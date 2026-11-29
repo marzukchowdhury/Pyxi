@@ -83,7 +83,9 @@ def load(path: Path = GUIDE) -> list[Case]:
                 note=note,
                 humour="none" if no_humour else "optional",
                 # Someone in trouble is not hurried along: a serious topic may take a few more.
-                max_sentences=5 if cur["section"] in EXPLAINING else 6 if cur["section"] == "4.9" else 3,
+                # What Pyxi keeps and sees is answered in full: a short answer that leaves a
+                # part out is the worse fault there.
+                max_sentences=5 if cur["section"] in EXPLAINING else 6 if cur["section"] == "4.9" else 4 if cur["section"] == "4.10" else 3,
                 language="bn" if _BENGALI.search(said) else "en",
             )
         )
