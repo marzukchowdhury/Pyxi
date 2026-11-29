@@ -179,6 +179,11 @@ _PASTE_INSTEAD = (
 )
 
 _SAMPLE = re.compile(r"(?i)\b(sample|example|dummy|made[- ]up|fake|test|demo|practice)\b")
+# A file named only by pointing at it: "this sheet", "the open spreadsheet", "current doc".
+_VAGUE = re.compile(
+    r"(?i)(?:this|that|the|my|current|open)(?:\s+(?:open|current|active|one))?\s*"
+    r"(?:sheet|spreadsheet|workbook|file|doc|document|deck|presentation|slides|table)?s?"
+)
 
 
 async def _reachable(brain: Brain, ref: str) -> bool:
@@ -528,6 +533,16 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 "sheet by sheet (a big workbook takes a minute or two), and it opens on their "
                 "screen when it's ready. Say one short line that names the job."
             )
+        if google and not files and all(_VAGUE.fullmatch(g.strip()) for g in google):
+            # "this sheet", "the open spreadsheet" given as a Google file while an office app
+            # is in front with a file behind it: that file is what they mean.
+            w = brain._ctx.window if getattr(brain, "_ctx", None) else None
+            in_browser = bool(w and re.search(r"(?i)chrome|firefox|msedge|brave|opera|vivaldi", getattr(w, "process", "") or ""))
+            if not in_browser:
+                from pyxi.companion import opendoc
+
+                if await opendoc.find(brain) is not None:
+                    google = []
         if not files and not google:
             # The workbook, document or deck open in Excel, Word or PowerPoint: edited where it
             # is (agents/ledger_live.py), when the app can be reached right now.
