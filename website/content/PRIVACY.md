@@ -86,7 +86,7 @@ Connecting an account is optional. Until you connect one, Pyxi can't see it. You
 
 **What Pyxi asks Google for:** your email address, so it knows which account is connected; your calendar events, to show what's coming up and add events you ask for; your Google Docs, Sheets and Slides, to read and edit the ones you ask about; and the Drive files Pyxi creates or you open with it.
 
-**Email today.** Pyxi does not ask Google for access to your Gmail mailbox. When you ask for something with your email, Pyxi does it in a Gmail tab of your own browser, through the Pyxi browser extension, if you have added it: it reads the page that is open and clicks and types the way you would, and it asks before anything is sent.
+**Email today.** Pyxi does not ask Google for access to your Gmail mailbox, unless you are one of a small number of testers we have invited by email. If you are, Google's own screen lists Gmail when you connect, and you can leave it unticked. For everyone else: When you ask for something with your email, Pyxi does it in a Gmail tab of your own browser, through the Pyxi browser extension, if you have added it: it reads the page that is open and clicks and types the way you would, and it asks before anything is sent.
 
 **Mailbox access, later.** Some features need to read the mailbox itself, and are available only where Pyxi has been given Gmail access. Where it has, this is what reads your mail, and why:
 

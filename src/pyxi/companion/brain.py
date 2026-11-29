@@ -290,6 +290,8 @@ class Brain:
         self._guide: Guide | None = None  # a click Pyxi is waiting for
         self._operator: Operator | None = None  # Pyxi using the mouse and keyboard
         self.connectors = Connectors(settings.data_dir, Path.home() / "Documents" / "Pyxi")
+        # Gmail is asked of Google only for an account the founder has let in (account.py).
+        self.connectors.google.mail_allowed = lambda: self.account.mail_access
         self.routines = RoutineStore(settings.data_dir / "routines.json")
         self.mailwatch = MailWatchStore(settings.data_dir / "mailwatch.json")
         tabwork.setup(self)  # Pyxi in your browser: self.browser, the extension's bridge

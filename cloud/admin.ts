@@ -12,6 +12,8 @@
 //   ADMIN_TOKEN=... node admin.ts revoke-account anna@example.com   off on every device
 //   ADMIN_TOKEN=... node admin.ts restore-account anna@example.com  back on
 //   ADMIN_TOKEN=... node admin.ts erase-account anna@example.com    remove their details
+//   ADMIN_TOKEN=... node admin.ts grant-mail anna@example.com       let them connect Gmail too
+//   ADMIN_TOKEN=... node admin.ts revoke-mail anna@example.com      take that back
 //
 // PYXI_BETA_URL picks the server (default https://api.heypyxi.com). The secret is sent only
 // in the Authorization header, never printed.
@@ -19,7 +21,8 @@ import { pathToFileURL } from "node:url";
 
 export const USAGE =
   "usage: node admin.ts revoke-all | revoke-user <id> | revoke-code <CODE> | restore-all | restore-user <id> | restore-code <CODE>\n" +
-  "       node admin.ts account <email> | extend-trial <email> <days> | revoke-account <email> | restore-account <email> | erase-account <email>";
+  "       node admin.ts account <email> | extend-trial <email> <days> | revoke-account <email> | restore-account <email> | erase-account <email>\n" +
+  "       node admin.ts grant-mail <email> | revoke-mail <email>";
 
 /** The revoke route's body for a command, or null if the command isn't one. */
 export function bodyFor(command: string, arg = ""): Record<string, unknown> | null {
@@ -48,6 +51,10 @@ export function accountBodyFor(command: string, email = "", extra = ""): Record<
       return { email: who, restore: true };
     case "erase-account":
       return { email: who, erase: true };
+    case "grant-mail":
+      return { email: who, mail_access: true };
+    case "revoke-mail":
+      return { email: who, mail_access: false };
     default:
       return null;
   }

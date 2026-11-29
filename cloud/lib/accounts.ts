@@ -63,6 +63,8 @@ export interface AccountView {
   renews_at: string | null;
   cancels: boolean;
   allowance: { used_usd: number; limit_usd: number; resets_at: string | null };
+  /** The founder has let this account ask Google for its mailbox too (see mailKey). */
+  mail_access: boolean;
 }
 
 export async function accountOf(store: Store, sub: string): Promise<AccountRecord | null> {
@@ -75,6 +77,11 @@ export async function saveAccount(store: Store, acct: AccountRecord): Promise<vo
 }
 
 const emailKey = async (email: string) => `email:${await sha256(email.trim().toLowerCase())}`;
+/** Set for an email the founder has let ask Google for Gmail. The app the installer ships asks
+ * only for Calendar, Docs, Sheets and Slides (Google opens the mailbox to the public after a
+ * security audit); a friend or a tester is let in one at a time, by email, and it holds from
+ * before they first sign in. Holds a hash of the address and "1": nothing else. */
+const mailKey = async (email: string) => `mail:${await sha256(email.trim().toLowerCase())}`;
 
 type Stop = "" | "trial_ended" | "subscription_ended" | "payment_failed";
 
@@ -140,6 +147,7 @@ export async function accountView(store: Store, cfg: Config, acct: AccountRecord
     renews_at: paid && acct.period_end ? new Date(acct.period_end).toISOString() : null,
     cancels: paid && acct.cancels,
     allowance: { used_usd, limit_usd, resets_at },
+    mail_access: acct.email ? Boolean(await store.get(await mailKey(acct.email))) : false,
   };
 }
 
@@ -260,9 +268,20 @@ export async function adminAccount(store: Store, cfg: Config, req: Request): Pro
   if (!email.includes("@")) return json({ error: 'Send {"email": "..."}.' }, 400);
   const sub = await store.get(await emailKey(email));
   let acct = sub ? await accountOf(store, sub) : null;
+  if (body.mail_access !== undefined) {
+    // By email, so it can be given before they have ever signed in: a friend installs Pyxi,
+    // connects Google, and Gmail is simply there.
+    if (body.mail_access === true) await store.set(await mailKey(email), "1");
+    else await store.del(await mailKey(email));
+    if (!acct)
+      return json({
+        ok: true,
+        did: body.mail_access === true ? "Gmail access given: it is there when they first sign in" : "Gmail access taken back",
+      });
+  }
   if (!acct) return json({ error: "No account with that email." }, 404);
   const now = Date.now();
-  let did = "looked up";
+  let did = body.mail_access === true ? "Gmail access given" : body.mail_access === false ? "Gmail access taken back" : "looked up";
 
   if (body.extend_trial_days !== undefined) {
     const days = Number(body.extend_trial_days);

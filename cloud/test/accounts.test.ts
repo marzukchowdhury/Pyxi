@@ -29,6 +29,7 @@ interface Account {
   renews_at: string | null;
   cancels: boolean;
   allowance: { used_usd: number; limit_usd: number; resets_at: string | null };
+  mail_access?: boolean;
 }
 
 async function signInAs(store: MemoryStore, claims: Record<string, unknown> = {}, c = cfg, ip = "198.51.100.7") {
@@ -149,6 +150,7 @@ describe("POST /api/auth/google", () => {
       renews_at: null,
       cancels: false,
       allowance: { used_usd: 0, limit_usd: 1.5, resets_at: null },
+      mail_access: false,
     });
     const mine = await meOf(store, token);
     expect(mine.account).toEqual(account);
@@ -465,6 +467,27 @@ describe("the founder's account admin", () => {
     expect((await run(store, { email: "anna@example.com" }, "", cfg)).status).toBe(404);
   });
 
+  it("lets one account ask Google for Gmail, by email, even before they sign in", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    // A friend who hasn't installed Pyxi yet: given now, there at their first sign-in.
+    const early = await run(store, { email: "Anna@Example.com", mail_access: true });
+    expect(await early.json()).toEqual({ ok: true, did: "Gmail access given: it is there when they first sign in" });
+    const { token, account } = await signInAs(store);
+    expect(account.mail_access).toBe(true);
+    expect((await meOf(store, token)).account?.mail_access).toBe(true);
+    // Taken back, and given again to an account that exists.
+    const back = (await (await run(store, { email: "anna@example.com", mail_access: false })).json()) as { did: string; account: Account };
+    expect([back.did, back.account.mail_access]).toEqual(["Gmail access taken back", false]);
+    const again = (await (await run(store, { email: "anna@example.com", mail_access: true })).json()) as { did: string; account: Account };
+    expect([again.did, again.account.mail_access]).toEqual(["Gmail access given", true]);
+    // Only the founder: a wrong secret changes nothing.
+    expect((await run(store, { email: "anna@example.com", mail_access: false }, "not-the-secret")).status).toBe(403);
+    expect((await meOf(store, token)).account?.mail_access).toBe(true);
+    // What is kept is a hash of the address, never the address.
+    expect([...store.data.keys()].filter((k) => k.startsWith("mail:")).every((k) => /^mail:[0-9a-f]{64}$/.test(k))).toBe(true);
+  });
+
   it("extends a trial by N days, with a fresh trial allowance, even after it ended", async () => {
     at(T0);
     const store = new MemoryStore();
@@ -540,6 +563,8 @@ describe("the founder's account admin", () => {
     expect(accountBodyFor("extend-trial", "anna@example.com", "")).toBeNull();
     expect(accountBodyFor("extend-trial", "anna@example.com", "0")).toBeNull();
     expect(accountBodyFor("revoke-account", "anna@example.com")).toEqual({ email: "anna@example.com", revoke: true });
+    expect(accountBodyFor("grant-mail", "anna@example.com")).toEqual({ email: "anna@example.com", mail_access: true });
+    expect(accountBodyFor("revoke-mail", "anna@example.com")).toEqual({ email: "anna@example.com", mail_access: false });
     expect(accountBodyFor("restore-account", "anna@example.com")).toEqual({ email: "anna@example.com", restore: true });
     expect(accountBodyFor("erase-account", "anna@example.com")).toEqual({ email: "anna@example.com", erase: true });
     expect(accountBodyFor("account", "not-an-email")).toBeNull();

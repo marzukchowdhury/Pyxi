@@ -256,6 +256,8 @@ def _clean(raw: Any) -> dict[str, Any] | None:
             "limit_usd": number(allowance.get("limit_usd")),
             "resets_at": allowance.get("resets_at") or None,
         },
+        # The founder has let this account connect Gmail too (the server's `mail:` key).
+        "mail_access": raw.get("mail_access") is True,
     }
 
 
@@ -392,6 +394,12 @@ class Account:
         if self.info and self.info["status"] in ("active", "past_due"):
             return None
         return {"plan": raw["plan"], "yearly": bool(raw.get("yearly"))}
+
+    @property
+    def mail_access(self) -> bool:
+        """May this account ask Google for its mailbox? Only when the server says so, for
+        the account signed in here (a friend or a tester the founder let in by email)."""
+        return bool(self.signed_in and self.info and self.info.get("mail_access"))
 
     def public(self) -> dict[str, Any]:
         """Everything a window may know. Never a token."""

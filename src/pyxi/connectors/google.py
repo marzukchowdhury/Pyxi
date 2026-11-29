@@ -431,7 +431,7 @@ class GoogleConnector(Connector):
         will be once they sign in (a developer's own Google client)."""
         if self.name != GoogleConnector.name:
             return self.name
-        mail = self.has_mail() or (not self.connected() and self.own_client())
+        mail = self.has_mail() or (not self.connected() and (self.own_client() or self._let_in()))
         return self.name if mail else "Google (Calendar, Docs, Sheets, Slides)"
 
     def __init__(self, store: Path, downloads: Path) -> None:
@@ -443,6 +443,9 @@ class GoogleConnector(Connector):
         self.expired = False  # Google refused the saved sign-in this session
         self._tz: str | None = None
         self._names: dict[str, str] = {}  # address -> display name, from mail seen this session
+        # Has the founder let this Pyxi account have Gmail? Set by the brain (account.py);
+        # a connector on its own (a test, the command line) has no account to ask.
+        self.mail_allowed: Any = lambda: False
 
     # ------------------------------------------------------------------ auth
     def client_config(self) -> dict[str, Any] | None:
@@ -493,7 +496,8 @@ class GoogleConnector(Connector):
                 )
             if label := self.needs_ok():
                 apps = label.removeprefix("Allow ")
-                detail += f". Press {label} so Pyxi can work in your Google {apps} too"
+                where = apps if apps.startswith("Gmail") else f"Google {apps}"
+                detail += f". Press {label} so Pyxi can work in your {where} too"
                 return Status(self.id, self.shown_name(), True, detail, needs=label)
             return Status(self.id, self.shown_name(), True, detail)
         setup = [
@@ -525,6 +529,7 @@ class GoogleConnector(Connector):
         apps = [
             name
             for scope, name, what in (
+                (MAIL_SCOPE, "Gmail", "mail"),  # let in after they had already connected
                 (DOCS_SCOPE, "Docs", "doc"),
                 (SHEETS_SCOPE, "Sheets", "sheet"),
                 (SLIDES_SCOPE, "Slides", "deck"),
@@ -548,8 +553,14 @@ class GoogleConnector(Connector):
 
     def wanted_scopes(self) -> list[str]:
         """What a sign-in asks Google for: the audited permissions too, on a developer's own
-        Google client only (see AUDITED)."""
-        return [*AUDITED, *SCOPES] if self.own_client() else list(SCOPES)
+        Google client, or for a Pyxi account the founder has let have them (see AUDITED)."""
+        return [*AUDITED, *SCOPES] if self.own_client() or self._let_in() else list(SCOPES)
+
+    def _let_in(self) -> bool:
+        try:
+            return bool(getattr(self, "mail_allowed", lambda: False)())
+        except Exception:
+            return False
 
     def _has(self, scope: str) -> bool:
         if not self.connected():

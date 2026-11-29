@@ -75,3 +75,34 @@ def test_the_prompt_says_so_only_when_it_is_so(google):
     assert "NOT for Gmail" in tabroute.prompt_note(google)
     connect(google, [*SCOPES, *AUDITED])
     assert tabroute.prompt_note(google) == ""
+
+
+def test_an_account_the_founder_let_in_is_asked_for_gmail(google):
+    # A friend or a tester: the server says this Pyxi account may have Gmail (account.py).
+    assert "Gmail" not in google.shown_name()
+    google.mail_allowed = lambda: True
+    assert {MAIL_SCOPE, NAMES_SCOPE} <= set(google.wanted_scopes())
+    assert google.shown_name() == "Google (Gmail, Calendar, Docs, Sheets)"
+    # Let in after they had already connected without it: Settings offers the one button.
+    connect(google, list(SCOPES))
+    assert google.needs_ok() == "Allow Gmail"
+    assert "Press Allow Gmail so Pyxi can work in your Gmail too" in google.status().detail
+    connect(google, [*SCOPES, *AUDITED])
+    assert google.needs_ok() == "" and google.has_mail()
+    # A check that fails is "no", never "yes".
+    def broken() -> bool:
+        raise RuntimeError("no account")
+
+    google.mail_allowed = broken
+    connect(google, list(SCOPES))
+    assert not any("gmail" in s for s in google.wanted_scopes())
+
+
+def test_the_servers_word_on_gmail_is_kept_only_when_it_is_plainly_yes():
+    from pyxi.account import _clean
+
+    base = {"email": "sam@example.com", "plan": "trial", "status": "trial", "allowance": {}}
+    assert _clean({**base, "mail_access": True})["mail_access"] is True
+    for other in (False, None, "true", 1, "yes"):
+        assert _clean({**base, "mail_access": other})["mail_access"] is False
+    assert _clean(base)["mail_access"] is False

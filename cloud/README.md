@@ -172,6 +172,12 @@ node admin.ts erase-account anna@example.com
 
 For someone who asks for their details to be removed. It takes away the email address and the Stripe ids and signs every device out. It refuses while a plan is running: cancel it in Stripe first. The account's id and trial dates stay, so the same Google account can't get a second trial. Delete the customer in Stripe too if they want that gone.
 
+```bash
+node admin.ts grant-mail anna@example.com
+```
+
+Lets that Pyxi account connect Gmail as well (reading and sending mail, and finding Drive files by name). The app everyone downloads asks Google only for Calendar, Docs, Sheets and Slides, because Google opens the mailbox to the public only after a security audit; this lets a friend or a tester in, one address at a time. It works before they have ever signed in: they install Pyxi, sign in with that address, press Connect on Google, and Gmail is on Google's list. Someone who had already connected sees an Allow Gmail button in Settings. `revoke-mail` takes it back (what they already granted stays until they disconnect). The server keeps a hash of the address under `mail:` and nothing else. Until Google has verified the app for Gmail, each such account counts toward Google's limit of 100 users and sees its "Google hasn't verified this app" page.
+
 ## Going on sale
 
 Everything here is done by hand, once. Do the whole thing in Stripe's **test mode** first (the "Test mode" switch in the Stripe dashboard), try it, then repeat steps 1 to 4 in live mode. Until step 4 is done, sign-in and the trial work and choosing a plan says "Plans aren't open yet."
