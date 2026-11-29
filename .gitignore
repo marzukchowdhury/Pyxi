@@ -17,3 +17,5 @@ desktop/build/
 desktop/build-secrets/
 .venv-audit/
 evals/personality/results/
+evals/routing/results/
+evals/sheets/results/

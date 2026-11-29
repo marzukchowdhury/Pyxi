@@ -31,6 +31,15 @@ from pyxi.agents.ledger_live import menus as _live_menus
 from pyxi.agents.ledger_office import DeckExtras, WordExtras, WorkbookExtras
 from pyxi.agents.pixel import out_dir_for, unique_path
 
+_EDITED = re.compile(r"(?: \(edited by Pyxi\))+(?: \(\d+\))?$")
+
+
+def edited_name(path: Path, suffix: str = "") -> str:
+    """What the changed copy is called: the original's name and "(edited by Pyxi)", once. A
+    second change to a copy used to be "budget (edited by Pyxi) (edited by Pyxi).xlsx", and a
+    third longer still; now it is "budget (edited by Pyxi) (2).xlsx" (unique_path numbers it)."""
+    return f"{_EDITED.sub('', path.stem)} (edited by Pyxi){suffix or path.suffix}"
+
 __all__ = ["GoogleDoc", "GoogleSheet", "GoogleSlides", "LedgerError", "run_ledger"]
 
 log = logging.getLogger(__name__)
@@ -279,6 +288,19 @@ class Workbook(WorkbookExtras):
             if self._solved is not None and ws.title in self._solved.sheetnames:
                 got = self._solved[ws.title].cell(r, c).value
                 got = "" if got is None else got  # worked out, and it came to nothing
+        if got is None:
+            # No LibreOffice: everyday formulas (arithmetic, SUM, IF...) are worked out in
+            # code (sheet_calc.py). Live, a sheet whose Revenue column Ledger had just added
+            # could not be sorted, de-duplicated or totalled without an office app installed.
+            from pyxi.agents import sheet_calc
+
+            if getattr(self, "_calc_at", None) != self._edits:
+                self._calc_at, self._calc = self._edits, sheet_calc.Calc(self.wb)
+            try:
+                got = self._calc.value(ws, r, c)
+                got = "" if got is None else got
+            except (sheet_calc.Unknown, sheet_calc.CellError):
+                got = None
         if got is None:
             from openpyxl.utils import get_column_letter
 
@@ -691,9 +713,7 @@ class Workbook(WorkbookExtras):
             self.path.parent.mkdir(parents=True, exist_ok=True)
             out = unique_path(self.path.parent, self.path.name)
         else:
-            out = unique_path(
-                out_dir_for(self.path), f"{self.path.stem} (edited by Pyxi){self.path.suffix}"
-            )
+            out = unique_path(out_dir_for(self.path), edited_name(self.path))
         # Excel still works everything out for itself as it opens the file, whatever results
         # are written into it below (this is openpyxl's own default for a new workbook; a
         # file that came from Excel loads with it off).
@@ -1128,7 +1148,7 @@ class WordDoc(WordExtras):
         return f"Removed paragraph {op['i']}"
 
     def save(self) -> Path:
-        out = unique_path(out_dir_for(self.path), f"{self.path.stem} (edited by Pyxi).docx")
+        out = unique_path(out_dir_for(self.path), edited_name(self.path, ".docx"))
         self.doc.save(str(out))
         return out
 
@@ -1273,7 +1293,7 @@ class Deck(DeckExtras):
         return f"Wrote speaker notes on slide {op.get('slide')}"
 
     def save(self) -> Path:
-        out = unique_path(out_dir_for(self.path), f"{self.path.stem} (edited by Pyxi).pptx")
+        out = unique_path(out_dir_for(self.path), edited_name(self.path, ".pptx"))
         self.prs.save(str(out))
         return out
 

@@ -552,8 +552,9 @@ def multiplied(wb, suffix):
 async def test_a_formula_nobody_has_calculated_is_never_sorted_by_its_text(tmp_path, monkeypatch):
     """A column added in the same job (or any file Ledger saved) holds formulas with no stored
     result. A sort by it ordered the rows by the text "=C2*D2", a "values only" copy pasted
-    blanks, and a pivot's summary read "top: Gadget 0, Widget 0". Without LibreOffice the
-    edit now says it can't, and the summary has no figures it doesn't know."""
+    blanks, and a pivot's summary read "top: Gadget 0, Widget 0". Without LibreOffice an
+    everyday formula (units times price) is now worked out in code (agents/sheet_calc.py), so
+    the sort, the copy and the pivot go by what the cells really come to."""
     monkeypatch.setattr(ledger, "_worked_out", lambda wb, suffix: None)
     path = book(tmp_path / "f.xlsx", UNITS)
     r = await run_ledger(
@@ -572,12 +573,25 @@ async def test_a_formula_nobody_has_calculated_is_never_sorted_by_its_text(tmp_p
     )
     assert r.changes == [
         "Added column Total with a formula on 4 rows",
-        "Made a pivot on sheet Pivot: sum of Total by Product, 2 groups",
-        "Added a Total row (row 6) on Data",
+        "Sorted Data by Total, largest first",
+        "Copied E2:E5 to G2",
+        "Made a pivot on sheet Pivot: sum of Total by Product, 2 groups (top: Gadget 280, Widget 80)",
+        "Added a Total row (row 6) on Data: Total 360",
     ]
-    assert len(r.problems) == 2  # the sort and the copy
-    assert all("E2 on Data is a formula that hasn't been worked out yet" in p for p in r.problems)
-    assert [row[0] for row in cells(r.outputs[0])[1:5]] == ["North", "South", "East", "West"]  # unsorted
+    assert r.problems == []
+    assert [row[0] for row in cells(r.outputs[0])[1:5]] == ["South", "West", "North", "East"]  # by Total
+
+
+def test_a_formula_that_cant_be_worked_out_is_still_never_gone_by(tmp_path, monkeypatch):
+    """What is not worked out in code (a lookup) is still refused, never read as its text."""
+    monkeypatch.setattr(ledger, "_worked_out", lambda wb, suffix: None)
+    b = Workbook(book(tmp_path / "v.xlsx", UNITS))
+    ws = b.wb["Data"]
+    ws["E1"] = "Looked up"
+    for r in range(2, 6):
+        ws.cell(r, 5, f"=VLOOKUP(A{r},A2:D5,3,FALSE)")
+    with pytest.raises(LedgerError, match="hasn't been worked out yet"):
+        b.apply({"op": "sort", "by": "Looked up", "descending": True})
 
 
 async def test_libreoffice_works_the_formulas_out_when_it_is_there(tmp_path, monkeypatch):
@@ -1201,8 +1215,9 @@ def test_stored_results_go_with_their_cells_when_rows_move(tmp_path, monkeypatch
     assert reps(b) == ["Bo", "Di", "Ed", "Ana", "Cy"]
     ws = b.wb["Data"]
     assert ws["E7"].value == "=SUM(E2:E6)" and b.result(ws, 2, 5) == 200
-    with pytest.raises(LedgerError, match="hasn't been worked out yet"):
-        b.result(ws, 7, 5)  # the total was 620 with the row that's gone: not said again
+    # The total was 620 with the row that's gone. That is not said again: the sum is worked
+    # out afresh from the rows that are left.
+    assert b.result(ws, 7, 5) == 420
 
 
 def test_removing_duplicates_does_not_need_results_nobody_asked_about(tmp_path, monkeypatch):
@@ -1214,8 +1229,8 @@ def test_removing_duplicates_does_not_need_results_nobody_asked_about(tmp_path, 
     b = Workbook(book(tmp_path / "p.xlsx", FIGURES))
     assert b.apply({"op": "remove_duplicates"}) == "Removed 1 duplicate row on Data"
     assert reps(b) == ["Ana", "Bo", "Cy", "Di", "Ed"]
-    with pytest.raises(LedgerError, match="hasn't been worked out yet"):
-        b.apply({"op": "remove_duplicates", "columns": ["Total"]})
+    # By a formula column too, now that an everyday formula is worked out in code.
+    assert b.apply({"op": "remove_duplicates", "columns": ["Total"]}) == "Removed 0 duplicate rows on Data"
 
 
 async def test_a_column_of_hours_is_still_totalled():

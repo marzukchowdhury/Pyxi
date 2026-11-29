@@ -277,10 +277,65 @@ SPLIT = ToolSpec(
     },
 )
 
+ASK_SHEET = ToolSpec(
+    "ask_sheet",
+    "A question about the numbers in a spreadsheet (.xlsx or .csv): 'what's the total revenue?', "
+    "'which rep sold the most?', 'how many orders are unpaid and what are they worth?', 'which "
+    "month was best?', 'are there duplicates?', 'is anything wrong with this data?'. The answer "
+    "is added up in code from every row and comes back to you: say its figures exactly. ALWAYS "
+    "use this for a total, a count, an average, a ranking or a comparison over a sheet's rows. "
+    "Never add rows up yourself, never answer from the rows that happen to be on screen, and "
+    "never say you can only see part of the sheet. Leave `file` out for the sheet they are "
+    "looking at or the one a teammate just saved: Pyxi finds it. If you don't know the "
+    "headings, call it once with op 'columns'. It changes nothing: to add a totals row, remove "
+    "duplicates or clean a column, use edit_document.",
+    {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "description": "Full path. Leave out for the sheet on screen."},
+            "op": {
+                "type": "string",
+                "enum": ["sum", "average", "min", "max", "count", "rows", "duplicates", "problems", "columns"],
+                "description": "sum/average/min/max of `value`; count of rows; rows = list the "
+                "rows that match `where`; duplicates; problems = what is wrong with the data.",
+            },
+            "value": {
+                "type": "string",
+                "description": "The column to add up, by its heading ('Revenue') or letter. Or "
+                "arithmetic on headings in square brackets when there is no such column: "
+                "'[Units]*[Unit price]*(1-[Discount %]/100)'.",
+            },
+            "by": {"type": "string", "description": "Group by this column: 'Region', 'Rep', 'Date'."},
+            "period": {
+                "type": "string",
+                "enum": ["month", "quarter", "year", "weekday"],
+                "description": "When `by` is a date column.",
+            },
+            "where": {
+                "type": "array",
+                "description": "Conditions, all of which must hold. Each is a column and ONE test: "
+                '{"column": "Paid", "is": "No"}, {"column": "Revenue", "over": 1000}. Tests: is, '
+                "is_not, over, under, at_least, at_most, between ([low, high]), contains, blank "
+                "(true/false), before, after, on (dates as YYYY-MM-DD).",
+                "items": {"type": "object"},
+            },
+            "columns": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "For duplicates: the columns that make two rows the same (default: all).",
+            },
+            "top": {"type": "integer", "description": "Only the biggest N groups ('which rep sold the most' is 1)."},
+            "without_duplicates": {"type": "boolean", "description": "Leave repeated rows out."},
+            "sheet": {"type": "string", "description": "The tab's name, when the file has several."},
+        },
+        "required": ["op"],
+    },
+)
+
 ROLES = set(RUNNERS)  # their jobs' notifications come from job.data (title, body)
-SPECS: list[ToolSpec] = [TRAVEL, MONEY, MEETING, FLASHCARDS, QUIZ, FIX_CODE, WATCH, FIND, SPLIT]
+SPECS: list[ToolSpec] = [TRAVEL, MONEY, MEETING, FLASHCARDS, QUIZ, FIX_CODE, WATCH, FIND, SPLIT, ASK_SHEET]
 TOOLS = {s.name for s in SPECS}
-INFO: set[str] = {"quiz"}  # tools whose result goes back to the model for another round
+INFO: set[str] = {"quiz", "ask_sheet"}  # tools whose result goes back to the model for another round
 
 
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
@@ -294,6 +349,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         return await _find(brain, args)
     if name == "split_bill":
         return await _split(brain, args)
+    if name == "ask_sheet":
+        return await _ask_sheet(brain, args)
     if name == "watch_me":
         return await _watch(brain, args)
     if name == "fix_code":
@@ -487,6 +544,54 @@ async def _money(brain: Brain, args: dict[str, Any]) -> str:
     return (
         f"Started {job.id}: {job.agent_name} is reading their receipts in the background. "
         "Say one short line that names the job; the result comes as a notification."
+    )
+
+
+async def _ask_sheet(brain: Brain, args: dict[str, Any]) -> str:
+    """A question about a sheet's numbers, answered in code (agents/sheet_ask.py). The figures
+    go back to the model to say, and on a card when there is a breakdown."""
+    import asyncio
+
+    from pyxi.agents import sheet_ask
+    from pyxi.companion import opendoc
+
+    said = str(args.get("file") or "").strip().strip('"')
+    if said.lower().startswith(("http://", "https://")):
+        return (
+            "ask_sheet: that is a link, and ask_sheet reads files on this PC. For a Google Sheet "
+            "use sheets_read, or ask them to download it as .xlsx."
+        )
+    path = Path(said).expanduser() if said else None
+    if path is not None and not path.is_file():
+        # A name with no folder, or a path that is slightly off: the one they are looking at.
+        found = await opendoc.find(brain, opendoc.SHEETS)
+        path = found if found is not None and (not path.name or found.name.casefold() == path.name.casefold() or path.stem.casefold() in found.stem.casefold()) else None
+        if path is None:
+            return f"ask_sheet: there's no file at {said}. Leave `file` out for the sheet on screen, or find it with search_files."
+    if path is None:
+        path = await opendoc.find(brain, opendoc.SHEETS)
+    if path is None:
+        return (
+            "ask_sheet: I can't tell which spreadsheet they mean: none is named in a window on "
+            "screen and no teammate saved one lately. Ask them for the file (they can drag it "
+            "into the chat box), in one short line."
+        )
+    query = {k: v for k, v in args.items() if k != "file" and v not in (None, "", [])}
+    try:
+        got = await asyncio.to_thread(sheet_ask.ask, path, query)
+    except sheet_ask.AskError as exc:
+        return f"ask_sheet: {exc} (File: {path.name}.) Try again with the right heading, or ask them."
+    except Exception as exc:
+        log.exception("ask_sheet failed on %s", path.name)
+        return f"ask_sheet: I couldn't read {path.name} ({type(exc).__name__}). Tell them in one short line."
+    if got.lines:
+        await brain._notify("sheet-answer", ok=True, title=got.headline, body=" ".join([*got.notes, got.read]), changes=got.lines)
+    return (
+        f"ask_sheet, from {path.name} (added up in code; these figures are exact):\n{got.text()}\n"
+        "Say the answer in one or two short sentences with these exact figures"
+        + (", and that the breakdown is on the card" if got.lines else "")
+        + ". If a Note changes what the figure means (repeated rows, numbers typed as text), "
+        "say it in a few words. Don't offer to do the sum another way."
     )
 
 

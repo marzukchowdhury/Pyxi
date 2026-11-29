@@ -3696,7 +3696,7 @@ class Brain:
             # stay in view for half an hour after the job's own line has gone.
             earlier = [
                 str(j.outputs[0])
-                for j in self.jobs.recent(12)
+                for j in reversed(self.jobs.recent(12))
                 if j.role != "model" and j.outputs and j.ended_at and 120 <= now_t - j.ended_at < 1800
             ]
             if earlier:

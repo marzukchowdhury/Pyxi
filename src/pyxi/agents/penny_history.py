@@ -73,8 +73,18 @@ def span(said: str, now: datetime) -> tuple[datetime | None, datetime, str]:
 def merchant_query(name: str, start: datetime, end: datetime) -> str:
     """Gmail's search for one merchant's mail between two days: from them or naming them in
     the subject. What is not a receipt is told apart afterwards, from the mail itself."""
-    words = " ".join(re.findall(r"[\w&'.-]+", name)) or name
-    return f'after:{start:%Y/%m/%d} before:{end:%Y/%m/%d} -category:promotions {{from:"{words}" subject:"{words}"}}'
+    terms = []
+    for one in several(name) or [name]:
+        words = " ".join(re.findall(r"[\w&'.-]+", one)) or one
+        terms += [f'from:"{words}"', f'subject:"{words}"']
+    return f"after:{start:%Y/%m/%d} before:{end:%Y/%m/%d} -category:promotions {{{' '.join(terms)}}}"
+
+
+def several(name: str) -> list[str]:
+    """ "Uber and Lyft", "Uber, Lyft or Bolt": each company they named. (Live: "for Uber
+    means Uber as well as Lyft".) An "&" is left alone: it is part of a name."""
+    parts = [p.strip() for p in re.split(r"\s*,\s*|\s+(?:and|or|plus|as well as)\s+|\s*\+\s*", name or "", flags=re.I)]
+    return [p for p in parts if p]
 
 def pieces(start: datetime | None, end: datetime, now: datetime, *, by: str) -> list[tuple[datetime, datetime]]:
     """The stretch cut into years or months, newest first: one search each, so a long stretch
@@ -190,12 +200,12 @@ def _tokens(s: str) -> list[str]:
 def is_from(r: Receipt, name: str) -> bool:
     """Is this receipt from the merchant they named? Every word they said is in its name:
     "Uber" takes Uber and Uber Eats, "Uber Eats" takes only that."""
-    want, got = _tokens(name), _tokens(r.merchant)
-    if not want:
-        return False
-    if all(w in got for w in want):
-        return True
-    return "".join(want) in "".join(got)  # "bestbuy" and "Best Buy"
+    got = _tokens(r.merchant)
+    for one in several(name):
+        want = _tokens(one)
+        if want and (all(w in got for w in want) or "".join(want) in "".join(got)):  # "bestbuy" and "Best Buy"
+            return True
+    return False
 
 def main_currency(rs: list[Receipt]) -> str:
     by: dict[str, float] = {}

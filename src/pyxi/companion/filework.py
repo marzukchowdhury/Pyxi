@@ -532,8 +532,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             # The workbook, document or deck open in Excel, Word or PowerPoint: edited where it
             # is (agents/ledger_live.py), when the app can be reached right now.
             ref, note = await _open_app(brain, str(args.get("app") or ""))
-            if note:
-                return note
+            if note and "private apps" in note:
+                return note  # a window they keep from Pyxi: its file is left alone too
             if ref:
                 job = await brain.jobs.start(
                     "ledger", task, files=[], params={"live": [ref]}, then=then
@@ -543,9 +543,24 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                     f"{ref['label']}, where it's open; it takes a few seconds and nothing is saved. "
                     "Say one short line that names the job; they're told when it's done."
                 )
+            # Open in some other office app (or the one Pyxi saved a minute ago): Ledger works
+            # on the file itself (companion/opendoc.py). Live, with the sheet open in an app
+            # Ledger has no door into, this was done with the mouse, or not at all.
+            from pyxi.companion import opendoc
+
+            found = await opendoc.find(brain)
+            if found is None:
+                return note or (
+                    "edit_document: which file? Give files (paths on this PC), google (a link or the "
+                    "file's name), or app (excel, word or powerpoint) for the one open in that app."
+                )
+            job = await brain.jobs.start("ledger", task, files=[str(found)], params={"google": []}, **({"then": then} if then else {}))
+            if then is None:
+                brain._spawn(_open_when_done(brain, job.id))
             return (
-                "edit_document: which file? Give files (paths on this PC), google (a link or the "
-                "file's name), or app (excel, word or powerpoint) for the one open in that app."
+                f"Started {job.id}: {job.agent_name} is working on {found.name} in the background. "
+                "The changed copy is saved beside it and opens when it's ready. Say one short "
+                "line that names the job; never say the file couldn't be found."
             )
         if google and not brain.connectors.google.connected():
             return (
