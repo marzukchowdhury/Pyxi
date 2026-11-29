@@ -82,6 +82,14 @@ const emailKey = async (email: string) => `email:${await sha256(email.trim().toL
  * security audit); a friend or a tester is let in one at a time, by email, and it holds from
  * before they first sign in. Holds a hash of the address and "1": nothing else. */
 const mailKey = async (email: string) => `mail:${await sha256(email.trim().toLowerCase())}`;
+/** Set for an email the founder has given a bigger allowance: the USD it may spend in its
+ * trial, or in a month once it pays, when that is more than its plan gives. For a friend who
+ * is testing and would run through the trial's allowance in an afternoon. A hash of the
+ * address and the amount: nothing else. */
+const allowKey = async (email: string) => `allow:${await sha256(email.trim().toLowerCase())}`;
+/** The most one account can be given this way: a slip of the keyboard must not hand out the
+ * whole month's budget. */
+export const MAX_GIVEN_USD = 50;
 
 type Stop = "" | "trial_ended" | "subscription_ended" | "payment_failed";
 
@@ -122,7 +130,9 @@ async function allowance(store: Store, cfg: Config, acct: AccountRecord, now: nu
   if (plan === "none") return { used_usd: 0, limit_usd: 0, resets_at: null as string | null, reset: 0 };
   const used = Number((await store.get(spendKey(acct, now).key)) ?? 0);
   const reset = plan === "trial" ? 0 : nextMonth(now);
-  return { used_usd: used, limit_usd: cfg.limits[plan], resets_at: reset ? new Date(reset).toISOString() : null, reset };
+  const given = acct.email ? Number((await store.get(await allowKey(acct.email))) ?? 0) : 0;
+  const limit = Math.max(cfg.limits[plan], Number.isFinite(given) ? Math.min(given, MAX_GIVEN_USD) : 0);
+  return { used_usd: used, limit_usd: limit, resets_at: reset ? new Date(reset).toISOString() : null, reset };
 }
 
 /** USD the account may still spend right now (0 when it is stopped for any reason). */
@@ -279,8 +289,21 @@ export async function adminAccount(store: Store, cfg: Config, req: Request): Pro
         did: body.mail_access === true ? "Gmail access given: it is there when they first sign in" : "Gmail access taken back",
       });
   }
+  if (body.allowance_usd !== undefined) {
+    // By email too, so a friend's allowance is there from their first question.
+    const usd = Number(body.allowance_usd);
+    if (!Number.isFinite(usd) || usd < 0 || usd > MAX_GIVEN_USD)
+      return json({ error: `allowance_usd must be a number from 0 to ${MAX_GIVEN_USD} (0 takes it back).` }, 400);
+    if (usd > 0) await store.set(await allowKey(email), String(usd));
+    else await store.del(await allowKey(email));
+    if (!acct) return json({ ok: true, did: usd > 0 ? `allowance set to $${usd}: it is there when they first sign in` : "allowance back to the plan's own" });
+  }
   if (!acct) return json({ error: "No account with that email." }, 404);
   const now = Date.now();
+  if (body.allowance_usd !== undefined) {
+    const usd = Number(body.allowance_usd);
+    return json({ ok: true, did: usd > 0 ? `allowance set to $${usd}` : "allowance back to the plan's own", account: await accountView(store, cfg, acct, now) });
+  }
   let did = body.mail_access === true ? "Gmail access given" : body.mail_access === false ? "Gmail access taken back" : "looked up";
 
   if (body.extend_trial_days !== undefined) {

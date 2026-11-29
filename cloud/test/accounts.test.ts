@@ -488,6 +488,27 @@ describe("the founder's account admin", () => {
     expect([...store.data.keys()].filter((k) => k.startsWith("mail:")).every((k) => /^mail:[0-9a-f]{64}$/.test(k))).toBe(true);
   });
 
+  it("gives one account a bigger allowance, by email, and takes it back", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    const early = await run(store, { email: "Anna@Example.com", allowance_usd: 5 });
+    expect(await early.json()).toEqual({ ok: true, did: "allowance set to $5: it is there when they first sign in" });
+    const { token, account } = await signInAs(store);
+    expect(account.allowance).toEqual({ used_usd: 0, limit_usd: 5, resets_at: null });
+    // The trial's own $1.50 no longer stops them: $1.60 spent, and the next question goes through.
+    await ask(store, token, costing(1.6));
+    expect((await ask(store, token)).status).toBe(200);
+    // A smaller figure than the plan gives changes nothing; 0 takes it back.
+    const small = (await (await run(store, { email: "anna@example.com", allowance_usd: 1 })).json()) as { account: Account };
+    expect(small.account.allowance.limit_usd).toBe(1.5);
+    const back = (await (await run(store, { email: "anna@example.com", allowance_usd: 0 })).json()) as { did: string; account: Account };
+    expect([back.did, back.account.allowance.limit_usd]).toEqual(["allowance back to the plan's own", 1.5]);
+    // Not a number, negative, or more than the cap: refused, and nothing is kept.
+    for (const bad of [-1, 51, "lots"]) expect((await run(store, { email: "anna@example.com", allowance_usd: bad })).status).toBe(400);
+    expect((await run(store, { email: "anna@example.com", allowance_usd: 5 }, "not-the-secret")).status).toBe(403);
+    expect([...store.data.keys()].filter((k) => k.startsWith("allow:"))).toEqual([]);
+  });
+
   it("extends a trial by N days, with a fresh trial allowance, even after it ended", async () => {
     at(T0);
     const store = new MemoryStore();
@@ -565,6 +586,9 @@ describe("the founder's account admin", () => {
     expect(accountBodyFor("revoke-account", "anna@example.com")).toEqual({ email: "anna@example.com", revoke: true });
     expect(accountBodyFor("grant-mail", "anna@example.com")).toEqual({ email: "anna@example.com", mail_access: true });
     expect(accountBodyFor("revoke-mail", "anna@example.com")).toEqual({ email: "anna@example.com", mail_access: false });
+    expect(accountBodyFor("set-allowance", "anna@example.com", "5")).toEqual({ email: "anna@example.com", allowance_usd: 5 });
+    expect(accountBodyFor("set-allowance", "anna@example.com", "")).toBeNull();
+    expect(accountBodyFor("set-allowance", "anna@example.com", "500")).toBeNull();
     expect(accountBodyFor("restore-account", "anna@example.com")).toEqual({ email: "anna@example.com", restore: true });
     expect(accountBodyFor("erase-account", "anna@example.com")).toEqual({ email: "anna@example.com", erase: true });
     expect(accountBodyFor("account", "not-an-email")).toBeNull();
