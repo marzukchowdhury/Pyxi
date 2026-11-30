@@ -417,3 +417,33 @@ describe("GET /api/health", () => {
     expect((await health(new MemoryStore(), alertCfg, get(), credit(1, 500).fetchImpl)).status).toBe(200);
   });
 });
+
+describe("two routes share a function with another (Vercel's free plan allows twelve)", () => {
+  it("there are no more than twelve function files", async () => {
+    const { readdirSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]));
+    const files = walk(join(import.meta.dirname, "..", "api")).filter((f) => f.endsWith(".ts"));
+    expect(files.length).toBeLessThanOrEqual(12);
+  });
+
+  it("knows a request for health or for the switches by its path, or by the mark the rewrite adds", async () => {
+    const { wantsHealth } = await import("../api/config.js");
+    const { wantsSwitch } = await import("../api/admin/revoke.js");
+    const get = (path: string) => new Request(`https://api.example.com${path}`);
+    expect(wantsHealth(get("/api/health"))).toBe(true);
+    expect(wantsHealth(get("/api/config?health=1"))).toBe(true);
+    expect(wantsHealth(get("/api/config"))).toBe(false);
+    expect(wantsHealth(undefined)).toBe(false);
+    expect(wantsSwitch(get("/api/admin/switch"))).toBe(true);
+    expect(wantsSwitch(get("/api/admin/revoke?switch=1"))).toBe(true);
+    expect(wantsSwitch(get("/api/admin/revoke"))).toBe(false);
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const rewrites = JSON.parse(readFileSync(join(import.meta.dirname, "..", "vercel.json"), "utf-8")).rewrites;
+    expect(rewrites).toEqual([
+      { source: "/api/health", destination: "/api/config?health=1" },
+      { source: "/api/admin/switch", destination: "/api/admin/revoke?switch=1" },
+    ]);
+  });
+});

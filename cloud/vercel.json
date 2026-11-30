@@ -2,5 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/v1/chat/completions.ts": { "maxDuration": 300 }
-  }
+  },
+  "rewrites": [
+    { "source": "/api/health", "destination": "/api/config?health=1" },
+    { "source": "/api/admin/switch", "destination": "/api/admin/revoke?switch=1" }
+  ]
 }

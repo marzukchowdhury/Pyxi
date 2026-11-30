@@ -49,8 +49,6 @@ describe("the route files", () => {
       ["../api/join", "POST"],
       ["../api/admin/revoke", "POST"],
       ["../api/admin/account", "POST"],
-      ["../api/admin/switch", "POST"],
-      ["../api/health", "GET"],
     ];
     for (const [file, method] of routes) expect(typeof ((await import(file)) as Record<string, unknown>)[method], file).toBe("function");
   });
