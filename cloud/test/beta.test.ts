@@ -285,7 +285,7 @@ describe("the beta server keeps nothing it doesn't need", () => {
       const kinds = new Set([...store.data.keys()].map((k) => k.split(":")[0]));
       expect([...kinds].sort()).toEqual(["code", "rl", "spend", "tok"]);
       const [, record] = [...store.data.entries()].find(([k]) => k.startsWith("tok:"))!;
-      expect(Object.keys(JSON.parse(record)).sort()).toEqual(["code", "created"]);
+      expect(Object.keys(JSON.parse(record)).sort()).toEqual(["code", "created", "seen"]);
       expect(logged).toEqual([]); // nothing written to the function logs either
     } finally {
       spies.forEach((undo) => undo());
@@ -368,7 +368,7 @@ describe("the beta server keeps nothing it doesn't need", () => {
       ]);
       const toks = [...store.data.entries()].filter(([k]) => k.startsWith("tok:"));
       expect(toks.length).toBe(1); // the signed-out device's is gone
-      expect(JSON.parse(toks[0][1])).toEqual({ acct: "108000000000000000001", created: expect.any(Number) });
+      expect(JSON.parse(toks[0][1])).toEqual({ acct: "108000000000000000001", created: expect.any(Number), seen: expect.any(Number) });
       for (const [k, v] of store.data.entries()) {
         if (k.startsWith("email:") || k.startsWith("cus:")) expect(v).toBe("108000000000000000001");
         if (k.startsWith("evt:")) expect(v).toBe("1");

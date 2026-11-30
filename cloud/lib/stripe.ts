@@ -1,6 +1,6 @@
-// The four things the server asks of Stripe, behind a small interface so tests use a fake, and
-// the check that a webhook really came from Stripe. Plain fetch, no library: four calls and one
-// HMAC don't need one. Card details never come here: people type them on Stripe's own pages.
+// The few things the server asks of Stripe, behind a small interface so tests use a fake, and
+// the check that a webhook really came from Stripe. Plain fetch, no library: a handful of calls
+// and one HMAC don't need one. Card details never come here: people type them on Stripe's own pages.
 
 import { sameBytes } from "./util.js";
 
@@ -16,6 +16,15 @@ export interface Subscription {
   periodEnd: number;
   /** Set to end at periodEnd. */
   cancels: boolean;
+  /** When the period being paid for began (ms); absent or 0 if Stripe didn't say. */
+  periodStart?: number;
+}
+
+/** A payment as Stripe has it: whose it was and when it was taken. */
+export interface Charge {
+  customer: string;
+  /** When it was made (ms). */
+  created: number;
 }
 
 export interface Stripe {
@@ -29,6 +38,10 @@ export interface Stripe {
   getSubscription(id: string): Promise<Subscription | null>;
   /** A customer's subscriptions, newest first, ended ones included (at most five). */
   listSubscriptions(customer: string): Promise<Subscription[]>;
+  /** End a subscription now. One Stripe no longer has counts as ended. */
+  cancelSubscription(id: string): Promise<void>;
+  /** A payment, or null if Stripe has none with that id. */
+  getCharge(id: string): Promise<Charge | null>;
 }
 
 const idOf = (v: unknown): string =>
@@ -39,6 +52,7 @@ export function readSubscription(raw: Record<string, unknown>): Subscription {
   const items = ((raw.items as { data?: Record<string, unknown>[] } | undefined)?.data ?? []) as Record<string, unknown>[];
   const item = items[0] ?? {};
   const end = Number(raw.current_period_end ?? item.current_period_end ?? 0);
+  const start = Number(raw.current_period_start ?? item.current_period_start ?? 0);
   return {
     id: idOf(raw.id),
     customer: idOf(raw.customer),
@@ -46,12 +60,13 @@ export function readSubscription(raw: Record<string, unknown>): Subscription {
     price: idOf(item.price),
     periodEnd: end > 0 ? end * 1000 : 0,
     cancels: raw.cancel_at_period_end === true || typeof raw.cancel_at === "number",
+    periodStart: start > 0 ? start * 1000 : 0,
   };
 }
 
 /** The real thing. Errors say only the HTTP status, never a key or Stripe's message. */
 export function stripeFromKey(key: string, fetchImpl: typeof fetch = fetch): Stripe {
-  async function call(method: "GET" | "POST", path: string, form?: Record<string, string>): Promise<Response> {
+  async function call(method: "GET" | "POST" | "DELETE", path: string, form?: Record<string, string>): Promise<Response> {
     return fetchImpl(`https://api.stripe.com/v1/${path}`, {
       method,
       headers: { Authorization: `Bearer ${key}`, ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
@@ -90,6 +105,19 @@ export function stripeFromKey(key: string, fetchImpl: typeof fetch = fetch): Str
       if (!res.ok) throw new Error(`stripe subscriptions: ${res.status}`);
       const data = ((await res.json()) as { data?: Record<string, unknown>[] }).data ?? [];
       return data.map(readSubscription);
+    },
+    async cancelSubscription(id) {
+      if (!/^sub_[A-Za-z0-9]+$/.test(id)) return;
+      const res = await call("DELETE", `subscriptions/${id}`);
+      if (!res.ok && res.status !== 404) throw new Error(`stripe subscriptions: ${res.status}`);
+    },
+    async getCharge(id) {
+      if (!/^(ch|py)_[A-Za-z0-9]+$/.test(id)) return null;
+      const res = await call("GET", `charges/${id}`);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`stripe charges: ${res.status}`);
+      const raw = (await res.json()) as Record<string, unknown>;
+      return { customer: idOf(raw.customer), created: Number(raw.created ?? 0) * 1000 };
     },
   };
 }

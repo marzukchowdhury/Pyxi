@@ -25,6 +25,7 @@ export const WORDS = {
   account_closed: "This Pyxi account has been switched off.",
   no_account: "There's no Pyxi account for this Google address yet. Download Pyxi and sign in there to start your free trial.",
   not_signed_in: "Sign in to Pyxi first.",
+  trial_used: "This computer has already had its free trials. Choose a plan to keep going.",
 } as const;
 
 /** Everything the server keeps about an account (the stored JSON has exactly these fields). */
@@ -164,6 +165,8 @@ export async function accountView(store: Store, cfg: Config, acct: AccountRecord
 /** Why chat is refused for this account right now, or null if it may go ahead. */
 export async function accountGate(store: Store, cfg: Config, acct: AccountRecord, now = Date.now()): Promise<Response | null> {
   const { plan, stop } = standing(acct, cfg, now);
+  // A trial that ended the moment it began is one this computer wasn't given (signIn).
+  if (stop === "trial_ended" && acct.trial_ends <= acct.created) return fail(402, stop, WORDS.trial_used);
   if (stop) return fail(402, stop, WORDS[stop]);
   const a = await allowance(store, cfg, acct, now);
   if (a.used_usd < a.limit_usd) return null;
@@ -173,12 +176,16 @@ export async function accountGate(store: Store, cfg: Config, acct: AccountRecord
 }
 
 /** GET /api/config: what the app should offer. No secrets: a Google client id is public. */
-export function config(cfg: Config): Response {
+export function config(cfg: Config, sw: { paused: string; blocked: string[] } = { paused: "", blocked: [] }): Response {
   return json({
     sign_in: Boolean(cfg.googleClientId),
     google_client_id: cfg.googleClientId || null,
     google_web_client_id: (cfg.googleClientId && cfg.googleWebClientId) || null,
     invite_codes: cfg.inviteCodes.size > 0,
+    // The founder's switches (lib/beta.ts): the app shows the sentence while paused, and a
+    // version on the list updates itself at once.
+    paused: sw.paused || null,
+    blocked_versions: sw.blocked,
   });
 }
 
@@ -189,9 +196,12 @@ export async function signIn(store: Store, cfg: Config, req: Request, keys: KeyS
   if (!cfg.googleClientId) return fail(503, "sign_in_off", WORDS.sign_in_off);
   const wait = await overLimit(store, "auth", req, cfg.authPerIpPerHour);
   if (wait) return tooMany(wait);
-  const body = (await req.json().catch(() => null)) as { id_token?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { id_token?: unknown; device?: unknown } | null;
   const user = await verifyGoogleIdToken(body?.id_token, cfg.googleClientId, keys);
   if (!user) return fail(401, "bad_sign_in", WORDS.bad_sign_in);
+  // What the app sends to say which computer this is: a hash it makes itself, so the server
+  // never learns anything about the machine. Used for one thing, counting trials (below).
+  const device = typeof body?.device === "string" && /^[0-9a-f]{32,64}$/.test(body.device) ? body.device : "";
 
   const now = Date.now();
   const fresh: AccountRecord = {
@@ -212,7 +222,16 @@ export async function signIn(store: Store, cfg: Config, req: Request, keys: KeyS
   // "add" only writes when there is no account yet, so two first sign-ins at once (two devices)
   // can't each start a trial: one wins, the other reads the winner's record.
   let acct = fresh;
-  if (!(await store.add(`acct:${user.sub}`, JSON.stringify(fresh)))) {
+  if (await store.add(`acct:${user.sub}`, JSON.stringify(fresh))) {
+    // A new account. The trial is free once per person, and a new Google address is not a new
+    // person: one computer starts only a few (TRIALS_PER_DEVICE). After that a new account is
+    // made as usual, with its trial already over, and is asked to choose a plan. Someone the
+    // founder wants to let in anyway gets "extend-trial".
+    if (device && (await store.incr(`dev:${device}`, 1)) > cfg.trialsPerDevice) {
+      acct = { ...fresh, trial_ends: now };
+      await saveAccount(store, acct);
+    }
+  } else {
     const existing = await accountOf(store, user.sub);
     if (!existing) return fail(401, "bad_sign_in", WORDS.bad_sign_in);
     acct = existing;
@@ -227,7 +246,8 @@ export async function signIn(store: Store, cfg: Config, req: Request, keys: KeyS
   await store.set(await emailKey(user.email), user.sub);
 
   const token = randomToken();
-  await store.set(`tok:${await sha256(token)}`, JSON.stringify({ acct: user.sub, created: now }));
+  // "seen" moves on each day the device is used; unused for IDLE_DAYS, it is signed out.
+  await store.set(`tok:${await sha256(token)}`, JSON.stringify({ acct: user.sub, created: now, seen: now }), Math.ceil(cfg.idleDays * 86400) + 86400);
   return json({ token, account: await accountView(store, cfg, acct, now) });
 }
 
@@ -251,7 +271,7 @@ export async function signInWeb(store: Store, cfg: Config, req: Request, keys: K
   if (acct.revoked) return fail(403, "account_closed", WORDS.account_closed);
   const now = Date.now();
   const token = randomToken();
-  await store.set(`tok:${await sha256(token)}`, JSON.stringify({ acct: user.sub, created: now, web: true, expires: now + WEB_SIGN_IN_MS }));
+  await store.set(`tok:${await sha256(token)}`, JSON.stringify({ acct: user.sub, created: now, web: true, expires: now + WEB_SIGN_IN_MS }), WEB_SIGN_IN_MS / 1000 + 60);
   return json({ token, account: await accountView(store, cfg, acct, now) });
 }
 

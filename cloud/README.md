@@ -11,7 +11,7 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 
 | Key | What | How long |
 |---|---|---|
-| `tok:<sha256 of the token>` | for a tester's device: the invite code used and when it joined. For an account's device: which account, and when it signed in | until signed out or revoked |
+| `tok:<sha256 of the token>` | for a tester's device: the invite code used and when it joined. For an account's device: which account, when it signed in, and the last day it was used | until signed out or revoked, or 90 days unused (`IDLE_DAYS`) |
 | `code:<CODE>` | how many devices used that code | as long as the code exists |
 | `acct:<Google account id>` | the account: Google's id for it, the email address, when it was made, when its trial ends, plan, status, Stripe's customer and subscription ids, when the paid period ends, whether it is set to cancel, when a payment first failed, and whether the founder switched it off or erased it | until erased; after that only the id, the dates and the trial end stay, so signing in again can't start a second trial |
 | `email:<sha256 of the email>` | which account has that email, so the founder can look an account up | until erased |
@@ -27,6 +27,10 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `mail:<hash of an email address>` | that the founder let this address connect Gmail (`admin.ts grant-mail`) | until taken back |
 | `allow:<hash of an email address>` | a bigger allowance the founder gave this address, in USD (`admin.ts set-allowance`) | until taken back |
 | `revoked:<device id>`, `revoked-code:<CODE>`, `revoked-before` | what the founder revoked | until restored |
+| `dev:<the computer's own hash>` | how many accounts started a free trial from that computer (a count, nothing else). The app makes the hash itself from the machine's id, so the id never reaches the server | kept |
+| `switch` | the founder's two switches: the sentence shown while paused, and the app versions refused (`admin.ts pause`, `block-version`) | until changed |
+| `alert:<kind>` | that the founder was already told about this, so they aren't told again every minute | minutes to a month, by kind |
+| `health:ping`, `health:credit`, `health:credit-left` | the uptime check's own test write, and what the model key had left when last asked | up to an hour |
 
 `test/beta.test.ts` checks this twice: once for a tester (a join and two chats) and once for an account (sign-in on two devices, chats, checkout, every Stripe event with card details inside it, the portal, an admin lookup, sign-out). Each time the store holds only these keys, the account record has only the fields listed, and there is no prompt, reply, token, Google token, name, card detail, secret or IP address anywhere in it. Vercel and Upstash keep their own standard request logs (time, path, status, IP), under their own policies. On OpenRouter, turn off prompt logging and "use my data for training" for the key's account.
 
@@ -95,6 +99,8 @@ The same chat route also accepts the listening model (`EARS_MODELS`, default `go
    - `TRIAL_LIMIT_USD=1.50`: model cost for a whole trial.
    - `STARTER_LIMIT_USD=4`, `PRO_LIMIT_USD=9`, `MAX_LIMIT_USD=20`: model cost per account per calendar month, by plan.
    - `GRACE_DAYS=3`: how long Pyxi keeps working after a failed payment.
+   - `ALERT_WEBHOOK_URL`: where the founder is told that something needs them (see [When something goes wrong](#when-something-goes-wrong)). Unset, nothing is sent.
+   - `TRIALS_PER_DEVICE=2`, `IDLE_DAYS=90`: free trials one computer may start, and days an unused device stays signed in.
    - `AUTH_PER_IP_PER_HOUR=20`, `BILLING_PER_IP_PER_HOUR=30`: sign-in and payment-page tries per IP address per hour.
    - `SITE_URL=https://www.heypyxi.com`: where Stripe sends people back to. It must be an `https` address.
 
@@ -147,6 +153,43 @@ curl -X POST https://api.heypyxi.com/api/admin/revoke -H "Authorization: Bearer 
 Send `{"code": "FIREFLY-ANNA"}` instead to stop an invite code and every device that joined with it (a code that was shared publicly, for example). Add `"restore": true` to undo either one. Without an admin token, put the code in `REVOKED_CODES` and redeploy. To stop everyone at once, set `MONTHLY_CAP_USD=0`, or delete the OpenRouter key.
 
 Keep `ADMIN_TOKEN` as safe as the OpenRouter key: it can't spend money, but it can lock people out, and it can read an account's email and plan.
+
+## When something goes wrong
+
+**Hearing about it.** Set `ALERT_WEBHOOK_URL` in Vercel to an address the server can post one line to, and redeploy. The simplest is [ntfy](https://ntfy.sh): install its app on your phone, subscribe to a topic with a long random name, and set `ALERT_WEBHOOK_URL=https://ntfy.sh/<that name>`. A Discord or Slack webhook address works too. Treat the address as a secret: anyone who has it can read the alerts. You are then told when:
+
+- a payment is refunded in full or disputed (the plan has already been ended);
+- OpenRouter refuses the server's key, so nobody can get a reply (at most once an hour);
+- the model key has under $5 left before its limit, or none (at most twice a day);
+- the month's model cost passes 50%, 80% and 100% of `MONTHLY_CAP_USD` or `HARD_CAP_USD`;
+- a subscription has a price that isn't one of the six.
+
+An alert never carries anyone's email or anything they typed: an account is named by its Stripe customer id.
+
+**Knowing it is up.** `GET /api/health` answers 200 `{"ok": true}` while the server can do its job, and 503 with what is wrong (`store`, `model_key`, `sign_in`, `model_credit`) when it can't. Point a free uptime checker at `https://api.heypyxi.com/api/health` every five minutes and let it email or text you. Each check also looks at the model key's credit (at most every 15 minutes), which is where the low-credit alert comes from.
+
+**Stopping everything.** An incident, a leak, a bill running away:
+
+```bash
+ADMIN_TOKEN=... node admin.ts pause                 # every reply is refused with "Pyxi is paused for a short while..."
+ADMIN_TOKEN=... node admin.ts pause Back at three.  # or your own sentence
+ADMIN_TOKEN=... node admin.ts resume
+```
+
+It takes effect at once, with no deploy. Signing in, plans and payments carry on; only the model is switched off.
+
+**A release gone wrong.** Publish the fix as a new version (`scripts/release.py`), then:
+
+```bash
+ADMIN_TOKEN=... node admin.ts block-version 0.1.23
+```
+
+A blocked version is refused by the server ("This version of Pyxi has a problem. Update Pyxi to carry on."), and the app, seeing its own version on the list, downloads the newest release and installs it without waiting to be asked. `unblock-version` lets it back; `switches` shows what is set.
+
+## Repeat trials and unused devices
+
+- **One computer, a few trials.** The app sends a hash of the computer's id when it signs in. The first `TRIALS_PER_DEVICE` (2) accounts made on a computer get the 3-day trial; any after that are made with the trial already over and are asked to choose a plan. `admin.ts extend-trial` still lets anyone in. An older app that sends no id signs in as before.
+- **Unused devices.** A device that hasn't been used for `IDLE_DAYS` (90) is signed out; signing in again is all it takes.
 
 ## Looking after accounts
 
@@ -232,13 +275,17 @@ Save. This is the page Pyxi opens when someone wants to change or cancel their p
 In Stripe, open **Developers**, then **Webhooks**, then **Add endpoint**:
 
 - Endpoint URL: your server's address followed by `/api/billing/webhook`, for example `https://api.heypyxi.com/api/billing/webhook`.
-- Events to send. Tick exactly these six:
+- Events to send. Tick exactly these eight:
   - `checkout.session.completed`
   - `customer.subscription.created`
   - `customer.subscription.updated`
   - `customer.subscription.deleted`
   - `invoice.paid`
   - `invoice.payment_failed`
+  - `charge.refunded`
+  - `charge.dispute.created`
+
+  The last two are what end a plan when its money comes back: a charge refunded in full, or one the cardholder disputed with their bank. The server cancels the subscription at Stripe itself, so it is never charged again. A part refund changes nothing. Without these two ticked, a refund leaves the plan running until you cancel it by hand.
 
 After saving, open the endpoint and reveal its **Signing secret** (it starts with `whsec_`).
 

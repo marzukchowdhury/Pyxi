@@ -3,6 +3,7 @@
 // OpenRouter key lives only here (an environment variable), never on anyone's PC.
 
 import { type AccountRecord, accountGate, accountOf, accountUsage, accountView, spendKey, standing } from "./accounts.js";
+import { alert, alertUrl, crossed } from "./alert.js";
 import { reconcile } from "./billing.js";
 import type { Stripe } from "./stripe.js";
 import type { Store } from "./store.js";
@@ -56,6 +57,12 @@ export interface Config {
   revokedCodes: Set<string>;
   /** Unlocks POST /api/admin/revoke; empty means that route doesn't exist. */
   adminToken: string;
+  /** Where the founder is told that something needs them (lib/alert.ts); "" sends nothing. */
+  alertUrl: string;
+  /** How many accounts may start a free trial from one computer. */
+  trialsPerDevice: number;
+  /** Days a device stays signed in without being used. */
+  idleDays: number;
 }
 
 const DEFAULT_MODELS = [
@@ -110,6 +117,9 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     joinPerIpPerHour: Number(env.JOIN_PER_IP_PER_HOUR ?? 10),
     revokedCodes: new Set(list(env.REVOKED_CODES).map((c) => c.toUpperCase())),
     adminToken: env.ADMIN_TOKEN ?? "",
+    alertUrl: alertUrl(env.ALERT_WEBHOOK_URL),
+    trialsPerDevice: amount(env.TRIALS_PER_DEVICE, 2),
+    idleDays: amount(env.IDLE_DAYS, 90),
   };
 }
 
@@ -129,6 +139,59 @@ const day = (d = new Date()) => d.toISOString().slice(0, 10);
 const month = (d = new Date()) => d.toISOString().slice(0, 7);
 const DAY_TTL = 3 * 86400;
 const MONTH_TTL = 40 * 86400;
+const DAY_MS = 86_400_000;
+
+/** The founder's two switches, kept in the store so they work at once, with no deploy:
+ * `paused` is the sentence everyone is told while no model is reached ("" when running);
+ * `blocked` is the app versions that are refused and told to update (a release gone wrong). */
+export interface Switches {
+  paused: string;
+  blocked: string[];
+}
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+export const PAUSED_WORDS = "Pyxi is paused for a short while. We're working on it. Please try again later.";
+export const UPDATE_WORDS = "This version of Pyxi has a problem. Update Pyxi to carry on.";
+
+export async function switches(store: Store): Promise<Switches> {
+  try {
+    const raw = JSON.parse((await store.get("switch")) ?? "{}") as { paused?: unknown; blocked?: unknown };
+    return {
+      paused: typeof raw.paused === "string" ? raw.paused : "",
+      blocked: Array.isArray(raw.blocked) ? raw.blocked.filter((v): v is string => typeof v === "string" && VERSION.test(v)) : [],
+    };
+  } catch {
+    return { paused: "", blocked: [] };
+  }
+}
+
+/** POST /api/admin/switch (Bearer ADMIN_TOKEN), for the founder (cloud/admin.ts calls it):
+ * {} shows the switches;
+ * {"pause": true} stops every reply with the standing sentence, {"pause": "..."} with yours,
+ * {"pause": false} starts them again;
+ * {"block_version": "0.1.23"} refuses that app version and tells it to update,
+ * {"unblock_version": "0.1.23"} lets it back. Without ADMIN_TOKEN set, the route doesn't exist. */
+export async function adminSwitch(store: Store, cfg: Config, req: Request): Promise<Response> {
+  if (!cfg.adminToken) return json({ error: "not found" }, 404);
+  if (!(await sameSecret(bearer(req), cfg.adminToken))) return json({ error: "not allowed" }, 403);
+  const body = ((await req.json().catch(() => ({}))) ?? {}) as { pause?: unknown; block_version?: unknown; unblock_version?: unknown };
+  const now = await switches(store);
+  if (body.pause !== undefined) {
+    if (body.pause === false) now.paused = "";
+    else if (body.pause === true) now.paused = PAUSED_WORDS;
+    else if (typeof body.pause === "string" && body.pause.trim() && body.pause.length <= 300) now.paused = body.pause.trim();
+    else return json({ error: '"pause" is true, false, or a sentence of up to 300 characters.' }, 400);
+  }
+  for (const [key, on] of [["block_version", true], ["unblock_version", false]] as const) {
+    if (body[key] === undefined) continue;
+    const v = String(body[key]).trim().replace(/^v/i, "");
+    if (!VERSION.test(v)) return json({ error: `"${key}" is a version like 0.1.23.` }, 400);
+    now.blocked = now.blocked.filter((b) => b !== v);
+    if (on) now.blocked.push(v);
+    if (now.blocked.length > 50) return json({ error: "Too many blocked versions." }, 400);
+  }
+  await store.set("switch", JSON.stringify(now));
+  return json({ ok: true, paused: now.paused || false, blocked_versions: now.blocked });
+}
 
 async function codeRevoked(store: Store, cfg: Config, code: string): Promise<boolean> {
   return cfg.revokedCodes.has(code) || (await store.get(`revoked-code:${code}`)) !== null;
@@ -187,10 +250,22 @@ export async function identify(store: Store, req: Request, cfg?: Config): Promis
   const id = await sha256(token);
   const raw = await store.get(`tok:${id}`);
   if (!raw) return null;
-  const rec = JSON.parse(raw) as { code?: string; acct?: string; created?: number; web?: boolean; expires?: number };
+  const rec = JSON.parse(raw) as { code?: string; acct?: string; created?: number; web?: boolean; expires?: number; seen?: number };
   if (rec.expires && Date.now() >= rec.expires) {
     await store.del(`tok:${id}`); // a website sign-in lasts an hour
     return null;
+  }
+  // A device nobody has used for months is signed out: a token left on a sold or lost PC
+  // doesn't work for ever. Each day it is used moves the date on (one write a day, no more).
+  if (!rec.web && cfg) {
+    const now = Date.now();
+    const idle = cfg.idleDays * DAY_MS;
+    if (rec.seen && now - rec.seen > idle) {
+      await store.del(`tok:${id}`);
+      return null;
+    }
+    if (!rec.seen || now - rec.seen > DAY_MS)
+      await store.set(`tok:${id}`, JSON.stringify({ ...rec, seen: now }), Math.ceil(idle / 1000) + 86400);
   }
   const who: Who = { id, code: rec.code ?? "" };
   if (rec.web) who.web = true;
@@ -280,14 +355,27 @@ export function roughCost(model: string, askedChars: number, writtenBytes: numbe
   return read * rate + (writtenBytes / 4) * rate * 5;
 }
 
-async function record(store: Store, who: Who, cost: number): Promise<void> {
+async function record(store: Store, cfg: Config, who: Who, cost: number, fetchImpl: typeof fetch = fetch): Promise<void> {
   if (!(cost > 0)) return;
   await store.incr(`spend:${who.id}:${day()}`, cost, DAY_TTL);
   if (who.account) {
     const { key, ttl } = spendKey(who.account);
     await store.incr(key, cost, ttl);
   }
-  await store.incr(`spend:all:${month()}`, cost, MONTH_TTL);
+  const all = await store.incr(`spend:all:${month()}`, cost, MONTH_TTL);
+  if (!cfg.alertUrl) return;
+  for (const [name, cap] of [["the cap on free use", cfg.monthlyCapUsd], ["the cap on everything", cfg.hardCapUsd]] as const)
+    for (const pct of crossed(all - cost, all, cap))
+      await alert(
+        store,
+        cfg.alertUrl,
+        `spend:${month()}:${name}:${pct}`,
+        pct >= 100
+          ? `this month's model cost has reached ${name} ($${cap}). ${name === "the cap on free use" ? "Trials are refused until next month, or until MONTHLY_CAP_USD is raised." : "EVERYONE is refused, paying customers too, until HARD_CAP_USD is raised."}`
+          : `this month's model cost is at ${pct}% of ${name} ($${all.toFixed(2)} of $${cap}).`,
+        MONTH_TTL,
+        fetchImpl,
+      );
 }
 
 /** Why a request to a listening-only model isn't a plain transcription request ("" if it is):
@@ -317,7 +405,7 @@ export function earsProblem(body: Record<string, unknown>, cfg: Config): string 
  * With Google sign-in on, that is how anyone gets in, so it says to sign in. The invite
  * wording is only for a server that still runs on invite codes alone. */
 export function notSignedIn(cfg: Config): string {
-  return cfg.googleClientId ? "Sign in to Pyxi to carry on." : "Sign in to the Pyxi beta first (Settings, invite code).";
+  return cfg.googleClientId ? "Sign in to Pyxi to carry on." : "Sign in to Pyxi first (Settings, invite code).";
 }
 
 /** OpenAI-style chat completions, passed through to OpenRouter with the beta's limits. */
@@ -331,7 +419,11 @@ export async function chat(
   const who = await identify(store, req, cfg);
   // A website sign-in is for the plan pages only: to a model it is nobody.
   if (!who || who.web) return json({ error: { code: "not_signed_in", message: notSignedIn(cfg) } }, 401);
-  if (!cfg.openrouterKey) return json({ error: { message: "The beta server has no model key set." } }, 503);
+  if (!cfg.openrouterKey) return json({ error: { message: "Pyxi's server has no model key set." } }, 503);
+  const sw = await switches(store);
+  if (sw.paused) return json({ error: { code: "paused", message: sw.paused } }, 503);
+  const version = (req.headers.get("x-pyxi-version") ?? "").trim().replace(/^v/i, "");
+  if (version && sw.blocked.includes(version)) return json({ error: { code: "update_needed", message: UPDATE_WORDS } }, 426);
   if (who.account) {
     // An account: the trial clock, the plan's standing and its allowance decide. Before it is
     // refused for a plan that has run out, Stripe is asked once: a renewal whose event never
@@ -342,7 +434,7 @@ export async function chat(
   } else {
     const mine = await usage(store, cfg, who);
     if (mine.left_today_usd <= 0)
-      return json({ error: { message: "You've used today's Pyxi beta allowance. It resets at midnight UTC." } }, 429);
+      return json({ error: { message: "You've used today's Pyxi allowance. It resets at midnight UTC." } }, 429);
   }
   // One device asking faster than any person or teammate does is a loop or a script.
   const minute = Math.floor(Date.now() / 60_000);
@@ -374,7 +466,7 @@ export async function chat(
   }
   const model = String(body.model);
   const ears = !cfg.models.has(model) && cfg.earsModels.has(model);
-  if (!cfg.models.has(model) && !ears) return json({ error: { message: `Model ${model} isn't part of the beta.` } }, 400);
+  if (!cfg.models.has(model) && !ears) return json({ error: { message: `Model ${model} isn't one Pyxi's server offers.` } }, 400);
   if (ears) {
     const problem = earsProblem(body, cfg);
     if (problem) return json({ error: { message: problem } }, 400);
@@ -389,15 +481,19 @@ export async function chat(
       Authorization: `Bearer ${cfg.openrouterKey}`,
       "Content-Type": "application/json",
       "HTTP-Referer": "https://pyxi.app",
-      "X-Title": "Pyxi beta",
+      "X-Title": "Pyxi",
       "X-User": userId(who), // per-user abuse tracking on OpenRouter's side, no identity
     },
     body: JSON.stringify(body),
   });
+  // The model key refused (wrong, switched off, out of credit or over its limit) means nobody
+  // gets a reply until the founder acts: say so at once, and at most once an hour.
+  if ([401, 402, 403].includes(upstream.status))
+    await alert(store, cfg.alertUrl, "model_key", `OpenRouter refused the server's key (${upstream.status}). Nobody can get a reply. Check the key's credit and its limit.`, 3600, fetchImpl);
   if (!upstream.body || !body.stream) {
     const text = await upstream.text();
     try {
-      await record(store, who, Number((JSON.parse(text) as { usage?: { cost?: number } }).usage?.cost ?? 0));
+      await record(store, cfg, who, Number((JSON.parse(text) as { usage?: { cost?: number } }).usage?.cost ?? 0), fetchImpl);
     } catch {
       /* not JSON: an upstream error, nothing to count */
     }
@@ -418,7 +514,7 @@ export async function chat(
   const settle = async (finished: boolean) => {
     if (settled) return;
     settled = true;
-    await record(store, who, cost > 0 || finished || upstream.status >= 400 ? cost : roughCost(model, asked, written));
+    await record(store, cfg, who, cost > 0 || finished || upstream.status >= 400 ? cost : roughCost(model, asked, written), fetchImpl);
   };
   const counted = new ReadableStream<Uint8Array>({
     async pull(ctrl) {

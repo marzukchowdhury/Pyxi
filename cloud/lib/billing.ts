@@ -5,6 +5,7 @@
 // for the subscription as it is now and writes that down. So the order events arrive in doesn't
 // matter, a replayed event changes nothing, and nothing in a request can raise a plan.
 
+import { alert } from "./alert.js";
 import { type AccountRecord, WORDS, accountOf, saveAccount, standing } from "./accounts.js";
 import { type Config, PAID_PLANS, type PaidPlan, identify } from "./beta.js";
 import type { Store } from "./store.js";
@@ -173,9 +174,58 @@ export async function reconcile(store: Store, cfg: Config, acct: AccountRecord, 
   return acct;
 }
 
+const DAY_MS = 86_400_000;
+
+/** Money that came back out: a charge refunded in full, or one the cardholder disputed with
+ * their bank. The plan that charge paid for ends now, and the subscription is cancelled at
+ * Stripe so it is never charged again. (Before this, a refund left the plan running until the
+ * founder remembered to cancel it by hand, and a chargeback left it running for the month.)
+ *
+ * A part refund changes nothing: that is the founder giving something back, not ending a plan.
+ * Nor does a charge from before the period now being paid for: a late refund of an old
+ * payment must not end a plan bought since.
+ *
+ * Returns "retry" when Stripe couldn't be asked (Stripe then sends the event again), the Stripe
+ * customer whose plan ended, or "" when there was nothing to do. */
+export async function moneyBack(
+  store: Store,
+  event: { type?: unknown; data?: { object?: Record<string, unknown> } },
+  stripe: Stripe,
+): Promise<string> {
+  const obj = event.data?.object ?? {};
+  let customer = "";
+  let created = 0;
+  try {
+    if (event.type === "charge.refunded") {
+      if (obj.refunded !== true) return ""; // only part of it went back
+      customer = idOf(obj.customer);
+      created = Number(obj.created ?? 0) * 1000;
+    } else if (event.type === "charge.dispute.created") {
+      const charge = await stripe.getCharge(idOf(obj.charge));
+      if (!charge) return "";
+      ({ customer, created } = charge);
+    } else return "";
+    const owner = customer ? await store.get(`cus:${customer}`) : null;
+    const acct = owner ? await accountOf(store, owner) : null;
+    if (!acct || acct.erased || !acct.subscription || acct.customer !== customer) return "";
+    if (acct.status !== "active" && acct.status !== "past_due") return "";
+    const sub = await stripe.getSubscription(acct.subscription);
+    if (sub) {
+      if (sub.customer !== customer) return "";
+      if (sub.periodStart && created && created < sub.periodStart - DAY_MS) return ""; // an older payment
+      if (!DEAD.has(sub.status)) await stripe.cancelSubscription(sub.id);
+    }
+    const latest = (await accountOf(store, acct.sub)) ?? acct;
+    await saveAccount(store, { ...latest, plan: "none", status: "ended", cancels: false, past_due_since: 0 });
+    return customer;
+  } catch {
+    return "retry";
+  }
+}
+
 /** POST /api/billing/webhook: Stripe's events. The signature is checked over the raw bytes of
  * the body before anything is read from it. An event seen before answers at once. */
-export async function webhook(store: Store, cfg: Config, req: Request, stripe: Stripe | null): Promise<Response> {
+export async function webhook(store: Store, cfg: Config, req: Request, stripe: Stripe | null, fetchImpl: typeof fetch = fetch): Promise<Response> {
   if (!stripe || !billingOn(cfg)) return fail(503, "billing_off", WORDS.billing_off);
   const raw = new Uint8Array(await req.arrayBuffer());
   if (!(await validStripeSignature(raw, req.headers.get("stripe-signature"), cfg.stripeWebhookSecret)))
@@ -205,9 +255,29 @@ export async function webhook(store: Store, cfg: Config, req: Request, stripe: S
     const acct = owner ? await accountOf(store, owner) : null;
     if (acct && !acct.erased) {
       const next = applySubscription(cfg, acct, sub);
-      if (next === "unknown_price") return fail(500, "unknown_price", "This subscription's price isn't one of the six set for Pyxi.");
+      if (next === "unknown_price") {
+        await alert(store, cfg.alertUrl, "unknown_price", "a subscription has a price that isn't one of the six set for Pyxi. Whoever paid has no plan until the STRIPE_PRICE settings are put right.", 3600, fetchImpl);
+        return fail(500, "unknown_price", "This subscription's price isn't one of the six set for Pyxi.");
+      }
       if (next) await saveAccount(store, next);
     }
+  } else if (event.type === "charge.refunded" || event.type === "charge.dispute.created") {
+    const ended = await moneyBack(store, event, stripe);
+    if (ended === "retry") return fail(500, "try_again", "Stripe couldn't be reached.");
+    const disputed = event.type === "charge.dispute.created";
+    if (ended)
+      await alert(
+        store,
+        cfg.alertUrl,
+        `back:${id}`,
+        disputed
+          ? `a payment was disputed with the bank (a chargeback). The plan of Stripe customer ${ended} has ended and its subscription is cancelled. Answer the dispute in Stripe.`
+          : `a payment was refunded in full. The plan of Stripe customer ${ended} has ended and its subscription is cancelled.`,
+        EVENT_TTL,
+        fetchImpl,
+      );
+    else if (disputed)
+      await alert(store, cfg.alertUrl, `back:${id}`, "a payment was disputed with the bank (a chargeback). No running plan was found for it. Look in Stripe.", EVENT_TTL, fetchImpl);
   }
   await store.set(`evt:${id}`, "1", EVENT_TTL);
   return json({ received: true });

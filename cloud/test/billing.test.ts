@@ -528,7 +528,7 @@ describe("talking to Stripe (plain fetch)", () => {
     expect(await stripe.createCustomer("anna@example.com")).toBe("cus_live1");
     expect(await stripe.createCheckout({ customer: "cus_live1", price: "price_pro_m", successUrl: "https://www.heypyxi.com/pricing.html?checkout=done", cancelUrl: "https://www.heypyxi.com/pricing.html" })).toBe("https://checkout.stripe.com/c/pay/cs_1");
     expect(await stripe.createPortal("cus_live1", "https://www.heypyxi.com/pricing.html")).toBe("https://billing.stripe.com/p/session/1");
-    expect(await stripe.getSubscription("sub_1")).toEqual({ id: "sub_1", customer: "cus_live1", status: "active", price: "price_pro_m", periodEnd: 1800000000000, cancels: false });
+    expect(await stripe.getSubscription("sub_1")).toEqual({ id: "sub_1", customer: "cus_live1", status: "active", price: "price_pro_m", periodEnd: 1800000000000, cancels: false, periodStart: 0 });
     expect(await stripe.getSubscription("sub_gone")).toBeNull();
     expect(await stripe.getSubscription("../customers")).toBeNull(); // never becomes part of a URL
     expect(sent.length).toBe(5);
@@ -555,9 +555,9 @@ describe("talking to Stripe (plain fetch)", () => {
 
   it("reads a subscription in the old and new shapes", () => {
     expect(readSubscription({ id: "sub_1", customer: { id: "cus_1" }, status: "past_due", current_period_end: 1800000000, cancel_at_period_end: true, items: { data: [{ price: "price_a" }] } })).toEqual({
-      id: "sub_1", customer: "cus_1", status: "past_due", price: "price_a", periodEnd: 1800000000000, cancels: true,
+      id: "sub_1", customer: "cus_1", status: "past_due", price: "price_a", periodEnd: 1800000000000, cancels: true, periodStart: 0,
     });
     expect(readSubscription({ id: "sub_2", customer: "cus_2", status: "active", cancel_at: 1800000000, items: { data: [] } })).toMatchObject({ price: "", periodEnd: 0, cancels: true });
-    expect(readSubscription({})).toEqual({ id: "", customer: "", status: "", price: "", periodEnd: 0, cancels: false });
+    expect(readSubscription({})).toEqual({ id: "", customer: "", status: "", price: "", periodEnd: 0, cancels: false, periodStart: 0 });
   });
 });

@@ -16,6 +16,12 @@
 //   ADMIN_TOKEN=... node admin.ts revoke-mail anna@example.com      take that back
 //   ADMIN_TOKEN=... node admin.ts set-allowance anna@example.com 5  let them spend up to $5 (0: back to the plan's)
 //
+//   ADMIN_TOKEN=... node admin.ts switches                 what is paused or blocked now
+//   ADMIN_TOKEN=... node admin.ts pause                    stop every reply (an incident); "pause <sentence>" says it your way
+//   ADMIN_TOKEN=... node admin.ts resume                   start again
+//   ADMIN_TOKEN=... node admin.ts block-version 0.1.23     a release gone wrong: refused, and it updates itself at once
+//   ADMIN_TOKEN=... node admin.ts unblock-version 0.1.23
+//
 // PYXI_BETA_URL picks the server (default https://api.heypyxi.com). The secret is sent only
 // in the Authorization header, never printed.
 import { pathToFileURL } from "node:url";
@@ -23,7 +29,26 @@ import { pathToFileURL } from "node:url";
 export const USAGE =
   "usage: node admin.ts revoke-all | revoke-user <id> | revoke-code <CODE> | restore-all | restore-user <id> | restore-code <CODE>\n" +
   "       node admin.ts account <email> | extend-trial <email> <days> | revoke-account <email> | restore-account <email> | erase-account <email>\n" +
-  "       node admin.ts grant-mail <email> | revoke-mail <email> | set-allowance <email> <usd>";
+  "       node admin.ts grant-mail <email> | revoke-mail <email> | set-allowance <email> <usd>\n" +
+  "       node admin.ts switches | pause [sentence] | resume | block-version <version> | unblock-version <version>";
+
+/** The switch route's body for a command, or null if the command isn't one. */
+export function switchBodyFor(command: string, arg = ""): Record<string, unknown> | null {
+  const what = arg.trim();
+  switch (command) {
+    case "switches":
+      return {};
+    case "pause":
+      return { pause: what || true };
+    case "resume":
+      return { pause: false };
+    case "block-version":
+    case "unblock-version":
+      return /^v?\d+\.\d+\.\d+$/i.test(what) ? { [command.replace("-", "_")]: what } : null;
+    default:
+      return null;
+  }
+}
 
 /** The revoke route's body for a command, or null if the command isn't one. */
 export function bodyFor(command: string, arg = ""): Record<string, unknown> | null {
@@ -73,7 +98,8 @@ export async function run(
 ): Promise<number> {
   const [command = "", arg = "", extra = ""] = argv;
   const account = accountBodyFor(command, arg, extra);
-  const body = account ?? bodyFor(command, arg);
+  const flip = account ? null : switchBodyFor(command, command === "pause" ? argv.slice(1).join(" ") : arg);
+  const body = account ?? flip ?? bodyFor(command, arg);
   if (!body) {
     out(USAGE);
     return 2;
@@ -84,7 +110,7 @@ export async function run(
     return 2;
   }
   const url = (env.PYXI_BETA_URL ?? "https://api.heypyxi.com").replace(/\/$/, "");
-  const res = await fetchImpl(`${url}/api/admin/${account ? "account" : "revoke"}`, {
+  const res = await fetchImpl(`${url}/api/admin/${account ? "account" : flip ? "switch" : "revoke"}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),

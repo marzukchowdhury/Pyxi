@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import { configFromEnv } from "../lib/beta.js";
 import type { KeySource } from "../lib/google.js";
 import type { MemoryStore } from "../lib/store.js";
-import type { Stripe, Subscription } from "../lib/stripe.js";
+import type { Charge, Stripe, Subscription } from "../lib/stripe.js";
 
 export const CLIENT_ID = "1234-test.apps.googleusercontent.com";
 export const WEBHOOK_SECRET = "whsec_test_only";
@@ -115,9 +115,21 @@ export class FakeStripe implements Stripe {
     if (this.down) throw new Error("stripe down");
     return [...this.subs.values()].filter((s) => s.customer === customer).reverse();
   }
+  charges = new Map<string, Charge>();
+  cancelled: string[] = [];
+  async cancelSubscription(id: string) {
+    if (this.down) throw new Error("stripe down");
+    this.cancelled.push(id);
+    const sub = this.subs.get(id);
+    if (sub) this.subs.set(id, { ...sub, status: "canceled" });
+  }
+  async getCharge(id: string) {
+    if (this.down) throw new Error("stripe down");
+    return this.charges.get(id) ?? null;
+  }
   /** Say what a subscription is now. */
   put(id: string, customer: string, status: string, price: string, periodEnd = Date.now() + 30 * 86_400_000, cancels = false) {
-    this.subs.set(id, { id, customer, status, price, periodEnd, cancels });
+    this.subs.set(id, { id, customer, status, price, periodEnd, cancels, periodStart: periodEnd - 30 * 86_400_000 });
   }
 }
 
