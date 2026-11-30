@@ -241,7 +241,7 @@ describe("one account, any number of devices, one trial", () => {
     const invitesOnly = configFromEnv({ ...ENV, GOOGLE_SIGNIN_CLIENT_ID: "" });
     const res = await ask(store, "pyxi_never_given_out", never, invitesOnly);
     expect(res.status).toBe(401);
-    expect(await said(res)).toEqual({ code: "not_signed_in", message: "Sign in to Pyxi first (Settings, invite code)." });
+    expect(await said(res)).toEqual({ code: "not_signed_in", message: "Sign in to the Pyxi beta first (Settings, invite code)." });
     expect(notSignedIn(cfg)).not.toMatch(/invite/i);
   });
 

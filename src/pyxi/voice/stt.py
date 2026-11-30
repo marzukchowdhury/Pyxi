@@ -35,6 +35,7 @@ import re
 import time
 from pathlib import Path
 
+from pyxi import cloud
 from pyxi.config import VoiceConfig
 
 log = logging.getLogger(__name__)
@@ -274,7 +275,10 @@ class CloudEars:
             r = await client.post(
                 base + "/chat/completions",
                 json=body,
-                headers={"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}"},
+                headers={
+                    "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}",
+                    **(cloud.headers() if cloud.in_beta() else {}),
+                },
             )
         if r.status_code >= 400:
             try:
@@ -485,7 +489,7 @@ class Transcriber:
             text, _ = await self._local(self.config.stt_bengali_model, samples, "bn")
             return text
         raise RuntimeError(
-            "Bengali listening needs the internet (the Pyxi beta or an OpenRouter key), or "
+            "Bengali listening needs the internet (signed in to Pyxi, or an OpenRouter key), or "
             "`pyxi setup-voice --bengali` for offline Bengali."
             + (f" ({problem})" if problem else "")
         )

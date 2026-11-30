@@ -32,7 +32,7 @@ class LocalEntryNotFoundError(Exception):
 CASES = [
     (
         RuntimeError(
-            "Bengali listening needs the internet (the Pyxi beta or an OpenRouter key), or "
+            "Bengali listening needs the internet (signed in to Pyxi, or an OpenRouter key), or "
             "`pyxi setup-voice --bengali` for offline Bengali. (ConnectError)"
         ),
         pw.BENGALI_OFFLINE,

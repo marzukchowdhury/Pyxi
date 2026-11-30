@@ -405,7 +405,7 @@ export function earsProblem(body: Record<string, unknown>, cfg: Config): string 
  * With Google sign-in on, that is how anyone gets in, so it says to sign in. The invite
  * wording is only for a server that still runs on invite codes alone. */
 export function notSignedIn(cfg: Config): string {
-  return cfg.googleClientId ? "Sign in to Pyxi to carry on." : "Sign in to Pyxi first (Settings, invite code).";
+  return cfg.googleClientId ? "Sign in to Pyxi to carry on." : "Sign in to the Pyxi beta first (Settings, invite code).";
 }
 
 /** OpenAI-style chat completions, passed through to OpenRouter with the beta's limits. */
@@ -419,7 +419,7 @@ export async function chat(
   const who = await identify(store, req, cfg);
   // A website sign-in is for the plan pages only: to a model it is nobody.
   if (!who || who.web) return json({ error: { code: "not_signed_in", message: notSignedIn(cfg) } }, 401);
-  if (!cfg.openrouterKey) return json({ error: { message: "Pyxi's server has no model key set." } }, 503);
+  if (!cfg.openrouterKey) return json({ error: { message: "The beta server has no model key set." } }, 503);
   const sw = await switches(store);
   if (sw.paused) return json({ error: { code: "paused", message: sw.paused } }, 503);
   const version = (req.headers.get("x-pyxi-version") ?? "").trim().replace(/^v/i, "");
@@ -434,7 +434,7 @@ export async function chat(
   } else {
     const mine = await usage(store, cfg, who);
     if (mine.left_today_usd <= 0)
-      return json({ error: { message: "You've used today's Pyxi allowance. It resets at midnight UTC." } }, 429);
+      return json({ error: { message: "You've used today's Pyxi beta allowance. It resets at midnight UTC." } }, 429);
   }
   // One device asking faster than any person or teammate does is a loop or a script.
   const minute = Math.floor(Date.now() / 60_000);
@@ -466,7 +466,7 @@ export async function chat(
   }
   const model = String(body.model);
   const ears = !cfg.models.has(model) && cfg.earsModels.has(model);
-  if (!cfg.models.has(model) && !ears) return json({ error: { message: `Model ${model} isn't one Pyxi's server offers.` } }, 400);
+  if (!cfg.models.has(model) && !ears) return json({ error: { message: `Model ${model} isn't part of the beta.` } }, 400);
   if (ears) {
     const problem = earsProblem(body, cfg);
     if (problem) return json({ error: { message: problem } }, 400);

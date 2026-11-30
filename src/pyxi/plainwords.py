@@ -45,8 +45,8 @@ MODEL_BUSY = "The AI model is busy right now. Try again in a minute."
 MODEL_SLOW = "The AI model took too long to answer. Ask me again."
 MODEL_KEY = "The AI model turned the key down. Check the model settings, then try again."
 MODEL_KEY_BETA = (
-    "The Pyxi beta didn't accept this PC's sign-in. Open Settings and type your invite code "
-    "again, then ask me once more."
+    "Pyxi didn't accept this PC's sign-in. Open Settings and sign in again, then ask me "
+    "once more."
 )
 MODEL_CREDIT = (
     "The AI account has run out of credit. Add credit to the account your key belongs to, "
@@ -62,7 +62,7 @@ MODEL_TOO_MUCH = (
 SLOW = "That took too long and I gave up waiting. Check the internet connection, then ask me again."
 MODEL_DOWN = "The AI service is having trouble right now. That is not your PC. Try again in a few minutes."
 BETA_DOWN = (
-    "The Pyxi beta's AI service is down right now. That is on our side, not yours. Try again "
+    "Pyxi's AI service is down right now. That is on our side, not yours. Try again "
     "in a few minutes."
 )
 BUDGET_JOB = "I stopped before going over the spending limit for this job."
@@ -179,7 +179,15 @@ _BETA_SAID = re.compile(
     r"(You've used today's Pyxi beta allowance[^\"'}]*|The Pyxi beta is at its limit[^\"'}]*|"
     # The month's caps (cloud/lib/beta.ts): the server's own sentence is the one to say.
     r"Pyxi's free use is at its limit for this month[^\"'}]*|Pyxi can't answer right now\. That's a problem on our side[^\"'}]*|"
-    r"Sign in to the Pyxi beta first[^\"'}]*|Sign in to Pyxi to carry on\.)"
+    r"Sign in to the Pyxi beta first[^\"'}]*|Sign in to Pyxi to carry on\.|"
+    # A release the founder withdrew, and a device asking faster than anyone does.
+    r"This version of Pyxi has a problem\. Update Pyxi to carry on\.|Pyxi is being asked too fast[^\"'}]*)"
+)
+# The founder paused every reply (cloud/lib/beta.ts "pause"): the sentence is theirs, so it is
+# read from beside its code rather than known in advance. The model client keeps the server's
+# answer as Python would print it: 'single' quotes, or "double" when the sentence has an apostrophe.
+_PAUSED_SAID = re.compile(
+    r"""['"]code['"]:\s*['"]paused['"],\s*['"]message['"]:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")"""
 )
 _NO_NET = re.compile(
     r"(?i)getaddrinfo failed|name or service not known|temporary failure in name resolution|"
@@ -231,6 +239,11 @@ def _file_name(exc: BaseException, text: str) -> str:
 
 
 def _model(text: str, low: str, names: set[str], beta: bool) -> str:
+    paused = _PAUSED_SAID.search(text)
+    if paused:
+        words = " ".join(re.sub(r"\\(.)", r"\1", paused.group(1) or paused.group(2) or "").split())
+        if words:
+            return words[:300]
     said = _BETA_SAID.search(text)
     if said:
         # The beta server says why in plain words, with when it resets: show exactly that.

@@ -51,7 +51,7 @@ export function Panel() {
           {hello.beta?.can_join
             ? hello.account?.offered
               ? <>Demo mode: Pyxi is using a scripted brain. Sign in from <b>Settings</b> to start your 3-day trial.</>
-              : <>Demo mode: Pyxi is using a scripted brain. Have an invite code? Join the beta in <b>Settings</b>.</>
+              : <>Demo mode: Pyxi is using a scripted brain. Have an invite code? Type it in <b>Settings</b>.</>
             : <>Demo mode: no API key found, so Pyxi uses a scripted brain. Add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to <code>.env</code>, or run <code>pyxi serve --local</code>.</>}
         </div>
       )}
@@ -455,8 +455,8 @@ function BetaCard() {
   if (joined)
     return (
       <div className="beta-card joined">
-        <b>Pyxi beta</b>
-        <p>{left === null ? "You're in the beta." : `You're in the beta. $${left.toFixed(2)} of today's allowance left; it resets at midnight UTC.`}</p>
+        <b>Invite code</b>
+        <p>{left === null ? "You're in with an invite code." : `You're in with an invite code. $${left.toFixed(2)} of today's allowance left; it resets at midnight UTC.`}</p>
         {ownKey && (
           <div className="beta-row">
             <button type="button" onClick={() => { setMessage(null); brain.send({ type: "beta_leave" }); }}>Use my own key instead</button>
@@ -467,9 +467,9 @@ function BetaCard() {
     );
   return (
     <form className="beta-card" onSubmit={(e) => { e.preventDefault(); setMessage(null); brain.send({ type: "beta_join", code }); }}>
-      <b>Join the Pyxi beta</b>
+      <b>Have an invite code?</b>
       <p>{ownKey
-        ? "Pyxi is using an AI key already on this PC, so that key pays. Type your invite code to use the Pyxi beta instead; you can switch back here any time."
+        ? "Pyxi is using an AI key already on this PC, so that key pays. Type your invite code to use Pyxi's own instead; you can switch back here any time."
         : "Type the invite code you were given. No API key or payment needed."}</p>
       <div className="beta-row">
         <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Invite code" autoComplete="off" spellCheck={false} />
@@ -655,6 +655,13 @@ export function Settings() {
       <DictationSettings available={!!keys.hold} />
       <h4>Privacy</h4>
       <p className="muted">Pyxi only looks at your screen when you talk to it, plus lightweight UI metadata for the Memory Palace. Password managers, banking and password fields are never captured. Everything is stored locally in <code>.pyxi/</code>. Pyxi v{hello.version}.</p>
+      <h4>Help</h4>
+      <p className="muted">Stuck, want a refund, or want your account deleted? Email <b className="selectable">support@heypyxi.com</b> from the address you signed in with.</p>
+      <div className="beta-row">
+        <button type="button" className="ghost" onClick={() => bridge.openExternal("https://www.heypyxi.com/faq")}>Questions and answers</button>
+        <button type="button" className="ghost" onClick={() => bridge.openExternal("https://www.heypyxi.com/terms")}>Terms</button>
+        <button type="button" className="ghost" onClick={() => bridge.openExternal("https://www.heypyxi.com/privacy")}>Privacy policy</button>
+      </div>
     </div>
   );
 }

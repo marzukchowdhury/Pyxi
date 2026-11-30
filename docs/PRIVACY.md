@@ -121,12 +121,15 @@ Pyxi never sends an email, posts, messages, invites someone or cancels anything 
 
 **Pyxi's server** forwards your requests to OpenRouter with our key, so you don't need one. It **doesn't store what you ask, what's on your screen, or your voice**. It keeps only:
 
-- a scrambled (hashed) form of each device's Pyxi token, with the date it was made and either the invite code you used or which account it belongs to;
+- a scrambled (hashed) form of each device's Pyxi token, with the date it was made, the last day it was used, and either the invite code you used or which account it belongs to. A device that hasn't been used for 90 days is signed out and this is deleted;
+- a count of how many accounts have started a free trial from one computer, so that a trial is free once. To keep that count, Pyxi sends a scrambled (hashed) form of your computer's own ID when you sign in. The ID itself never leaves your computer, and the scrambled form can't be turned back into it;
 - how many devices have used each invite code;
 - what each device spent each day (kept 3 days), what your account spent during its trial and in each month (months kept about 40 days), and what the whole service spent each month (kept about 40 days), to enforce the allowance;
 - if you sign in with Google: your Google account's ID and email address, when the account was made, when its trial ends, your plan and its status, when the paid period ends, and Stripe's customer and subscription IDs. It never keeps the Google sign-in itself, and never card details: you type those on Stripe's own page, and Stripe keeps them. When you choose a plan, your email address is given to Stripe so it can take the payment and send receipts;
 - for a few people we have invited by email: a scrambled (hashed) form of that email address, marking that it may connect Gmail or has a larger allowance. Not the address itself;
 - short-lived counters, each gone within minutes or an hour: how many times one address tried to sign in or open a payment page in an hour, how many requests one device made in a minute, and that Stripe was asked about a subscription.
+
+Each request also says which version of Pyxi sent it, so that a version with a serious problem can be told to update. When something needs our attention, such as a refund, a disputed payment or the service running low, the server sends us a short notice through a notification service; it never contains your name, your email address or anything you asked.
 
 It sends OpenRouter an anonymous per-user ID, not your name or email, so abuse can be spotted. The server runs on Vercel and keeps its data in Upstash. Like any web host, they may keep standard technical logs, such as IP addresses and times, under their own policies.
 

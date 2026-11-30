@@ -430,6 +430,25 @@ async def test_signing_in_saves_the_pyxi_token_and_keeps_no_google_token(world):
     assert world.google.asked["client_id"] == CLIENT_ID
     assert world.google.asked["scope"] == "openid email profile"
     assert google_apps.read_bytes() == b"the apps connection, untouched"
+
+
+async def test_signing_in_sends_the_computers_hash_and_nothing_else_about_the_pc(world, monkeypatch):
+    """So one computer can't start trial after trial (cloud/lib/accounts.ts). Only the hash."""
+    from pyxi import deviceid
+
+    monkeypatch.setattr(deviceid, "trial_id", lambda: "ab" * 32)
+    assert await world.account.sign_in() is True
+    sent = [body for method, path, body, _ in world.server.calls if path == "/api/auth/google"]
+    assert sent == [{"id_token": an_id_token(world.google.asked["nonce"]), "device": "ab" * 32}]
+
+
+async def test_a_computer_with_no_id_signs_in_as_before(world, monkeypatch):
+    from pyxi import deviceid
+
+    monkeypatch.setattr(deviceid, "trial_id", lambda: "")
+    assert await world.account.sign_in() is True
+    sent = [body for method, path, body, _ in world.server.calls if path == "/api/auth/google"]
+    assert sent == [{"id_token": an_id_token(world.google.asked["nonce"])}]
     # The ID token went to the server once and is in no file; the Pyxi token only in cloud.json.
     for path in world.dir.iterdir():
         text = path.read_bytes()

@@ -384,3 +384,4 @@ button.ghost:hover { color: var(--ink); border-color: var(--hair-hi); }
 .routine-ideas .ghost { height: 28px; font-size: 12px; text-align: left; }
 .conn.off { opacity: .6; }
 .routine-switch { display: flex; align-items: center; }
+.selectable { user-select: all; }

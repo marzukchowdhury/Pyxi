@@ -10,7 +10,7 @@ Pyxi is a desktop assistant for Windows. It looks at your screen when you ask, e
 
 ## 2. The trial, plans and payment
 
-**The trial.** When you first sign in to Pyxi with Google, you get a free trial of 3 days. No card is needed. The trial has its own allowance of AI use. When the trial's time or allowance runs out, Pyxi stops answering until you choose a plan. One trial per person.
+**The trial.** When you first sign in to Pyxi with Google, you get a free trial of 3 days. No card is needed. The trial has its own allowance of AI use. When the trial's time or allowance runs out, Pyxi stops answering until you choose a plan. One trial per person: signing in with another Google account on a computer that has already had its trials does not start a new one.
 
 **Plans.** Pyxi is sold as a subscription: Starter, Pro or Max, paid monthly or yearly. The prices are on the [pricing page](/pricing) and in the app, in US dollars. Tax is added at checkout where it applies.
 
@@ -22,7 +22,7 @@ Pyxi is a desktop assistant for Windows. It looks at your screen when you ask, e
 
 **Cancelling.** You can cancel at any time from Pyxi's Settings (Account, Manage subscription). Cancelling stops the next renewal. You keep your plan until the end of the time you have paid for. Uninstalling Pyxi does not cancel a subscription: cancel it first.
 
-**Refunds.** If you ask within 14 days of a charge, we will refund that charge, whatever the reason. Email **[contact email]** from the address on your account. After a refund, the plan it paid for ends. This is on top of any rights you have under the law where you live.
+**Refunds.** If you ask within 14 days of a charge, we will refund that charge, whatever the reason. Email **[contact email]** from the address on your account. After a refund, the plan it paid for ends. If you dispute a charge with your bank instead of asking us, the plan it paid for ends when we are told of the dispute. This is on top of any rights you have under the law where you live.
 
 **If a payment fails.** Stripe tries the card again. Your plan keeps working for a few days while it does; if the payment still hasn't gone through, the plan ends until you pay or choose a plan again.
 

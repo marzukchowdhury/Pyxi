@@ -36,7 +36,7 @@ from typing import Any
 
 import httpx
 
-from pyxi import account_signin, cloud, secretstore
+from pyxi import account_signin, cloud, deviceid, secretstore
 from pyxi.account_signin import SignInError
 
 log = logging.getLogger(__name__)
@@ -675,7 +675,11 @@ class Account:
             if self.transport is not None:
                 kw["transport"] = self.transport
             with httpx.Client(**kw) as client:
-                r = client.post(url + "/api/auth/google", json={"id_token": id_token})
+                # "device": a hash of this computer's id, so one PC can't start trial after
+                # trial with new Google addresses. The id itself never leaves the PC.
+                device = deviceid.trial_id()
+                sent = {"id_token": id_token, **({"device": device} if device else {})}
+                r = client.post(url + "/api/auth/google", json=sent)
             try:
                 body = r.json()
             except ValueError:

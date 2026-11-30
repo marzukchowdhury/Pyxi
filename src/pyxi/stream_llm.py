@@ -27,6 +27,8 @@ from otto.llm.base import Message, ToolSpec
 from otto.llm.openai_provider import _to_openai
 from otto.types import LLMResponse, ToolCall, Usage
 
+from pyxi import cloud
+
 log = logging.getLogger(__name__)
 
 OnCall = Callable[[ToolCall], Awaitable[None]]
@@ -46,7 +48,7 @@ class StreamingChat:
             # The beta routes through its own server (pyxi.cloud); otherwise straight to OpenRouter.
             base_url=os.environ.get("PYXI_OPENROUTER_URL", OPENROUTER_BASE_URL),
             max_retries=1,
-            default_headers={"X-Title": "Pyxi"},
+            default_headers={"X-Title": "Pyxi", **(cloud.headers() if cloud.in_beta() else {})},
         )
 
     async def complete(

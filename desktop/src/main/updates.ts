@@ -11,6 +11,7 @@ import { app, ipcMain, powerMonitor } from "electron";
 import electronUpdater from "electron-updater";
 import { scrubLine } from "./scrub";
 import { goodMomentToUpdate } from "./updateTiming";
+import { ASK_EVERY_MS, askWithdrawn } from "./withdrawn";
 
 const { autoUpdater } = electronUpdater;
 const EVERY = 4 * 60 * 60 * 1000; // check again every four hours while Pyxi is open
@@ -35,6 +36,10 @@ export function startUpdates(
   autoUpdater.autoInstallOnAppQuit = true; // quitting Pyxi normally also applies a waiting update
   let installing = false;
   let watcher: NodeJS.Timeout | undefined;
+  // This version was withdrawn by the founder (withdrawn.ts): the newest release is installed
+  // as soon as it has downloaded, not at the next idle moment.
+  let withdrawn = false;
+  let ready = false;
   const install = (why: string) => {
     if (installing) return;
     installing = true;
@@ -49,8 +54,13 @@ export function startUpdates(
   autoUpdater.on("update-available", (info) => note(`downloading ${info.version}`));
   autoUpdater.on("update-downloaded", (info) => {
     note(`ready: ${info.version}`);
+    ready = true;
     tell("update-ready", { version: info.version });
     clearInterval(watcher);
+    if (withdrawn) {
+      install("this version was withdrawn");
+      return;
+    }
     watcher = setInterval(async () => {
       if (await goodMomentToUpdate(powerMonitor.getSystemIdleTime(), busy)) install("idle");
     }, LOOK_EVERY);
@@ -59,6 +69,15 @@ export function startUpdates(
   const check = () => void autoUpdater.checkForUpdates().catch(() => undefined);
   setTimeout(check, 20_000); // after startup settles, not during it
   setInterval(check, EVERY);
+  const ask = async () => {
+    if (withdrawn || !(await askWithdrawn(app.getVersion(), process.env.PYXI_CLOUD_URL))) return;
+    withdrawn = true;
+    note(`this version (${app.getVersion()}) was withdrawn: fetching the newest now`);
+    if (ready) install("this version was withdrawn");
+    else check();
+  };
+  setTimeout(() => void ask(), 45_000);
+  setInterval(() => void ask(), ASK_EVERY_MS);
   ipcMain.on("install-update", () => install("Update app"));
 }
 
