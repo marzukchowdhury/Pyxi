@@ -97,10 +97,20 @@ def base_python() -> Path:
 # ---------------------------------------------------------------- 1. the full, pip-built Python
 
 
+def _writable_then(func, path, _exc) -> None:
+    """Windows won't remove a file or folder marked read-only (a package left
+    Include\\greenlet that way, and a full build stopped at "Access is denied" twice).
+    Clear the mark and do it again."""
+    import stat
+
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    func(path)
+
+
 def copy_python() -> None:
     src = base_python()
     if FULL.exists():
-        shutil.rmtree(FULL)
+        shutil.rmtree(FULL, onexc=_writable_then)
     FULL.mkdir(parents=True)
     for f in src.glob("*"):
         if f.is_file() and f.suffix.lower() in (".exe", ".dll") and f.name.lower() != "pythonw.exe":
