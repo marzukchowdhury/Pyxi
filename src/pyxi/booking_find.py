@@ -29,8 +29,32 @@ _NOT_A_PLACE = re.compile(
     r"(?i)(?:^|\.)(wikipedia\.org|youtube\.com|reddit\.com|quora\.com|facebook\.com|instagram\.com|"
     r"tiktok\.com|x\.com|twitter\.com|pinterest\.[a-z.]+|linkedin\.com|medium\.com|"
     r"imdb\.com|rottentomatoes\.com|nytimes\.com|theguardian\.com|bbc\.[a-z.]+|cbc\.ca|"
-    r"cnn\.com|forbes\.com|glassdoor\.[a-z.]+|indeed\.[a-z.]+)$"
+    r"cnn\.com|forbes\.com|glassdoor\.[a-z.]+|indeed\.[a-z.]+|"
+    # Bookshops and libraries (what a search engine hears in "book ..."), places that only
+    # explain a thing, and places a film is watched rather than a seat bought.
+    r"books\.google\.[a-z.]+|openlibrary\.org|bookoutlet\.[a-z.]+|goodreads\.com|amazon\.[a-z.]+|"
+    r"indigo\.ca|barnesandnoble\.com|archive\.org|clevelandclinic\.org|mayoclinic\.org|webmd\.com|"
+    r"healthline\.com|nature\.com|aao\.org|nih\.gov|britannica\.com|oilprice\.com|"
+    r"tradingeconomics\.com|tradingview\.com|plex\.tv|tubitv\.com|justwatch\.com|netflix\.com|"
+    r"primevideo\.com|disneyplus\.com|crackle\.com|autotrader\.[a-z.]+|kijiji\.ca|craigslist\.org)$"
 )
+# Words that say a page takes bookings, or sells seats.
+_BOOKABLE = re.compile(
+    r"(?i)\b(book(?:ing|ings|s)?|appointments?|schedul\w+|reserv\w+|tickets?|showtimes?|"
+    r"availability|walk[- ]ins?|open now|hours)\b"
+)
+# When, and how many: part of the booking, no help in finding the place.
+_WHEN = re.compile(
+    r"(?i)\b(for|at|on|this|next)?\s*(tonight|today|tomorrow|morning|afternoon|evening|weekend|"
+    r"mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?|sun(day)?|"
+    r"\d{1,2}(:\d{2})?\s*(am|pm)|noon|midnight)\b|\bfor\s+(two|three|four|five|six|\d+)(\s+(people|of us))?\b"
+)
+# Kinds of booking a plain search puts badly: what to ask for instead ({near} is the town,
+# or "near me").
+_KINDS: list[tuple[re.Pattern[str], list[str]]] = [
+    (re.compile(r"(?i)\b(movie|film|cinema|showtime)s?\b"), ["movie theatre {near} showtimes tickets", "cinema {near} buy tickets online"]),
+    (re.compile(r"(?i)\b(table|dinner|lunch|brunch|restaurant)\b"), ["restaurant reservations {near}", "restaurants {near} reserve a table online"]),
+]
 _SMALL = frozenset(
     ["the", "a", "an", "and", "of", "for", "at", "in", "on", "to", "my", "me", "our", "your", "with", "near", "by", "from", "this", "that", "book", "booking", "reserve", "reservation", "appointment", "online", "tickets", "ticket", "table"]
 )
@@ -56,23 +80,63 @@ def _words(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _SMALL and len(w) > 1]
 
 
-def query_for(what: str, where: str = "", city: str = "") -> str:
-    """The search: the place's own booking page when they named one, else places near them
-    that take this booking online."""
-    what, where, city = (" ".join(str(x or "").split()) for x in (what, where, city))
+def topic(what: str) -> str:
+    """What is being booked, without the article, the time and the head count: "a haircut for
+    Saturday morning" is "haircut"."""
+    said = _WHEN.sub(" ", " ".join(str(what or "").split()))
+    said = re.sub(r"(?i)^(an?|the|some|my|our)\s+", "", said.strip())
+    return " ".join(said.split()) or " ".join(str(what or "").split())
+
+
+def queries(what: str, where: str = "", city: str = "") -> list[str]:
+    """The search, put up to three ways, best first. None of them is led with "book": asked
+    that way, a search engine answers with bookshops and libraries (measured: nine requests
+    in fifteen came back with nothing a booking could be made on). Each starts with the thing
+    itself: an engine that is being asked a lot answers for the first word alone ("best
+    haircut Toronto" came back as Best Buy and a dictionary's entry for "best").
+
+    With the place named, it is the place's own page that is wanted. Without one, it is
+    places in their town that take this booking online."""
+    where, city = (" ".join(str(x or "").split()) for x in (where, city))
+    thing = topic(what)
+    near = city or "near me"
     if where:
-        near = f" {city}" if city and city.lower() not in where.lower() else ""
-        return f"{where}{near} book online {what}".strip()
-    near = f" in {city}" if city else " near me"
-    return f"book {what} online{near}"
+        town = f" {city}" if city and city.lower() not in where.lower() else ""
+        return [f"{where}{town} {thing} online booking".strip(), f"{where}{town}".strip()]
+    for kind, asks in _KINDS:
+        if kind.search(thing):
+            return [a.format(near=near) for a in asks]
+    return [f"{thing} {near} online booking", f"{thing} {near}", f"{thing} {near} book an appointment"]
+
+
+def query_for(what: str, where: str = "", city: str = "") -> str:
+    """The first of ``queries``."""
+    return queries(what, where, city)[0]
 
 
 def second_query(what: str, city: str = "") -> str:
-    """The same question put another way, for when the first finds too little: led with
-    "book", a search engine sometimes answers with bookshops (they are filtered out, which
-    can leave nothing)."""
-    what, city = (" ".join(str(x or "").split()) for x in (what, city))
-    return f"{what} {city or 'near me'} online booking"
+    """The second of ``queries``, for when the first finds too little."""
+    return queries(what, "", city)[1]
+
+
+def _ranked(hits: list[Any], city: str) -> list[Any]:
+    """Results a booking could be made on, the likeliest first. One that names their town and
+    talks of booking leads; one that does neither is an article or a shop somewhere else, and
+    is left out. When enough results name the town, the ones that don't are left out too (a
+    search engine with no cookies answers for wherever it thinks the PC is)."""
+    town = city.lower().strip()
+    scored = []
+    for i, h in enumerate(hits):
+        text = f"{h.title} {h.snippet} {h.url}".lower()
+        local = bool(town) and town in text
+        bookable = bool(_BOOKABLE.search(text))
+        if not local and not bookable:
+            continue
+        scored.append((-(2 * local + bookable), i, h, local))
+    scored.sort(key=lambda s: (s[0], s[1]))
+    if sum(1 for s in scored if s[3]) >= 2:
+        scored = [s for s in scored if s[3]]
+    return [s[2] for s in scored]
 
 
 def _name(title: str, site: str) -> str:
@@ -126,28 +190,41 @@ def pick(hits: list[Any], where: str = "") -> Found:
     return Found(options=opts[:MAX_OPTIONS])
 
 
+ENOUGH = 3  # places to choose from before another way of asking isn't worth its second
+
+
 async def find(what: str, where: str = "", city: str = "", search: Any = None) -> Found:
-    """One search, never an error: an empty Found when it fails or finds nothing."""
+    """A search or three, never an error: an empty Found when they fail or find nothing."""
     from pyxi import web
 
-    q = query_for(what, where, city)
-    try:
-        hits = await (search or web.search)(q, 8)
-    except Exception:
-        hits = []
-    hits = list(hits or [])
-    # Only results about what was asked: a search engine sometimes answers another question.
-    kept = web.on_topic(f"{what} {where}", hits)
-    found = pick(kept if kept else ([] if not where else hits), where)
-    if not where and len(found.options) < 2:
+    asks = queries(what, where, city)
+    thing = topic(what)
+    kind = any(k.search(thing) for k, _ in _KINDS)
+    found = Found()
+    kept: list[Any] = []
+    for q in asks:
         try:
-            more = list(await (search or web.search)(second_query(what, city), 8) or [])
+            hits = list(await (search or web.search)(q, 8) or [])
         except Exception:
-            more = []
-        again = pick([*kept, *web.on_topic(what, more)], where)
-        if len(again.options) > len(found.options):
-            found = again
-    found.query = q
+            hits = []
+        if where:
+            # The place's own page: results about the place, and failing that whatever came.
+            about = web.on_topic(f"{thing} {where}", hits)
+            got = pick(about or hits, where)
+            if got.direct or len(got.options) > len(found.options):
+                found = got
+            if found.direct:
+                break
+            continue
+        # Only results about what was asked: a search engine sometimes answers another
+        # question. (A kind's own search asks in other words, so it is judged by them.)
+        kept += web.on_topic(q if kind else thing, hits)
+        got = pick(_ranked(kept, city))
+        if len(got.options) > len(found.options):
+            found = got
+        if len(found.options) >= ENOUGH:
+            break
+    found.query = asks[0]
     return found
 
 

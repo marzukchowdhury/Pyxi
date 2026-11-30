@@ -221,6 +221,9 @@ async def main() -> None:
     ap.add_argument("--ids", default="")
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--at-once", type=int, default=6)
+    # How much the model thinks before it answers: "app" is whatever the app itself uses
+    # (pyxi.companion.brain.make_chat_llm); "default", "low" and "off" set it here.
+    ap.add_argument("--thinking", default="app", choices=["app", "default", "low", "off"])
     args = ap.parse_args()
 
     from otto.config import load_dotenv
@@ -232,7 +235,6 @@ async def main() -> None:
     from pyxi.companion.brain import THREE_D_TOOLS
     from pyxi.companion.tools import COMPANION_TOOLS
     from pyxi.config import PyxiSettings
-    from pyxi.llm import make_llm
 
     with tempfile.TemporaryDirectory() as tmp:
         sheet, right = make_sales(Path(tmp))
@@ -247,8 +249,16 @@ async def main() -> None:
         pyxi = registry.get("pyxi")
         system = prompts.system_prompt(pyxi.persona if pyxi else "", registry.roster_text())
         tools = [t for t in COMPANION_TOOLS if t.name not in THREE_D_TOOLS and t.name != "model_from_photo"]
-        llm = make_llm(settings)
-        print(f"{len(todo)} cases x {args.repeats}, model {llm.model}, {len(tools)} tools")
+        if args.thinking == "app":
+            from pyxi.companion.brain import make_chat_llm
+
+            llm = make_chat_llm(settings)
+        else:
+            from pyxi.stream_llm import StreamingChat
+
+            how = {"default": None, "low": {"effort": "low"}, "off": {"enabled": False}}[args.thinking]
+            llm = StreamingChat(settings.model, reasoning=how)
+        print(f"{len(todo)} cases x {args.repeats}, model {llm.model}, {len(tools)} tools, thinking: {args.thinking}")
         gate = asyncio.Semaphore(args.at_once)
 
         async def one(case: dict[str, Any]) -> dict[str, Any]:
@@ -278,6 +288,7 @@ async def main() -> None:
                 "problems": why,
                 "calls": [{"tool": c.name, "arguments": c.arguments} for c in calls],
                 "secs": round(time.time() - started, 1),
+                "wrote": int(getattr(resp.usage, "output_tokens", 0) or 0),
                 "cost_usd": round(float(getattr(resp.usage, "cost_usd", 0) or 0), 5),
             }
 
@@ -294,6 +305,10 @@ async def main() -> None:
         for p in r["problems"]:
             print(f"   - {p[:420]}")
     print(f"\n{len(results) - len(failed)}/{len(results)} passed, ${sum(r['cost_usd'] for r in results):.2f} spent")
+    timed = sorted(r["secs"] for r in results if r["secs"])
+    wrote = sorted(r.get("wrote", 0) for r in results if r["secs"])
+    if timed:
+        print(f"time per reply: median {timed[len(timed) // 2]}s, slowest tenth from {timed[int(len(timed) * 0.9) - 1]}s; tokens written: median {wrote[len(wrote) // 2]}, most {wrote[-1]}")
 
 
 if __name__ == "__main__":

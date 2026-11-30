@@ -175,6 +175,15 @@ class PyxiSettings(BaseSettings):
         "empty means the chat model builds them itself.",
     )
     effort_3d: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    thinking: Literal["off", "low", "medium", "high", "default"] = Field(
+        "off",
+        description="How much the chat model thinks to itself before it answers (PYXI_THINKING). "
+        "Thinking is written out before the first word of the reply, and it was most of what a "
+        "reply cost in time: on the founder's PC, replies whose words and actions came to 60 "
+        "tokens wrote 300 to 2,500 more in thought, at about 5 ms each. Off, the same 63 "
+        "routing cases all still pass and a reply comes a third sooner. Teammates (longer work, "
+        "done in the background) think as they always did. 'default' leaves it to the model.",
+    )
     model_hands: str | None = Field(
         None,
         description="Model that drives the mouse and keyboard (PYXI_MODEL_HANDS); empty = the chat model.",

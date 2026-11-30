@@ -119,11 +119,100 @@ def test_a_place_they_named_is_gone_to_directly():
 
 
 def test_the_search_names_the_thing_and_the_town():
-    assert booking_find.query_for("haircut", "", "Vancouver") == "book haircut online in Vancouver"
-    assert booking_find.second_query("haircut", "Vancouver") == "haircut Vancouver online booking"
-    assert booking_find.query_for("dental cleaning", "Maple Grove Dental", "Vancouver") == "Maple Grove Dental Vancouver book online dental cleaning"
-    assert booking_find.query_for("table for 2", "Lupo, Vancouver", "Vancouver") == "Lupo, Vancouver book online table for 2"
-    assert booking_find.query_for("haircut") == "book haircut online near me"
+    assert booking_find.query_for("haircut", "", "Vancouver") == "haircut Vancouver online booking"
+    assert booking_find.second_query("haircut", "Vancouver") == "haircut Vancouver"
+    assert booking_find.query_for("dental cleaning", "Maple Grove Dental", "Vancouver") == "Maple Grove Dental Vancouver dental cleaning online booking"
+    assert booking_find.query_for("table for 2", "Lupo, Vancouver", "Vancouver") == "Lupo, Vancouver table online booking"
+    assert booking_find.query_for("haircut") == "haircut near me online booking"
+
+
+def test_no_search_is_led_with_the_word_book():
+    """Asked "book a dentist cleaning online in Toronto", the fallback search engine answered
+    with Google Books and a bookshop, every time: nine live requests in fifteen found nothing
+    to book on."""
+    asks = ["a haircut", "a chiropractor appointment", "movie tickets for tonight", "a table for two", "an oil change", "a flight to New York", "a hotel room"]
+    for what in asks:
+        for city in ("Toronto", ""):
+            for q in booking_find.queries(what, "", city):
+                assert not q.lower().startswith("book"), q
+                assert (city or "near me") in q, q
+    for q in booking_find.queries("a table", "Lupo", "Vancouver"):
+        assert q.startswith("Lupo Vancouver"), q
+
+
+def test_when_and_how_many_are_left_out_of_the_search():
+    assert booking_find.topic("a haircut for Saturday morning") == "haircut"
+    assert booking_find.topic("a dentist cleaning at 3pm tomorrow") == "dentist cleaning"
+    assert booking_find.topic("a table for two") == "table"
+    assert booking_find.topic("an eye exam") == "eye exam"
+    assert booking_find.topic("tonight") == "tonight"  # never emptied to nothing
+
+
+def test_seats_and_tables_are_asked_for_in_their_own_words():
+    films = booking_find.queries("movie tickets for tonight", "", "Toronto")
+    assert films[0] == "movie theatre Toronto showtimes tickets"
+    tables = booking_find.queries("a table for two", "", "Toronto")
+    assert tables[0] == "restaurant reservations Toronto"
+
+
+def a_hit(title: str, url: str, snippet: str = "") -> Hit:
+    return Hit(title, url, snippet)
+
+
+async def test_results_from_elsewhere_and_pages_that_only_explain_are_left_out():
+    """What the fallback engine really sent for "eye exam Ottawa": an encyclopedia, a hospital's
+    explainer, a journal. And for "massage Vancouver": clinics in another town."""
+    answers = [
+        a_hit("Eye examination - Wikipedia", "https://en.wikipedia.org/wiki/Eye_examination", "An eye examination is a series of tests."),
+        a_hit("Eye Exam: What to Expect", "https://my.clevelandclinic.org/health/diagnostics/eye-exam", "An eye exam checks your vision."),
+        a_hit("Eye exam basics", "https://www.somehealthsite.example/eye-exam", "What an eye exam is and why it matters."),
+        a_hit("Rideau Optometry | Eye exams in Ottawa", "https://rideauoptometry.example/", "Book your eye exam online."),
+        a_hit("Glebe Eye Care - Ottawa", "https://glebeeyecare.example/", "Comprehensive eye exam for the family."),
+        a_hit("Eye exam - Valley Vision", "https://valleyvision.example/", "Book an eye exam in Abbotsford today."),
+    ]
+
+    async def search(query: str, n: int) -> list[Hit]:
+        return answers
+
+    found = await booking_find.find("an eye exam", "", "Ottawa", search=search)
+    assert [o.site for o in found.options] == ["rideauoptometry.example", "glebeeyecare.example"]
+
+
+async def test_the_search_is_put_another_way_only_when_the_first_finds_too_little():
+    asked: list[str] = []
+    thin = [a_hit("Oil prices today", "https://oilmarkets.example/", "Crude oil change this week.")]
+    good = [
+        a_hit("Oil Change in Calgary - Quick Lube", "https://quicklube.example/calgary", "Book online."),
+        a_hit("Calgary Oil Change | North Hill Auto", "https://northhillauto.example/", "Appointments and walk-ins."),
+        a_hit("Oil change Calgary - Bow Tire", "https://bowtire.example/", "Schedule your oil change."),
+    ]
+
+    async def search(query: str, n: int) -> list[Hit]:
+        asked.append(query)
+        return thin if len(asked) == 1 else good
+
+    found = await booking_find.find("an oil change", "", "Calgary", search=search)
+    assert asked == ["oil change Calgary online booking", "oil change Calgary"]  # the third was not needed
+    assert [o.site for o in found.options] == ["quicklube.example", "northhillauto.example", "bowtire.example"]
+    assert found.query == "oil change Calgary online booking"
+
+    asked.clear()
+
+    async def plenty(query: str, n: int) -> list[Hit]:
+        asked.append(query)
+        return good
+
+    await booking_find.find("an oil change", "", "Calgary", search=plenty)
+    assert len(asked) == 1
+
+
+async def test_a_named_place_is_found_on_its_own_page():
+    async def search(query: str, n: int) -> list[Hit]:
+        assert query.startswith("Corner Barbers")
+        return RESULTS
+
+    found = await booking_find.find("a haircut for Saturday", "Corner Barbers", "Vancouver", search=search)
+    assert found.direct is not None and found.direct.site == "cornerbarbers.example"
 
 
 async def test_a_search_that_fails_or_finds_nothing_changes_nothing():
@@ -250,3 +339,22 @@ async def test_no_key_goes_to_a_window_they_keep_private(desk, monkeypatch):
     monkeypatch.setattr(brain.screen, "is_excluded", lambda w: w.title.startswith("Vault"), raising=False)
     note = await brain._quick_action("keys", "zoom in")
     assert Typist.pressed == [] and "private apps" in note
+
+
+# ---------------------------------------------------------------------------- thinking
+def test_the_conversation_model_answers_without_thinking_first(monkeypatch):
+    """On the founder's PC a reply whose words and actions came to 60 tokens wrote 300 to 2,500
+    more in thought before its first word, at about 5 ms each: most of the wait."""
+    from pyxi.companion.brain import make_chat_llm, thinking_for
+    from pyxi.config import PyxiSettings
+
+    monkeypatch.delenv("PYXI_THINKING", raising=False)
+    assert PyxiSettings().thinking == "off"
+    assert thinking_for("off") == {"enabled": False}
+    assert thinking_for("low") == {"effort": "low"}
+    assert thinking_for("default") is None  # left to the model
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    llm = make_chat_llm(PyxiSettings(model="anthropic/claude-haiku-5.5"))
+    assert llm.reasoning == {"enabled": False}
+    monkeypatch.setenv("PYXI_THINKING", "default")
+    assert make_chat_llm(PyxiSettings(model="anthropic/claude-haiku-5.5")).reasoning is None

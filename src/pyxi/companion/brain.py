@@ -7366,8 +7366,18 @@ def make_chat_llm(settings: PyxiSettings) -> LLMProvider:
     from otto.config import infer_provider
 
     if not settings.local_mode and infer_provider(settings.model) == "openrouter":
-        return StreamingChat(settings.model)  # type: ignore[return-value]
+        return StreamingChat(settings.model, reasoning=thinking_for(settings.thinking))  # type: ignore[return-value]
     return make_llm(settings)
+
+
+def thinking_for(how: str) -> dict[str, Any] | None:
+    """OpenRouter's reasoning setting for the chat model (config.thinking): None leaves the
+    model to decide, which is to think before every answer."""
+    if how == "default":
+        return None
+    if how == "off":
+        return {"enabled": False}
+    return {"effort": how}
 
 
 def wants_3d(user_text: str, *, has_model: bool = False) -> bool:
