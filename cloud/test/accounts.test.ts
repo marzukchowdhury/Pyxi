@@ -332,6 +332,32 @@ describe("what chat answers for an account", () => {
     expect((await meOf(store, token)).left_today_usd).toBe(0);
   });
 
+  it("the month's cap on free use never stops someone who pays", async () => {
+    at(Date.UTC(2027, 1, 20, 12));
+    const tight = configFromEnv({ ...ENV, MONTHLY_CAP_USD: "5", HARD_CAP_USD: "50" });
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    store.data.set("spend:all:2027-02", "5"); // everybody together has used the free cap
+    // On the trial: stopped, and told what to do about it. No mention of a beta.
+    const free = await ask(store, token, never, tight);
+    expect(free.status).toBe(429);
+    const said = ((await free.json()) as { error: { code: string; message: string } }).error;
+    expect([said.code, said.message]).toEqual(["busy_this_month", "Pyxi's free use is at its limit for this month. Choose a plan to carry on, or come back next month."]);
+    // The same account once it pays: held to its own plan, not to what everyone else spent.
+    setPaid(store, { plan: "pro", status: "active", period_end: Date.UTC(2027, 2, 15) });
+    expect((await ask(store, token, costing(0.01), tight)).status).toBe(200);
+    // The last stop against a runaway bill holds for everyone, and blames nothing of theirs.
+    store.data.set("spend:all:2027-02", "50");
+    const all = await ask(store, token, never, tight);
+    expect(all.status).toBe(429);
+    expect(((await all.json()) as { error: { message: string } }).error.message).toContain("a problem on our side, not with your plan");
+    // The founder can see where the month stands.
+    const founder = configFromEnv({ ...ENV, ADMIN_TOKEN: "founder-secret" });
+    const looked = await adminAccount(store, founder, post("/api/admin/account", { email: "anna@example.com" }, { Authorization: "Bearer founder-secret" }));
+    const seen = (await looked.json()) as Record<string, number>;
+    expect([seen.all_users_this_month_usd, seen.free_use_cap_usd, seen.hard_cap_usd]).toEqual([50, 50, 1000]);
+  });
+
   it("paid: the plan's monthly allowance, with the day it resets in the agreed sentence", async () => {
     at(Date.UTC(2027, 1, 20, 12));
     const store = new MemoryStore();

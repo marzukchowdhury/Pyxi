@@ -2,7 +2,7 @@
 // user inside a daily allowance and the whole beta inside a monthly cap. The founder's
 // OpenRouter key lives only here (an environment variable), never on anyone's PC.
 
-import { type AccountRecord, accountGate, accountOf, accountUsage, accountView, spendKey } from "./accounts.js";
+import { type AccountRecord, accountGate, accountOf, accountUsage, accountView, spendKey, standing } from "./accounts.js";
 import type { Store } from "./store.js";
 import { bearer, clientIp, json, randomToken, sameSecret, sha256 } from "./util.js";
 
@@ -35,7 +35,11 @@ export interface Config {
   inviteCodes: Set<string>;
   usesPerCode: number;
   dailyLimitUsd: number;
+  /** The most that free use (trials, invite codes) may cost in a month, all users together. */
   monthlyCapUsd: number;
+  /** The most that everything may cost in a month, paid plans included: a last stop against a
+   * runaway bill, set far above what real use comes to. */
+  hardCapUsd: number;
   models: Set<string>;
   maxTokens: number;
   /** Models allowed only to transcribe speech (Bengali listening), never to chat. */
@@ -91,6 +95,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     usesPerCode: Number(env.USES_PER_CODE ?? 3),
     dailyLimitUsd: Number(env.DAILY_LIMIT_USD ?? 0.25),
     monthlyCapUsd: Number(env.MONTHLY_CAP_USD ?? 20),
+    hardCapUsd: Number(env.HARD_CAP_USD ?? 1000),
     models: new Set(list(env.ALLOWED_MODELS).length ? list(env.ALLOWED_MODELS) : DEFAULT_MODELS),
     maxTokens: Number(env.MAX_TOKENS ?? 16000), // detailed 3D models ask for 12000
     earsModels: new Set(env.EARS_MODELS !== undefined ? list(env.EARS_MODELS) : DEFAULT_EARS_MODELS),
@@ -310,8 +315,22 @@ export async function chat(
       return json({ error: { message: "You've used today's Pyxi beta allowance. It resets at midnight UTC." } }, 429);
   }
   const all = Number((await store.get(`spend:all:${month()}`)) ?? 0);
-  if (all >= cfg.monthlyCapUsd)
-    return json({ error: { message: "The Pyxi beta is at its limit for this month. Back soon." } }, 429);
+  // The monthly cap is for free use. Someone who pays is held to their own plan's allowance
+  // (accountGate, above) and never to what everybody else spent: live, one setting left at
+  // its default would have told every paying customer "at its limit for this month".
+  const paying = Boolean(who.account) && ["active", "past_due"].includes(standing(who.account as AccountRecord, cfg).status);
+  if (all >= cfg.hardCapUsd || (!paying && all >= cfg.monthlyCapUsd))
+    return json(
+      {
+        error: {
+          code: "busy_this_month",
+          message: paying
+            ? "Pyxi can't answer right now. That's a problem on our side, not with your plan. Please try again later."
+            : "Pyxi's free use is at its limit for this month. Choose a plan to carry on, or come back next month.",
+        },
+      },
+      429,
+    );
 
   let body: Record<string, unknown>;
   try {

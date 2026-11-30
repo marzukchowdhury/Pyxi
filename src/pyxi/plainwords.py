@@ -177,6 +177,8 @@ class Plain:
 
 _BETA_SAID = re.compile(
     r"(You've used today's Pyxi beta allowance[^\"'}]*|The Pyxi beta is at its limit[^\"'}]*|"
+    # The month's caps (cloud/lib/beta.ts): the server's own sentence is the one to say.
+    r"Pyxi's free use is at its limit for this month[^\"'}]*|Pyxi can't answer right now\. That's a problem on our side[^\"'}]*|"
     r"Sign in to the Pyxi beta first[^\"'}]*|Sign in to Pyxi to carry on\.)"
 )
 _NO_NET = re.compile(

@@ -340,5 +340,10 @@ export async function adminAccount(store: Store, cfg: Config, req: Request): Pro
     stripe_subscription: acct.subscription || null,
     spent_trial_usd: Number((await store.get(`spend:trial:${acct.sub}`)) ?? 0),
     spent_this_month_usd: Number((await store.get(`spend:acct:${acct.sub}:${monthOf(now)}`)) ?? 0),
+    // Everybody's model cost this month, and the two caps it is held to: the founder's one
+    // look at whether the service is near a limit.
+    all_users_this_month_usd: Number((await store.get(`spend:all:${monthOf(now)}`)) ?? 0),
+    free_use_cap_usd: cfg.monthlyCapUsd,
+    hard_cap_usd: cfg.hardCapUsd,
   });
 }
