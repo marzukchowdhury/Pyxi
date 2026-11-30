@@ -3,6 +3,11 @@
 // A clip costs nothing until it is needed: every <video data-loop> has preload="none" and a
 // poster, starts only when it scrolls into view, and stops when it leaves. With "reduce motion"
 // on, nothing plays by itself: the poster stays, with a play button on it.
+//
+// Only ONE clip plays at a time: the one nearest the middle of the window. Where two or three
+// were on screen together they all played, and the whole page ran at half its frame rate there
+// (measured: 30 frames a second with them, 60 without; nothing else on the page cost a frame).
+// The others wait on the frame they stopped at, and carry on when they are the nearest.
 import "./home.css";
 
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches && !document.documentElement.classList.contains("force-motion");
@@ -12,7 +17,38 @@ const loops = [...document.querySelectorAll("video[data-loop]")];
 const state = new WeakMap(); // video -> { seen, stopped }: on screen, and paused by hand
 
 function play(video) {
+  if (!video.paused) return;
   video.play().catch(() => {}); // a browser that refuses autoplay keeps the poster and the button
+}
+
+let chosen = null; // a clip they pressed play on, while it stays on screen
+
+/** Which clip may play now: theirs if they chose one, else the nearest to the middle. */
+function nearest() {
+  const can = loops.filter((v) => {
+    const s = state.get(v);
+    return s && s.seen && !s.stopped && !v.hidden;
+  });
+  if (chosen && can.includes(chosen)) return chosen;
+  chosen = null;
+  const mid = innerHeight / 2;
+  let best = null;
+  let gap = Infinity;
+  for (const v of can) {
+    const r = v.getBoundingClientRect();
+    const d = Math.abs((r.top + r.bottom) / 2 - mid);
+    if (d < gap) [best, gap] = [v, d];
+  }
+  return best;
+}
+
+/** Play that one and hold the rest. */
+function settle() {
+  const one = document.hidden ? null : nearest();
+  for (const v of loops) {
+    if (v === one) play(v);
+    else if (!v.paused) v.pause();
+  }
 }
 
 for (const video of loops) {
@@ -29,8 +65,11 @@ for (const video of loops) {
   button.hidden = false;
   button.addEventListener("click", () => {
     s.stopped = !video.paused;
+    // Pressing play on a clip is choosing it: it plays even if another is nearer the middle.
+    chosen = video.paused ? video : null;
     if (video.paused) play(video);
     else video.pause();
+    settle();
   });
   video.addEventListener("play", label);
   video.addEventListener("pause", label);
@@ -44,21 +83,26 @@ if ("IntersectionObserver" in window) {
         const video = e.target;
         const s = state.get(video);
         s.seen = e.isIntersecting;
-        if (video.hidden) continue;
-        if (s.seen && !s.stopped && !document.hidden) play(video);
-        else if (!s.seen) video.pause();
       }
+      settle();
     },
     { threshold: 0.35 },
   );
   loops.forEach((v) => watch.observe(v));
-  document.addEventListener("visibilitychange", () => {
-    for (const v of loops) {
-      const s = state.get(v);
-      if (document.hidden) v.pause();
-      else if (s.seen && !s.stopped && !v.hidden) play(v);
-    }
-  });
+  document.addEventListener("visibilitychange", settle);
+  // Which clip is nearest changes as they scroll, with both still on screen: look again, at
+  // most once a frame and only while more than one could play.
+  let looking = 0;
+  addEventListener(
+    "scroll",
+    () => {
+      looking ||= requestAnimationFrame(() => {
+        looking = 0;
+        if (loops.filter((v) => state.get(v).seen).length > 1) settle();
+      });
+    },
+    { passive: true },
+  );
 }
 
 // ------------------------------------------------------------------ the film, with sound
@@ -73,8 +117,7 @@ if (film) {
     full.hidden = true;
     loop.hidden = false;
     film.classList.remove("playing");
-    const s = state.get(loop);
-    if (s.seen && !s.stopped) play(loop);
+    settle();
   };
   start.addEventListener("click", () => {
     loop.pause();
