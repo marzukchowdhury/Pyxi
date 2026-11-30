@@ -16,6 +16,8 @@
 //   ADMIN_TOKEN=... node admin.ts revoke-mail anna@example.com      take that back
 //   ADMIN_TOKEN=... node admin.ts set-allowance anna@example.com 5  let them spend up to $5 (0: back to the plan's)
 //
+//   ADMIN_TOKEN=... node admin.ts signups                  who has signed up: totals, and the fifty newest
+//
 //   ADMIN_TOKEN=... node admin.ts switches                 what is paused or blocked now
 //   ADMIN_TOKEN=... node admin.ts pause                    stop every reply (an incident); "pause <sentence>" says it your way
 //   ADMIN_TOKEN=... node admin.ts resume                   start again
@@ -30,6 +32,7 @@ export const USAGE =
   "usage: node admin.ts revoke-all | revoke-user <id> | revoke-code <CODE> | restore-all | restore-user <id> | restore-code <CODE>\n" +
   "       node admin.ts account <email> | extend-trial <email> <days> | revoke-account <email> | restore-account <email> | erase-account <email>\n" +
   "       node admin.ts grant-mail <email> | revoke-mail <email> | set-allowance <email> <usd>\n" +
+  "       node admin.ts signups\n" +
   "       node admin.ts switches | pause [sentence] | resume | block-version <version> | unblock-version <version>";
 
 /** The switch route's body for a command, or null if the command isn't one. */
@@ -97,7 +100,7 @@ export async function run(
   out: (line: string) => void = console.log,
 ): Promise<number> {
   const [command = "", arg = "", extra = ""] = argv;
-  const account = accountBodyFor(command, arg, extra);
+  const account = command === "signups" ? { signups: true } : accountBodyFor(command, arg, extra);
   const flip = account ? null : switchBodyFor(command, command === "pause" ? argv.slice(1).join(" ") : arg);
   const body = account ?? flip ?? bodyFor(command, arg);
   if (!body) {

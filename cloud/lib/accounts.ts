@@ -3,6 +3,7 @@
 // What is kept per account is listed in cloud/README.md; test/accounts.test.ts proves the list.
 
 import type { Config, PaidPlan } from "./beta.js";
+import { alert } from "./alert.js";
 import { type KeySource, verifyGoogleIdToken } from "./google.js";
 import type { Store } from "./store.js";
 import { bearer, fail, json, overLimit, randomToken, sameSecret, sha256, tooMany } from "./util.js";
@@ -231,6 +232,8 @@ export async function signIn(store: Store, cfg: Config, req: Request, keys: KeyS
       acct = { ...fresh, trial_ends: now };
       await saveAccount(store, acct);
     }
+    // The founder hears of each new sign-up (never who: "admin.ts signups" shows that).
+    await alert(store, cfg.alertUrl, `signup:${user.sub}`, "someone new signed up.", 3600);
   } else {
     const existing = await accountOf(store, user.sub);
     if (!existing) return fail(401, "bad_sign_in", WORDS.bad_sign_in);
@@ -284,6 +287,33 @@ export async function signOut(store: Store, req: Request): Promise<Response> {
   return json({ ok: true });
 }
 
+/** Who has signed up, for the founder ({"signups": true} on the admin route; admin.ts
+ * "signups"): how many accounts there are and where they stand, how many arrived today and
+ * in the last 7 and 30 days, and the fifty newest with their email, when they signed up and
+ * their plan. Nothing here is new information: it is the accounts the server already keeps,
+ * read in one go instead of one email at a time. */
+export async function signups(store: Store, cfg: Config, now = Date.now()) {
+  const keys = await store.keys("acct:", 5000);
+  const all: AccountRecord[] = [];
+  for (let i = 0; i < keys.length; i += 25) {
+    const page = await Promise.all(keys.slice(i, i + 25).map((k) => store.get(k)));
+    for (const raw of page) if (raw) all.push(JSON.parse(raw) as AccountRecord);
+  }
+  const live = all.filter((a) => !a.erased);
+  const count = (ms: number) => live.filter((a) => now - a.created < ms).length;
+  const by: Record<string, number> = {};
+  for (const a of live) {
+    const s = standing(a, cfg, now);
+    const what = s.status === "trial" ? "on trial" : s.status === "active" ? `paying (${s.plan})` : s.status === "past_due" ? "payment failed" : a.subscription ? "plan ended" : "trial ended, never paid";
+    by[what] = (by[what] ?? 0) + 1;
+  }
+  const newest = [...live].sort((a, b) => b.created - a.created).slice(0, 50).map((a) => {
+    const s = standing(a, cfg, now);
+    return { email: a.email, signed_up: new Date(a.created).toISOString(), plan: s.plan, status: s.status };
+  });
+  return { ok: true, accounts: live.length, today: count(DAY_MS), last_7_days: count(7 * DAY_MS), last_30_days: count(30 * DAY_MS), where_they_stand: by, newest };
+}
+
 /** POST /api/admin/account (Bearer ADMIN_TOKEN), for the founder (cloud/admin.ts calls it):
  * {"email": "..."} shows the account: plan, status, spend, Stripe ids;
  * add "extend_trial_days": N to give N more days of trial (and a fresh trial allowance);
@@ -294,6 +324,7 @@ export async function adminAccount(store: Store, cfg: Config, req: Request): Pro
   if (!cfg.adminToken) return json({ error: "not found" }, 404);
   if (!(await sameSecret(bearer(req), cfg.adminToken))) return json({ error: "not allowed" }, 403);
   const body = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  if (body.signups === true) return json(await signups(store, cfg));
   const email = String(body.email ?? "").trim().toLowerCase();
   if (!email.includes("@")) return json({ error: 'Send {"email": "..."}.' }, 400);
   const sub = await store.get(await emailKey(email));

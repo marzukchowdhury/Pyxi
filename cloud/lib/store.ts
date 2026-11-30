@@ -10,6 +10,9 @@ export interface Store {
   del(key: string): Promise<void>;
   /** Set only if the key doesn't exist yet; true when this call created it. */
   add(key: string, value: string, ttlSeconds?: number): Promise<boolean>;
+  /** Every key that starts with `prefix` (at most `max`). For the founder's own lists only:
+   * nothing a user's request does ever walks the store. */
+  keys(prefix: string, max?: number): Promise<string[]>;
 }
 
 export class MemoryStore implements Store {
@@ -32,6 +35,9 @@ export class MemoryStore implements Store {
     if (this.data.has(key)) return false;
     this.data.set(key, value);
     return true;
+  }
+  async keys(prefix: string, max = 5000) {
+    return [...this.data.keys()].filter((k) => k.startsWith(prefix)).slice(0, max);
   }
 }
 
@@ -70,6 +76,17 @@ export class UpstashStore implements Store {
   async add(key: string, value: string, ttlSeconds?: number) {
     const done = await (ttlSeconds ? this.call("SET", key, value, "NX", "EX", ttlSeconds) : this.call("SET", key, value, "NX"));
     return done !== null;
+  }
+  async keys(prefix: string, max = 5000) {
+    const found: string[] = [];
+    let cursor = "0";
+    for (let i = 0; i < 200 && found.length < max; i++) {
+      const [next, page] = (await this.call("SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", 500)) as [string, string[]];
+      found.push(...page);
+      cursor = String(next);
+      if (cursor === "0") break;
+    }
+    return found.slice(0, max);
   }
 }
 

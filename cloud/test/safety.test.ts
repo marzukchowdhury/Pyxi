@@ -447,3 +447,32 @@ describe("two routes share a function with another (Vercel's free plan allows tw
     ]);
   });
 });
+
+describe("who has signed up", () => {
+  it("lists the accounts for the founder: totals, where they stand, and the newest first", async () => {
+    const store = new MemoryStore();
+    await signedIn(store, paidCfg, { sub: "108000000000000000011", email: "first@example.com" });
+    await signedIn(store, paidCfg, { sub: "108000000000000000012", email: "second@example.com" });
+    const res = await adminAccount(store, paidCfg, post("/api/admin/account", { signups: true }, as(ADMIN)));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { accounts: number; today: number; last_7_days: number; where_they_stand: Record<string, number>; newest: { email: string; plan: string; status: string }[] };
+    expect(body).toMatchObject({ accounts: 2, today: 2, last_7_days: 2, where_they_stand: { "on trial": 2 } });
+    expect(body.newest.map((n) => n.email).sort()).toEqual(["first@example.com", "second@example.com"]);
+    expect(body.newest[0]).toMatchObject({ plan: "trial", status: "trial" });
+    // Only with the admin token.
+    expect((await adminAccount(store, paidCfg, post("/api/admin/account", { signups: true }, as("wrong")))).status).toBe(403);
+  });
+
+  it("tells the founder that someone new signed up, once, and never who", async () => {
+    const store = new MemoryStore();
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      sent.push(String(init?.body));
+      return new Response("ok");
+    });
+    await signedIn(store, alertCfg, { sub: "108000000000000000021", email: "new@example.com" });
+    await signedIn(store, alertCfg, { sub: "108000000000000000021", email: "new@example.com" }); // signing in again
+    vi.unstubAllGlobals();
+    expect(sent).toEqual(["Pyxi: someone new signed up."]);
+  });
+});

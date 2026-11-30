@@ -162,7 +162,8 @@ Keep `ADMIN_TOKEN` as safe as the OpenRouter key: it can't spend money, but it c
 - OpenRouter refuses the server's key, so nobody can get a reply (at most once an hour);
 - the model key has under $5 left before its limit, or none (at most twice a day);
 - the month's model cost passes 50%, 80% and 100% of `MONTHLY_CAP_USD` or `HARD_CAP_USD`;
-- a subscription has a price that isn't one of the six.
+- a subscription has a price that isn't one of the six;
+- someone new signs up (it says only that; `node admin.ts signups` shows who: totals, where they stand, and the fifty newest).
 
 An alert never carries anyone's email or anything they typed: an account is named by its Stripe customer id.
 
