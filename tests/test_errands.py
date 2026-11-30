@@ -58,7 +58,7 @@ def connect(brain) -> FakeCalendar:
 
 def test_only_addresses_the_user_said():
     assert said_by_user(["Nabiha.R@example.com"], "set it up with nabiha.r@example.com please")
-    assert not said_by_user(["nabiha@gmail.com"], "set it up with nabiha.r@example.com")
+    assert not said_by_user(["nabiha@example.com"], "set it up with nabiha.r@example.com")
     assert not said_by_user([], "anything")
 
 
