@@ -207,3 +207,46 @@ async def test_a_search_that_finds_nothing_books_the_old_way(booker, monkeypatch
     monkeypatch.setattr(booking_find, "find", search)
     assert await brain._book({"what": "a haircut"}) is None
     assert started == [{"agent": "scout", "start_url": None, "kind": "booking"}]
+
+
+async def test_a_key_that_changes_their_work_asks_first(desk, monkeypatch):
+    brain, _state = desk
+    asked: list[dict] = []
+    answer = {"ok": False}
+
+    async def card(kind, **kw):
+        asked.append(kw)
+        return answer["ok"]
+
+    monkeypatch.setattr(brain.hub, "request", card)
+    monkeypatch.setattr(brain, "_hands_always", lambda: False)
+    # Looking only: pressed at once, no card.
+    assert await brain._quick_action("keys", "zoom in") is None and asked == []
+    # Changing: a card first, and "no" presses nothing.
+    Typist.pressed = []
+    note = await brain._quick_action("keys", "paste")
+    assert len(asked) == 1 and "ctrl+v" in asked[0]["action"] and asked[0]["always"] == "Always allow"
+    assert Typist.pressed == [] and "nothing was pressed" in note
+    answer["ok"] = True
+    assert await brain._quick_action("keys", "save") is None and Typist.pressed == ["ctrl+s"]
+    # With "Always allow" standing there is no card, until Pyxi has read outside content.
+    asked.clear()
+    monkeypatch.setattr(brain, "_hands_always", lambda: True)
+    assert await brain._quick_action("keys", "undo") is None and asked == []
+    brain._turn_reads = [("a web page", "text")]
+    assert await brain._quick_action("keys", "cut") is None
+    assert len(asked) == 1 and "just read a web page" in asked[0]["reason"] and "always" not in asked[0]
+    # A routine never presses one: nobody asked just now.
+    brain._synthetic = True
+    Typist.pressed = []
+    assert "only pressed when they ask" in await brain._quick_action("keys", "paste") and Typist.pressed == []
+
+
+async def test_no_key_goes_to_a_window_they_keep_private(desk, monkeypatch):
+    from pyxi import windows
+
+    brain, _state = desk
+    monkeypatch.setattr(windows, "open_windows", lambda minimized=False: [(42, "Vault - Passwords", "vault.exe")])
+    monkeypatch.setattr(brain.screen, "is_excluded", lambda w: w.title.startswith("Vault"), raising=False)
+    note = await brain._quick_action("keys", "zoom in")
+    assert Typist.pressed == [] and "private apps" in note

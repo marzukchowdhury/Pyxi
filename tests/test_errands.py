@@ -57,8 +57,8 @@ def connect(brain) -> FakeCalendar:
 
 
 def test_only_addresses_the_user_said():
-    assert said_by_user(["NabihaTR21@gmail.com"], "set it up with nabihatr21@gmail.com please")
-    assert not said_by_user(["nabiha@gmail.com"], "set it up with nabihatr21@gmail.com")
+    assert said_by_user(["Nabiha.R@example.com"], "set it up with nabiha.r@example.com please")
+    assert not said_by_user(["nabiha@gmail.com"], "set it up with nabiha.r@example.com")
     assert not said_by_user([], "anything")
 
 
@@ -72,13 +72,13 @@ def test_the_model_always_knows_the_date():
 
 async def test_meeting_errand_is_quiet_checked_and_lands_in_the_notch(settings):
     start = tomorrow_at(15)
-    said = "set up a google calendar meeting with nabihatr21@gmail.com tomorrow at 3pm"
+    said = "set up a google calendar meeting with nabiha.r@example.com tomorrow at 3pm"
     llm = Script(
         [
             (
                 "errand",
                 {
-                    "task": "Create a 30-minute Google Calendar meeting 'Catch up' tomorrow at 3pm with nabihatr21@gmail.com, with a Meet link."
+                    "task": "Create a 30-minute Google Calendar meeting 'Catch up' tomorrow at 3pm with nabiha.r@example.com, with a Meet link."
                 },
             ),
             ("say", {"text": "On it, I'll let you know when it's set."}),
@@ -91,7 +91,7 @@ async def test_meeting_errand_is_quiet_checked_and_lands_in_the_notch(settings):
                     "title": "Catch up",
                     "start": start.strftime("%Y-%m-%dT%H:%M"),
                     "minutes": 30,
-                    "attendees": ["nabihatr21@gmail.com"],
+                    "attendees": ["nabiha.r@example.com"],
                 },
             )
         ],
@@ -123,7 +123,7 @@ async def test_meeting_errand_is_quiet_checked_and_lands_in_the_notch(settings):
     [made] = cal.created
     # Google wants full RFC 3339 times, seconds included (without them it answers 400).
     assert made["start"] == {"dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": TZ}
-    assert made["attendees"] == [{"email": "nabihatr21@gmail.com"}]
+    assert made["attendees"] == [{"email": "nabiha.r@example.com"}]
     assert "conferenceData" in made and cal.params[-1]["conferenceDataVersion"] == 1
     [ready] = rec.of("job_ready")
     assert ready["ok"] and ready["title"] == "Meeting set with Nabiha"

@@ -1510,6 +1510,42 @@ class Brain:
             await asyncio.sleep(0.2)
             if windows.foreground() != target:
                 return "keys: Windows wouldn't bring that window to the front, so nothing was pressed. Do it with use_computer instead."
+        # A window they keep from Pyxi gets no keys either.
+        if target:
+            from pyxi.screen.context import WindowInfo
+
+            title, exe = next(((t, e) for h, t, e in windows.open_windows() if h == target), ("", ""))
+            is_excluded = getattr(self.screen, "is_excluded", None)
+            if is_excluded and title and is_excluded(WindowInfo(title, exe)):
+                return "keys: that window is one of their private apps, so Pyxi leaves it alone. Tell them, briefly."
+        if name in shortcuts.CHANGES:
+            # The keyboard used on their work: only after Allow, as with the mouse (the same
+            # card and the same "Always allow"), and asked afresh after reading outside content.
+            if getattr(self, "_synthetic", False):
+                return f"keys: {name} changes their work, so it is only pressed when they ask for it themselves."
+            read = sorted({label for label, _ in getattr(self, "_turn_reads", [])})
+            if read or not self._hands_always():
+                fresh = f"This asks again because Pyxi just read {', '.join(read)}.\n" if read else ""
+                ok = await self.hub.request(
+                    "confirm",
+                    timeout=120,
+                    job_id="",
+                    agent="Pyxi",
+                    action=f"Press {' then '.join(dict.fromkeys(keys))} ({name}) in the window in front",
+                    reason=fresh + "That is one key press, in the window you're in. Anything that sends, "
+                    "buys, posts or deletes asks you again.",
+                    **({} if read else {"always": "Always allow"}),
+                )
+                if ok == "always":
+                    from pyxi import grants
+
+                    grants.grant(self.settings.data_dir, "hands")
+                    await self.hub.emit("grants", grants=grants.public(self.settings.data_dir))
+                elif not ok:
+                    return "keys: they said no, so nothing was pressed. Say that's fine, in a few words."
+                if name not in shortcuts.ANYWHERE:
+                    windows.focus(target)
+                    await asyncio.sleep(0.15)
         typist = hands.Hands()
         for key in keys:
             # Each key goes to that window or to nothing: if another came to the front, stop.

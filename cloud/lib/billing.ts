@@ -134,6 +134,45 @@ export function applySubscription(cfg: Config, acct: AccountRecord, sub: Subscri
   return null; // "incomplete" (first payment not finished) grants nothing
 }
 
+const RECONCILE_S = 300; // at most one look at Stripe per account in five minutes
+
+/** Ask Stripe where an account's subscription stands, when what the server has written down
+ * may be out of date: the paid period has run out with no word of a renewal, a payment was
+ * failing, or there is a Stripe customer and no plan (they may have just paid, and the event
+ * that says so is late or lost). The webhook is how the server normally hears; this is for
+ * when it didn't, so that someone who has paid is never refused over a missed event.
+ *
+ * Only ever reads Stripe's own record for the account's own customer, and writes what it finds
+ * the same way the webhook does. Stripe out of reach changes nothing. Returns the account as
+ * it now is. */
+export async function reconcile(store: Store, cfg: Config, acct: AccountRecord, stripe: Stripe | null, now = Date.now()): Promise<AccountRecord> {
+  if (!stripe || !billingOn(cfg) || acct.erased || !acct.customer) return acct;
+  const onPlan = acct.status === "active" || acct.status === "past_due";
+  const due = acct.status === "past_due" || (acct.status === "active" && acct.period_end > 0 && now > acct.period_end) || !onPlan;
+  if (!due) return acct;
+  const key = `recon:${acct.sub}`;
+  if ((await store.get(key)) !== null) return acct;
+  await store.set(key, "1", RECONCILE_S);
+  try {
+    let found: Subscription | null | undefined;
+    if (onPlan && acct.subscription) {
+      found = (await stripe.getSubscription(acct.subscription)) ?? { id: acct.subscription, customer: acct.customer, status: "canceled", price: "", periodEnd: 0, cancels: false };
+    } else {
+      const theirs = (await stripe.listSubscriptions(acct.customer)).filter((s) => s.customer === acct.customer);
+      found = theirs.find((s) => LIVE.has(s.status)); // a running one, if there is one
+    }
+    if (!found || found.customer !== acct.customer) return acct;
+    const next = applySubscription(cfg, acct, found, now);
+    if (next && next !== "unknown_price") {
+      await saveAccount(store, next);
+      return next;
+    }
+  } catch {
+    // Stripe couldn't be reached: the account stays as it was, and the next look tries again.
+  }
+  return acct;
+}
+
 /** POST /api/billing/webhook: Stripe's events. The signature is checked over the raw bytes of
  * the body before anything is read from it. An event seen before answers at once. */
 export async function webhook(store: Store, cfg: Config, req: Request, stripe: Stripe | null): Promise<Response> {

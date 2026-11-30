@@ -110,6 +110,11 @@ export class FakeStripe implements Stripe {
     if (this.down) throw new Error("stripe down");
     return this.subs.get(id) ?? null;
   }
+  async listSubscriptions(customer: string) {
+    this.lookups += 1;
+    if (this.down) throw new Error("stripe down");
+    return [...this.subs.values()].filter((s) => s.customer === customer).reverse();
+  }
   /** Say what a subscription is now. */
   put(id: string, customer: string, status: string, price: string, periodEnd = Date.now() + 30 * 86_400_000, cancels = false) {
     this.subs.set(id, { id, customer, status, price, periodEnd, cancels });

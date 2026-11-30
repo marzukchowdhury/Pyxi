@@ -9,7 +9,7 @@ For builders: the [threat model](docs/THREAT_MODEL.md) and the [pre-release chec
 **Please don't open a public issue for a security problem.** Report it privately instead:
 
 - on GitHub: the repository's **Security** tab, then **Report a vulnerability**; or
-- by email: **[security contact email]**.
+- by email: **support@heypyxi.com**.
 
 Tell us what you found, how to reproduce it, the Pyxi version (Settings, or `pyxi --version`), and what someone could do with it. A short video or a proof of concept helps. Please don't include anyone's real data.
 

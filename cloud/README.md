@@ -22,6 +22,10 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `spend:all:<month>` | the whole service's cost that month | about 40 days |
 | `evt:<Stripe event id>` | that this Stripe event was already handled (nothing from inside the event) | 7 days |
 | `rl:join:<hash of the IP address>:<hour>`, `rl:auth:...`, `rl:bill:...` | join, sign-in and payment-page tries from one address in that hour | 1 hour |
+| `rl:chat:<token hash>:<minute>` | how many model calls that device made in that minute (at most `CHAT_PER_MINUTE`, 90 unless set) | 2 minutes |
+| `recon:<account id>` | that Stripe was asked about this account's subscription in the last five minutes | 5 minutes |
+| `mail:<hash of an email address>` | that the founder let this address connect Gmail (`admin.ts grant-mail`) | until taken back |
+| `allow:<hash of an email address>` | a bigger allowance the founder gave this address, in USD (`admin.ts set-allowance`) | until taken back |
 | `revoked:<device id>`, `revoked-code:<CODE>`, `revoked-before` | what the founder revoked | until restored |
 
 `test/beta.test.ts` checks this twice: once for a tester (a join and two chats) and once for an account (sign-in on two devices, chats, checkout, every Stripe event with card details inside it, the portal, an admin lookup, sign-out). Each time the store holds only these keys, the account record has only the fields listed, and there is no prompt, reply, token, Google token, name, card detail, secret or IP address anywhere in it. Vercel and Upstash keep their own standard request logs (time, path, status, IP), under their own policies. On OpenRouter, turn off prompt logging and "use my data for training" for the key's account.

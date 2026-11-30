@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminAccount, config, signIn, signInWeb, signOut, WORDS } from "../lib/accounts.js";
-import { chat, configFromEnv, join, me, notSignedIn } from "../lib/beta.js";
+import { chat, roughCost, configFromEnv, join, me, notSignedIn } from "../lib/beta.js";
 import { googleKeys, verifyGoogleIdToken } from "../lib/google.js";
 import { MemoryStore } from "../lib/store.js";
 import { as, cfg, CLIENT_ID, ENV, errorOf, post, type Signer, signer, stored } from "./helpers.js";
@@ -330,6 +330,44 @@ describe("what chat answers for an account", () => {
     expect(err.code).toBe("allowance_used");
     expect(err.message).toBe(WORDS.trial_allowance_used);
     expect((await meOf(store, token)).left_today_usd).toBe(0);
+  });
+
+  it("a reply that is cut off is still counted, by a fair guess", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    // The model starts to answer; the app hangs up before the chunk that carries the cost.
+    const hung = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(ctrl) {
+            ctrl.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"' + "word ".repeat(400) + '"}}]}\n\n'));
+          },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const res = await chat(store, cfg, post("/api/v1/chat/completions", { model: MODEL, stream: true, messages: [{ role: "user", content: "x".repeat(4000) }] }, as(token)), hung);
+    const reader = res.body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    const spent = Number(store.data.get("spend:trial:108000000000000000001") ?? 0);
+    expect(spent).toBeGreaterThan(0); // it used to be nothing at all
+    expect(spent).toBeLessThan(0.01); // and a guess, not a fine
+    expect(roughCost("anthropic/claude-opus-5.5", 4000, 0)).toBeCloseTo(0.004, 5);
+    expect(roughCost("anthropic/claude-haiku-5.5", 10_000_000, 0)).toBeCloseTo(0.004, 5); // a screenshot's bytes are capped
+  });
+
+  it("one device can't ask without limit", async () => {
+    at(T0);
+    const few = configFromEnv({ ...ENV, CHAT_PER_MINUTE: "3" });
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    for (let i = 0; i < 3; i++) expect((await ask(store, token, costing(0.001), few)).status).toBe(200);
+    const res = await ask(store, token, never, few);
+    expect(res.status).toBe(429);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("too_fast");
+    at(T0 + 61_000); // the next minute
+    expect((await ask(store, token, costing(0.001), few)).status).toBe(200);
   });
 
   it("the month's cap on free use never stops someone who pays", async () => {

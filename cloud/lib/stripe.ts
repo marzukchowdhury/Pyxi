@@ -27,6 +27,8 @@ export interface Stripe {
   createPortal(customer: string, returnUrl: string): Promise<string>;
   /** The subscription as it is now, or null if Stripe has none with that id. */
   getSubscription(id: string): Promise<Subscription | null>;
+  /** A customer's subscriptions, newest first, ended ones included (at most five). */
+  listSubscriptions(customer: string): Promise<Subscription[]>;
 }
 
 const idOf = (v: unknown): string =>
@@ -81,6 +83,13 @@ export function stripeFromKey(key: string, fetchImpl: typeof fetch = fetch): Str
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`stripe subscriptions: ${res.status}`);
       return readSubscription((await res.json()) as Record<string, unknown>);
+    },
+    async listSubscriptions(customer) {
+      if (!/^cus_[A-Za-z0-9]+$/.test(customer)) return [];
+      const res = await call("GET", `subscriptions?customer=${customer}&status=all&limit=5`);
+      if (!res.ok) throw new Error(`stripe subscriptions: ${res.status}`);
+      const data = ((await res.json()) as { data?: Record<string, unknown>[] }).data ?? [];
+      return data.map(readSubscription);
     },
   };
 }

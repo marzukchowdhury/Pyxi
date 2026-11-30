@@ -6,9 +6,15 @@ a model answer, a click, another look. Live, "zoom in on this page a bit" took 4
 app already has a key for it, the same in nearly every app, and a key press takes a fifth of a
 second.
 
-Only what is on this list is pressed: plain, everyday keys that undo with one more key press
-or change nothing that matters. Nothing here closes a window, deletes, sends, or signs out:
-those stay with the mouse and its cards (companion/operator.py).
+Only what is on this list is pressed. Nothing here closes a window, deletes, sends, or signs
+out: those stay with the mouse and its cards (companion/operator.py).
+
+Two kinds. A key that only changes what they are LOOKING at (zoom, scroll, back, full screen,
+where a window sits) is pressed at once. A key that CHANGES something (save, paste, cut,
+undo, bold, rename, print) is the keyboard being used on their work, and Pyxi's promise is
+that this happens only after Allow: it gets the same card the mouse gets, the same "Always
+allow", and a fresh card after Pyxi has read a page, a mail or a document, since the idea may
+have come from there. Neither kind is pressed in a window they keep private.
 """
 
 from __future__ import annotations
@@ -57,6 +63,11 @@ KEYS: dict[str, list[str]] = {
     "history": ["ctrl+h"],
     "bookmark": ["ctrl+d"],
 }
+# These change their work or what is on the clipboard: asked about first (see above).
+CHANGES = {
+    "save", "undo", "redo", "select all", "copy", "cut", "paste", "bold", "italic",
+    "underline", "print", "new window", "rename", "bookmark", "screenshot",
+}  # fmt: skip
 # These repeat sensibly ("zoom in 3", "page down twice", "undo the last two").
 REPEATS = {"zoom in", "zoom out", "page down", "page up", "undo", "redo", "back", "forward"}
 MAX_REPEAT = 8

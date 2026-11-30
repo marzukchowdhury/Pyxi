@@ -180,7 +180,7 @@ def mailbox() -> FakeMailbox:
             },
             # Nabiha's letter came 9 days ago, so "last week" can be off by a few days.
             {
-                "from": "Nabiha Tasnim <nabihatr21@gmail.com>",
+                "from": "Nabiha Rahman <nabiha.r@example.com>",
                 "subject": "Recommendation",
                 "body": "Here it is.",
                 "files": ["LOR.pdf"],
@@ -233,11 +233,11 @@ def test_everyday_time_words_become_exact_bounds():
 def test_plain_fields_make_a_careful_gmail_query():
     now = datetime(2026, 11, 7, 15, 30, tzinfo=ZoneInfo(TZ))
     q, note = build_query(
-        {"from": "Nabiha Tasnim", "when": "last week", "has_attachment": True}, now
+        {"from": "Nabiha Rahman", "when": "last week", "has_attachment": True}, now
     )
     start, end = date_range("last week", now)
     assert q == (
-        f'from:"Nabiha Tasnim" has:attachment after:{int(start.timestamp())} '
+        f'from:"Nabiha Rahman" has:attachment after:{int(start.timestamp())} '
         f"before:{int(end.timestamp())}"
     )
     assert not note

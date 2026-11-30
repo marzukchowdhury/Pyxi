@@ -213,7 +213,9 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
     # Arithmetic: each [Heading] becomes that row's value; the rest is plain arithmetic.
     cols = {m.group(1): column(table, m.group(1)) for m in _BRACKET.finditer(said)}
     rest = _BRACKET.sub("0", said)
-    if not re.fullmatch(r"[\d\s.+\-*/()%^]*", rest):
+    # No powers: "9^9^9^9" is plain arithmetic that never finishes, and nothing asked of a
+    # sheet's rows needs one. Nor a number long enough to be one in disguise.
+    if not re.fullmatch(r"[\d\s.+\-*/()%]*", rest) or "**" in rest or re.search(r"\d{16,}", rest) or len(said) > 400:
         raise AskError("I can only do plain arithmetic on columns there: + - * / and brackets.")
     out = []
     odd: dict[str, int] = {}
@@ -233,7 +235,7 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
                 return "0"
             return f"({n!r})"
 
-        expr = _BRACKET.sub(cell, said).replace("^", "**")
+        expr = _BRACKET.sub(cell, said)
         expr = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"(\1/100)", expr)
         if missing:
             out.append(None)

@@ -1,13 +1,14 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { signIn } from "../lib/accounts.js";
 import { chat, configFromEnv, join, me } from "../lib/beta.js";
-import { checkout, planOfPrice, portal, subscriptionOfEvent, webhook } from "../lib/billing.js";
+import { checkout, planOfPrice, portal, reconcile, subscriptionOfEvent, webhook } from "../lib/billing.js";
 import { MemoryStore } from "../lib/store.js";
 import { readSubscription, stripeFromKey, validStripeSignature } from "../lib/stripe.js";
 import { as, cfg, errorOf, FakeStripe, paidCfg, post, type Signer, signer, STRIPE_ENV, stored, stripeEvent, stripeSignature, WEBHOOK_SECRET } from "./helpers.js";
 
 const DAY = 86_400_000;
 const MODEL = "anthropic/claude-haiku-5.5";
+const T0 = Date.UTC(2027, 0, 10, 12);
 const SUB = "108000000000000000001";
 let google: Signer;
 beforeAll(async () => {
@@ -341,6 +342,52 @@ describe("POST /api/billing/webhook", () => {
     await send("invoice.paid", { id: "in_2", customer: cus, parent: { subscription_details: { subscription: "sub_1" } } });
     expect(await account(store, token)).toMatchObject({ plan: "pro", status: "active", renews_at: new Date(T0 + 60 * DAY).toISOString() });
     expect(stored(store).past_due_since).toBe(0);
+    expect((await ask(store, token)).status).toBe(200);
+  });
+
+  it("a payment whose event never arrived is found by asking Stripe", async () => {
+    // They paid; the event that says so was lost. Coming back to the app asks the server who
+    // they are, and the server asks Stripe.
+    const { store, stripe, token, cus } = await customer("pro");
+    stripe.put("sub_9", cus, "active", "price_pro_m");
+    const seen = await me(store, paidCfg, new Request("https://x/api/me", { headers: as(token) }), stripe);
+    expect(((await seen.json()) as { account: Record<string, unknown> }).account).toMatchObject({ plan: "pro", status: "active" });
+    // Asked at most once in five minutes, however often the app looks.
+    const before = stripe.lookups;
+    await me(store, paidCfg, new Request("https://x/api/me", { headers: as(token) }), stripe);
+    expect(stripe.lookups).toBe(before);
+  });
+
+  it("a renewal whose event never arrived does not lock a paying customer out", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    const { store, stripe, token, send, cus } = await customer("pro");
+    stripe.put("sub_1", cus, "active", "price_pro_m", T0 + 30 * DAY);
+    await send("customer.subscription.created", { id: "sub_1", customer: cus });
+    // A month and more goes by. Stripe renewed it; no event reached the server.
+    vi.setSystemTime(T0 + 34 * DAY);
+    stripe.put("sub_1", cus, "active", "price_pro_m", T0 + 60 * DAY);
+    const res = await chat(store, paidCfg, post("/api/v1/chat/completions", { model: MODEL }, as(token)), ok, stripe);
+    expect(res.status).toBe(200);
+    expect(stored(store).period_end).toBe(T0 + 60 * DAY);
+    // And one Stripe says has ended is still refused: asking Stripe never grants anything.
+    vi.setSystemTime(T0 + 70 * DAY);
+    stripe.put("sub_1", cus, "canceled", "price_pro_m", T0 + 60 * DAY);
+    const gone = await chat(store, paidCfg, post("/api/v1/chat/completions", { model: MODEL }, as(token)), ok, stripe);
+    expect([gone.status, (await errorOf(gone)).code]).toEqual([402, "subscription_ended"]);
+    vi.useRealTimers();
+  });
+
+  it("asking Stripe changes nothing when Stripe is down, or when the subscription is someone else's", async () => {
+    const { store, stripe, token, cus } = await customer("pro");
+    stripe.put("sub_other", "cus_somebody_else", "active", "price_max_m");
+    stripe.down = true;
+    const acct = stored(store) as never;
+    expect(await reconcile(store, paidCfg, acct, stripe)).toBe(acct);
+    stripe.down = false;
+    store.data.delete("recon:108000000000000000001");
+    const after = await reconcile(store, paidCfg, acct, stripe);
+    expect([after.plan, after.status, cus]).toEqual(["trial", "trial", "cus_test1"]); // another customer's plan is not theirs
     expect((await ask(store, token)).status).toBe(200);
   });
 

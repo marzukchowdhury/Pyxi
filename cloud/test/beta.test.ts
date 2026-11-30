@@ -347,7 +347,7 @@ describe("the beta server keeps nothing it doesn't need", () => {
 
       const kinds = new Set([...store.data.keys()].map((k) => k.split(":")[0]));
       expect([...kinds].sort()).toEqual(["acct", "cus", "email", "evt", "rl", "spend", "tok"]);
-      const shapes = new Set([...store.data.keys()].map((k) => k.replace(/[0-9a-f]{24,}/g, "<hash>").replace(/\d{4}-\d\d(-\d\d)?/, "<date>").replace(/evt_test_\d+/, "<event>").replace(/:\d{6}$/, ":<hour>")));
+      const shapes = new Set([...store.data.keys()].map((k) => k.replace(/[0-9a-f]{24,}/g, "<hash>").replace(/\d{4}-\d\d(-\d\d)?/, "<date>").replace(/evt_test_\d+/, "<event>").replace(/:\d{6}$/, ":<hour>").replace(/:\d{8}$/, ":<minute>")));
       expect([...shapes].sort()).toEqual([
         "acct:108000000000000000001",
         "cus:cus_test1",
@@ -355,6 +355,7 @@ describe("the beta server keeps nothing it doesn't need", () => {
         "evt:<event>",
         "rl:auth:<hash>:<hour>",
         "rl:bill:<hash>:<hour>",
+        "rl:chat:<hash>:<minute>",
         "spend:<hash>:<date>",
         "spend:acct:108000000000000000001:<date>",
         "spend:all:<date>",

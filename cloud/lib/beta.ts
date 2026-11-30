@@ -3,6 +3,8 @@
 // OpenRouter key lives only here (an environment variable), never on anyone's PC.
 
 import { type AccountRecord, accountGate, accountOf, accountUsage, accountView, spendKey, standing } from "./accounts.js";
+import { reconcile } from "./billing.js";
+import type { Stripe } from "./stripe.js";
 import type { Store } from "./store.js";
 import { bearer, clientIp, json, randomToken, sameSecret, sha256 } from "./util.js";
 
@@ -40,6 +42,9 @@ export interface Config {
   /** The most that everything may cost in a month, paid plans included: a last stop against a
    * runaway bill, set far above what real use comes to. */
   hardCapUsd: number;
+  /** The most model calls one device or account may make in a minute. Real use is a few a
+   * minute, a busy teammate a few dozen; this stops a loop, not a person. */
+  chatPerMinute: number;
   models: Set<string>;
   maxTokens: number;
   /** Models allowed only to transcribe speech (Bengali listening), never to chat. */
@@ -96,6 +101,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     dailyLimitUsd: Number(env.DAILY_LIMIT_USD ?? 0.25),
     monthlyCapUsd: Number(env.MONTHLY_CAP_USD ?? 20),
     hardCapUsd: Number(env.HARD_CAP_USD ?? 1000),
+    chatPerMinute: Number(env.CHAT_PER_MINUTE ?? 90),
     models: new Set(list(env.ALLOWED_MODELS).length ? list(env.ALLOWED_MODELS) : DEFAULT_MODELS),
     maxTokens: Number(env.MAX_TOKENS ?? 16000), // detailed 3D models ask for 12000
     earsModels: new Set(env.EARS_MODELS !== undefined ? list(env.EARS_MODELS) : DEFAULT_EARS_MODELS),
@@ -223,9 +229,11 @@ export async function usage(store: Store, cfg: Config, who: Who) {
 }
 
 /** GET /api/me: today's figures as before, plus the account (null for an invite-code device). */
-export async function me(store: Store, cfg: Config, req: Request): Promise<Response> {
+export async function me(store: Store, cfg: Config, req: Request, stripe: Stripe | null = null): Promise<Response> {
   const who = await identify(store, req, cfg);
   if (!who) return json({ error: "not signed in" }, 401);
+  // The app asks this when they come back from paying: if Stripe's event is late, ask Stripe.
+  if (who.account) who.account = await reconcile(store, cfg, who.account, stripe);
   const account = who.account ? await accountView(store, cfg, who.account) : null;
   return json({ ...(await usage(store, cfg, who)), account });
 }
@@ -252,6 +260,24 @@ export async function revoke(store: Store, cfg: Config, req: Request): Promise<R
   if (restore) await store.del(key);
   else await store.set(key, String(Date.now()));
   return json({ ok: true, ...(key.startsWith("revoked:") ? { user } : { code }), revoked: !restore });
+}
+
+// Roughly what a model costs, in USD per million tokens read (written is about five times
+// that). Used ONLY to count a reply that was cut off before its real cost arrived: the true
+// figure comes from OpenRouter with every reply that finishes.
+const ROUGH_PER_M: [RegExp, number][] = [
+  [/haiku/i, 0.1],
+  [/sonnet/i, 2],
+  [/opus/i, 4],
+  [/gemini|flash/i, 0.3],
+];
+const ROUGH_MAX_INPUT_TOKENS = 40_000; // a screenshot is many bytes and few tokens
+
+/** A fair guess at what a cut-off reply cost: what was sent, and what had been written. */
+export function roughCost(model: string, askedChars: number, writtenBytes: number): number {
+  const rate = (ROUGH_PER_M.find(([re]) => re.test(model))?.[1] ?? 1) / 1_000_000;
+  const read = Math.min(askedChars / 4, ROUGH_MAX_INPUT_TOKENS);
+  return read * rate + (writtenBytes / 4) * rate * 5;
 }
 
 async function record(store: Store, who: Who, cost: number): Promise<void> {
@@ -300,13 +326,17 @@ export async function chat(
   cfg: Config,
   req: Request,
   fetchImpl: typeof fetch = fetch,
+  stripe: Stripe | null = null,
 ): Promise<Response> {
   const who = await identify(store, req, cfg);
   // A website sign-in is for the plan pages only: to a model it is nobody.
   if (!who || who.web) return json({ error: { code: "not_signed_in", message: notSignedIn(cfg) } }, 401);
   if (!cfg.openrouterKey) return json({ error: { message: "The beta server has no model key set." } }, 503);
   if (who.account) {
-    // An account: the trial clock, the plan's standing and its allowance decide.
+    // An account: the trial clock, the plan's standing and its allowance decide. Before it is
+    // refused for a plan that has run out, Stripe is asked once: a renewal whose event never
+    // arrived must not lock a paying customer out.
+    if (standing(who.account, cfg).stop) who.account = await reconcile(store, cfg, who.account, stripe);
     const stop = await accountGate(store, cfg, who.account);
     if (stop) return stop;
   } else {
@@ -314,6 +344,10 @@ export async function chat(
     if (mine.left_today_usd <= 0)
       return json({ error: { message: "You've used today's Pyxi beta allowance. It resets at midnight UTC." } }, 429);
   }
+  // One device asking faster than any person or teammate does is a loop or a script.
+  const minute = Math.floor(Date.now() / 60_000);
+  if ((await store.incr(`rl:chat:${who.id}:${minute}`, 1, 120)) > cfg.chatPerMinute)
+    return json({ error: { code: "too_fast", message: "Pyxi is being asked too fast. Give it a minute, then try again." } }, 429);
   const all = Number((await store.get(`spend:all:${month()}`)) ?? 0);
   // The monthly cap is for free use. Someone who pays is held to their own plan's allowance
   // (accountGate, above) and never to what everybody else spent: live, one setting left at
@@ -371,13 +405,39 @@ export async function chat(
   }
 
   // Streaming: pass every byte straight through, and read the cost from the final usage chunk.
+  // A reply that is cut off before that chunk (they spoke again, the app closed, a script hung
+  // up on purpose) used to be counted as nothing at all. It is now counted by a fair guess
+  // (roughCost), so walking away early is never a way round the allowance.
   let tail = "";
   let cost = 0;
+  let written = 0;
+  let settled = false;
+  const asked = JSON.stringify(body).length;
   const decoder = new TextDecoder();
-  const counted = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, ctrl) {
-      ctrl.enqueue(chunk);
-      tail += decoder.decode(chunk, { stream: true });
+  const reader = upstream.body.getReader();
+  const settle = async (finished: boolean) => {
+    if (settled) return;
+    settled = true;
+    await record(store, who, cost > 0 || finished || upstream.status >= 400 ? cost : roughCost(model, asked, written));
+  };
+  const counted = new ReadableStream<Uint8Array>({
+    async pull(ctrl) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (err) {
+        await settle(false);
+        ctrl.error(err);
+        return;
+      }
+      if (chunk.done) {
+        await settle(true);
+        ctrl.close();
+        return;
+      }
+      ctrl.enqueue(chunk.value);
+      written += chunk.value.byteLength;
+      tail += decoder.decode(chunk.value, { stream: true });
       const lines = tail.split("\n");
       tail = lines.pop() ?? "";
       for (const line of lines) {
@@ -390,11 +450,12 @@ export async function chat(
         }
       }
     },
-    async flush() {
-      await record(store, who, cost);
+    async cancel(reason) {
+      await settle(false);
+      await reader.cancel(reason).catch(() => undefined);
     },
   });
-  return new Response(upstream.body.pipeThrough(counted), {
+  return new Response(counted, {
     status: upstream.status,
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
   });

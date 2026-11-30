@@ -1,6 +1,6 @@
 """Errands: work Pyxi does in the background with your connected accounts.
 
-"Set up a meeting with nabihatr21@gmail.com tomorrow at 3" becomes: Pyxi says "On it", and a
+"Set up a meeting with nabiha.r@example.com tomorrow at 3" becomes: Pyxi says "On it", and a
 quiet loop does the work with the account tools (check the calendar, create the event, read
 it back), then finishes with a result for the notch: what was done, when, and the link.
 

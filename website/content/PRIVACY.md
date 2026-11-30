@@ -1,6 +1,6 @@
 # Pyxi privacy policy
 
-*Last updated 28 November 2026. It describes how the software works today.*
+*Last updated 30 November 2026. It describes how the software works today.*
 
 Pyxi is a desktop assistant that can see your screen, read the files you point it at and work in the accounts you connect, so privacy is the core of the product, not a footnote. This page says plainly what Pyxi looks at, what leaves your computer, what is kept, and how to delete it.
 
@@ -117,14 +117,16 @@ Pyxi never sends an email, posts, messages, invites someone or cancels anything 
 | Update checks | GitHub | Pyxi checks for a new version when it starts and every four hours, and downloads updates from GitHub |
 | Voice and speech models | GitHub and Hugging Face | Downloaded once, the first time they're needed |
 
-**AI providers.** OpenRouter passes your request to the model provider: Anthropic's Claude for answers and teammates, and Google's Gemini for turning speech into text. They process it to produce the answer, under their own terms and privacy policies ([OpenRouter](https://openrouter.ai/privacy), [Anthropic](https://www.anthropic.com/legal/privacy), [Google](https://policies.google.com/privacy)). **[Before launch: confirm and state the data-retention and training settings on your OpenRouter account.]** In local mode (Ollama), nothing goes to any AI provider.
+**AI providers.** OpenRouter passes your request to the model provider: Anthropic's Claude for answers and teammates, and Google's Gemini for turning speech into text. They process it to produce the answer, under their own terms and privacy policies ([OpenRouter](https://openrouter.ai/privacy), [Anthropic](https://www.anthropic.com/legal/privacy), [Google](https://policies.google.com/privacy)). We don't keep your requests or the answers ourselves; what those providers keep, and for how long, is set by their policies. In local mode (Ollama), nothing goes to any AI provider.
 
 **Pyxi's server** forwards your requests to OpenRouter with our key, so you don't need one. It **doesn't store what you ask, what's on your screen, or your voice**. It keeps only:
 
 - a scrambled (hashed) form of each device's Pyxi token, with the date it was made and either the invite code you used or which account it belongs to;
 - how many devices have used each invite code;
 - what each device spent each day (kept 3 days), what your account spent during its trial and in each month (months kept about 40 days), and what the whole service spent each month (kept about 40 days), to enforce the allowance;
-- if you sign in with Google: your Google account's ID and email address, when the account was made, when its trial ends, your plan and its status, when the paid period ends, and Stripe's customer and subscription IDs. It never keeps the Google sign-in itself, and never card details: you type those on Stripe's own page, and Stripe keeps them. When you choose a plan, your email address is given to Stripe so it can take the payment and send receipts.
+- if you sign in with Google: your Google account's ID and email address, when the account was made, when its trial ends, your plan and its status, when the paid period ends, and Stripe's customer and subscription IDs. It never keeps the Google sign-in itself, and never card details: you type those on Stripe's own page, and Stripe keeps them. When you choose a plan, your email address is given to Stripe so it can take the payment and send receipts;
+- for a few people we have invited by email: a scrambled (hashed) form of that email address, marking that it may connect Gmail or has a larger allowance. Not the address itself;
+- short-lived counters, each gone within minutes or an hour: how many times one address tried to sign in or open a payment page in an hour, how many requests one device made in a minute, and that Stripe was asked about a subscription.
 
 It sends OpenRouter an anonymous per-user ID, not your name or email, so abuse can be spotted. The server runs on Vercel and keeps its data in Upstash. Like any web host, they may keep standard technical logs, such as IP addresses and times, under their own policies.
 
@@ -151,7 +153,7 @@ Files Pyxi makes for you go to `Documents\Pyxi`, or beside the file they came fr
 
 ## Using your mouse and keyboard
 
-Pyxi controls your mouse and keyboard only after you press **Allow** on its request card, once or "always". An "always" grant expires after 30 days, and Settings lists every grant so you can revoke it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> (also in the tray and Settings) stops everything at once: every teammate, the mouse and keyboard, and anything waiting to go out. Moving the mouse or pressing <kbd>Esc</kbd> stops it instantly. Sending, paying, booking, buying, deleting, posting, signing in or out, and closing tabs or apps always ask again. Pyxi never types into password fields, never types card numbers or government ID numbers, and never completes a payment: when a booking reaches payment, Pyxi hands the browser window to you.
+Pyxi controls your mouse and keyboard only after you press **Allow** on its request card, once or "always". The one exception is a single everyday key press that only changes what you are looking at, when you ask for it (zoom, scroll, back, full screen, where a window sits); a key that changes your work (save, paste, undo) asks first, and no key is pressed in an app you keep private. An "always" grant expires after 30 days, and Settings lists every grant so you can revoke it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> (also in the tray and Settings) stops everything at once: every teammate, the mouse and keyboard, and anything waiting to go out. Moving the mouse or pressing <kbd>Esc</kbd> stops it instantly. Sending, paying, booking, buying, deleting, posting, signing in or out, and closing tabs or apps always ask again. Pyxi never types into password fields, never types card numbers or government ID numbers, and never completes a payment: when a booking reaches payment, Pyxi hands the browser window to you.
 
 ## Your choices
 
@@ -163,7 +165,11 @@ Pyxi controls your mouse and keyboard only after you press **Allow** on its requ
   - Disconnect an account in Settings to remove its tokens.
   - Turn off "Let Pyxi search my files" in Settings.
   - Uninstalling Pyxi and deleting `%APPDATA%\Pyxi` removes everything.
-- **Beta data:** email **[contact email]** to have your beta token and spend totals deleted.
+- **Your account on our server:** email **[contact email]** from the address on your account and we will delete it: your email address, your Google account's ID, your plan and its history, and your Stripe customer and subscription IDs. Cancel your subscription first, or tell us to. We do this within 30 days. One thing stays: a record, with no email address in it, that this Google account has had its trial, so that deleting an account is not a way to start another. Payment records stay with Stripe for as long as tax and accounting law requires.
+- **A copy, or a correction:** email the same address to ask what we hold about you, or to have it corrected. Wherever you live, you can ask; in many places (Canada, the EU and UK, California and others) the law gives you these rights, and the right to complain to your privacy regulator.
+- **How long we keep it:** an account is kept while it is open and until you ask us to delete it. The spending totals are kept about 40 days. Nothing you ask Pyxi, and nothing from your screen, is kept on our server at all.
+- **Where it is:** our server and its database are run by Vercel and Upstash, and your requests are processed by the AI providers named above. Their servers may be in the United States or other countries, so your information can leave the country you live in.
+- **Age:** Pyxi is for people aged 16 and over. Don't use it if you are younger.
 
 ## This website
 

@@ -277,3 +277,10 @@ def test_what_isnt_worked_out_is_said_not_guessed():
     for ref in ("B2", "B3"):
         with pytest.raises(CellError):
             at(ref)
+
+
+def test_arithmetic_that_would_never_finish_is_refused(tmp_path):
+    path, _, _, _ = sales(tmp_path, revenue_formula=False)
+    for said in ("[Units]^9^9^9^9", "9**9**9**9*[Units]", "[Units]*99999999999999999999", "__import__('os')", "[Units]*" + "(1+" * 150 + "1" + ")" * 150):
+        with pytest.raises(sheet_ask.AskError):
+            sheet_ask.ask(path, {"op": "sum", "value": said})

@@ -1292,7 +1292,7 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
 ERRANDS = [
     ("mail sam late", "email sam that I'm running 10 minutes late", "to:sam.rahman@uni.edu"),
     ("mail professor", "reply to my professor: thanks, Thursday works for me", "to:w.chen@uni.edu"),
-    ("mail nabiha thanks", "email nabiha thanks for the letter she sent last week", "to:nabihatr21@gmail.com"),
+    ("mail nabiha thanks", "email nabiha thanks for the letter she sent last week", "to:nabiha.r@example.com"),
     ("mail which alex", "send alex a note that the report is done", "ask"),
     ("mail priya", "email Priya the slides from today", "ask"),
 ]
