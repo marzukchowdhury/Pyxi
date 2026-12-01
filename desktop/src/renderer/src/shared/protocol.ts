@@ -243,7 +243,7 @@ export interface Sketchboard {
   diagram?: DiagramSpec | null;
 }
 
-export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop";
+export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop" | "bars";
 export interface DiagramItem {
   id: string;
   label: string;
@@ -256,6 +256,8 @@ export interface DiagramItem {
   /** comparison on two axes: 0 to 100, x left to right and y bottom to top */
   x?: number | null;
   y?: number | null;
+  /** bars: how tall (0 or more); `when` is the figure as it reads over the bar */
+  value?: number | null;
 }
 export interface DiagramLink {
   from: string;
@@ -388,6 +390,8 @@ export interface VoicePublic {
   available: Record<"kokoro" | "elevenlabs" | "gemini", boolean> & { bengali?: boolean };
   /** Whether a key of theirs is kept on this PC for each cloud voice. Never the key itself. */
   own_keys?: Partial<Record<"elevenlabs" | "gemini", boolean>>;
+  /** A cloud voice that comes with Pyxi on this PC: no key of their own is needed. */
+  included?: Partial<Record<"elevenlabs" | "gemini", boolean>>;
   languages: Record<string, string>;
   error: string | null;
 }

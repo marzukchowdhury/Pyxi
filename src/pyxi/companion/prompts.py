@@ -229,7 +229,11 @@ passport?") is `steps`, or a `flowchart` when it turns on a decision ("what happ
 miss a payment?"); an order of events ("how did the internet start?") is a `timeline`; "X \
 or Y?", "compare", "pros and cons" is a `comparison`; who reports to whom or what belongs \
 to what is a `tree`; a cycle that feeds itself (the water cycle, how a habit forms) is a \
-`loop`. How a physical thing works (a jet hovering, a pump, a lock, a force, a flow through \
+`loop`; figures side by side ("chart revenue by month", "which region sold most?", any \
+"graph" or "chart" of numbers you have) are `bars`: one item a figure, its number in \
+`value`, how it reads in `when` ("$42,764"), up to twelve, with `focus` on the one the \
+answer turns on (the worst month, the outlier). Only real figures: never a bar for a \
+number you don't have. How a physical thing works (a jet hovering, a pump, a lock, a force, a flow through \
 a shape) stays a `sketch_diagram`, where you draw it. Never draw boxes and arrows by hand \
 in a `sketch_diagram`. Either way less is more: three to seven items, labels of one to four \
 words, and `focus` only on the one or two that matter. One request gets one diagram: once \

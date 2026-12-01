@@ -103,7 +103,9 @@ interface OverlayState {
   watching: boolean;
   /** Pyxi is taking its own screenshot: everything it draws (the firefly too) steps aside. */
   capturing: boolean;
-  caption: { text: string; agent: string } | null;
+  /** The line being spoken. `at` (this window's clock) and `ms` say when it began and how
+   * long it is, so the caption can light its words as they are said. */
+  caption: { text: string; agent: string; at?: number; ms?: number } | null;
   annotations: LiveAnnotation[];
   flyTo: { x: number; y: number; label: string | null; until: number } | null;
   scene: { spec: SceneSpec; step: number; playing: boolean; hologram: boolean; place: [number, number, number, number] | null } | null;
@@ -423,7 +425,7 @@ brain.on((e: BrainEvent) => {
           b64: e.audio,
           text: e.text,
           onStart: () => {
-            useOverlay.setState({ caption: { text: e.text, agent: e.agent } });
+            useOverlay.setState({ caption: { text: e.text, agent: e.agent, at: performance.now(), ms: e.duration_s * 1000 } });
             addAnnotations(e.annotations);
             reveal(e.notes);
             bridge.sayStarted(sayKey(e)); // other monitors reveal their points now too

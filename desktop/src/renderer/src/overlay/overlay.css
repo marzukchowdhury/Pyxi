@@ -304,6 +304,8 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
 .notch-text b { color: var(--ink); font-weight: 600; }
 .notch-text kbd, .notch-foot kbd { margin: 0 2px; padding: 2px 5px; font-size: 10.5px; }
 .notch-say { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
+.notch-say .to-say { opacity: .45; }
+.notch-say .said, .notch-say .to-say { transition: opacity .14s linear; }
 .notch-say b { display: block; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--ice); margin-bottom: 1px; }
 .shimmer { background: linear-gradient(90deg, var(--ink-3) 0%, var(--ink) 45%, var(--ink-3) 90%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent !important; animation: shimmer 1.6s linear infinite; }
 @keyframes shimmer { from { background-position: 120% 0; } to { background-position: -100% 0; } }
@@ -523,6 +525,7 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
 .dg-box { stroke: var(--sk-ink); stroke-opacity: .82; }
 .dg-box.focus { stroke: var(--sk-amber); stroke-opacity: 1; }
 .dg-fill { fill: var(--sk-amber); }
+.dg-bar { fill: var(--sk-ink); fill-opacity: .2; } /* a bar is a filled thing; the one that matters is amber */
 .dg-wire { stroke: var(--sk-muted); }
 .dg-rule { stroke: var(--sk-muted); stroke-opacity: .6; filter: none; }
 .dg-dot { fill: var(--sk-ink); animation: fade .4s both; }

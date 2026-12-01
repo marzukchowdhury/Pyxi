@@ -29,6 +29,7 @@ import { PICTURE_ALONE, useChatPicture } from "../shared/pictureInput";
 import { brain } from "../shared/socket";
 import { FileReady } from "./FileReady";
 import { Interactive } from "./Interactive";
+import { saidCount, wordsOf } from "./saidWords";
 import { useOverlay, voice } from "./store";
 import { offlineWords } from "../shared/waking";
 
@@ -383,7 +384,7 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
               <Firefly live />
               <div className="notch-say">
                 {caption.agent !== "Pyxi" && <b>{caption.agent}</b>}
-                {captions ? caption.text : <span className="notch-text">{caption.agent === "Pyxi" ? "Speaking" : "Talking"}</span>}
+                {captions ? <SaidWords text={caption.text} at={caption.at} ms={caption.ms} /> : <span className="notch-text">{caption.agent === "Pyxi" ? "Speaking" : "Talking"}</span>}
               </div>
               <Wave level={level} small />
             </div>
@@ -608,5 +609,29 @@ function Wave({ level, small = false }: { level: () => number; small?: boolean }
     <span className={`notch-wave ${small ? "small" : ""}`}>
       {Array.from({ length: 7 }, (_, i) => <i key={i} ref={(el) => { bars.current[i] = el; }} />)}
     </span>
+  );
+}
+
+/** The line being spoken, each word lit as it is said: the words to come are there already,
+ * dimmer, so the line never jumps about as it fills. */
+function SaidWords({ text, at, ms }: { text: string; at?: number; ms?: number }) {
+  const parts = wordsOf(text);
+  const count = () => (at == null || !ms ? parts.length : saidCount(text, ms, performance.now() - at));
+  const [said, setSaid] = useState(count);
+  useEffect(() => {
+    setSaid(count());
+    if (at == null || !ms) return;
+    const tick = window.setInterval(() => {
+      const now = count();
+      setSaid(now);
+      if (now >= parts.length) window.clearInterval(tick);
+    }, 50);
+    return () => window.clearInterval(tick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, at, ms]);
+  return (
+    <>
+      {parts.map((part, i) => (/^\s+$/.test(part) ? part : <span key={i} className={i < said ? "said" : "to-say"}>{part}</span>))}
+    </>
   );
 }

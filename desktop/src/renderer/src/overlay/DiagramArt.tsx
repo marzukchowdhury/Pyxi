@@ -83,7 +83,7 @@ export function DiagramArt({ layout, scale, step, delays, onAsk }: Props) {
         const d = nodePath(n, scale);
         return (
           <g key={`n${i}`} className="sk-shape">
-            {n.focus && <path className="sk-fill dg-fill" d={d} style={t(delay, 0.3)} />}
+            {(n.focus || n.shape === "bar") && <path className={`sk-fill ${n.focus ? "dg-fill" : "dg-bar"}`} d={d} style={t(delay, 0.3)} />}
             <path className={`sk-line dg-box${focus}`} d={d} pathLength={1} style={{ ...t(delay), strokeWidth: n.focus ? thin * 1.25 : thin }} />
           </g>
         );

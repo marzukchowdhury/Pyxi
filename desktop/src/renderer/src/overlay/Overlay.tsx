@@ -100,7 +100,14 @@ export function Overlay() {
         showMicCard(reason);
       }
     });
-    const offUp = bridge.onPttUp(() => rec.stop());
+    const offUp = bridge.onPttUp(() => {
+      // "Got it" the instant the keys come up, at the notch and on the firefly: the brain says
+      // the same a moment later, once the recording has been packed up and sent, and that
+      // moment read as Pyxi not having heard. Whatever the brain says next replaces this (a
+      // recording that turns out empty is cancelled there, which sets it back to idle).
+      if (rec.active && !discard.current && useOverlay.getState().state === "listening") useOverlay.setState({ state: "transcribing" });
+      rec.stop();
+    });
     const offCancel = bridge.onPttCancel(() => {
       discard.current = true;
       rec.stop();
