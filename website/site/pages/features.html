@@ -1,0 +1,181 @@
+<!-- title: What Pyxi does: it shows you, tells you, or does it -->
+<!-- desc: Ask Pyxi about anything on your screen. It marks where to click, explains what you're looking at, or hands the job to a teammate, and asks before anything is sent, bought or changed. -->
+<!-- end: Say hey to Pyxi. -->
+  <section class="hero page">
+    {{mic: Hey Pyxi, what can you do?}}
+    <h1 class="wide">I show you, tell you, <span class="say">or do it.</span></h1>
+    <p class="lede">Three ways to answer, and Pyxi picks the one that fits what you said. Each clip below is one sentence, said once.</p>
+    <p class="jump"><a href="#shows"><b class="mode shows">Shows</b></a><a href="#tells"><b class="mode tells">Tells</b></a><a href="#does"><b class="mode does">Does</b></a><a href="#in3d"><b class="mode shows">Builds it in 3D</b></a></p>
+  </section>
+
+  <section class="turn chapter" id="shows" aria-labelledby="h-shows">
+    <div class="chapter-text">
+      {{said: How do I make my profile private?}}
+      <h2 id="h-shows">I'll show you where it is.</h2>
+      <p class="lede">Ask how to do something and Pyxi marks the one thing to click, waits for your click, then marks the next. No tutorial, and you know the way next time.</p>
+      <ul class="ticks">
+        <li>It waits for your real click, looks again, and gives you the next step until you're done.</li>
+        <li>Name the app and it looks at that window, even on your other monitor.</li>
+      </ul>
+    </div>
+    <div class="swatch">{{clip: demo-setting | A demo: Pyxi marks the Private profile switch in a settings page, and the person clicks it}}</div>
+  </section>
+
+  <section class="turn chapter flip" id="tells" aria-labelledby="h-tells">
+    <div class="chapter-text">
+      {{said: What's this post about?}}
+      <h2 id="h-tells">I'll read it so you don't have to.</h2>
+      <p class="lede">Pyxi pins the gist beside the page in a few short points, each one tied to the words it came from, and says it out loud while it writes.</p>
+      <ul class="ticks">
+        <li>Ask about a chart and it tells you the story in it.</li>
+      </ul>
+    </div>
+    <div class="swatch mint left">{{clip: demo-post | A demo: Pyxi pins three short notes beside a long post about a comet night}}</div>
+  </section>
+
+  <section class="turn chapter" id="diagram" aria-labelledby="h-diagram">
+    <div class="chapter-text">
+      {{said: Explain this diagram to me.}}
+      <h2 id="h-diagram">I'll explain it on the diagram.</h2>
+      <p class="lede">A heart, an engine cutaway, a circuit, a map. Pyxi finds the real parts in the picture on your screen, pins a name on each one as it says it, and traces how things move from one to the next.</p>
+      <ul class="ticks">
+        <li>Nothing is redrawn: it writes on the picture you already have open.</li>
+      </ul>
+    </div>
+    <!-- A real recording of Pyxi explaining a diagram, with its voice. It waits on its poster: sound never
+         starts by itself. The files are public/clips/heart-steps.*; the diagram's credit is in the note under it. -->
+    <div class="swatch peach" id="diagram-clip">
+      <div class="clip sound-clip">
+        <video preload="none" playsinline poster="/clips/heart-steps.webp" width="1280" height="720" tabindex="-1" aria-label="A recording of Pyxi explaining a diagram of the heart out loud: it pins four numbered steps on the picture and traces the path blood takes through the chambers">
+          <source src="/clips/heart-steps.webm" type="video/webm" />
+          <source src="/clips/heart-steps.mp4" type="video/mp4" />
+          <track kind="captions" src="/clips/heart-steps.vtt" srclang="en" label="English" default />
+        </video>
+        <button class="btn big clip-play" type="button">Play with sound <span class="clip-len">27 sec</span></button>
+      </div>
+      <p class="clip-note">A real recording, with Pyxi's own voice, cropped to the diagram. Diagram: OpenStax College, <a href="https://commons.wikimedia.org/wiki/File:2008_Internal_Anatomy_of_the_HeartN.jpg">Internal Anatomy of the Heart</a>, CC BY 3.0.</p>
+    </div>
+  </section>
+
+  <section class="turn chapter flip" id="does" aria-labelledby="h-does">
+    <div class="chapter-text">
+      {{said: Make me a pivot table of sales by region.}}
+      <h2 id="h-does">I'll hand it to a teammate.</h2>
+      <p class="lede">Bigger jobs go to a teammate. Ledger builds the pivot in the sheet you have open while you carry on, and a small chip shows it working until it's done.</p>
+      <p style="margin-top:24px"><a class="more" href="/team">Meet the twelve teammates</a></p>
+    </div>
+    <div class="swatch lilac left">{{clip: demo-pivot | A demo: Ledger builds a pivot table of sales by region beside the data in a spreadsheet}}</div>
+  </section>
+
+  <section class="turn chapter" aria-labelledby="h-asks">
+    <div class="chapter-text">
+      {{said: Organise my desktop.}}
+      <h2 id="h-asks">I'll ask before I touch anything.</h2>
+      <p class="lede">Before Pyxi moves, sends or deletes anything, a card says exactly what will happen. Nothing does until you press Allow, and "undo that" puts it back.</p>
+      <ul class="ticks">
+        <li>Sending, buying, deleting and closing things always ask again.</li>
+        <li>It never types into password fields, never types card or government ID numbers, and never completes a payment.</li>
+      </ul>
+    </div>
+    <div class="swatch">{{clip: demo-desktop | A demo: Pyxi shows a card with its plan for tidying a desktop, and waits for Allow}}</div>
+  </section>
+
+  <section class="turn" aria-labelledby="h-errands">
+    <div class="turn-head">
+      {{said: Can you run an errand for me?}}
+      <h2 id="h-errands">Say the errand. You get the confirmation.</h2>
+      <p class="lede">Scout, the teammate that works websites, does these in a browser you can watch. It asks before the final click, and paying is always yours.</p>
+    </div>
+    <div class="turn-body grid g3">
+      <article class="tile errand">
+        {{clip: demo-coffee | A demo: Pyxi marks the best three coffee places on a map}}
+        <div class="errand-text">
+          {{said-small: Find me good coffee near here.}}
+          <h3>I'll find the good ones nearby.</h3>
+          <p>Coffee, a pharmacy, somewhere to eat. Pyxi opens the map, looks at what is open now, and marks the best few with their rating and how far they are.</p>
+        </div>
+      </article>
+      <article class="tile errand">
+        {{clip: demo-movie | A demo: Scout picks a showing and two seats, then stops at the payment page}}
+        <div class="errand-text">
+          {{said-small: Get two tickets for Starfall, tonight around seven.}}
+          <h3>I'll hold the seats. You pay.</h3>
+          <p>Scout picks the showing and the seats. It never types a card number: at the payment page it hands the window to you.</p>
+        </div>
+      </article>
+      <article class="tile errand">
+        {{clip: demo-doctor | A demo: Scout fills in a clinic's booking form and asks before the final click}}
+        <div class="errand-text">
+          {{said-small: Book me a check-up at Maple Grove Clinic, Friday morning.}}
+          <h3>I'll fill in the forms and book it.</h3>
+          <p>Appointments, haircuts, tables. Scout finds the slot and fills the form from the details you saved once, then asks before the final click.</p>
+        </div>
+      </article>
+    </div>
+    <p class="fine caption">Designed demos of what Pyxi does. Names and content are made up.</p>
+  </section>
+
+  <section class="turn" id="looks" aria-labelledby="h-looks">
+    <div class="turn-head">
+      {{said: What do you actually look like?}}
+      <h2 id="h-looks">Small pieces, <span class="say lilac">on top</span> of whatever you're doing.</h2>
+      <p class="lede">Pyxi has no window of its own. It is a notch, a firefly, a ring, a card and a question, and each one turns up only when it is needed. Step through one reply.</p>
+    </div>
+    <div class="turn-body">
+{{anatomy}}
+    </div>
+    <p class="fine caption">Pyxi's own interface, redrawn for this page. The app and everything in it are made up.</p>
+  </section>
+
+  <section class="turn" id="in3d" aria-labelledby="h-3d">
+    <div class="turn-head">
+      {{said: How does it work? Show me in 3D.}}
+      <h2 id="h-3d">Ask how it works. Pyxi <span class="say">builds it</span> on your screen.</h2>
+      <p class="lede">Not a picture and not a video. Pyxi puts a real-looking model together from parts, in real 3D, on top of whatever you have open, and talks you through it step by step. Turn it around, look inside, or ask for a change and the same model changes.</p>
+    </div>
+    <div class="turn-body">
+{{stage}}
+      <div class="grid g3 facts" style="margin-top:var(--gap)">
+        <article class="tile butter"><h3>Built from parts, as you watch.</h3><p>Pyxi describes the thing as parts with real materials: metal, glass, rubber, paint. They show up on your screen as each one is ready.</p></article>
+        <article class="tile"><h3>Told like a short video.</h3><p>Every step has its own camera angle, the parts it is about, and a sentence or two that Pyxi says out loud. Parts that are in the way fade so you can see.</p></article>
+        <article class="tile lilac"><h3>Yours to change.</h3><p>Say "show the inside", "remove the casing" or "make that part move". Pyxi edits the model you already have instead of starting again.</p></article>
+      </div>
+      <p class="fine caption" style="max-width:62em">All three are drawn live in your browser rather than played from a video. The engine and the ejection seat are Pyxi's own models; the RAM guide was built for this page to show the kind of how-to Pyxi makes. In the app they float over your real windows and Pyxi tells the story out loud. Here the steps are written beside the model.</p>
+    </div>
+  </section>
+
+  <section class="turn" id="watch" aria-labelledby="h-film">
+    <div class="turn-head center">
+      {{said: Can I watch it work?}}
+      <h2 id="h-film">Eighty seconds, with sound.</h2>
+    </div>
+    <div class="turn-body narrow">
+      <div class="clip shadow" id="film">
+        <video preload="none" playsinline poster="/img/film-poster.jpg" aria-label="The Pyxi film: designed demos of Pyxi answering questions on a Windows desktop" tabindex="-1">
+          <source src="/clips/pyxi-film.mp4" type="video/mp4" />
+        </video>
+        <button class="btn big clip-play" type="button">Play the film</button>
+      </div>
+      <p class="fine caption" style="text-align:center">Designed demos of what Pyxi does. Names and content are made up.</p>
+    </div>
+  </section>
+
+  <section class="turn" aria-labelledby="h-more">
+    <div class="turn-head">
+      {{said: What else can I say?}}
+      <h2 id="h-more">Five more lines worth knowing.</h2>
+    </div>
+    <ul class="turn-body phrases">
+      <li><q>Take me back to what I was doing 20 minutes ago.</q><p class="then"><b class="mode shows">Shows</b><span>Turn on the Memory Palace and Pyxi keeps a quiet history of what was where. It's off until you turn it on, records no keystrokes, stays on your computer and clears itself after 72 hours.</span></p></li>
+      <li><q>Gmail and Sheets side by side.</q><p class="then"><b class="mode does">Does</b><span>Two to four windows, one step. Lays out the apps you need side by side, in one go.</span></p></li>
+      <li><q>Play Billie Jean, a bit quieter.</q><p class="then"><b class="mode does">Does</b><span>Starts the song in a window behind yours and sets the volume. Pause and skip too.</span></p></li>
+      <li><q>Sam emailed my recommendation letter, fix it.</q><p class="then"><b class="mode does">Does</b><span>Works in Google Calendar, Docs, Sheets and Slides, and in your own Gmail tab. Every email, invite or post shows you an approval card first.</span></p></li>
+      <li><q>What does this setting do?</q><p class="then"><b class="mode tells">Tells</b><span>Out loud. Pyxi's voice runs on your own computer, in English and Bengali. Hold <kbd>Ctrl</kbd> <kbd>Alt</kbd> to talk, or tap <kbd>Ctrl</kbd> twice to type.</span></p></li>
+    </ul>
+  </section>
+
+  <section class="turn stop" aria-labelledby="h-stop">
+    {{said: Stop.}}
+    <h2 id="h-stop">One word and it stops.</h2>
+    <p class="lede">Say "Stop", move the mouse, or press <kbd>Esc</kbd>: it stops at once. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Pause</kbd> stops everything together: every teammate, the mouse and keyboard, and anything waiting to go out.</p>
+  </section>

@@ -14,7 +14,7 @@ import { PLAN_NAMES, readPick } from "../pick.js";
 const PLANS = [
   { id: "starter", for: "For the odd question and a few errands.", month: 9, year: 90 },
   { id: "pro", for: "For using Pyxi through the working day.", month: 19, year: 180 },
-  { id: "max", for: "For handing Pyxi real work, all day.", month: 39, year: 372 },
+  { id: "max", for: "For handing Pyxi real work, all day.", month: 49, year: 468 },
 ];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const OFFLINE = "That didn't reach Pyxi's server. Check your internet and try again.";

@@ -1,0 +1,152 @@
+[
+ {
+  "tag": "v0.1.23",
+  "name": "Pyxi 0.1.23 beta",
+  "published": "2026-11-30T23:52:02Z",
+  "notes": "A refund or a disputed payment now ends the plan. Replies start sooner. Booking finds places to book more reliably. Help, Terms and privacy links in Settings. One free trial per computer.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.22",
+  "name": "Pyxi 0.1.22 beta",
+  "published": "2026-11-30T22:17:52Z",
+  "notes": "Keys that change your work ask first. A paid plan is no longer stopped by a missed payment notice or by the month's cap on free use. Teammates cost less to run. Terms and privacy policy for paid plans.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.21",
+  "name": "Pyxi 0.1.21 beta",
+  "published": "2026-11-29T20:24:40Z",
+  "notes": "Booking is quicker: Pyxi finds the place first and asks which one, then books there. Zoom, scroll, save, undo, back and full screen happen at once, by the keyboard. Jobs no longer wait on the browser offer.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.20",
+  "name": "Pyxi 0.1.20 beta",
+  "published": "2026-11-29T19:40:37Z",
+  "notes": "Friends and testers we invite by email can connect Gmail again. A new, unsaved document in any office app is worked on through its own menus.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.19",
+  "name": "Pyxi 0.1.19 beta",
+  "published": "2026-11-29T18:13:53Z",
+  "notes": "Spreadsheet questions are added up in code, in whatever office app the sheet is open, and Ledger edits it there too. Penny answers longer money questions (one company year by year, where your money goes, bank statements, bill splitting) and shows how each total was reached. Google now asks only for Calendar, Docs, Sheets and Slides: if you reconnect Google, mail is done in your own Gmail tab. A warmer, sharper Pyxi.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.18",
+  "name": "Pyxi 0.1.18 beta",
+  "published": "2026-11-27T23:48:54Z",
+  "notes": "Fixes from a second walkthrough. Saying \"you can stop now\" stops Pyxi. When a site turns Scout away, the card offers the same job in your own browser, and anything you ask for in your own browser is done there. Scout's result card has an Open button for the page it ended on. Penny no longer counts a lender's payments as a subscription. Reminders say what they are for, and remembering something is confirmed aloud. Beta testers: nothing needs doing.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.17",
+  "name": "Pyxi 0.1.17 beta",
+  "published": "2026-11-27T19:17:28Z",
+  "notes": "Fixes from a first-run walkthrough. Pyxi no longer asks before every tab it closes, sees menus that open on busy pages such as YouTube, makes charts from totals with the right numbers, and says how far it got when a job in a browser tab runs long. Scout answers from web search when a site blocks it. If Google is not connected, email and calendar requests are done in your own browser tab. A trial that is getting good use is shown the plans once. Beta testers: nothing needs doing.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.16",
+  "name": "Pyxi 0.1.16 beta",
+  "published": "2026-11-27T17:14:18Z",
+  "notes": "Sign in with Google to start a 3-day free trial of Pro, then choose Starter, Pro or Max inside Pyxi; you pay on Stripe's own page. The plan you press on the website's pricing page is kept ready for you. Also new: meeting notes without a bot, live captions with translation, dictation anywhere, a photo made into a 3D model, slide decks from Ledger, and every failure now says what happened and what to do next. Beta testers: your invite code keeps working and nothing needs doing.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.15",
+  "name": "Pyxi 0.1.15 beta",
+  "published": "2026-11-25T15:32:58Z",
+  "notes": "Maps picks come from the whole list and fit the day you asked for, and Pyxi stops instead of scrolling a page up and down.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.14",
+  "name": "Pyxi 0.1.14 beta",
+  "published": "2026-11-14T02:49:41Z",
+  "notes": "Screen reading works on every PC, a plan Quill writes can be made a PDF, and the tour steps aside while you sign in to Google.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.13",
+  "name": "Pyxi 0.1.13 beta",
+  "published": "2026-11-14T02:04:37Z",
+  "notes": "A first-run tour, an address check before mail goes out, and many fixes from live testing.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.12",
+  "name": "Pyxi 0.1.12 beta",
+  "published": "2026-11-13T21:38:32Z",
+  "notes": "Pyxi now changes the workbook, document or deck you have open in Excel, Word or PowerPoint directly, in a few seconds, without using your mouse. PDF forms: Pyxi reads the form, asks for your answers on one card with your saved details already typed in, and fills in exactly what you type. Also since 0.1.11: buttons, switches and tabs are pressed without the mouse, names and addresses are heard better, diagrams are drawn from a named type, 3D models are checked before they are shown, and many fixes from this week of test runs.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.11",
+  "name": "Pyxi 0.1.11 beta",
+  "published": "2026-11-10T00:34:48Z",
+  "notes": "Ledger now does far more in Google Docs, Sheets and Slides and in Excel, Word and PowerPoint files: fill and change tables, move charts, sort, filter, format, and work with slides. Pyxi can paste a table straight into whatever is open in front of you, answers shopping questions with a card you can act on, tells you out loud when background work finishes, and no longer loses what you said if you keep talking. Fixed: Pyxi could stop reading the screen after its first click, and the tray icon was missing. Experimental: connect your browser in Settings so Pyxi can work in your own tabs.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.10",
+  "name": "Pyxi 0.1.10 beta",
+  "published": "2026-11-09T18:52:55Z",
+  "notes": "Alarms, timers and reminders set instantly. Pyxi sees all your screens and can work on any of them. Hold Ctrl and Win to dictate anywhere. Stops as soon as a job is done, talks less and repeats itself less, and Google is much faster.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.9",
+  "name": "Pyxi 0.1.9 beta",
+  "published": "2026-11-08T00:33:03Z",
+  "notes": "Lighter: Pyxi now uses about 300 MB instead of several GB, and rests when you're not using it. Faster 3D: models appear in seconds. Updates install themselves when your PC is idle, in a small Updating Pyxi window. New files from your teammates land in the notch, ready to open or drag out. Settings fits its panel again, and opening Pyxi twice no longer starts a second copy. This update installs the old way (click Update app); every update after it installs itself.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.8",
+  "name": "Pyxi 0.1.8 beta",
+  "published": "2026-11-07T23:14:59Z",
+  "notes": "Cue cards point again: underlines, frames and lines are back on what each point is about. Pyxi is quieter while it works: one short line, no running commentary. Installing over a Pyxi that crashed no longer leaves it half installed.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.7",
+  "name": "Pyxi 0.1.7 beta",
+  "published": "2026-11-07T22:20:31Z",
+  "notes": "Fixes Pyxi not opening after the 0.1.6 update. If that happened to you, download Pyxi-Setup.exe from the website and run it once: your settings and sign-ins are kept. New: Pyxi speaks and hears Bengali. Safer: Pyxi can't approve its own cards, cards show exactly what will be sent, private apps are never captured, hourly limits on emails and posts, an Activity tab with undo, and Stop everything (Ctrl+Alt+Pause).\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.6",
+  "name": "Pyxi 0.1.6 beta",
+  "published": "2026-11-07T20:06:31Z",
+  "notes": "New teammates: Atlas plans trips from your booking emails, Penny tracks spending and budgets, Scribe turns meeting recordings into notes and action items, Sage makes flashcards and quizzes, Patch explains errors and fixes small scripts, Ditto repeats a task after watching you once, and Trace finds where you saw something. Also: Pixel handles any PDF or document job, bills explained on the bill, forms filled from your CV, flight check-in when it opens, cheaper elsewhere price tags, a background task tray, a smaller installer that installs in under a minute, and less talking.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "library-v1",
+  "name": "3D model library v1",
+  "published": "2026-11-08T15:33:17Z",
+  "notes": ""
+ },
+ {
+  "tag": "v0.1.5",
+  "name": "Pyxi 0.1.5 beta",
+  "published": "2026-11-06T22:06:06Z",
+  "notes": "Pyxi now updates itself: new versions download in the background, and the notch offers Restart to update. Calendar events also work again in every time zone.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.4",
+  "name": "Pyxi-Setup-0.1.4.exe",
+  "published": "2026-11-06T21:41:28Z",
+  "notes": ""
+ },
+ {
+  "tag": "v0.1.3",
+  "name": "Pyxi 0.1.3 beta",
+  "published": "2026-11-06T20:30:53Z",
+  "notes": ""
+ },
+ {
+  "tag": "v0.1.2",
+  "name": "Pyxi 0.1.2 beta",
+  "published": "2026-11-06T19:22:04Z",
+  "notes": "Connect Gmail, Calendar and Docs in Settings. Join the beta even if you already have an AI key on your PC."
+ },
+ {
+  "tag": "v0.1.1",
+  "name": "Pyxi 0.1.1 beta",
+  "published": "2026-11-06T16:00:01Z",
+  "notes": "Pyxi 0.1.1 (beta)\n\nNew: **bookings that stop at the till.** Ask Pyxi to book a dentist, chiropractor or check-up, movie tickets or a table. Scout fills the booking in a browser you can watch, using details you save once in Settings (kept on your PC). It asks you before the final booking click and never pays: at the payment page it hands you the window, then reads back the confirmation.\n\nAlso in this build:\n- Keys and tokens that happen to be on screen are blacked out before anything is sent.\n- Conversations are deleted after 30 days.\n- Lookups don't repeat themselves.\n- Window layouts, songs and volume take seconds instead of driving the mouse.\n\nInstall: run Pyxi-Setup-0.1.1.exe. Windows may warn about an unknown publisher during the beta: choose More info, then Run anyway. Then open Settings, Join the Pyxi beta, and type your invite code.\n"
+ },
+ {
+  "tag": "v0.1.0",
+  "name": "Pyxi 0.1.0 beta",
+  "published": "2026-11-06T14:52:38Z",
+  "notes": "The first Pyxi beta for Windows 10 and 11.\n\n1. Download Pyxi-Setup-0.1.0.exe below and open it.\n2. If Windows says it protected your PC, click More info, then Run anyway. The beta installer isn't code-signed yet.\n3. Press Ctrl+Alt+W, click the expand button, open Settings, and choose Join the Pyxi beta.\n4. Type your invite code. No API key or payment needed.\n\nFull install guide: https://pyxi-site.vercel.app/download"
+ }
+]

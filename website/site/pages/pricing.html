@@ -1,0 +1,91 @@
+<!-- title: Pyxi pricing: free for 7 days, then from $9 a month -->
+<!-- desc: Every Pyxi plan starts with 7 days of Pro, free, with no card. Then Starter at $9, Pro at $19 or Max at $49 a month, with refunds within 14 days of a charge. -->
+<!-- end: Start with seven free days. -->
+  <section class="hero page">
+    {{mic: Hey Pyxi, how much is it?}}
+    <h1 class="wide">Free for 7 days. Then from <span class="say">$9 a month.</span></h1>
+    <p class="lede">Every plan starts with 7 days of Pro, free. No card needed. The trial starts when you sign in with Google inside Pyxi, and you choose a plan inside the app. Change or cancel any time from Pyxi's Settings.</p>
+    <div style="margin-top:40px">
+      <div class="switch" role="group" aria-label="Pay monthly or yearly">
+        <button type="button" data-period="month" aria-pressed="true">Monthly</button>
+        <button type="button" data-period="year" aria-pressed="false">Yearly <small>at least two months free</small></button>
+      </div>
+    </div>
+    <div class="grid g3 plans">
+      <article class="tile plan" data-plan="starter">
+        <h2>Starter</h2>
+        <p class="for">For the odd question and a few errands.</p>
+        <p class="price"><span data-month="$9" data-year="$90">$9</span><small data-month="a month" data-year="a year">a month</small></p>
+        <p class="alt" data-month="or $90 a year ($7.50 a month)" data-year="That is $7.50 a month, instead of $9">or $90 a year ($7.50 a month)</p>
+        <ul class="ticks">
+          <li>The smallest monthly allowance</li>
+          <li>Suits asking now and then, with an errand here and there</li>
+          <li>Everything Pyxi does is included: answers, pointing, 3D, the teammates</li>
+          <li>Docs, sheets, PDFs and email help included</li>
+        </ul>
+        <a class="btn light" href="/download">Start the free trial</a>
+      </article>
+      <article class="tile plan pro butter" data-plan="pro">
+        <span class="badge">Most popular</span>
+        <h2>Pro</h2>
+        <p class="for">For using Pyxi through the working day.</p>
+        <p class="price"><span data-month="$19" data-year="$180">$19</span><small data-month="a month" data-year="a year">a month</small></p>
+        <p class="alt" data-month="or $180 a year ($15 a month)" data-year="That is $15 a month, instead of $19">or $180 a year ($15 a month)</p>
+        <ul class="ticks">
+          <li>A monthly allowance a little over twice Starter's</li>
+          <li>Suits using Pyxi every day while you work</li>
+          <li>Everything Pyxi does is included: answers, pointing, 3D, the teammates</li>
+          <li>Docs, sheets, PDFs and email help included</li>
+        </ul>
+        <a class="btn" href="/download">Start the free trial</a>
+      </article>
+      <article class="tile plan" data-plan="max">
+        <h2>Max</h2>
+        <p class="for">For handing Pyxi real work, all day.</p>
+        <p class="price"><span data-month="$49" data-year="$468">$49</span><small data-month="a month" data-year="a year">a month</small></p>
+        <p class="alt" data-month="or $468 a year ($39 a month)" data-year="That is $39 a month, instead of $49">or $468 a year ($39 a month)</p>
+        <ul class="ticks">
+          <li>The biggest monthly allowance, about five times Starter's</li>
+          <li>Suits handing Pyxi long jobs and using it all day</li>
+          <li>Everything Pyxi does is included: answers, pointing, 3D, the teammates</li>
+          <li>Docs, sheets, PDFs and email help included</li>
+        </ul>
+        <a class="btn light" href="/download">Start the free trial</a>
+      </article>
+    </div>
+    <p class="fine" style="margin-top:30px">Prices in US dollars. Tax is added at checkout where it applies. The trial starts when you sign in to Pyxi, and you pick your plan there when it ends.</p>
+  </section>
+
+  <section class="turn chapter" aria-labelledby="h-allow">
+    <div class="chapter-text">
+      {{said: What's an allowance?}}
+      <h2 id="h-allow">It's the only thing that differs.</h2>
+      <p class="lede">Each plan comes with a monthly usage allowance, and the plans differ only in how big it is. Whatever Pyxi's AI does for you uses some of it: a quick answer uses a little, and a 3D model or a long job by a teammate uses more.</p>
+      <p class="lede">Settings in Pyxi shows how much you have used, and the allowance fills up again at the start of each month.</p>
+    </div>
+    <div class="tile">
+      <div class="sizes" role="img" aria-label="Allowance by plan: Starter is the smallest, Pro is a little over twice Starter, Max is about five times Starter">
+        <div class="size"><b>Starter</b><span class="bar" style="width:20%">The smallest</span></div>
+        <div class="size"><b>Pro</b><span class="bar butter" style="width:43%">A little over twice Starter</span></div>
+        <div class="size"><b>Max</b><span class="bar lilac" style="width:100%">About five times Starter</span></div>
+      </div>
+      <p class="fine" style="margin-top:22px">A picture of the sizes, not exact figures.</p>
+    </div>
+  </section>
+
+  <section class="turn" aria-labelledby="h-fair">
+    <div class="turn-head">
+      {{said: Any catches?}}
+      <h2 id="h-fair">Fair questions. Straight answers.</h2>
+      <p class="lede">Nothing here is hidden in small print. If your question is not on the list, <a href="/faq">the questions page</a> has more.</p>
+    </div>
+    <div class="turn-body">
+      <details class="qa" open><summary>{{wave}}Can I get my money back?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Yes. Ask within 14 days of a charge and we refund that charge, whatever the reason. Email <a href="mailto:{{email}}">{{email}}</a> from the address on your account. The plan that charge paid for ends when it is refunded.</p></div></details>
+      <details class="qa"><summary>{{wave}}How does the free trial work?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>The trial is 7 days of Pro, and no card is asked for. It starts the moment you sign in with Google inside Pyxi, once for each Google account, and it comes with a small allowance of its own. When it ends, Pyxi asks you to choose a plan to keep going.</p></div></details>
+      <details class="qa"><summary>{{wave}}Is there a free version?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>There is a 7-day free trial of Pro, with no card needed. There is no free plan after it.</p></div></details>
+      <details class="qa"><summary>{{wave}}What happens when I run out?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Pyxi tells you, with the date your allowance fills up again. You can wait for that date, or move up a plan from Settings in Pyxi. Opening apps, music and the other things Pyxi does without the AI model keep working.</p></div></details>
+      <details class="qa"><summary>{{wave}}Can I change or cancel my plan?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Yes, at any time, from Settings in Pyxi. Change plan and Manage subscription open your subscription page in your browser, where you can move to another plan, update your card, see your receipts or cancel.</p></div></details>
+      <details class="qa"><summary>{{wave}}How do I start, and how do I pay?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Download Pyxi and sign in with Google. Your 7-day trial starts then. To keep going, open Settings in Pyxi and choose a plan: you pay in US dollars on a secure checkout page in your browser, and Pyxi unlocks a few seconds later. There is no sign-in on this website.</p></div></details>
+      <details class="qa"><summary>{{wave}}Does my data leave my PC?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Some of it has to, so Pyxi can answer. <a href="/privacy">The privacy page</a> says exactly what is sent, what is kept and how to delete it.</p></div></details>
+    </div>
+  </section>

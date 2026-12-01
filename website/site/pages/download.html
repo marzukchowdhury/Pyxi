@@ -1,0 +1,70 @@
+<!-- title: Download Pyxi for Windows -->
+<!-- desc: Download Pyxi for Windows 10 and 11, install it in one click, and sign in with Google to start your 7-day trial. No card, no admin rights. -->
+<!-- end: none -->
+  <section class="hero page">
+    {{mic: Hey Pyxi, how do I install you?}}
+    <h1>Download, install, <span class="say">say hey.</span></h1>
+    <p class="lede">Download, install, sign in with Google. Your 7-day trial starts then: no card, no admin rights. If Windows hesitates along the way, this page shows you exactly where to click.</p>
+    <div class="tile butter dl">
+      <img src="/icon-192.png" width="84" height="84" alt="" />
+      <div><b>Pyxi for Windows</b><span>Version {{version}} · {{size}}<br />Windows 10 and 11</span></div>
+      <a class="btn big" href="{{dl}}">{{icon}}Download {{file}}</a>
+    </div>
+    <p class="fine" style="max-width:44em;margin-inline:auto;margin-top:30px">On a Mac? A Mac version is next on the roadmap. By installing Pyxi you agree to the <a href="/terms">terms of use</a>. See how it handles your data in the <a href="/privacy">privacy policy</a>.</p>
+  </section>
+
+  <section class="turn" id="steps" aria-labelledby="h-steps">
+    <div class="turn-head">
+      {{said: What do I do after I click download?}}
+      <h2 id="h-steps">Six steps, start to first question.</h2>
+    </div>
+    <ol class="turn-body how">
+      <li>
+        <div><h3>Download the installer.</h3><p>Click Download for Windows and save {{file}}. If your browser says the file isn't commonly downloaded, open the download's menu and choose Keep.</p></div>
+        <div class="aside"><a class="btn" href="{{dl}}">{{icon}}Download for Windows</a><p class="fine" style="margin-top:4px">Version {{version}} · {{size}}</p></div>
+      </li>
+      <li>
+        <div><h3>Open it, and tell Windows it's OK.</h3><p>The installer isn't code-signed yet, so Windows SmartScreen doesn't recognise the publisher and may show a blue "Windows protected your PC" box.</p><p>Click <strong>More info</strong>, check that the app is {{file}}, then click <strong>Run anyway</strong>.</p></div>
+        <div class="aside fill" role="img" aria-label="Two pictures of the Windows warning. First, More info is circled. Then, with the app shown as {{file}}, Run anyway is circled.">
+          <div class="uac" aria-hidden="true"><b>Windows protected your PC</b><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p><u class="hit">More info</u><div class="btns"><span>Don't run</span></div></div>
+          <div class="uac" aria-hidden="true"><b>Windows protected your PC</b><p>App: {{file}}<br />Publisher: Unknown publisher</p><div class="btns"><span class="hit">Run anyway</span><span>Don't run</span></div></div>
+        </div>
+      </li>
+      <li>
+        <div><h3>Pyxi installs and opens.</h3><p>It installs in one click for just your account, no admin rights needed. A little firefly appears beside your cursor and a slim glass notch sits on the top edge of your screen. Pyxi's voice downloads by itself the first time it opens.</p></div>
+        <div class="aside"><div class="notch"><img src="/img/notch.webp" width="480" height="230" loading="lazy" alt="Pyxi's notch: a small dark panel that says Ask Pyxi anything, with Hold Ctrl Alt to talk underneath" /></div></div>
+      </li>
+      <li>
+        <div><h3>Open Settings.</h3><p>Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>W</kbd>, or click the Pyxi icon in the system tray, to open the notch. Click the expand button for the full panel, then choose Settings.</p></div>
+        <div class="aside"><div class="panel" role="img" aria-label="Pyxi's panel, with tabs for Chat, Team, Memory, 3D, Voice and Settings. Settings is picked."><b>Pyxi</b> <span class="fine">Ready when you are</span><div class="tabs"><span>Chat</span><span>Team</span><span>Memory</span><span>3D</span><span>Voice</span><span class="on">Settings</span></div></div></div>
+      </li>
+      <li>
+        <div><h3>Sign in with Google.</h3><p>At the top of Settings, under Account, click Continue with Google. Your browser opens Google's own sign-in page: pick your account, then come back to Pyxi. Your 7-day trial of Pro starts at that moment. No card is asked for. Pyxi's first-run tour offers the same button, so you may be signed in already.</p><p>When the trial ends, choose a plan in the same place to keep going. You can change or cancel it any time from Settings. <a href="/pricing">See the plans</a>.</p></div>
+        <div class="aside"><div class="panel" role="img" aria-label="The Account card in Settings, with a Continue with Google button"><b>Account</b><p>Sign in to start your 7-day trial of Pro. No card needed.</p><span class="g">Continue with Google</span></div></div>
+      </li>
+      <li>
+        <div><h3>Say hey.</h3><p>Hold <kbd>Ctrl</kbd> <kbd>Alt</kbd>, ask about anything on your screen, and let go to send. Or tap <kbd>Ctrl</kbd> twice to type. A few to start with:</p></div>
+        <div class="aside stack">
+          {{said-small: What does this setting do?}}
+          {{said-small: How does HTTPS work? Show me.}}
+          {{said-small: Explain this chart.}}
+          {{said-small: Play Billie Jean, a bit quieter.}}
+          {{said-small: My desktop is a mess, organise it.}}
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="turn" aria-labelledby="h-fix">
+    <div class="turn-head">
+      {{said: Something's off.}}
+      <h2 id="h-fix">Quick fixes.</h2>
+    </div>
+    <div class="turn-body">
+      <details class="qa"><summary>{{wave}}Nothing happens when I hold Ctrl Alt</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Hold-to-talk uses the left Alt key, so AltGr typing never triggers it. You can also press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd> to start and stop. If the microphone is blocked, the notch says so: allow Pyxi in Windows Settings, Privacy and security, Microphone.</p></div></details>
+      <details class="qa"><summary>{{wave}}I don't see "Continue with Google"</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Make sure you're on the Settings tab of the full panel (the expand button in the notch). If you're already signed in, the Account card shows your email, your plan or the days left in your trial, and how much of your allowance is used.</p></div></details>
+      <details class="qa"><summary>{{wave}}How do I stop Pyxi seeing my screen for a while?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>P</kbd> to pause all screen access, with a visible indicator. Press it again to resume.</p></div></details>
+      <details class="qa"><summary>{{wave}}How do I uninstall it?</summary><div class="a"><i class="dot" aria-hidden="true"></i><p>Windows Settings, Apps, Installed apps, Pyxi, Uninstall. To remove your history too, delete the <code>%APPDATA%\Pyxi</code> folder. See <a href="/privacy">the privacy policy</a> for what's stored there.</p></div></details>
+    </div>
+    <p style="margin-top:34px"><a class="more" href="/faq">All the questions</a></p>
+  </section>
