@@ -22,6 +22,12 @@ import { ScenePanel } from "./ScenePanel";
 import { isPrimary, useOverlay, voice } from "./store";
 import { Team } from "./Team";
 import { Walkthrough } from "./Walkthrough";
+import { ClearChip } from "./ClearChip";
+import { PlacesCard } from "./PlacesCard";
+import { ResultSheet } from "./ResultSheet";
+import { useMood } from "../shared/mood";
+// Last, so the cards' own look wins over the older rules it replaces (overlay.css, notesCard.css).
+import "./cards.css";
 
 const backdrop = new URLSearchParams(location.search).get("backdrop");
 
@@ -38,6 +44,8 @@ export function Overlay() {
   const cancelDictation = useRef<() => void>(() => {});
   const discard = useRef(false);
   const connected = useOverlay((s) => s.connected);
+  // The cards and drawings wear the same mood as the opened panel: paper, or lights off.
+  const mood = useMood();
 
   // Push-to-talk: the hotkey toggles recording; silence after speech also ends it.
   useEffect(() => {
@@ -254,11 +262,14 @@ export function Overlay() {
   }, []);
 
   return (
-    <div className={`overlay ${backdrop ? "with-backdrop" : ""}`}>
+    <div className={`overlay ${backdrop ? "with-backdrop" : ""}`} data-cards={mood}>
       {backdrop && <FakeDesktop />}
       <Annotations />
       <NotesCard />
       <AnswerCard />
+      <PlacesCard />
+      <ResultSheet />
+      <ClearChip />
       <ScenePanel />
       <ObjectPanel />
       <SketchBoard />

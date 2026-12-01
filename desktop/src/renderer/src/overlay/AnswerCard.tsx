@@ -10,15 +10,16 @@ import { bridge } from "../shared/bridge";
 import { Close } from "../shared/icons";
 import { trusted } from "../shared/trusted";
 import { cardButton, cardImage, cardKicker, cardSources, lingerMs } from "./answerCardText";
+import { CardTab, Facts } from "./cardKit";
+import { SIDE_WIDTHS, sideSpot, TOP_STRIP } from "./cardPlace";
 import { Interactive } from "./Interactive";
 import "./notesCard.css";
 import { useOverlay, voice } from "./store";
 
-const CARD_W = 372; // the cue card's width (NotesCard.tsx)
-
 export function AnswerCard() {
   const card = useOverlay((s) => s.answerCard);
   const close = useOverlay((s) => s.closeAnswer);
+  const placesUp = useOverlay((s) => !!s.places);
   const [reading, setReading] = useState(false); // the pointer is on the card
   const [leaving, setLeaving] = useState(false);
   const idleSince = useRef(0);
@@ -45,44 +46,51 @@ export function AnswerCard() {
 
   if (!card) return null;
   const image = cardImage(card.image);
+  // A card with only its title so far is not drawn: no large empty box while the rest arrives.
+  if (!image && !card.figure && !card.note && !card.facts.length && !card.button) return null;
+  // Under the app's own top strip (live, it covered a shop's header and basket), and beside
+  // the places card when both are up.
+  const view = { w: innerWidth, h: innerHeight };
   const sources = cardSources(card);
   const button = cardButton(card);
+  const open = button && (
+    <button className="pc-btn primary answer-open" title={button.url} onClick={trusted(() => bridge.openExternal(button.url))}>
+      {button.name}
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 4h5v5M16 4l-7 7M14 12v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3" /></svg>
+    </button>
+  );
   return (
     <Interactive
-      className={`notes-card notes-lg answer-card kind-${card.kind} ${card.ok ? "" : "failed"} ${leaving ? "leaving" : ""}`}
-      style={{ right: 24, top: 84, width: Math.min(CARD_W, innerWidth - 48), maxHeight: innerHeight - 108 }}
+      className={`pc-card pc-answer answer-card kind-${card.kind} ${card.ok ? "" : "failed"} ${image ? "has-picture" : ""} ${leaving ? "leaving" : ""}`}
+      style={{ left: sideSpot("answer", placesUp ? ["places"] : [], view), top: TOP_STRIP, width: SIDE_WIDTHS.answer(view), maxHeight: innerHeight - TOP_STRIP - 24 }}
       onEnter={() => setReading(true)}
       onLeave={() => setReading(false)}
     >
-      <button className="notes-close" onClick={close} aria-label="Close"><Close /></button>
-      {image && <img className="answer-image" src={image} alt="" draggable={false} />}
-      <div className="answer-kicker">{cardKicker(card)}</div>
-      <div className="notes-title">{card.title}</div>
-      {card.figure && <div className="answer-figure">{card.figure}</div>}
-      {card.note && <div className="answer-note">{card.note}</div>}
-      <div className="notes-rule" />
-      {card.facts.map((fact, i) => (
-        <div key={`${card.id}-${i}`} className="note-row written">
-          <span className="note-bullet">
-            <svg width="12" height="19" viewBox="0 0 12 22"><path d="M1.5 11a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0Z" pathLength={1} /></svg>
-          </span>
-          <span className="note-text" style={{ animationDelay: `${Math.min(1.2, 0.1 + i * 0.12).toFixed(2)}s` }}>{fact}</span>
+      <CardTab label={cardKicker(card)} />
+      <button className="pc-close" onClick={close} aria-label="Close"><Close /></button>
+      {/* The picture, with the one thing to do about it fixed to its corner. */}
+      {image && (
+        <div className="answer-picture">
+          <img src={image} alt="" draggable={false} />
+          {open}
         </div>
-      ))}
+      )}
+      <div className="pc-title">{card.title}</div>
+      {card.figure && <div className="answer-figure"><span>{card.figure}</span></div>}
+      {card.note && <div className="answer-note">{card.note}</div>}
+      <Facts id={card.id} facts={card.facts} title={card.title} />
       {sources.length > 0 && (
         <div className="answer-sources">
           <span>{card.kind === "answer" ? "Sources" : "Links"}</span>
           {sources.map((s) => (
-            <button key={s.url} title={s.url} onClick={trusted(() => bridge.openExternal(s.url))}>{s.name}</button>
+            <button key={s.url} className="pc-chip" title={s.url} onClick={trusted(() => bridge.openExternal(s.url))}>
+              {s.name}
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2h6v6M10 2 3 9" /></svg>
+            </button>
           ))}
         </div>
       )}
-      {button && (
-        <button className="answer-button" title={button.url} onClick={trusted(() => bridge.openExternal(button.url))}>
-          {button.name}
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 4h5v5M16 4l-7 7M14 12v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3" /></svg>
-        </button>
-      )}
+      {!image && open}
     </Interactive>
   );
 }

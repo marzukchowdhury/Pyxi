@@ -60,10 +60,15 @@ export function DiagramArt({ layout, scale, step, delays, onAsk }: Props) {
   const when = (key: string, at: number) => (at === step ? delays?.get(key) ?? 0 : -1);
   const t = (delay: number, extra = 0) => (delay < 0 ? { animationDelay: "0s", animationDuration: "0s" } : { animationDelay: `${(delay + extra).toFixed(2)}s` });
   const dots = new Set(layout.nodes.filter((n) => n.shape === "dot" && n.focus).map((n) => n.item));
-  return (
+  // Labels that sit on the accent's own fill (a focus box): they are set dark, whatever the mood.
+  const boxed = new Set(layout.nodes.filter((n) => n.focus && n.shape !== "dot" && n.shape !== "bar").map((n) => n.item));
+  // The whole diagram is on the board from the start: what has not been said yet is there in
+  // pencil (quiet, no accent), and each part is inked in as its step is spoken. A board is
+  // never mostly empty while Pyxi talks.
+  const pass = (ghost: boolean) => (
     <>
       {layout.wires.map((w, i) => {
-        if (w.step > step) return null;
+        if (w.step > step !== ghost) return null;
         const delay = when(`wire${i}`, w.step);
         const { d, head } = wirePath(w, scale);
         const style = { ...t(delay), strokeWidth: w.role === "rule" ? thin * 0.8 : thin };
@@ -75,29 +80,37 @@ export function DiagramArt({ layout, scale, step, delays, onAsk }: Props) {
         );
       })}
       {layout.nodes.map((n, i) => {
-        if (n.step > step) return null;
+        if (n.step > step !== ghost) return null;
         const delay = when(`node${i}`, n.step);
-        const focus = n.focus ? " focus" : "";
+        const focus = n.focus && !ghost ? " focus" : "";
         if (n.shape === "dot") return <circle key={`n${i}`} className={`dg-dot${focus}`} cx={(n.x + n.w / 2) * scale} cy={(n.y + n.h / 2) * scale} r={(n.w / 2) * scale} style={t(delay)} />;
-        if (n.shape === "plain" && !n.focus) return null;
+        if (n.shape === "plain" && !focus) return null;
         const d = nodePath(n, scale);
+        // A bar is a quantity: it grows from the line it stands on, it is not drawn round.
+        if (n.shape === "bar") return <path key={`n${i}`} className={`dg-bar-solid${focus}`} d={d} style={{ ...t(delay), strokeWidth: thin }} />;
         return (
           <g key={`n${i}`} className="sk-shape">
-            {(n.focus || n.shape === "bar") && <path className={`sk-fill ${n.focus ? "dg-fill" : "dg-bar"}`} d={d} style={t(delay, 0.3)} />}
-            <path className={`sk-line dg-box${focus}`} d={d} pathLength={1} style={{ ...t(delay), strokeWidth: n.focus ? thin * 1.25 : thin }} />
+            {focus && <path className="sk-fill dg-fill" d={d} style={t(delay, 0.3)} />}
+            <path className={`sk-line dg-box${focus}`} d={d} pathLength={1} style={{ ...t(delay), strokeWidth: focus ? thin * 1.25 : thin }} />
           </g>
         );
       })}
-      {layout.texts.map((text, i) => (text.step > step ? null : <Words key={`t${i}`} text={text} scale={scale} style={t(when(`text${i}`, text.step))} accent={text.role === "label" && text.item != null && dots.has(text.item)} onAsk={onAsk} />))}
+      {layout.texts.map((text, i) => (text.step > step !== ghost ? null : <Words key={`t${i}`} text={ghost ? { ...text, focus: false } : text} scale={scale} style={t(when(`text${i}`, text.step))} accent={!ghost && text.role === "label" && text.item != null && dots.has(text.item)} filled={!ghost && text.role === "label" && text.item != null && boxed.has(text.item)} onAsk={onAsk} />))}
+    </>
+  );
+  return (
+    <>
+      <g className="sk-ghost" aria-hidden="true">{pass(true)}</g>
+      {pass(false)}
     </>
   );
 }
 
-function Words({ text, scale, style, accent, onAsk }: { text: DText; scale: number; style: React.CSSProperties; accent: boolean; onAsk: (item: number) => void }) {
+function Words({ text, scale, style, accent, filled, onAsk }: { text: DText; scale: number; style: React.CSSProperties; accent: boolean; filled: boolean; onAsk: (item: number) => void }) {
   const size = text.size * scale;
   const ask = text.role === "label" && text.item != null;
   return (
-    <g className={`sk-text dg ${text.role}${accent ? " accent" : ""}${ask ? " ask" : ""}`} onClick={ask ? () => onAsk(text.item!) : undefined}>
+    <g className={`sk-text dg ${text.role}${accent ? " accent" : ""}${filled ? " on-fill" : ""}${text.focus ? " focus" : ""}${ask ? " ask" : ""}`} onClick={ask ? () => onAsk(text.item!) : undefined}>
       <text textAnchor={text.anchor} dominantBaseline="central" style={{ ...style, fontSize: size }}>
         {text.lines.map((line, k) => <tspan key={k} x={text.ax * scale} y={(text.y + (k + 0.5) * text.size * LINE) * scale}>{line}</tspan>)}
       </text>

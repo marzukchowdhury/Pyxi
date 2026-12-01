@@ -74,6 +74,58 @@ export interface AnswerCard {
   ok: boolean;
 }
 
+/** Something to get at a place: a dish, with its price and why. */
+export interface PlacePick {
+  name: string;
+  price?: string;
+  amount?: number;
+  why?: string;
+  photo?: string;
+  from?: "menu" | "reviews";
+}
+
+/** A place on the places card. Only `id` and `name` are sure to be there. */
+export interface Place {
+  id: string;
+  name: string;
+  kind?: string;
+  rating?: number;
+  reviews?: number;
+  price?: string;
+  open?: { now: boolean; until?: string; opens?: string };
+  distance?: string;
+  address?: string;
+  phone?: string;
+  /** An image URL or data URL. */
+  photo?: string;
+  maps_url?: string;
+  menu_url?: string;
+  site_url?: string;
+  /** The top pick (at most one). */
+  focus?: boolean;
+  /** Words on screen this place is at (its name in an open map's list), to tie the card to. */
+  quote?: string;
+  picks?: PlacePick[];
+  /** Which spoken sentence reveals it (0-based), like the note card's points. */
+  step?: number;
+  /** Optional, not sent today: where `quote` was found on screen (physical px), so the overlay
+   * can tie the ticket to it. The overlay cannot find words on screen by itself. */
+  rect?: Rect | null;
+}
+
+/** The places card: where to go and what to get there (overlay/PlacesCard.tsx). */
+export interface PlacesCard {
+  id: string;
+  title: string;
+  subtitle?: string;
+  budget?: { amount: number; currency: string; per?: "person" | "total" };
+  /** 1 to 5, best first. */
+  places: Place[];
+  sources?: { name: string; url: string }[];
+  /** Optional, not sent today: the emptiest spot for the card (physical px), as on a note card. */
+  place?: [number, number] | null;
+}
+
 export type Shape =
   | "box" | "sphere" | "cylinder" | "cone" | "torus" | "capsule" | "card" | "chip" | "screen"
   | "server" | "user" | "database" | "cloud";
@@ -640,6 +692,7 @@ export type BrainEvent =
   | { type: "say"; agent: string; index: number; total: number; text: string; audio: string | null; duration_s: number; annotations: Annotation[]; notes?: number[] }
   | { type: "notes"; card: NoteCard }
   | { type: "answer"; card: AnswerCard }
+  | { type: "places"; card: PlacesCard }
   | { type: "action"; kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep"; value: string }
   /** How a dictation ended: typed where the cursor is, copied (no text box had the keyboard),
    * or nothing at all (a password box, silence, Esc). `note` is the line for the sign. */

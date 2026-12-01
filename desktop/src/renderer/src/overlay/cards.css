@@ -1,0 +1,607 @@
+/* Pyxi's cards and drawings: one look for everything Pyxi puts on the screen that is not the
+   notch or the opened panel. It is the panel's language (dial.css) and the website's (say.css):
+   warm paper and near-black ink, one butter accent, heavy tight headlines, 2 px outlines on a
+   hard offset shadow, voice bars; and "lights off" for dark. The mood is the panel's own
+   (shared/mood.ts), set on .overlay as data-cards by Overlay.tsx.
+
+   The cards float over other people's apps, so both moods have to read over a white page and a
+   black one: a card is always an opaque sheet with a contrasting outline, and a mark drawn on
+   the screen is always a line with a halo of the opposite tone round it.
+
+   Three things make a card Pyxi's at a glance:
+     1. the tab      a small notch at the card's top edge with the firefly's light in it (the
+                     shape the app itself hangs from). It says whose card it is; the light and
+                     the voice bars are alive while Pyxi is talking the card through.
+     2. the stamp    a point's number in a disc: on the card's row, and again on the thing on
+                     screen that row is about, with a thread between the two.
+     3. the marker   butter under the one thing that matters: the point being said, the figure,
+                     the winner's bar, the word to notice in a drawing.
+
+   Parts:  1 tokens  2 the card  3 rows  4 the cue card  5 the answer card  6 requests
+           7 the price tag  8 the board  9 marks on the screen  10 the file card  11 no motion
+
+   This sheet is loaded last (Overlay.tsx) and every rule starts at .overlay, so it wins over
+   the older rules it replaces in overlay.css, notesCard.css and addressCheck.css. */
+
+/* The card's own weights. The overlay loads Inter up to 600 only; 700 under the plain name
+   would redraw every bold word in the folded notch, so the cards have the family to themselves. */
+@font-face { font-family: "Inter Card"; font-style: normal; font-display: swap; font-weight: 500; src: url("@fontsource/inter/files/inter-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter Card"; font-style: normal; font-display: swap; font-weight: 600; src: url("@fontsource/inter/files/inter-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter Card"; font-style: normal; font-display: swap; font-weight: 700; src: url("@fontsource/inter/files/inter-latin-700-normal.woff2") format("woff2"); }
+
+/* ============================================================ 1. tokens */
+.overlay {
+  --pc-paper: #fffdf8; --pc-ink: #111; --pc-body: #34312c; --pc-soft: #625e56; --pc-line: #e4dfd3;
+  --pc-butter: #ffd84d; --pc-edge: #111; --pc-shade: #111; --pc-fill: #111; --pc-on-fill: #fff;
+  --pc-hover: #f3efe6; --pc-wash: #ffefb3; --pc-ok: #14874d; --pc-bad: #c5321a; --pc-focus: #111;
+  --pc-blue: #1d5fd0; --pc-gold: #9a6a00;
+  --pc-drop: 0 18px 34px rgba(0, 0, 0, 0.22);
+  /* What Pyxi draws on the screen itself: the website's ring red, with a paper halo. */
+  --pc-ring: #f0452a; --pc-halo: #fffdf8; --pc-stamp: #111; --pc-on-stamp: #fffdf8;
+  --pc-halo-f: drop-shadow(0 0 0.5px var(--pc-halo)) drop-shadow(0 0 1px var(--pc-halo));
+  --pc-font: "Inter Card", "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --pc-spring: cubic-bezier(0.2, 0.9, 0.25, 1.12);
+  /* the board's inks, on paper */
+  --pc-sk-ink: #111; --pc-sk-ice: #1d5fd0; --pc-sk-amber: #b88400; --pc-sk-amber-text: #111; --pc-sk-rose: #c5321a;
+  --pc-sk-mint: #14874d; --pc-sk-violet: #6a4fd6; --pc-sk-muted: #7a756b; --pc-swash: 0.95;
+}
+.overlay[data-cards="dark"] {
+  --pc-paper: #1f1e28; --pc-ink: #f6f1e5; --pc-body: #d6d0c3; --pc-soft: #a8a294; --pc-line: #3b3844;
+  --pc-edge: #e6dfcd; --pc-shade: #c9a52e; --pc-fill: #ffd84d; --pc-on-fill: #17140a;
+  --pc-hover: #2b2935; --pc-wash: #40370b; --pc-ok: #6ad8a2; --pc-bad: #ff8f73; --pc-focus: #ffd84d;
+  --pc-blue: #9ecbff; --pc-gold: #ffd84d;
+  --pc-drop: 0 18px 34px rgba(0, 0, 0, 0.55);
+  --pc-ring: #ff7a55; --pc-halo: #0b0b0d; --pc-stamp: #ffd84d; --pc-on-stamp: #17140a;
+  --pc-sk-ink: #f6f1e5; --pc-sk-ice: #9ecbff; --pc-sk-amber: #ffd84d; --pc-sk-amber-text: #ffd84d; --pc-sk-rose: #ff8f73;
+  --pc-sk-mint: #6ad8a2; --pc-sk-violet: #b9a2ff; --pc-sk-muted: #a8a294; --pc-swash: 0.16;
+}
+
+/* ============================================================ 2. the card */
+.overlay .pc-card, .overlay .pc-tag {
+  /* the older rules inside a card are written against these names: point them at the paper */
+  --ink: var(--pc-ink); --ink-2: var(--pc-body); --ink-3: var(--pc-soft); --hair: var(--pc-line); --hair-hi: var(--pc-line);
+  --ice: var(--pc-blue); --ice-hi: var(--pc-ink); --glass: var(--pc-paper); --glass-strong: var(--pc-paper); --fly: var(--pc-gold); --fly-hi: var(--pc-gold);
+  --sk-ink: var(--pc-sk-ink); --sk-ice: var(--pc-sk-ice); --sk-amber: var(--pc-sk-amber); --sk-amber-text: var(--pc-sk-amber-text);
+  --sk-rose: var(--pc-sk-rose); --sk-mint: var(--pc-sk-mint); --sk-violet: var(--pc-sk-violet); --sk-muted: var(--pc-sk-muted);
+  box-sizing: border-box; pointer-events: auto !important;
+  background: var(--pc-paper); color: var(--pc-ink); border: 2px solid var(--pc-edge);
+  box-shadow: 5px 5px 0 var(--pc-shade), var(--pc-drop); backdrop-filter: none;
+  font: 500 16px/1.4 var(--pc-font); letter-spacing: -0.011em; font-feature-settings: "cv11", "ss01", "tnum";
+  color-scheme: light;
+}
+.overlay[data-cards="dark"] .pc-card, .overlay[data-cards="dark"] .pc-tag { color-scheme: dark; }
+.overlay .pc-card {
+  position: fixed; z-index: 27; padding: 42px 20px 18px; border-radius: 20px;
+  overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--pc-line) transparent;
+  animation: pc-in 0.34s var(--pc-spring) both; transition: opacity 0.7s ease, transform 0.7s ease;
+}
+.overlay .pc-card.leaving { opacity: 0; transform: translateY(6px); }
+@keyframes pc-in { from { opacity: 0; transform: translateY(10px) rotate(-0.7deg) scale(0.985); } }
+.overlay .pc-card :focus-visible, .overlay .pc-tag :focus-visible, .overlay .ann-label :focus-visible { outline: 3px solid var(--pc-focus); outline-offset: 2px; }
+.overlay .pc-card ::selection { background: var(--pc-butter); color: #111; }
+
+/* The tab: the notch the card hangs from, and the firefly's light in it. */
+.overlay .pc-tab {
+  position: absolute; left: 18px; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; height: 27px; max-width: calc(100% - 76px);
+  padding: 0 13px 2px 11px; border-radius: 0 0 13px 13px; background: #0b0b0d; color: #f6f1e5;
+  font: 600 12.5px/1 var(--pc-font); letter-spacing: -0.005em; white-space: nowrap; pointer-events: none;
+}
+.overlay .pc-tab::before, .overlay .pc-tab::after { content: ""; position: absolute; top: 0; width: 8px; height: 8px; }
+.overlay .pc-tab::before { left: -8px; background: radial-gradient(circle at 0 100%, transparent 7.5px, #0b0b0d 8px); }
+.overlay .pc-tab::after { right: -8px; background: radial-gradient(circle at 100% 100%, transparent 7.5px, #0b0b0d 8px); }
+.overlay .pc-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.overlay .pc-lamp { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ffd27a; box-shadow: 0 0 6px 1px rgba(255, 200, 80, 0.85), 0 0 14px 3px rgba(255, 200, 80, 0.35); }
+.overlay .pc-tab.live .pc-lamp { animation: pc-lamp 1.1s ease-in-out infinite; }
+@keyframes pc-lamp { 50% { box-shadow: 0 0 10px 3px rgba(255, 200, 80, 0.95), 0 0 24px 8px rgba(255, 200, 80, 0.45); } }
+/* Lights off: the dark tab would sink into the dark sheet, so it takes the card's own edge. */
+.overlay[data-cards="dark"] .pc-tab { box-shadow: 0 0 0 2px var(--pc-edge); clip-path: inset(2px -12px -4px -12px); }
+
+/* Voice bars: five, as the website draws a voice. */
+.overlay .pc-wave { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 14px; color: inherit; }
+.overlay .pc-wave i { width: 2.5px; height: 100%; border-radius: 2px; background: currentColor; transform: scaleY(0.4); transform-origin: center; }
+.overlay .pc-wave i:nth-child(2) { transform: scaleY(1); } .overlay .pc-wave i:nth-child(3) { transform: scaleY(0.62); }
+.overlay .pc-wave i:nth-child(4) { transform: scaleY(0.86); } .overlay .pc-wave i:nth-child(5) { transform: scaleY(0.46); }
+.overlay .pc-wave.live i { animation: pc-wave 0.9s ease-in-out infinite alternate; }
+.overlay .pc-wave.live i:nth-child(2) { animation-delay: -0.5s; } .overlay .pc-wave.live i:nth-child(3) { animation-delay: -0.25s; }
+.overlay .pc-wave.live i:nth-child(4) { animation-delay: -0.7s; } .overlay .pc-wave.live i:nth-child(5) { animation-delay: -0.1s; }
+@keyframes pc-wave { from { transform: scaleY(0.3); } to { transform: scaleY(1); } }
+.overlay .pc-tab .pc-wave { color: #ffd84d; height: 12px; }
+
+.overlay .pc-close { position: absolute; right: 10px; top: 9px; z-index: 3; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: none; color: var(--pc-soft); }
+.overlay .pc-close:hover, .overlay .pc-close:focus-visible { color: var(--pc-ink); border-color: var(--pc-edge); background: var(--pc-paper); }
+.overlay .pc-close svg { width: 15px; height: 15px; }
+.overlay .pc-title { padding-right: 18px; font: 700 24px/1.12 var(--pc-font); letter-spacing: -0.04em; color: var(--pc-ink); text-wrap: balance; overflow-wrap: anywhere; }
+
+/* Buttons and chips. The filled one is the one thing to do. */
+.overlay .pc-btn, .overlay .pc-card .req-buttons button, .overlay .pc-tag .price-tag-open {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 12px;
+  border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 600 14.5px/1 var(--pc-font); letter-spacing: -0.012em; white-space: nowrap;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.overlay .pc-btn:hover, .overlay .pc-card .req-buttons button:hover, .overlay .pc-tag .price-tag-open:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--pc-shade); background: var(--pc-paper); }
+.overlay .pc-btn:active, .overlay .pc-card .req-buttons button:active { transform: none; box-shadow: none; }
+.overlay .pc-btn.primary, .overlay .pc-card .req-buttons button.yes, .overlay .pc-tag .price-tag-open { border-color: var(--pc-fill); background: var(--pc-fill); color: var(--pc-on-fill); }
+.overlay .pc-btn.primary:hover, .overlay .pc-card .req-buttons button.yes:hover, .overlay .pc-tag .price-tag-open:hover { background: var(--pc-fill); transform: translate(-2px, -2px); box-shadow: 3px 3px 0 var(--pc-butter), 3px 3px 0 2px var(--pc-edge); }
+.overlay[data-cards="dark"] .pc-btn.primary, .overlay[data-cards="dark"] .pc-card .req-buttons button.yes, .overlay[data-cards="dark"] .pc-tag .price-tag-open { box-shadow: 0 0 18px rgba(255, 216, 77, 0.22); }
+.overlay[data-cards="dark"] .pc-btn.primary:hover, .overlay[data-cards="dark"] .pc-card .req-buttons button.yes:hover { box-shadow: 3px 3px 0 var(--pc-ink), 0 0 22px rgba(255, 216, 77, 0.3); }
+.overlay .pc-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.overlay .pc-chip { display: inline-flex; align-items: center; gap: 5px; height: 29px; max-width: 100%; padding: 0 10px 0 11px; overflow: hidden; border-radius: 999px; border: 1.5px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 600 13px/1 var(--pc-font); white-space: nowrap; text-overflow: ellipsis; }
+.overlay .pc-chip:hover { background: var(--pc-butter); color: #111; border-color: #111; }
+.overlay .pc-chip svg { flex: none; width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ============================================================ 3. rows */
+/* The stamp: a point's number. The same disc is drawn on the thing it is about (part 9). */
+.overlay .pc-stamp { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-top: -1px; border-radius: 50%; border: 2px solid var(--pc-stamp); background: var(--pc-stamp); color: var(--pc-on-stamp); font: 700 12.5px/1 var(--pc-font); letter-spacing: 0; font-variant-numeric: tabular-nums; transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease; }
+.overlay .pc-stamp.tone-waiting { border-color: var(--pc-soft); background: none; color: var(--pc-soft); opacity: 0.7; }
+.overlay .pc-stamp.tone-live { border-color: var(--pc-edge); background: var(--pc-butter); color: #111; animation: pc-pop 0.3s var(--pc-spring); }
+.overlay[data-cards="dark"] .pc-stamp.tone-live { border-color: var(--pc-butter); box-shadow: 0 0 0 4px rgba(255, 216, 77, 0.22); }
+.overlay[data-cards="dark"] .pc-stamp.tone-said { border-color: var(--pc-ink); background: var(--pc-ink); color: var(--pc-paper); }
+@keyframes pc-pop { from { transform: scale(0.6); } }
+
+/* A figure with a bar to compare by. */
+.overlay .pc-rank { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 5px; align-items: baseline; }
+.overlay .pc-rank-name { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.overlay .pc-rank-name small { margin-left: 8px; font: 500 13.5px/1.3 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-fig { font: 700 16.5px/1.25 var(--pc-font); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.overlay .pc-bar { grid-column: 1 / -1; display: block; height: 8px; border-radius: 4px; background: var(--pc-line); overflow: hidden; }
+.overlay .pc-bar > i { display: block; width: calc(var(--share) * 100%); height: 100%; border-radius: 4px; background: var(--pc-ink); transform-origin: left center; opacity: 0.3; }
+.overlay .pc-rank.grown .pc-bar > i { opacity: 1; animation: pc-grow 0.55s var(--pc-spring) both; animation-delay: calc(var(--i, 0) * 70ms); }
+@keyframes pc-grow { from { transform: scaleX(0); } }
+/* The one to notice: its bar and its figure carry the butter. */
+.overlay .pc-rank.marked .pc-bar > i { background: var(--pc-butter); box-shadow: inset 0 0 0 1.5px var(--pc-edge); }
+.overlay .pc-rank.marked .pc-fig { padding: 0 4px; margin: 0 -4px; border-radius: 4px; background: linear-gradient(var(--pc-butter), var(--pc-butter)) 0 70% / 100% 62% no-repeat; color: #111; }
+.overlay[data-cards="dark"] .pc-rank.marked .pc-bar > i { box-shadow: 0 0 10px rgba(255, 216, 77, 0.5); }
+.overlay[data-cards="dark"] .pc-rank.marked .pc-fig { background: none; color: var(--pc-butter); }
+
+.overlay .pc-facts { display: grid; margin-top: 14px; border-top: 2px solid var(--pc-edge); }
+.overlay .pc-row { display: flex; align-items: baseline; gap: 12px; padding: 9px 0; border-bottom: 1.5px solid var(--pc-line); font: 500 15.5px/1.4 var(--pc-font); color: var(--pc-ink); user-select: text; }
+.overlay .pc-facts > :last-child, .overlay .pc-facts > :last-child .pc-row:last-child { border-bottom: 0; }
+.overlay .pc-k { flex: none; width: 34%; max-width: 132px; font: 600 13.5px/1.4 var(--pc-font); color: var(--pc-soft); overflow-wrap: anywhere; }
+.overlay .pc-v { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.overlay .pc-plain { color: var(--pc-body); }
+.overlay .pc-plain > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.overlay .pc-dot { flex: none; align-self: flex-start; width: 7px; height: 7px; margin: 8px 3px 0 2px; border-radius: 50%; background: var(--pc-ink); }
+.overlay .pc-rating { align-items: center; }
+.overlay .pc-rating .pc-fig { font-size: 20px; }
+.overlay .pc-pips { flex: none; display: inline-flex; gap: 3px; }
+.overlay .pc-pips i { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--pc-edge); background: linear-gradient(90deg, var(--pc-butter) calc(var(--fill) * 100%), transparent calc(var(--fill) * 100%)); }
+.overlay .pc-rating-note { min-width: 0; font: 500 13.5px/1.35 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-versus-row { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.overlay .pc-versus-row .pc-k { width: auto; max-width: none; }
+.overlay .pc-versus-row.head b { font: 700 13.5px/1.3 var(--pc-font); }
+.overlay .pc-versus-row > span, .overlay .pc-versus-row > b { min-width: 0; overflow-wrap: anywhere; }
+
+/* ============================================================ 4. the cue card */
+.overlay .pc-notes .pc-title { margin-bottom: 10px; }
+.overlay .pc-points { display: grid; gap: 1px; margin: 0 -9px; }
+.overlay .pc-point { position: relative; display: flex; align-items: flex-start; gap: 11px; min-height: 38px; padding: 7px 9px; border-radius: 11px; font: 500 16.5px/1.38 var(--pc-font); color: var(--pc-ink); transition: background 0.25s ease, color 0.25s ease; }
+.overlay .pc-point-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Not said yet: all there, and quiet. */
+.overlay .pc-point.tone-waiting { color: var(--pc-soft); }
+.overlay .pc-point.tone-waiting .pc-point-text, .overlay .pc-point.tone-waiting .pc-rank-name, .overlay .pc-point.tone-waiting .pc-fig { opacity: 0.66; }
+.overlay .pc-point.tone-waiting .pc-rank.marked .pc-fig { background: none; color: inherit; }
+/* Being said: the marker comes down on it. */
+.overlay .pc-point.tone-live { background: var(--pc-wash); font-weight: 600; }
+.overlay .pc-point.tone-live::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--pc-wash); transform-origin: left center; animation: pc-sweep 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both; z-index: -1; }
+@keyframes pc-sweep { from { transform: scaleX(0.08); opacity: 0.4; } }
+.overlay .pc-point > .pc-wave { margin-top: 5px; color: var(--pc-ink); }
+/* Steps: the numbers are joined, one after the other. */
+.overlay .pc-point.kind-step .pc-stamp { border-radius: 8px; }
+.overlay .pc-point.kind-step + .pc-point.kind-step::after { content: ""; position: absolute; left: 20px; top: -9px; width: 2px; height: 14px; background: var(--pc-soft); opacity: 0.55; }
+.overlay .pc-point.kind-formula { margin: 5px 9px 3px; padding: 9px 12px; border-radius: 12px; background: var(--pc-hover); }
+.overlay .pc-point.kind-formula.tone-live { background: var(--pc-wash); }
+.overlay .pc-point.kind-formula .pc-point-text { font: 700 23px/1.2 var(--pc-font); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.overlay .pc-point.kind-formula .pc-stamp { margin-top: 2px; }
+.overlay .pc-point.kind-aside { font-size: 15px; color: var(--pc-body); }
+.overlay .pc-aside-mark { flex: none; width: 24px; height: 3px; margin-top: 10px; border-radius: 2px; background: var(--pc-butter); box-shadow: 0 0 0 1px var(--pc-edge); }
+.overlay[data-cards="dark"] .pc-aside-mark { box-shadow: none; }
+.overlay .pc-point.kind-aside.tone-waiting .pc-aside-mark { opacity: 0.4; }
+
+/* The small diagram in the card: an inset sheet of the same paper. */
+.overlay .pc-card .note-diagram { margin: 0 0 10px; padding: 8px 0 7px; border-radius: 14px; border: 1.5px solid var(--pc-line); background: var(--pc-hover); animation: none; }
+.overlay .pc-card .note-diagram-caption { padding: 2px 12px 0; text-align: center; font: 600 13px/1.3 var(--pc-font); color: var(--pc-soft); letter-spacing: 0; }
+
+/* ============================================================ 5. the answer card */
+.overlay .pc-answer .pc-title { font-size: 22px; }
+.overlay .answer-picture { position: relative; margin: 0 0 30px; border: 2px solid var(--pc-edge); border-radius: 14px; background: #fff; }
+.overlay .answer-picture img { display: block; width: 100%; height: 168px; object-fit: contain; border-radius: 12px; }
+/* The one thing to do about the picture, fixed to its corner. */
+.overlay .answer-picture .answer-open { position: absolute; right: 12px; bottom: -19px; max-width: calc(100% - 24px); height: 38px; overflow: hidden; text-overflow: ellipsis; box-shadow: 3px 3px 0 var(--pc-butter), 3px 3px 0 2px var(--pc-edge); }
+.overlay[data-cards="dark"] .answer-picture .answer-open { box-shadow: 3px 3px 0 #0b0b0d, 0 0 18px rgba(255, 216, 77, 0.3); }
+.overlay .pc-answer > .answer-open { width: 100%; margin-top: 14px; }
+.overlay .pc-answer .answer-figure { margin-top: 8px; font: 700 38px/1.05 var(--pc-font); letter-spacing: -0.045em; font-variant-numeric: tabular-nums; color: var(--pc-ink); }
+.overlay .pc-answer .answer-figure span { padding: 0 6px; margin: 0 -6px; border-radius: 6px; background: linear-gradient(var(--pc-butter), var(--pc-butter)) 0 78% / 100% 52% no-repeat; }
+.overlay[data-cards="dark"] .pc-answer .answer-figure span { background: none; color: var(--pc-butter); text-shadow: 0 0 22px rgba(255, 200, 60, 0.4); }
+.overlay .pc-answer .answer-note { margin-top: 7px; font: 500 13.5px/1.4 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-answer .answer-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.overlay .pc-answer .answer-sources > span { margin-right: 4px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
+.overlay .pc-answer.failed .pc-lamp { background: #ff8f73; box-shadow: 0 0 6px 1px rgba(255, 143, 115, 0.85); }
+.overlay .pc-answer.failed .pc-dot { background: var(--pc-bad); }
+
+/* ============================================================ 6. requests */
+.overlay .pc-card.pc-request { position: relative; z-index: auto; width: 460px; max-width: calc(100vw - 40px); padding: 42px 20px 18px; border-radius: 20px; border: 2px solid var(--pc-edge); background: var(--pc-paper); backdrop-filter: none; overflow: visible; }
+.overlay .pc-card.pc-request.form { width: 580px; background: var(--pc-paper); overflow: visible; }
+.overlay .pc-card.pc-request.address { width: 520px; max-height: calc(100vh - 86px); overflow-y: auto; background: var(--pc-paper); border-color: var(--pc-edge); scrollbar-color: var(--pc-line) transparent; }
+.overlay .pc-card .req-action { margin: 0; font: 700 20px/1.18 var(--pc-font); letter-spacing: -0.035em; color: var(--pc-ink); overflow-wrap: anywhere; }
+.overlay .pc-card .req-reason { margin-top: 10px; max-height: 220px; overflow-y: auto; padding: 11px 13px; border: 0; border-radius: 12px; background: var(--pc-hover); color: var(--pc-body); font: 500 15px/1.5 var(--pc-font); white-space: pre-wrap; user-select: text; scrollbar-width: thin; scrollbar-color: var(--pc-line) transparent; }
+.overlay .pc-card .req-buttons { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+.overlay .pc-card .req-buttons input { flex: 1; min-width: 150px; height: 40px; padding: 0 13px; border-radius: 12px; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 500 15px/1 var(--pc-font); outline: none; user-select: text; }
+.overlay .pc-card .req-buttons input::placeholder { color: var(--pc-soft); opacity: 1; }
+
+/* The form card (FormAsk.tsx). */
+.overlay .pc-card .form-note { margin-top: 6px; font: 500 14px/1.45 var(--pc-font); color: var(--pc-body); }
+.overlay .pc-card .form-body { margin-top: 12px; gap: 8px; scrollbar-color: var(--pc-line) transparent; }
+.overlay .pc-card .form-section { border: 1.5px solid var(--pc-line); border-radius: 14px; background: none; }
+.overlay .pc-card .form-section.open { border: 2px solid var(--pc-edge); }
+.overlay .pc-card .form-head { padding: 10px 13px; font: 700 15px/1.2 var(--pc-font); letter-spacing: -0.02em; color: var(--pc-ink); }
+.overlay .pc-card .form-head em { font: 600 13px/1 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-card .form-rows { gap: 11px; padding: 2px 13px 14px; }
+.overlay .pc-card .form-label { font: 600 13.5px/1.3 var(--pc-font); color: var(--pc-body); }
+.overlay .pc-card .form-row input[type="text"] { height: 38px; padding: 0 12px; border-radius: 11px; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 500 15px/1 var(--pc-font); user-select: text; }
+.overlay .pc-card .form-row input[type="text"]:focus { border-color: var(--pc-edge); }
+.overlay .pc-card .form-row input.known { border-style: dashed; }
+.overlay .pc-card .form-chips button { min-height: 32px; padding: 3px 13px; border-radius: 999px; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 600 14px/1.2 var(--pc-font); }
+.overlay .pc-card .form-chips button.on { background: var(--pc-butter); border-color: var(--pc-edge); color: #111; }
+.overlay .pc-card .form-remember { margin-top: 12px; align-items: flex-start; font: 500 13.5px/1.4 var(--pc-font); color: var(--pc-body); }
+.overlay .pc-card .form-remember input { appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 0; border: 2px solid var(--pc-edge); border-radius: 5px; background: var(--pc-paper); cursor: pointer; }
+.overlay .pc-card .form-remember input:checked { background: var(--pc-butter); }
+.overlay .pc-card .form-remember input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 5px; height: 9px; border: solid #111; border-width: 0 2.2px 2.2px 0; transform: rotate(40deg); }
+
+/* The address card (AddressCheck.tsx): the address is the one large thing on it. */
+.overlay .pc-card .addr-ask { margin-top: 0; font-size: 20px; }
+.overlay .pc-card .addr-field { border: 2px solid var(--pc-edge); border-radius: 14px; background: var(--pc-paper); }
+.overlay .pc-card .addr-field:hover { border-color: var(--pc-edge); }
+.overlay .pc-card .addr-field:focus-within { border-color: var(--pc-edge); background: var(--pc-paper); box-shadow: 0 0 0 3px var(--pc-butter); }
+.overlay .pc-card .addr-field.bad, .overlay .pc-card .addr-field.bad:focus-within { border-color: var(--pc-bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc-bad) 25%, transparent); }
+.overlay .pc-card .addr-layer .dom { color: var(--pc-blue); }
+.overlay .pc-card .addr-layer .digit { color: var(--pc-bad); }
+.overlay .pc-card .addr-layer .mark, .overlay .pc-card .addr-layer .addr-at { color: var(--pc-soft); opacity: 1; }
+.overlay .pc-card .addr-layer .alike { text-decoration-color: var(--pc-bad); }
+.overlay .pc-card .addr-input { caret-color: var(--pc-ink); }
+.overlay .pc-card .addr-input::selection { background: color-mix(in srgb, var(--pc-butter) 60%, transparent); color: transparent; }
+.overlay .pc-card .addr-labels span { border-color: var(--pc-soft); }
+.overlay .pc-card .addr-labels span:nth-child(2) { border-color: transparent; }
+.overlay .pc-card .addr-labels span.dom { border-color: var(--pc-blue); }
+.overlay .pc-card .addr-labels i { font: 700 11px/1 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-card .addr-labels .dom i { color: var(--pc-blue); }
+.overlay .pc-card .addr-wrong { font: 600 14px/1.4 var(--pc-font); color: var(--pc-bad); }
+.overlay .pc-card .addr-heard, .overlay .pc-card .addr-alike, .overlay .pc-card .addr-note, .overlay .pc-card .addr-foot { font: 500 14px/1.45 var(--pc-font); color: var(--pc-body); }
+.overlay .pc-card .addr-note { color: var(--pc-ink); font-weight: 600; }
+.overlay .pc-card .addr-alike b { color: var(--pc-ink); background: var(--pc-hover); }
+.overlay .pc-card .addr-alike b.digit { color: var(--pc-bad); }
+.overlay .pc-card .addr-was { color: var(--pc-ink); }
+.overlay .pc-card .addr-undo { color: var(--pc-ink); font: 600 14px/1 var(--pc-font); }
+.overlay .pc-card .addr-chip { min-height: 34px; border: 2px solid var(--pc-edge); background: var(--pc-wash); color: var(--pc-ink); font: 500 14px/1.2 var(--pc-font); }
+.overlay .pc-card .addr-chip b { color: var(--pc-ink); }
+.overlay .pc-card .addr-chip:hover { background: var(--pc-butter); color: #111; }
+.overlay .pc-card .addr-chip:hover b { color: #111; }
+.overlay .pc-card .addr-buttons .addr-leave { margin-left: auto; border-color: transparent; background: none; color: var(--pc-body); box-shadow: none; }
+.overlay .pc-card .addr-buttons .addr-leave:hover { color: var(--pc-ink); border-color: var(--pc-edge); transform: none; }
+.overlay .pc-card .addr button:focus-visible { outline: 3px solid var(--pc-focus); outline-offset: 2px; }
+
+/* ============================================================ 7. the price tag */
+.overlay .pc-tag.price-tag { position: fixed; z-index: 30; transform: translateY(-50%); display: flex; gap: 10px; align-items: flex-start; width: max-content; max-width: 318px; padding: 11px 10px 12px 13px; border-radius: 15px; box-shadow: 4px 4px 0 var(--pc-shade), var(--pc-drop); animation: pc-tag-in 0.3s var(--pc-spring) both; }
+@keyframes pc-tag-in { from { opacity: 0; transform: translate(-8px, -50%); } }
+/* Pinned to the price: a short line from the price to the tag. */
+.overlay .price-tag-pin { position: absolute; left: -16px; top: 50%; width: 14px; height: 2.5px; margin-top: -1.25px; background: var(--pc-ring); box-shadow: 0 0 0 1px var(--pc-halo); }
+.overlay .price-tag-pin::before { content: ""; position: absolute; left: -5px; top: -3.25px; width: 9px; height: 9px; border-radius: 50%; background: var(--pc-ring); box-shadow: 0 0 0 1.5px var(--pc-halo); }
+.overlay .pc-tag .price-tag-dot { flex: none; width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; transform: none; background: #ffd27a; box-shadow: 0 0 0 1.5px var(--pc-edge); }
+.overlay .pc-tag.best_here .price-tag-dot, .overlay .pc-tag.unverified .price-tag-dot { background: none; box-shadow: 0 0 0 1.5px var(--pc-soft); }
+.overlay .pc-tag .price-tag-body { gap: 4px; }
+.overlay .pc-tag .price-tag-body b { font: 700 16px/1.25 var(--pc-font); letter-spacing: -0.025em; color: var(--pc-ink); }
+.overlay .pc-tag.cheaper .price-tag-body b { color: var(--pc-ink); }
+.overlay .pc-tag.cheaper .price-tag-body b span { padding: 0 3px; margin: 0 -3px; border-radius: 4px; background: linear-gradient(var(--pc-butter), var(--pc-butter)) 0 75% / 100% 58% no-repeat; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.overlay[data-cards="dark"] .pc-tag.cheaper .price-tag-body b span { background: none; color: var(--pc-butter); }
+.overlay .pc-tag .price-tag-body small { font: 500 13.5px/1.4 var(--pc-font); color: var(--pc-body); }
+.overlay .pc-tag .price-tag-open { justify-self: start; height: 34px; margin-top: 6px; padding: 0 13px; border-radius: 10px; font-size: 13.5px; }
+.overlay .pc-tag .price-tag-close { flex: none; width: 26px; height: 26px; margin: -3px -2px 0 0; border-radius: 50%; border: 0; background: none; color: var(--pc-soft); font: 500 18px/1 var(--pc-font); }
+.overlay .pc-tag .price-tag-close:hover { color: var(--pc-ink); background: var(--pc-hover); }
+
+/* ============================================================ 8. the board */
+.overlay .pc-card.pc-board { z-index: 28; padding: 0; overflow: hidden; border-radius: 22px;
+  background: radial-gradient(color-mix(in srgb, var(--pc-ink) 9%, transparent) 1px, transparent 1.3px) 0 0 / 18px 18px, var(--pc-paper); }
+.overlay .pc-board .sketch-head { padding: 40px 22px 4px; }
+.overlay .pc-board .sketch-title { padding-right: 0; font: 700 25px/1.12 var(--pc-font); letter-spacing: -0.04em; color: var(--pc-ink); animation: none; }
+.overlay .pc-board .sketch-sub { margin-top: 4px; font: 500 14.5px/1.3 var(--pc-font); color: var(--pc-soft); animation: none; }
+.overlay .pc-board .sketch-tools { right: 10px; top: 8px; gap: 5px; }
+.overlay .pc-board:hover .sketch-tools, .overlay .pc-board .sketch-tools:focus-within { opacity: 1; }
+.overlay .pc-board .sketch-tools .icon { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); box-shadow: none; transform: none; }
+.overlay .pc-board .sketch-tools .icon:hover { background: var(--pc-butter); color: #111; border-color: #111; transform: none; }
+.overlay .pc-board .sketch-tools .icon svg { width: 15px; height: 15px; }
+.overlay .pc-board .sketch-foot { align-items: flex-start; gap: 13px; min-height: 40px; margin-top: 4px; padding: 13px 22px 17px; border-top: 2px solid var(--pc-edge); background: var(--pc-paper); }
+.overlay .pc-board .sketch-dots { gap: 6px; margin-top: 8px; }
+.overlay .pc-board .sketch-dots i { width: 8px; height: 8px; background: none; box-shadow: inset 0 0 0 1.5px var(--pc-soft); transition: none; }
+.overlay .pc-board .sketch-dots i.done { background: var(--pc-ink); box-shadow: none; }
+.overlay .pc-board .sketch-dots i.on { background: var(--pc-butter); box-shadow: inset 0 0 0 1.5px var(--pc-edge); transform: scale(1.3); }
+/* What Pyxi is saying about the drawing, at reading size. */
+.overlay .pc-board .sketch-caption { font: 600 17px/1.38 var(--pc-font); letter-spacing: -0.016em; color: var(--pc-ink); -webkit-line-clamp: 3; animation: pc-rise 0.3s ease both; }
+@keyframes pc-rise { from { opacity: 0; transform: translateY(4px); } }
+
+/* The ink. */
+.overlay .pc-card .sk-line { filter: none; }
+.overlay .pc-card .sk-fill { fill-opacity: 0.1; }
+.overlay .pc-card .c-amber > .sk-fill { fill: var(--pc-butter) !important; fill-opacity: 0.9; }
+.overlay[data-cards="dark"] .pc-card .c-amber > .sk-fill { fill-opacity: 0.22; }
+.overlay .pc-card .sk-flow { filter: none; }
+.overlay .pc-card .sk-text text { font-family: var(--pc-font); font-weight: 600; letter-spacing: -0.012em; stroke: var(--pc-paper); stroke-width: 4px; }
+.overlay .pc-card .sk-text.ask:hover text { filter: none; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.overlay .pc-card .sk-text.marked text { stroke: none; font-weight: 700; }
+.overlay .pc-card .sk-swash { stroke: var(--pc-butter); stroke-opacity: var(--pc-swash); }
+.overlay .pc-card .sk-text.eq text { font-family: var(--pc-font); font-style: normal; font-weight: 700; letter-spacing: -0.03em; }
+/* Typed diagrams: thin ink, and butter on the one or two items that matter. */
+.overlay .pc-card .dg-box { stroke: var(--sk-ink); stroke-opacity: 1; }
+.overlay .pc-card .dg-box.focus { stroke: var(--pc-edge); }
+.overlay .pc-card .sk-fill.dg-fill { fill: var(--pc-butter); fill-opacity: 1; }
+.overlay .pc-card .dg-wire { stroke: var(--sk-ink); stroke-opacity: 0.62; }
+.overlay .pc-card .dg-rule { stroke: var(--sk-ink); stroke-opacity: 0.4; }
+.overlay .pc-card .dg-dot { fill: var(--sk-ink); }
+.overlay .pc-card .dg-dot.focus { fill: var(--pc-butter); stroke: var(--pc-edge); stroke-width: 2px; filter: none; }
+.overlay .pc-card .sk-text.dg text { fill: var(--sk-ink); }
+.overlay .pc-card .sk-text.dg.when text, .overlay .pc-card .sk-text.dg.axis text, .overlay .pc-card .sk-text.dg.link text { font-weight: 600; fill: var(--pc-soft); }
+.overlay .pc-card .sk-text.dg.when.focus text { fill: var(--sk-ink); font-weight: 700; }
+.overlay .pc-card .sk-text.dg.head text { font-family: var(--pc-font); font-weight: 700; letter-spacing: -0.03em; }
+.overlay .pc-card .sk-text.dg.center text { font-family: var(--pc-font); font-style: normal; font-weight: 600; fill: var(--pc-soft); }
+.overlay .pc-card .sk-text.dg.accent text { fill: var(--sk-amber-text); font-weight: 700; }
+.overlay .pc-card .sk-text.dg.on-fill text { fill: #111; stroke: none; font-weight: 700; }
+/* Not said yet: in pencil. All of the drawing is there from the start, quiet, with no accent. */
+.overlay .pc-card .sk-ghost { opacity: 0.22; pointer-events: none; }
+.overlay .pc-card .sk-ghost * { animation: none !important; }
+.overlay .pc-card .sk-ghost .sk-line:not(.dashed), .overlay .pc-card .sk-ghost .sk-swash { stroke-dashoffset: 0; }
+.overlay .pc-card .sk-ghost .sk-line { stroke: var(--sk-ink) !important; }
+.overlay .pc-card .sk-ghost .sk-text text { clip-path: none; fill: var(--sk-ink) !important; font-weight: 600; }
+.overlay .pc-card .sk-ghost .sk-fill, .overlay .pc-card .sk-ghost .sk-flow, .overlay .pc-card .sk-ghost .sk-swash { display: none; }
+.overlay .pc-card .sk-ghost .dg-bar-solid { fill: none; stroke: var(--sk-ink); stroke-dasharray: 4 4; }
+/* A bar is a quantity: solid, and it grows from the line it stands on. */
+.overlay .pc-card .dg-bar-solid { fill: var(--sk-ink); stroke: none; transform-box: fill-box; transform-origin: 50% 100%; animation: pc-bar-up 0.6s var(--pc-spring) both; }
+.overlay .pc-card .dg-bar-solid.focus { fill: var(--pc-butter); stroke: var(--pc-edge); }
+.overlay[data-cards="dark"] .pc-card .dg-bar-solid:not(.focus) { fill-opacity: 0.78; }
+@keyframes pc-bar-up { from { transform: scaleY(0); } }
+
+/* The thread from the board to what it explains. */
+.overlay .sk-anchor { stroke: var(--pc-ring); stroke-width: 2.4; stroke-dasharray: 8 6; opacity: 1; filter: var(--pc-halo-f); }
+.overlay .sk-thread-line { stroke: var(--pc-ring); stroke-width: 2; filter: var(--pc-halo-f); }
+
+/* ============================================================ 9. marks on the screen */
+/* The cue card's marks: drawn by hand round the thing, numbered to match the card's row. */
+.overlay .pc-ink .ink-line { stroke: var(--pc-ring); stroke-width: 2.8; stroke-dasharray: none; filter: var(--pc-halo-f); }
+.overlay .pc-ink .ink-marker { fill: none; stroke: var(--pc-butter); stroke-width: 7; stroke-opacity: 0.8; stroke-dasharray: 1; stroke-dashoffset: 1; animation: ink-draw 0.5s 0.05s ease-out forwards; }
+.overlay .pc-ink .ink-thread { stroke: var(--pc-ring); stroke-width: 1.8; filter: var(--pc-halo-f); }
+.overlay .pc-ink .ink-badge circle { fill: var(--pc-stamp); stroke: var(--pc-halo); stroke-width: 2.4; filter: none; }
+.overlay .pc-ink .ink-badge text { font: 700 12.5px/1 var(--pc-font); fill: var(--pc-on-stamp); }
+.overlay .pc-ink .ink-badge { animation: pc-stamp-in 0.3s 0.5s var(--pc-spring) both; transform-box: fill-box; transform-origin: center; }
+@keyframes pc-stamp-in { from { opacity: 0; scale: 0.4; } }
+.overlay .pc-ink .ink-stroke { stroke: var(--pc-ring); stroke-width: 3.2; filter: var(--pc-halo-f); }
+.overlay .pc-ink .ink-label { font: 700 16.5px/1.2 var(--pc-font); letter-spacing: -0.015em; fill: var(--pc-stamp); stroke: var(--pc-halo); stroke-width: 5px; }
+.overlay .notes-ink { transition: opacity 0.7s ease; }
+
+/* On a picture: tags pinned to its parts, and routes traced along it. */
+.overlay .pic-route { stroke: var(--pc-ring); stroke-width: 3.2; filter: var(--pc-halo-f); }
+.overlay .pic-leader { stroke: var(--pc-ring); stroke-width: 1.8; filter: var(--pc-halo-f); }
+.overlay .pic-dot { fill: var(--pc-butter); stroke: #111; stroke-width: 2; }
+.overlay .pic-tag { padding: 4px 10px 5px; border-radius: 10px; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 600 13.5px/1.25 var(--pc-font); letter-spacing: -0.01em; box-shadow: 3px 3px 0 var(--pc-shade), 0 6px 14px rgba(0, 0, 0, 0.2); }
+
+/* Pointing, circling, framing, arrows (Annotations.tsx). */
+.overlay .annotations [filter], .overlay .annotations .ring-wave, .overlay .annotations .ring-core, .overlay .annotations .frame-line, .overlay .annotations .arrow-head, .overlay .annotations .click-frame, .overlay .annotations .guide-scroll path { filter: var(--pc-halo-f); }
+.overlay .ring-wave { stroke: var(--pc-ring); stroke-width: 2; }
+.overlay .ring-core { fill: color-mix(in srgb, var(--pc-butter) 35%, transparent); stroke: var(--pc-ring); stroke-width: 2.4; }
+.overlay .dot-core { fill: var(--pc-ring); filter: none; }
+.overlay .stroke-lum { stroke: var(--pc-ring); stroke-width: 2.8; }
+.overlay .stroke-arrow { stroke: var(--pc-ring); stroke-width: 2.8; }
+.overlay .arrow-head { stroke: var(--pc-ring); stroke-width: 2.8; }
+.overlay .frame-fill { fill: color-mix(in srgb, var(--pc-butter) 16%, transparent); }
+.overlay .frame-line { stroke: var(--pc-ring); stroke-width: 2.6; }
+.overlay .corners { display: none; }
+.overlay .ann-label { gap: 7px; padding: 5px 11px 6px 9px; border-radius: 999px; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 600 12.5px/1.25 var(--pc-font); letter-spacing: -0.008em; box-shadow: 3px 3px 0 var(--pc-shade), 0 6px 14px rgba(0, 0, 0, 0.2); }
+.overlay .ann-label i { width: 7px; height: 7px; background: var(--pc-ring); box-shadow: none; }
+.overlay .pin { gap: 9px; max-width: 260px; padding: 9px 12px 10px; border-radius: 12px 12px 12px 3px; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 500 14px/1.4 var(--pc-font); box-shadow: 3px 3px 0 var(--pc-shade), 0 6px 14px rgba(0, 0, 0, 0.2); }
+.overlay .pin i { margin-top: 5px; width: 8px; height: 8px; border-radius: 2px; box-shadow: 0 0 0 1.5px var(--pc-edge); }
+
+/* Guide steps: the one thing to click. */
+.overlay .click-frame { fill: color-mix(in srgb, var(--pc-butter) 20%, transparent); stroke: var(--pc-ring); stroke-width: 2.8; }
+.overlay .click-pulse { stroke: var(--pc-ring); stroke-width: 2; }
+.overlay .click-label { border-color: var(--pc-edge); }
+.overlay .click-step { min-width: 20px; height: 20px; padding: 0 5px; width: auto; border-radius: 999px; background: var(--pc-stamp); color: var(--pc-on-stamp); font: 700 11.5px/1 var(--pc-font); }
+.overlay .guide-done { margin-left: 4px; padding: 3px 11px; border-radius: 999px; border: 2px solid var(--pc-edge); background: var(--pc-butter); color: #111; font: 700 12px/1.2 var(--pc-font); }
+.overlay .guide-done:hover { background: var(--pc-butter); box-shadow: 2px 2px 0 var(--pc-shade); }
+.overlay .guide-arrow .stroke-arrow { stroke: var(--pc-ring); stroke-width: 3.4; filter: var(--pc-halo-f); }
+.overlay .guide-arrow .arrow-head { stroke: var(--pc-ring); stroke-width: 3.2; filter: var(--pc-halo-f); }
+.overlay .guide-scroll path { stroke: var(--pc-ring); stroke-width: 3.4; }
+.overlay .cheer-ring { border-color: var(--pc-ring); box-shadow: 0 0 0 1.5px var(--pc-halo); }
+.overlay .cheer-ring.late { border-color: var(--pc-butter); }
+.overlay .cheer-spark { background: var(--pc-butter); box-shadow: 0 0 0 1px #111; }
+.overlay .cheer-pill { padding: 7px 14px; border: 2px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 700 14px/1.2 var(--pc-font); box-shadow: 3px 3px 0 var(--pc-shade); }
+
+/* ============================================================ 10. the file card */
+/* A new file lands in the folded notch (FileReady.tsx in Notch.tsx). The notch is always the
+   dark one, so the card keeps its dark sheet; it takes the cards' type scale and the butter for
+   the one thing to do. (In the opened panel the same card is dressed by dial.css.) */
+.overlay .notch-file .file-title b { font: 700 15.5px/1.2 var(--pc-font); letter-spacing: -0.02em; color: #f6f1e5; }
+.overlay .notch-file .file-spark { border-radius: 50%; transform: none; background: #ffd27a !important; box-shadow: 0 0 6px 1px rgba(255, 200, 80, 0.85) !important; animation: none; }
+.overlay .notch-file .file-name { margin-top: 8px; font: 600 14.5px/1.3 var(--pc-font); color: #f6f1e5; }
+.overlay .notch-file .file-where { font: 500 13px/1.35 var(--pc-font); color: #a8a294; }
+.overlay .notch-file .file-note { font: 500 13.5px/1.45 var(--pc-font); color: #d6d0c3; }
+.overlay .notch-file .file-actions { gap: 8px; margin-top: 12px; }
+.overlay .notch-file .file-actions button { height: 34px; padding: 0 13px; border-radius: 10px; border: 2px solid #e6dfcd; background: none; color: #f6f1e5; font: 600 13.5px/1 var(--pc-font); }
+.overlay .notch-file .file-actions button:hover { color: #f6f1e5; border-color: #e6dfcd; transform: translate(-1px, -1px); box-shadow: 3px 3px 0 #c9a52e; }
+.overlay .notch-file .file-actions button.primary { border-color: #ffd84d; background: #ffd84d; color: #17140a; }
+.overlay .notch-file .file-actions button:focus-visible { outline: 3px solid #ffd84d; outline-offset: 2px; }
+.overlay .notch-file .file-hint { margin-top: 8px; font: 500 12.5px/1.3 var(--pc-font); color: #a8a294; }
+.overlay .notch-file .file-tile { border-radius: 8px; box-shadow: 0 0 0 2px #e6dfcd, 4px 4px 0 #c9a52e; }
+
+/* ============================================================ 10b. the places card */
+/* Where to go and what to get there (PlacesCard.tsx). Each place is a ticket; its stub is what
+   to get, with the price and an allowance for tax and tip measured against the budget. */
+.overlay .pc-places { padding-bottom: 16px; }
+.overlay .pl-sub { margin-top: 5px; font: 500 15px/1.4 var(--pc-font); color: var(--pc-body); }
+.overlay .pl-budget-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; }
+.overlay .pl-budget-tag { font: 600 15px/1.3 var(--pc-font); color: var(--pc-body); }
+.overlay .pl-budget-tag b { padding: 0 5px; margin-left: 2px; border-radius: 5px; font-weight: 700; color: #111; background: var(--pc-butter); }
+.overlay .pl-legend { display: inline-flex; align-items: center; gap: 5px; font: 500 12.5px/1.3 var(--pc-font); color: var(--pc-soft); }
+.overlay .pl-legend i { width: 14px; height: 8px; border-radius: 2px; }
+.overlay .pl-legend i.p, .overlay .pl-bar i.p { background: var(--pc-ink); }
+.overlay .pl-legend i.x, .overlay .pl-bar i.x { background: repeating-linear-gradient(135deg, var(--pc-ink) 0 2px, transparent 2px 5px); }
+.overlay .pl-legend i.x { margin-left: 7px; box-shadow: inset 0 0 0 1px var(--pc-soft); }
+.overlay .pl-tickets { display: grid; gap: 12px; margin-top: 14px; }
+.overlay .pl-ticket { position: relative; border: 2px solid var(--pc-edge); border-radius: 16px; background: var(--pc-paper); transition: opacity 0.25s ease; }
+.overlay .pl-ticket.focus { box-shadow: 4px 4px 0 var(--pc-butter), 4px 4px 0 2px var(--pc-edge); margin: 0 5px 5px 0; }
+.overlay[data-cards="dark"] .pl-ticket.focus { box-shadow: 4px 4px 0 var(--pc-shade); }
+/* Not reached yet: there, and quiet. */
+.overlay .pl-ticket.tone-waiting { border-color: var(--pc-line); border-style: dashed; }
+.overlay .pl-ticket.tone-waiting > * { opacity: 0.55; }
+.overlay .pl-ticket.tone-live { background: var(--pc-wash); }
+.overlay .pl-main { display: flex; gap: 13px; padding: 12px 13px; }
+.overlay .pl-photo { flex: none; width: 84px; height: 84px; border-radius: 11px; border: 2px solid var(--pc-edge); object-fit: cover; background: #fff; }
+.overlay .pl-ticket.focus .pl-photo { width: 100px; height: 100px; }
+.overlay .pl-tile { display: grid; place-items: center; font: 700 24px/1 var(--pc-font); letter-spacing: -0.04em; color: #26241f; }
+.overlay .pl-tile.tint-0 { background: #ffd84d; } .overlay .pl-tile.tint-1 { background: #bfe8cf; } .overlay .pl-tile.tint-2 { background: #d8cdfb; } .overlay .pl-tile.tint-3 { background: #ffc7ad; }
+.overlay .pl-info { flex: 1; min-width: 0; display: grid; gap: 5px; align-content: start; }
+.overlay .pl-name { display: flex; align-items: center; gap: 8px; min-width: 0; font: 700 19px/1.15 var(--pc-font); letter-spacing: -0.035em; color: var(--pc-ink); }
+.overlay .pl-name > span:not(.pc-wave) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overlay .pl-name em { flex: none; padding: 3px 8px; border-radius: 999px; background: var(--pc-fill); color: var(--pc-on-fill); font: 700 11.5px/1 var(--pc-font); font-style: normal; letter-spacing: 0; }
+.overlay .pl-name .pc-stamp { margin-top: 0; }
+.overlay .pl-meta { display: flex; flex-wrap: wrap; font: 500 14.5px/1.3 var(--pc-font); color: var(--pc-body); }
+.overlay .pl-meta span + span::before { content: "·"; margin: 0 7px; color: var(--pc-soft); }
+.overlay .pl-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; font: 600 14.5px/1.3 var(--pc-font); color: var(--pc-ink); }
+.overlay .pl-stars { display: inline-flex; align-items: center; gap: 7px; }
+.overlay .pl-stars b { font: 700 15.5px/1 var(--pc-font); font-variant-numeric: tabular-nums; }
+.overlay .pl-stars .pc-pips i { width: 12px; height: 12px; border-radius: 3px; }
+.overlay .pl-stars small { font: 500 13px/1 var(--pc-font); color: var(--pc-soft); }
+.overlay .pl-hours { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.overlay .pl-hours.closing { color: var(--pc-bad); }
+.overlay .pl-hours.closed { color: var(--pc-soft); }
+.overlay .pl-clock { flex: none; overflow: visible; }
+.overlay .pl-clock .track { fill: none; stroke: var(--pc-line); stroke-width: 3.2; }
+.overlay .pl-clock .arc { fill: none; stroke: var(--pc-ok); stroke-width: 3.2; stroke-linecap: round; }
+.overlay .pl-clock.closing .arc { stroke: var(--pc-bad); }
+.overlay .pl-clock.closed .arc { stroke: var(--pc-soft); stroke-linecap: butt; stroke-width: 2; stroke-dasharray: 0.03 0.03; }
+.overlay .pl-clock .hub { fill: var(--pc-ok); }
+.overlay .pl-clock.closing .hub { fill: var(--pc-bad); }
+.overlay .pl-clock.closed .hub { fill: none; stroke: var(--pc-soft); stroke-width: 1.6; }
+.overlay .pl-address { font: 500 13.5px/1.3 var(--pc-font); color: var(--pc-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The stub: torn along a dotted line, with a bite out of each side, like a ticket. */
+.overlay .pl-stub { position: relative; display: grid; gap: 10px; padding: 12px 13px 12px; border-top: 2px dashed var(--pc-edge); }
+.overlay .pl-stub::before, .overlay .pl-stub::after { content: ""; position: absolute; top: -9px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--pc-edge); background: var(--pc-paper); }
+.overlay .pl-stub::before { left: -9px; clip-path: inset(0 0 0 7px); } .overlay .pl-stub::after { right: -9px; clip-path: inset(0 7px 0 0); }
+.overlay .pl-ticket.tone-live .pl-stub::before, .overlay .pl-ticket.tone-live .pl-stub::after { background: var(--pc-paper); }
+.overlay .pl-stub-head { font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
+.overlay .pl-pick { display: flex; gap: 11px; }
+.overlay .pl-pick-photo { flex: none; width: 56px; height: 56px; border-radius: 9px; border: 2px solid var(--pc-edge); object-fit: cover; background: #fff; }
+.overlay .pl-pick-photo.pl-tile { font-size: 17px; }
+.overlay .pl-pick-body { flex: 1; min-width: 0; display: grid; gap: 4px; justify-items: start; }
+.overlay .pl-pick-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; font: 700 16px/1.25 var(--pc-font); letter-spacing: -0.02em; }
+.overlay .pl-pick-top b { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.overlay .pl-why { font: 500 14.5px/1.38 var(--pc-font); color: var(--pc-body); }
+.overlay .pl-from { padding: 2px 8px; border-radius: 999px; border: 1.5px solid var(--pc-edge); font: 600 12px/1.3 var(--pc-font); color: var(--pc-ink); }
+.overlay .pl-from.from-reviews { border-style: dashed; }
+.overlay .pl-under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; width: 100%; }
+.overlay .pl-fit { font: 600 13px/1.3 var(--pc-font); color: var(--pc-body); }
+.overlay .pl-fit.over { color: var(--pc-bad); }
+.overlay .pl-bar { display: flex; width: 100%; height: 10px; margin-top: 2px; border-radius: 5px; overflow: hidden; background: var(--pc-line); box-shadow: inset 0 0 0 1.5px var(--pc-edge); }
+.overlay .pl-bar i { height: 100%; transform-origin: left center; animation: pc-grow 0.5s var(--pc-spring) both; }
+.overlay .pl-bar.over i.p { background: var(--pc-bad); }
+.overlay .pl-bar.over i.x { background: repeating-linear-gradient(135deg, var(--pc-bad) 0 2px, transparent 2px 5px); }
+/* A short screen (a 768 px laptop): the same card with less air, so all of it is in view. */
+.overlay .pc-places.short { padding: 38px 16px 12px; }
+.overlay .pc-places.short .pc-title { font-size: 21px; }
+.overlay .pc-places.short .pl-sub { margin-top: 3px; font-size: 14px; }
+.overlay .pc-places.short .pl-budget-head { margin-top: 6px; }
+.overlay .pc-places.short .pl-tickets { gap: 8px; margin-top: 10px; }
+.overlay .pc-places.short .pl-main { padding: 9px 11px; }
+.overlay .pc-places.short .pl-ticket:not(.folded) .pl-photo { width: 72px; height: 72px; }
+.overlay .pc-places.short .pl-address, .overlay .pc-places.short .pl-stub-head { display: none; }
+.overlay .pc-places.short .pl-stub { gap: 8px; padding: 10px 11px; }
+.overlay .pc-places.short .pl-why { -webkit-line-clamp: 1; font-size: 14px; }
+.overlay .pc-places.short .pl-pick-photo { width: 46px; height: 46px; }
+.overlay .pc-places.short .pl-actions { padding: 0 11px 10px; }
+.overlay .pc-places.short .pl-actions .pc-btn { height: 34px; }
+.overlay .pc-places.short .answer-sources { margin-top: 9px; }
+/* Folded: one line a place, its one action beside it. */
+.overlay .pl-ticket.folded .pl-main { align-items: center; gap: 10px; padding: 8px 10px 8px 8px; }
+.overlay .pl-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 0; border: 0; border-radius: 10px; background: none; color: inherit; text-align: left; font: inherit; }
+.overlay .pl-ticket.folded .pl-photo, .overlay .pl-ticket.folded.focus .pl-photo { width: 48px; height: 48px; border-radius: 9px; }
+.overlay .pl-ticket.folded .pl-tile { font-size: 15px; }
+.overlay .pl-ticket.folded .pl-info { gap: 3px; }
+.overlay .pl-ticket.folded .pl-name { font-size: 16.5px; }
+.overlay .pl-ticket.folded .pl-facts { flex-wrap: nowrap; gap: 12px; overflow: hidden; font-size: 13.5px; }
+.overlay .pl-ticket.folded .pl-main > .pc-btn { flex: none; height: 34px; padding: 0 12px; border-radius: 10px; font-size: 13.5px; }
+.overlay .pl-quiet { font-weight: 500; color: var(--pc-soft); white-space: nowrap; }
+.overlay .pl-fold:hover .pl-name > span:not(.pc-wave) { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.overlay .pl-why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.overlay .pl-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 13px 13px; }
+.overlay .pl-actions .pc-btn { height: 36px; padding: 0 13px; border-radius: 11px; font-size: 14px; }
+.overlay .pc-places .answer-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
+.overlay .pc-places .answer-sources > span { margin-right: 4px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
+.overlay .pc-ink .pl-frame { fill: none; stroke-width: 2.4; }
+
+/* ============================================================ 10c. the result sheet */
+.overlay .pc-worked .answer-figure small { margin-left: 10px; font: 600 15px/1 var(--pc-font); letter-spacing: -0.01em; color: var(--pc-soft); }
+.overlay .rs-checks { display: grid; gap: 2px; margin-top: 14px; }
+.overlay .rs-head { margin-bottom: 4px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
+.overlay .rs-check { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; font: 500 15px/1.4 var(--pc-font); color: var(--pc-ink); cursor: pointer; }
+.overlay .rs-check input { appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 2px 0 0; border: 2px solid var(--pc-edge); border-radius: 5px; background: var(--pc-paper); cursor: pointer; }
+.overlay .rs-check input:checked { background: var(--pc-butter); }
+.overlay .rs-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 5px; height: 9px; border: solid #111; border-width: 0 2.2px 2.2px 0; transform: rotate(40deg); }
+.overlay .rs-check.done span { color: var(--pc-soft); text-decoration: line-through; }
+.overlay .rs-open { margin-top: 12px; }
+.overlay .rs-ask { display: flex; gap: 6px; margin-top: 14px; padding: 4px 4px 4px 6px; border: 2px solid var(--pc-edge); border-radius: 16px; background: var(--pc-paper); box-shadow: 3px 3px 0 var(--pc-shade); }
+.overlay .rs-ask:focus-within { outline: 3px solid var(--pc-focus); outline-offset: 2px; }
+.overlay .rs-ask input { flex: 1; min-width: 0; height: 36px; padding: 0 8px; border: 0; outline: none; background: none; color: var(--pc-ink); font: 500 15px/1 var(--pc-font); user-select: text; }
+.overlay .rs-ask input::placeholder { color: var(--pc-soft); opacity: 1; }
+.overlay .rs-ask .pc-btn { width: 36px; height: 36px; padding: 0; border-radius: 50%; }
+.overlay .rs-ask .pc-btn:disabled { opacity: 0.35; }
+.overlay .rs-ask .pc-btn:hover { transform: none; box-shadow: none; }
+
+/* ============================================================ 10d. beside the notch */
+/* The job strip (Team.tsx): one pill a job, in the same row as the notch and no taller. */
+.overlay .job-strip { position: fixed; top: 0; z-index: 69; display: grid; justify-items: start; gap: 8px; pointer-events: auto; font-family: var(--pc-font); }
+.overlay .job-pills { display: flex; gap: 6px; max-width: 100%; }
+.overlay .job-pill { display: inline-flex; align-items: center; min-width: 0; height: 26px; border-radius: 0 0 12px 12px; background: #0b0b0d; color: #f6f1e5; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28); animation: pc-drop 0.3s var(--pc-spring) both; }
+@keyframes pc-drop { from { transform: translateY(-100%); } }
+.overlay .job-pill-main { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 300px; height: 100%; padding: 0 11px 1px; border: 0; border-radius: inherit; background: none; color: inherit; font: 500 12.5px/1 var(--pc-font); white-space: nowrap; }
+.overlay .job-pill-main b { flex: none; font-weight: 600; }
+.overlay .job-pill-main span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #d6d0c3; }
+.overlay .job-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #a8a294; }
+.overlay .job-pill.working .job-dot { background: #ffd27a; box-shadow: 0 0 6px 1px rgba(255, 200, 80, 0.85); animation: pc-lamp 1.1s ease-in-out infinite; }
+.overlay .job-pill.done .job-dot { background: #6ad8a2; }
+.overlay .job-pill.failed .job-dot, .overlay .job-pill.stopped .job-dot { background: #ff8f73; }
+.overlay .job-pill.open { box-shadow: 0 0 0 2px #ffd84d; }
+.overlay .job-stop { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: 0 4px 1px -4px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.1); color: #f6f1e5; }
+.overlay .job-stop:hover { background: #ff8f73; color: #17140a; }
+.overlay .job-strip :focus-visible, .overlay .pc-clear:focus-visible { outline: 3px solid #ffd84d; outline-offset: 1px; }
+.overlay .job-strip .pc-card.job-card { position: relative; z-index: auto; width: 340px; max-width: calc(100vw - 24px); max-height: calc(100vh - 60px); padding: 14px 16px 16px; border-radius: 16px; animation: pc-rise 0.2s ease both; }
+/* A long task never sets the card's size: two lines, then an ellipsis. */
+.overlay .job-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font: 700 17px/1.2 var(--pc-font); letter-spacing: -0.03em; overflow-wrap: anywhere; }
+.overlay .job-doing { margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font: 600 13.5px/1.35 var(--pc-font); color: var(--pc-soft); overflow-wrap: anywhere; }
+.overlay .job-frame { display: block; width: 100%; margin-top: 10px; border: 2px solid var(--pc-edge); border-radius: 10px; }
+.overlay .job-words { margin: 10px 0 0; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; font: 500 14.5px/1.45 var(--pc-font); color: var(--pc-body); overflow-wrap: anywhere; }
+.overlay .job-card .tray-card { max-height: 300px; margin-top: 10px; padding: 0; font: 500 14px/1.4 var(--pc-font); color: var(--pc-body); }
+.overlay .job-card .tray-card > b { font: 700 15px/1.2 var(--pc-font); color: var(--pc-ink); }
+.overlay .job-card .tray-card h4 { font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; color: var(--pc-soft); }
+.overlay .job-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.overlay .job-acts:empty { display: none; }
+.overlay .job-acts .pc-btn { height: 34px; font-size: 13.5px; }
+.overlay .job-acts .job-stop-big { margin-left: auto; border-color: var(--pc-bad); color: var(--pc-bad); }
+.overlay .job-acts .job-stop-big:hover { box-shadow: 3px 3px 0 var(--pc-bad); }
+/* Clear (ClearChip.tsx): quiet, and only there while something is drawn. */
+.overlay .pc-clear-wrap { position: fixed; top: 0; z-index: 69; pointer-events: auto; }
+.overlay .pc-clear { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px 1px 10px; border: 0; border-radius: 0 0 12px 12px; background: #0b0b0d; color: #d6d0c3; font: 600 12.5px/1 var(--pc-font); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28); animation: pc-drop 0.3s var(--pc-spring) both; }
+.overlay .pc-clear:hover { color: #17140a; background: #ffd84d; }
+.overlay .pc-clear svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* A walk-through step that has waited a long while no longer looks live (guideMarks.ts). */
+.overlay .annotations.guide-quiet .click-pulse, .overlay .annotations.guide-quiet .guide-arrow, .overlay .annotations.guide-quiet .click-cursor, .overlay .annotations.guide-quiet .guide-scroll { display: none; }
+.overlay .annotations.guide-quiet .click-frame { stroke-dasharray: 6 6; opacity: 0.6; }
+.overlay .guide-label.quiet { opacity: 0.6; box-shadow: none; }
+
+/* ============================================================ 11. no motion */
+/* Animations turned off in Windows: everything is simply where it ends up. Lines that draw
+   themselves on are drawn, bars are at their length, the point being said still carries the
+   marker and the voice bars: nothing is lost, it only stands still. */
+@media (prefers-reduced-motion: reduce) {
+  .overlay .pc-card, .overlay .pc-card *, .overlay .pc-card *::before, .overlay .pc-card *::after,
+  .overlay .pc-tag, .overlay .pc-tag *, .overlay .notes-ink, .overlay .notes-ink *, .overlay .annotations *, .overlay .sketch-thread *,
+  .overlay .ann-label, .overlay .pin, .overlay .pic-tag, .overlay .cheer-pill, .overlay .job-strip, .overlay .job-strip *, .overlay .pc-clear { animation: none !important; transition: none !important; }
+  .overlay .ink-reveal, .overlay .ink-thread, .overlay .ink-stroke, .overlay .ink-marker, .overlay .pc-card .sk-line:not(.dashed), .overlay .pc-card .sk-swash,
+  .overlay .sk-thread-line, .overlay .pic-route, .overlay .pic-leader { stroke-dashoffset: 0 !important; }
+  .overlay .pc-card .sk-text text { clip-path: none !important; }
+  .overlay .ring-wave, .overlay .click-pulse, .overlay .cheer-ring, .overlay .cheer-spark { display: none; }
+}

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge, cursorToLocal, rectToLocal, spanToLocal, toLocal } from "../shared/bridge";
 import { brain } from "../shared/socket";
-import { type Box, labelSize, labelSpot } from "./guideMarks";
+import { type Box, guideAge, labelSize, labelSpot } from "./guideMarks";
 import { Interactive } from "./Interactive";
 import type { Pin } from "../shared/protocol";
 import { type LiveAnnotation, useOverlay } from "./store";
@@ -24,9 +24,18 @@ export function Annotations() {
   const pins = useOverlay((s) => s.pins);
   const now = useNow();
   const live = annotations.filter((a) => now - a.bornAt < a.ttl_s * 1000);
+  // A walk-through step that has waited far too long is taken away, and the brain is told the
+  // walk-through is over, so nothing is left on screen looking as if it still wants a click.
+  const guide = live.find((a) => a.guide);
+  const stale = guide ? guideAge(guide.bornAt, now) : "live";
+  useEffect(() => {
+    if (stale !== "gone") return;
+    useOverlay.setState((s) => ({ annotations: s.annotations.filter((a) => !a.guide), guide: null }));
+    brain.send({ type: "guide_cancel" });
+  }, [stale]);
   return (
     <>
-      <svg className="annotations" width="100%" height="100%">
+      <svg className={`annotations ${stale === "quiet" ? "guide-quiet" : ""}`} width="100%" height="100%">
         <defs>
           <filter id="lum" x="-30%" y="-30%" width="160%" height="160%">
             <feGaussianBlur stdDeviation="3" result="b" />
@@ -238,7 +247,7 @@ function GuideLabel({ a, r, gap }: { a: LiveAnnotation; r: Box; gap: number }) {
   };
   const step = a.step ?? useOverlay.getState().guide?.step;
   return (
-    <Interactive className="ann-label click-label guide-label" style={{ left: x, top: y }} active={needsDone}>
+    <Interactive className={`ann-label click-label guide-label ${guideAge(a.bornAt, performance.now()) === "quiet" ? "quiet" : ""}`} style={{ left: x, top: y }} active={needsDone}>
       {step ? <span className="click-step">{a.total ? `${step}/${a.total}` : step}</span> : <i />}
       <span>{text}</span>
       {needsDone && (

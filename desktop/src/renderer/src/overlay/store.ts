@@ -3,7 +3,8 @@
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
 import { bridge, currentDisplay, onThisDisplay, toLocal } from "../shared/bridge";
-import type { Annotation, AnswerCard, BrainEvent, BrainState, FormField, Job, NoteCard, ObjectScene, Pin, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
+import type { Annotation, AnswerCard, BrainEvent, BrainState, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
+import { detailOf, isWorked } from "./resultText";
 import { startChime } from "../shared/chime";
 import { brain } from "../shared/socket";
 import { type AddressItem, spoken } from "./addressParts";
@@ -51,6 +52,14 @@ if (!isPrimary) {
 const closedAnswers = new Set<string>();
 function answerClosed(card: AnswerCard | null): void {
   if (card) closedAnswers.add(card.id);
+}
+// The same for the places card: its pictures can arrive after it, as the card sent again.
+const closedPlaces = new Set<string>();
+
+/** A spoken sentence has started: the places it belongs to light up (PlacesCard.tsx). */
+function saidSentence(index: number): void {
+  const p = useOverlay.getState().places;
+  if (p && !p.said.includes(index)) useOverlay.setState({ places: { ...p, said: [...p.said, index] } });
 }
 
 export interface LiveAnnotation extends Annotation {
@@ -137,6 +146,12 @@ interface OverlayState {
   notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number } | null;
   /** The answer card (a pick, or a teammate's result). Not tied to a window: it stays when the page changes. */
   answerCard: AnswerCard | null;
+  /** The places card (where to go and what to get). `said` holds the spoken sentences started so
+   * far, which light its places; `tied` is false once the page it pointed at has gone. */
+  places: { card: PlacesCard; said: number[]; tied: boolean; at: number } | null;
+  /** A worked answer (a sheet's breakdown, a split bill): shown whole on the result sheet
+   * instead of as a one-line notice in the notch. */
+  worked: OverlayState["toasts"][number] | null;
   guide: { step: number; total: number | null; goal: string; label: string; action: string } | null;
   /** What Pyxi's hands are doing right now ("Clicking Save"), while she has the mouse. */
   driving: string | null;
@@ -158,6 +173,8 @@ interface OverlayState {
   dismissToast(id: string): void;
   closeNotes(): void;
   closeAnswer(): void;
+  closePlaces(): void;
+  closeWorked(): void;
   setStep(step: number): void;
   setPlaying(p: boolean): void;
   closeScene(): void;
@@ -201,6 +218,8 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   captions: true,
   notes: null,
   answerCard: null,
+  places: null,
+  worked: null,
   guide: null,
   driving: null,
   cheer: null,
@@ -217,6 +236,12 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     answerClosed(get().answerCard);
     set({ answerCard: null });
   },
+  closePlaces: () => {
+    const p = get().places;
+    if (p) closedPlaces.add(p.card.id);
+    set({ places: null });
+  },
+  closeWorked: () => set({ worked: null }),
   setStep: (step) => {
     const s = get().scene;
     if (!s) return;
@@ -260,7 +285,9 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     brain.send({ type: "interrupt" });
     if (get().guide) brain.send({ type: "guide_cancel" });
     answerClosed(get().answerCard);
-    set({ annotations: [], scene: null, palace: null, object: null, sketch: null, notes: null, answerCard: null, guide: null, walkthrough: null, caption: null, flyTo: null, pins: [] });
+    const p = get().places;
+    if (p) closedPlaces.add(p.card.id);
+    set({ annotations: [], scene: null, palace: null, object: null, sketch: null, notes: null, answerCard: null, places: null, worked: null, guide: null, walkthrough: null, caption: null, flyTo: null, pins: [] });
   },
 }));
 
@@ -428,6 +455,7 @@ brain.on((e: BrainEvent) => {
             useOverlay.setState({ caption: { text: e.text, agent: e.agent, at: performance.now(), ms: e.duration_s * 1000 } });
             addAnnotations(e.annotations);
             reveal(e.notes);
+            saidSentence(e.index);
             bridge.sayStarted(sayKey(e)); // other monitors reveal their points now too
           },
         });
@@ -443,7 +471,15 @@ brain.on((e: BrainEvent) => {
     case "clear":
       // The screen moved on (another window, or Pyxi was asked to clear): drop everything that
       // points at specific pixels.
-      useOverlay.setState({ annotations: [], flyTo: null, notes: null, sketch: null });
+      useOverlay.setState((s) => ({
+        annotations: [],
+        flyTo: null,
+        notes: null,
+        sketch: null,
+        // The places card stays (its buttons are what it is for), but it no longer points at
+        // a page that has gone.
+        places: s.places ? { ...s.places, tied: false } : null,
+      }));
       break;
     case "shift": {
       for (const m of e.moves) shifts.set(m.id, { off: [m.dx, m.dy], hidden: m.hidden });
@@ -562,6 +598,15 @@ brain.on((e: BrainEvent) => {
       // On the main screen, and it survives "clear": opening the shop is what its button is for.
       if (isPrimary && !closedAnswers.has(e.card.id)) useOverlay.setState({ answerCard: e.card });
       break;
+    case "places": {
+      // On the main screen, like the answer card: it is a card to act on, and it survives
+      // "clear". The same card sent again (a picture arrived) keeps what has been said.
+      if (!isPrimary || closedPlaces.has(e.card.id)) break;
+      const cur = useOverlay.getState().places;
+      const same = cur && cur.card.id === e.card.id;
+      useOverlay.setState({ places: { card: e.card, said: same ? cur.said : [], tied: same ? cur.tied : true, at: same ? cur.at : performance.now() } });
+      break;
+    }
     case "guide":
       useOverlay.setState({
         guide: e.active ? { step: e.step ?? 1, total: e.total ?? null, goal: e.goal ?? "", label: e.label ?? "", action: e.action ?? "click" } : null,
@@ -578,7 +623,16 @@ brain.on((e: BrainEvent) => {
       break;
     case "job_ready":
       if (isPrimary) {
-        const { type: _type, ...toast } = e;
+        const { type: _type, ...told } = e;
+        // The detail never repeats the headline (resultText.ts): live, a finished notice read
+        // the same sentence twice.
+        const toast = { ...told, body: detailOf(told.title, told.body) };
+        if (isWorked(toast)) {
+          // A worked answer (a sheet's breakdown, a split bill) gets the result sheet, and only
+          // that: the same result is never on two surfaces.
+          useOverlay.setState((s) => ({ worked: toast, toasts: s.toasts.filter((t) => t.job_id !== e.job_id) }));
+          break;
+        }
         // Results drop down from the notch, one at a time (newest first).
         useOverlay.setState((s) => ({ toasts: [toast, ...s.toasts.filter((t) => t.job_id !== e.job_id)].slice(0, 3) }));
       }

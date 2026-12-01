@@ -1,0 +1,138 @@
+// What a card's lines are, read from the words the brain already sends: a figure, a ranking, a
+// name and its value, a rating, a comparison. The cards draw each as what it is (cardKit.tsx).
+// Nothing is guessed that the words do not say; a line that is just a sentence stays a sentence.
+// (Nothing is imported here: the tests load it without the app around it.)
+
+/** A number found in a line, as it was written and as a value. */
+export interface Figure {
+  /** What comes before it, without the colon: "West", "Cheaper pick: Tessel Go". */
+  label: string;
+  /** The figure as written: "CA$2,130", "4.7 stars", "12%". */
+  figure: string;
+  value: number;
+  /** What kind of number it is, so only like is compared with like: "$", "%", "stars", "". */
+  unit: string;
+  /** What comes after it: "total", "most units", "ships Friday". */
+  rest: string;
+}
+
+const DIGITS = /\d(?:[\d,]*\d)?(?:\.\d+)?/;
+const NUMBER = /(?:\b[A-Z]{1,3})?[$€£¥₹]\s?\d(?:[\d,]*\d)?(?:\.\d+)?\s?(?:k|m|bn|million|billion)?\b|\d(?:[\d,]*\d)?(?:\.\d+)?\s?(?:%|[a-zA-Z]{1,10})?/;
+const SCALE: Record<string, number> = { k: 1e3, m: 1e6, bn: 1e9, million: 1e6, billion: 1e9 };
+// Words after a number that are not what it counts.
+const NOT_UNITS = new Set(["and", "or", "of", "to", "in", "on", "at", "for", "from", "the", "a", "an", "is", "are", "was", "per", "with", "by", "than", "out", "more", "less", "vs", "am", "pm", "st", "nd", "rd", "th"]);
+const MONTHS = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+
+const tidy = (s: string) => s.replace(/^[\s,;:.\-–(]+|[\s,;:\-–(]+$/g, "").trim();
+
+/** The first figure in a line that has a name before it ("West: CA$2,130 total"), or null.
+ * A line that starts with its number, a date, or a line with no number is not a figure line. */
+export function figureOf(text: string): Figure | null {
+  const colon = text.match(/^(.{1,48}?)(?::\s+|\s+[-–]\s+)(.+)$/);
+  const head = colon ? colon[1] : "";
+  const body = colon ? colon[2] : text;
+  const m = NUMBER.exec(body);
+  if (!m) return null;
+  const before = body.slice(0, m.index);
+  const label = tidy(colon ? (tidy(before) ? `${head}: ${tidy(before)}` : head) : before);
+  if (!label || /\d/.test(label.replace(head, ""))) return null; // a second number before it: not a simple figure
+  let figure = m[0].trim();
+  const money = /[$€£¥₹]/.exec(figure)?.[0] ?? "";
+  const digits = DIGITS.exec(figure)![0];
+  let word = figure.slice(figure.indexOf(digits) + digits.length).trim().toLowerCase();
+  let value = Number(digits.replace(/,/g, ""));
+  if (!Number.isFinite(value)) return null;
+  // A time of day is not a figure to compare ("Opens: 9:30", "Closes: 5 pm").
+  if (body[m.index + m[0].indexOf(digits) + digits.length] === ":" || word === "am" || word === "pm") return null;
+  let unit = money;
+  if (money) {
+    if (SCALE[word]) value *= SCALE[word];
+  } else if (word === "%") unit = "%";
+  else if (word && !NOT_UNITS.has(word) && !MONTHS.test(word)) unit = word.replace(/s$/, "");
+  else if (word) {
+    // "3 March", "4 of 5": the word belongs to the sentence, not to the number.
+    if (MONTHS.test(word)) return null;
+    figure = digits;
+    word = "";
+  }
+  const rest = tidy(body.slice(m.index + (word || money ? m[0].length : m[0].indexOf(digits) + digits.length)));
+  return { label, figure, value, unit, rest };
+}
+
+export interface Ranking {
+  /** For each line given: its figure when it is part of the ranking, else null. */
+  rows: (Figure | null)[];
+  /** The largest value: every bar is a share of it. */
+  top: number;
+  /** The row to mark: the one the card leads with when it is the largest or the smallest (the
+   * brain leads with its pick), else the largest. */
+  marked: number;
+}
+
+/** Two or more lines that carry the same kind of figure are a ranking: each gets a bar to compare
+ * by. null when there is nothing to compare (fewer than two, or apples and pears). */
+export function rankingOf(texts: string[], focus: number | null = null): Ranking | null {
+  const found = texts.map(figureOf);
+  const counts = new Map<string, number>();
+  for (const f of found) if (f) counts.set(f.unit, (counts.get(f.unit) ?? 0) + 1);
+  let unit: string | null = null;
+  // Bare numbers ("Row 4: 12") need three alike before they are taken for a ranking.
+  for (const [u, n] of counts) if (n >= (u ? 2 : 3) && (unit === null || n > counts.get(unit)!)) unit = u;
+  if (unit === null) return null;
+  const rows = found.map((f) => (f && f.unit === unit && f.value >= 0 ? f : null));
+  const at = rows.map((f, i) => (f ? i : -1)).filter((i) => i >= 0);
+  if (at.length < 2) return null;
+  const values = at.map((i) => rows[i]!.value);
+  const top = Math.max(...values);
+  if (!(top > 0)) return null;
+  const first = at[0];
+  const lead = rows[first]!.value;
+  const extreme = lead === top || lead === Math.min(...values);
+  const marked = focus != null && rows[focus] ? focus : extreme ? first : at[values.indexOf(top)];
+  return { rows, top, marked };
+}
+
+/** How long a row's bar is, 0 to 1. Never so short it cannot be seen. */
+export function barShare(value: number, top: number): number {
+  return top > 0 ? Math.max(0.04, Math.min(1, value / top)) : 0;
+}
+
+export type FactShape =
+  | { kind: "rating"; value: number; of: number; text: string }
+  | { kind: "versus"; label: string; left: string; right: string }
+  | { kind: "pair"; label: string; value: string }
+  | { kind: "plain"; text: string };
+
+/** One fact on an answer card, as what it is. */
+export function factShape(text: string): FactShape {
+  const rating = text.match(/^\s*(\d(?:\.\d+)?)\s*(?:out of|\/)\s*(5|10)\b\s*(?:stars?)?[\s,]*(.*)$/i);
+  if (rating && Number(rating[1]) <= Number(rating[2])) return { kind: "rating", value: Number(rating[1]), of: Number(rating[2]), text: tidy(rating[3]) };
+  const pair = text.match(/^([^:]{2,28}):\s+(\S.*)$/);
+  if (pair && !/^https?$/i.test(pair[1])) {
+    const versus = pair[2].match(/^(.+?)\s+(?:vs\.?|versus)\s+(.+)$/i);
+    if (versus) return { kind: "versus", label: pair[1].trim(), left: versus[1].trim(), right: versus[2].trim() };
+    return { kind: "pair", label: pair[1].trim(), value: pair[2].trim() };
+  }
+  return { kind: "plain", text };
+}
+
+/** The two things a card compares, from its title ("Renting or buying", "Aria vs Go"), for the
+ * heads of a two-column table. null when the title does not name two. */
+export function versusHeads(title: string): [string, string] | null {
+  const m = title.match(/^(.{2,24}?)\s+(?:vs\.?|versus|or)\s+(.{2,24})$/i);
+  return m ? [m[1].trim(), m[2].trim()] : null;
+}
+
+/** A point on the cue card: not said yet, being said now, or said. */
+export type Tone = "waiting" | "live" | "said";
+
+/**
+ * How each point reads while Pyxi talks the card through. The whole card is on screen from the
+ * start; a point lights as it is spoken and stays lit. Once Pyxi has stopped (`settled`), nothing
+ * is left dim: a point she never got to (she was interrupted) can still be read.
+ */
+export function toneOf(n: number, revealed: number[], speaking: boolean, settled: boolean): Tone {
+  const at = revealed.indexOf(n);
+  if (at < 0) return settled ? "said" : "waiting";
+  return speaking && !settled && at === revealed.length - 1 ? "live" : "said";
+}

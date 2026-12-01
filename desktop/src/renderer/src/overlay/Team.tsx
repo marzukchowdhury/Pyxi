@@ -1,98 +1,95 @@
 /**
- * The task tray: background work, small, in the top-right corner. One chip per job (a teammate,
- * a booking, an errand) with what it's doing right now. Click a chip to watch it live (the
- * teammate's browser, frame by frame) or stop it; minimize the tray and the work carries on.
- * Nothing here ever needs the mouse to keep working.
+ * The job strip: background work, in one place. A job (a teammate, a booking, an errand) is a
+ * small pill beside the notch from the moment it starts, with what it is doing right now; when
+ * it finishes, its result drops from the notch right there (Notch.tsx), and the pill steps
+ * aside, so the same job is never shown on two surfaces. Click a pill to watch it live (the
+ * teammate's browser, frame by frame), read what it found, or stop it: Stop is also on the pill
+ * itself. Nothing here ever needs the mouse to keep working.
+ *
+ * It used to be a card in the top-right corner, which covered the browser's own tabs and
+ * toolbar and showed a finished job a second time under the notch's result.
  */
 import { useEffect, useState } from "react";
 import { bridge } from "../shared/bridge";
+import { Stop } from "../shared/icons";
 import { brain } from "../shared/socket";
+import { trusted } from "../shared/trusted";
 import { Interactive } from "./Interactive";
+import { useNotchEdges } from "./notchEdges";
+import { shortTask, stripJobs } from "./resultText";
 import { useOverlay } from "./store";
-
-const COLORS: Record<string, string> = { scout: "#7cc7ff", quill: "#f0a9c9", sketch: "#86e0c3", pyxi: "#ffc861" };
-/** The specialists' colours (agents/registry.py). */
-Object.assign(COLORS, { atlas: "#ffb27a", penny: "#e8d36a", scribe: "#a0d8ef", sage: "#c3e88d", patch: "#f78c6c", ditto: "#c792ea", trace: "#89ddff" });
 
 export function Team() {
   const jobs = useOverlay((s) => s.jobs);
   const status = useOverlay((s) => s.jobStatus);
   const frames = useOverlay((s) => s.jobFrames);
+  const results = useOverlay((s) => [...s.toasts.map((t) => t.job_id), s.worked?.job_id ?? ""].join("|"));
+  const edges = useNotchEdges();
   const [now, setNow] = useState(Date.now() / 1000);
   const [open, setOpen] = useState<string | null>(null);
-  const [mini, setMini] = useState(false);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now() / 1000), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const visible = Object.values(jobs)
-    .filter((j) => j.role !== "model")
-    .filter((j) => j.status === "running" || j.status === "queued" || now - (j.ended_at ?? j.created_at ?? 0) < 12)
-    .slice(-4);
+  const visible = stripJobs(Object.values(jobs), now, new Set(results.split("|").filter(Boolean)));
   if (!visible.length) return null;
-  const working = visible.filter((j) => j.status === "running" || j.status === "queued").length;
-
-  if (mini)
-    return (
-      <Interactive className="tray mini">
-        <button className="tray-mini" onClick={() => setMini(false)} title="Show background tasks">
-          <i />
-          {working ? `${working} working` : "Done"}
-        </button>
-      </Interactive>
-    );
-
   const shown = open ? visible.find((j) => j.id === open) : undefined;
+  const stop = (id: string) => brain.send({ type: "job_control", job_id: id, action: "stop" });
+  const left = Math.min(edges.right + 10, innerWidth - 150);
+
   return (
-    <Interactive className="tray">
-      <div className="tray-head">
-        <span>{working ? `Working in the background · ${working}` : "Background tasks"}</span>
-        <button onClick={() => setMini(true)} title="Minimize (they keep working)">–</button>
-      </div>
-      {visible.map((j) => {
-        const live = j.status === "running" || j.status === "queued";
-        return (
-          <button
-            key={j.id}
-            className={`tray-chip ${live ? "working" : j.status} ${open === j.id ? "open" : ""}`}
-            style={{ "--c": COLORS[j.agent_id] ?? "#9ecbff" } as React.CSSProperties}
-            onClick={() => setOpen(open === j.id ? null : j.id)}
-          >
-            <i className="tray-dot" />
-            <span className="tray-text">
-              <b>{j.agent_name}</b> {chipTitle(j.task)}
-              <small>{live ? (status[j.id] ?? (j.steps ? `step ${j.steps}` : "starting")) : (j.summary || j.status).split(". ")[0]}</small>
+    <Interactive className="job-strip" style={{ left, maxWidth: innerWidth - left - 8 }}>
+      <div className="job-pills" role="list" aria-label="Background tasks">
+        {visible.map((j) => {
+          const live = j.status === "running" || j.status === "queued";
+          const doing = live ? (status[j.id] ?? (j.steps ? `step ${j.steps}` : "starting")) : j.status === "done" ? "done" : j.status;
+          return (
+            <span key={j.id} role="listitem" className={`job-pill ${live ? "working" : j.status} ${open === j.id ? "open" : ""}`}>
+              <button className="job-pill-main" aria-expanded={open === j.id} title={shortTask(chipTitle(j.task), 120)} onClick={() => setOpen(open === j.id ? null : j.id)}>
+                <i className="job-dot" aria-hidden="true" />
+                <b>{j.agent_name}</b>
+                <span>{doing}</span>
+              </button>
+              {live && (
+                <button className="job-stop" title={`Stop ${j.agent_name}`} aria-label={`Stop ${j.agent_name}`} onClick={trusted(() => stop(j.id))}>
+                  <Stop width={13} height={13} />
+                </button>
+              )}
             </span>
-          </button>
-        );
-      })}
+          );
+        })}
+      </div>
       {shown && (
-        <div className="tray-view">
+        <div className={`pc-card job-card ${shown.status}`}>
+          <div className="job-title">{shortTask(chipTitle(shown.task))}</div>
+          <div className="job-doing">
+            {shown.status === "running" || shown.status === "queued"
+              ? (status[shown.id] ?? (shown.steps ? `Step ${shown.steps}` : "Starting"))
+              : shown.status === "done" ? "Finished" : shown.status === "failed" ? "Could not finish" : "Stopped"}
+          </div>
           {shown.status === "done" && card(shown.data) ? (
             <SpecialistCard card={card(shown.data)!} />
           ) : frames[shown.id] ? (
-            <img src={`data:image/jpeg;base64,${frames[shown.id]}`} alt={`What ${shown.agent_name} sees`} />
+            <img className="job-frame" src={`data:image/jpeg;base64,${frames[shown.id]}`} alt={`What ${shown.agent_name} sees`} />
           ) : (
-            <p>
-              {shown.status === "done" && shown.summary
+            <p className="job-words">
+              {shown.status !== "running" && shown.status !== "queued" && shown.summary
                 ? shown.summary
-                : `${shown.agent_name} is working without a screen to show. ${status[shown.id] ?? ""}`}
+                : `${shown.agent_name} is working without a screen to show.`}
             </p>
           )}
-          {boardingPass(shown.data) && (
-            <button className="tray-link" onClick={() => bridge.openExternal(boardingPass(shown.data)!)}>
-              Boarding pass
-            </button>
-          )}
-          {shown.role === "shopping" && bestLink(shown.data) && (
-            <button className="tray-link" onClick={() => bridge.openExternal(bestLink(shown.data)!.url)}>
-              Open {bestLink(shown.data)!.store}
-            </button>
-          )}
-          {(shown.status === "running" || shown.status === "queued") && (
-            <button className="tray-stop" onClick={() => brain.send({ type: "job_control", job_id: shown.id, action: "stop" })}>Stop</button>
-          )}
+          <div className="job-acts">
+            {boardingPass(shown.data) && (
+              <button className="pc-btn" onClick={trusted(() => bridge.openExternal(boardingPass(shown.data)!))}>Boarding pass</button>
+            )}
+            {shown.role === "shopping" && bestLink(shown.data) && (
+              <button className="pc-btn" onClick={trusted(() => bridge.openExternal(bestLink(shown.data)!.url))}>Open {bestLink(shown.data)!.store}</button>
+            )}
+            {(shown.status === "running" || shown.status === "queued") && (
+              <button className="pc-btn job-stop-big" onClick={trusted(() => stop(shown.id))}>Stop</button>
+            )}
+          </div>
         </div>
       )}
     </Interactive>
@@ -106,8 +103,7 @@ function chipTitle(task: string): string {
   return line
     .replace(/^Book: /, "Booking ")
     .replace(/^Fill: /, "Filling ")
-    .replace(/^Check in: /, "Checking in ")
-    .slice(0, 48);
+    .replace(/^Check in: /, "Checking in ");
 }
 
 /** A finished check-in's boarding pass page. */

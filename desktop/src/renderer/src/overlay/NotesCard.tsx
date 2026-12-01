@@ -11,13 +11,18 @@ import { rectToLocal, toLocal } from "../shared/bridge";
 import { Close } from "../shared/icons";
 import type { NoteCard, NoteItem, Sketch, SketchShape } from "../shared/protocol";
 import { drawShape, fitView, placeText, timeline } from "../scene/sketchPaths";
+import { type Seated, seatLabels } from "../scene/sketchSeat";
+import { CardTab, RankBody, Stamp, VoiceBars } from "./cardKit";
+import { settleCard } from "./cardPlace";
+import { rankingOf, toneOf } from "./cardShape";
 import { Interactive } from "./Interactive";
 import "./notesCard.css";
 import { useOverlay, voice } from "./store";
 
 const CARD_W = 372; // keep in step with CARD_W in src/pyxi/companion/notes.py
 const MIN_W = 290;
-const PAD_X = 24; // the card's side padding (notesCard.css)
+const PAD_X = 20; // the card's side padding (cards.css)
+const SETTLE_MS = 1200; // quiet this long, and Pyxi has finished talking the card through
 
 /** A process or structure drawn small inside the card (src/pyxi/companion/notes.py NoteDiagram). */
 interface Diagram {
@@ -107,6 +112,10 @@ export function NotesCard() {
   const [reading, setReading] = useState(false); // the pointer is on the card
   const [leaving, setLeaving] = useState(false);
   const idleSince = useRef(0);
+  // Pyxi is talking (a point is being said), and she has finished (nothing is left dim).
+  const [talking, setTalking] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const quietSince = useRef(0);
 
   // Once Pyxi has finished explaining, the notes stay a little while to read, then fade.
   // Hovering the card keeps it; anything that changes the screen clears it sooner.
@@ -129,6 +138,32 @@ export function NotesCard() {
     }, 250);
     return () => window.clearInterval(id);
   }, [notes?.card.id, reading, close]);
+
+  // Which point is being said, and when the talking is over (apart from the linger above, which
+  // waits for the pointer too: a card being read under the pointer has still been said).
+  useEffect(() => {
+    if (!notes) return;
+    setTalking(false);
+    setSettled(false);
+    quietSince.current = 0;
+    const tick = () => {
+      const s = useOverlay.getState();
+      const now = s.state === "speaking" || voice.busy;
+      setTalking(now);
+      if (now || s.state !== "idle") {
+        quietSince.current = 0;
+        setSettled(false);
+        return;
+      }
+      if (!quietSince.current) quietSince.current = performance.now();
+      // (A card that has only just arrived is not "finished": Pyxi has yet to start on it.)
+      const shown = performance.now() - (s.notes?.at ?? 0);
+      if (performance.now() - quietSince.current > SETTLE_MS && (shown > 2500 || (s.notes?.revealed.length ?? 0) > 0)) setSettled(true);
+    };
+    tick();
+    const id = window.setInterval(tick, 200);
+    return () => window.clearInterval(id);
+  }, [notes?.card.id]);
 
   // Measure the real card, so it is never pushed off the bottom of the screen.
   useLayoutEffect(() => {
@@ -180,55 +215,74 @@ export function NotesCard() {
       const el = rows.current.get(n);
       if (!el) continue;
       const r = el.getBoundingClientRect();
-      next[n] = [r.left + 10, r.top + 18];
+      next[n] = [Math.round(r.left + 10), Math.round(r.top + 20)];
     }
-    setAnchors(next);
-  }, [notes?.revealed.join(","), notes?.card.id, cardH]);
+    // After every draw (the card can move to keep clear of its marks), but only told when
+    // something really moved.
+    setAnchors((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+  });
 
   if (notes?.card.style === "picture") return <PictureTags items={notes.card.items} revealed={notes.revealed} id={notes.card.id} leaving={leaving} />;
   if (!notes || !placed) return null;
+  // A card that has only its title so far (its points are still arriving) is not drawn: live,
+  // a large empty box sat on the page for many seconds while a page loaded.
+  if (!notes.card.items.length) return null;
   const { card, revealed } = notes;
   const shown = card.items.filter((i) => revealed.includes(i.n));
   const sketches = card.sketches.filter((s) => s.after === 0 || revealed.includes(s.after));
-  const cardRight = placed.left + placed.width;
-  const top = cardH ? Math.max(12, Math.min(placed.top, innerHeight - cardH - 14)) : placed.top;
+  const firstTop = cardH ? Math.max(12, Math.min(placed.top, innerHeight - cardH - 14)) : placed.top;
+  // The card as really drawn, kept off everything its own points mark (cardPlace.ts).
+  const marked = card.items.filter((i) => i.rect && i.mark !== "none").map((i) => rectToLocal(i.rect!));
+  // Out of the column its marks are in (a list of results is wider than the name it marks),
+  // under the app's own top strip, and clear of every mark.
+  const spot = cardH ? settleCard({ x: placed.left, y: firstTop, w: placed.width, h: cardH }, marked, { w: innerWidth, h: innerHeight }) : { x: placed.left, y: firstTop };
+  const [left, top] = [spot.x, spot.y];
+  const cardRight = left + placed.width;
+  // Points that carry the same kind of figure are a ranking: each gets a bar to compare by.
+  const points = card.items.map((i) => (i.kind === "point" ? i.text : ""));
+  const focus = card.items.findIndex((i) => (i as NoteItem & { focus?: boolean }).focus === true);
+  const ranking = rankingOf(points, focus >= 0 ? focus : null);
+  const live = talking && !settled && revealed.length > 0;
+  const said = settled ? card.items.length : revealed.length;
 
   return (
     <>
-      <svg className={`notes-ink ${leaving ? "leaving" : ""}`} width="100%" height="100%">
+      <svg className={`notes-ink pc-ink ${leaving ? "leaving" : ""}`} width="100%" height="100%">
         {shown.map((item) => item.rect && item.mark !== "none" && (
-          <Mark key={`${card.id}-${item.n}`} item={item} seed={hash(card.id) + item.n} from={anchors[item.n]} cardLeft={placed.left} cardRight={cardRight} />
+          <Mark key={`${card.id}-${item.n}`} item={item} seed={hash(card.id) + item.n} from={anchors[item.n]} cardLeft={left} cardRight={cardRight} />
         ))}
         {sketches.map((s, i) => <SketchMark key={`${card.id}-s${i}`} sketch={s} seed={hash(card.id) + 97 * i} />)}
       </svg>
       <Interactive
-        className={`notes-card notes-lg ${leaving ? "leaving" : ""}`}
-        style={{ left: placed.left, top, width: placed.width, maxHeight: innerHeight - 24 }}
+        className={`pc-card pc-notes ${leaving ? "leaving" : ""}`}
+        style={{ left, top, width: placed.width, maxHeight: innerHeight - 24 }}
         onEnter={() => setReading(true)}
         onLeave={() => setReading(false)}
       >
         <div ref={cardEl} className="notes-measure">
-        <button className="notes-close" onClick={close} aria-label="Close notes"><Close /></button>
-        <div className="notes-title">{card.title}</div>
-        <div className="notes-rule" />
+        <CardTab label={card.items.length > 1 ? `${said} of ${card.items.length}` : undefined} live={live} />
+        <button className="pc-close" onClick={close} aria-label="Close notes"><Close /></button>
+        <div className="pc-title">{card.title}</div>
         {(card as CardWithDiagram).diagram?.shapes.length ? (
-          <NoteDiagram key={card.id} diagram={(card as CardWithDiagram).diagram!} revealed={revealed} width={placed.width - PAD_X * 2} />
+          <NoteDiagram key={card.id} diagram={(card as CardWithDiagram).diagram!} revealed={settled ? card.items.map((i) => i.n) : revealed} width={placed.width - PAD_X * 2} />
         ) : null}
-        {card.items.map((item) => (
-          <div
-            key={item.n}
-            ref={(el) => { if (el) rows.current.set(item.n, el); }}
-            className={`note-row kind-${item.kind} ${revealed.includes(item.n) ? "written" : ""}`}
-          >
-            <span className="note-bullet">
-              {item.kind === "step" ? <b>{item.n}</b> : (
-                <svg width="12" height="19" viewBox="0 0 12 22"><path d="M1.5 11a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0Z" pathLength={1} /></svg>
-              )}
-            </span>
-            <span className="note-text">{item.text}</span>
-            {item.rect && item.mark !== "none" && item.kind !== "step" && <span className="note-num">{item.n}</span>}
-          </div>
-        ))}
+        <div className="pc-points">
+        {card.items.map((item, i) => {
+          const tone = toneOf(item.n, revealed, talking, settled);
+          const fig = ranking?.rows[i];
+          return (
+            <div
+              key={item.n}
+              ref={(el) => { if (el) rows.current.set(item.n, el); }}
+              className={`pc-point kind-${item.kind} tone-${tone}`}
+            >
+              {item.kind === "aside" ? <i className="pc-aside-mark" aria-hidden="true" /> : <Stamp n={item.n} tone={tone} />}
+              {fig ? <RankBody fig={fig} top={ranking!.top} marked={ranking!.marked === i} grown={tone !== "waiting"} /> : <span className="pc-point-text">{item.text}</span>}
+              {tone === "live" && <VoiceBars />}
+            </div>
+          );
+        })}
+        </div>
         </div>
       </Interactive>
     </>
@@ -247,7 +301,7 @@ const SHAPE_DEFAULTS: Omit<SketchShape, "kind"> = {
 function NoteDiagram({ diagram, revealed, width }: { diagram: Diagram; revealed: number[]; width: number }) {
   const scale = width / 100; // grid units to px, before the crop zooms in
   // A missing field must never take the whole overlay down with it.
-  const shapes = useMemo(() => diagram.shapes.map((s) => ({ ...SHAPE_DEFAULTS, ...s, points: s.points ?? [] })), [diagram]);
+  const shapes = useMemo(() => seatLabels(diagram.shapes.map((s) => ({ ...SHAPE_DEFAULTS, ...s, points: s.points ?? [] }))), [diagram]);
   // As tall as the drawing needs (a row of boxes is a short strip, a hierarchy is taller).
   const height = useMemo(() => {
     const [w, h] = extent(shapes);
@@ -267,7 +321,10 @@ function NoteDiagram({ diagram, revealed, width }: { diagram: Diagram; revealed:
   return (
     <div className="note-diagram">
       <svg className="note-diagram-art" width={width} height={height} viewBox={view}>
-        {shapes.map((s, i) => (shown(s) ? <DiagramStroke key={i} shape={s} index={i} scale={scale} delay={delays.get(i) ?? 0} minText={minText} /> : null))}
+        {/* What has not been said yet is there in pencil; it is inked in with its point. */}
+        {shapes.map((s, i) => (shown(s)
+          ? <DiagramStroke key={i} shape={s} index={i} scale={scale} delay={delays.get(i) ?? 0} minText={minText} />
+          : <g key={`g${i}`} className="sk-ghost" aria-hidden="true"><DiagramStroke shape={s} index={i} scale={scale} delay={0} minText={minText} /></g>))}
       </svg>
       {diagram.caption && <div className="note-diagram-caption">{diagram.caption}</div>}
     </div>
@@ -297,8 +354,8 @@ function DiagramStroke({ shape, index, scale, delay, minText }: { shape: SketchS
     if (!p) return null;
     const eq = shape.kind === "equation";
     return (
-      <g className={`sk-text ${eq ? "eq" : ""}`}>
-        <text x={p.x} y={p.y} style={{ ...t(), fontSize: Math.max(p.size, minText), fill: eq ? "var(--sk-amber)" : ink }}>{shape.text}</text>
+      <g className={`sk-text ${eq ? "eq" : ""} c-${shape.color}`}>
+        <text x={(shape as Seated).seat != null ? (shape as Seated).seat! * scale : p.x} y={p.y} textAnchor={(shape as Seated).seat != null ? "middle" : undefined} style={{ ...t(), fontSize: Math.max(p.size * (((shape as Seated).textSize ?? 3.2) / 3.2), minText), fill: eq || shape.color === "amber" ? "var(--sk-amber-text)" : ink }}>{shape.text}</text>
       </g>
     );
   }
@@ -306,7 +363,7 @@ function DiagramStroke({ shape, index, scale, delay, minText }: { shape: SketchS
   if (!drawn) return null;
   const dur = `${Math.min(1.2, 0.45 + drawn.length / scale / 110).toFixed(2)}s`;
   return (
-    <g className="sk-shape">
+    <g className={`sk-shape c-${shape.color}`}>
       {shape.fill && drawn.closed && <path className="sk-fill" d={drawn.d} style={{ ...t(0.5), fill: ink }} />}
       <path className={`sk-line ${shape.dashed ? "dashed" : ""}`} d={drawn.d} pathLength={1} style={{ ...t(), animationDuration: dur, stroke: ink, strokeWidth: w }} />
       {drawn.head && <path className="sk-line" d={drawn.head} pathLength={1} style={{ ...t(0.45), stroke: ink, strokeWidth: w }} />}
@@ -393,6 +450,13 @@ function Mark({ item, seed, from, cardLeft, cardRight }: { item: NoteItem; seed:
   const mid = (sx + tx) / 2;
   const thread = from && (leftOfFrame || rightOfFrame) ? `M ${sx} ${from[1]} C ${mid} ${from[1]}, ${mid} ${ty}, ${tx} ${ty}` : "";
   const id = `ink-${seed}`;
+  // The point's number, on the thing itself: the same stamp as on its row of the card. It sits
+  // on the corner nearest the card, where the thread arrives.
+  const sideX = rightOfFrame ? x + w : x;
+  const stamp: Pt =
+    item.mark === "underline" ? [rightOfFrame ? r.x + r.w + 15 : r.x - 15, r.y + r.h + 5]
+    : item.mark === "circle" ? [r.x + r.w / 2 + (rightOfFrame ? 1 : -1) * (r.w / 2 + 10), r.y - 6]
+    : [sideX, y];
   return (
     <g className="ink-mark">
       <defs>
@@ -400,14 +464,13 @@ function Mark({ item, seed, from, cardLeft, cardRight }: { item: NoteItem; seed:
           <path d={d} className="ink-reveal" pathLength={1} />
         </mask>
       </defs>
-      <path d={d} className={`ink-line ${item.mark === "frame" ? "dashed" : ""}`} mask={`url(#${id})`} />
+      {item.mark === "underline" && <path d={`M ${r.x - 2} ${r.y + r.h + 3} H ${r.x + r.w + 2}`} className="ink-marker" pathLength={1} />}
+      <path d={d} className={`ink-line mark-${item.mark}`} mask={`url(#${id})`} />
       {thread && <path d={thread} className="ink-thread" pathLength={1} />}
-      {item.mark === "frame" && (
-        <g className="ink-badge" transform={`translate(${x + 2} ${y + 1})`}>
-          <circle r="11" />
-          <text y="5.5" textAnchor="middle">{item.n}</text>
-        </g>
-      )}
+      <g className="ink-badge" transform={`translate(${stamp[0]} ${stamp[1]})`}>
+        <circle r="12" />
+        <text y="4.6" textAnchor="middle">{item.n}</text>
+      </g>
     </g>
   );
 }
