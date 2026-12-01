@@ -3,39 +3,41 @@
 // Nothing here runs every frame: the typing is timers, and the clips are watched by an
 // IntersectionObserver with one look per scroll frame, only while two clips share the screen.
 
-// A PC with animations turned off (Windows: Settings, Accessibility, Visual effects) gets the
-// calm version: nothing types, no clip starts by itself, and the 3D models are simply there,
-// already built. That visitor can choose to play them here anyway (the pill at the bottom of
-// the page; ?motion=1 does the same for one visit), and the choice is remembered on this device.
 import "@fontsource-variable/inter";
 import "./say.css";
 import { savePick } from "./pick.js";
 
-let chose = false;
+// Animations play for every visitor by default: the site is its demos, and a still page shows
+// none of them. A PC with animations turned off (Windows: Settings, Accessibility, Visual
+// effects) gets a pill at the bottom of the page to turn them off here too; that choice is
+// remembered on this device, and ?motion=0 does the same for one visit.
+let off = false;
 try {
-  chose = localStorage.getItem("pyxi-motion") === "1";
+  off = localStorage.getItem("pyxi-motion") === "0";
 } catch {
   /* storage blocked: the choice just won't be remembered */
 }
 const prefersReduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const forceMotion = new URLSearchParams(location.search).has("motion") || chose;
+const asked = new URLSearchParams(location.search).get("motion");
+const reduced = prefersReduced && (asked === "0" || (off && asked !== "1"));
+const forceMotion = !reduced;
 if (forceMotion) document.documentElement.classList.add("force-motion");
-const reduced = !forceMotion && prefersReduced;
 if (prefersReduced) {
   const pill = document.createElement("button");
   pill.type = "button";
   pill.className = "motion-pill";
-  pill.innerHTML = reduced ? "Animations are off on this PC <b>Play them</b>" : "Animations on <b>Turn off</b>";
+  pill.innerHTML = reduced ? "Animations are off <b>Play them</b>" : "Animations on <b>Turn off</b>";
   pill.addEventListener("click", () => {
+    let kept = true;
     try {
-      if (reduced) localStorage.setItem("pyxi-motion", "1");
-      else localStorage.removeItem("pyxi-motion");
+      if (reduced) localStorage.removeItem("pyxi-motion");
+      else localStorage.setItem("pyxi-motion", "0");
     } catch {
-      /* nothing to remember with */
+      kept = false; // nothing to remember with: the address carries it for this visit
     }
     const url = new URL(location.href);
     url.searchParams.delete("motion");
-    if (reduced && !chose) url.searchParams.set("motion", "1"); // works even if storage is blocked
+    if (!kept || (reduced && asked === "0")) url.searchParams.set("motion", reduced ? "1" : "0");
     location.replace(url);
   });
   addEventListener("DOMContentLoaded", () => document.body.append(pill));
