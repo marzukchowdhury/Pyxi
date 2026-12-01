@@ -1,6 +1,6 @@
 """Which computer this is, for one purpose: so the free trial is free once.
 
-Pyxi's server gives each new account a 3-day trial. A new Google address is not a new person,
+Pyxi's server gives each new account a 7-day trial. A new Google address is not a new person,
 so the server counts how many accounts started a trial from one computer and stops after a few
 (cloud/lib/accounts.ts). To do that the app sends a value that is the same every time on this
 computer and tells the server nothing else: the SHA-256 of the machine's own id, salted with a

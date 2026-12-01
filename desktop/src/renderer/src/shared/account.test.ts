@@ -17,29 +17,30 @@ const account = (changes: Partial<AccountState> = {}): AccountState => ({
 const event = (changes: Partial<AccountEvent> = {}): AccountEvent => ({ type: "account", account: account(), ...changes });
 
 describe("the account's words", () => {
-  it("counts the trial's days the way people do: 3 on day one, ends today on the last day", () => {
+  it("counts the trial's days the way people do: 7 on day one, ends today on the last day", () => {
     const HOUR = 3_600_000;
-    const ends = Date.parse("2026-11-29T12:00:00Z"); // a trial that began on the 26th at noon
-    const at = (hoursIn: number) => planLine(account(), ends - 72 * HOUR + hoursIn * HOUR);
-    expect(at(0)).toBe("3-day trial, 3 days left"); // the moment they sign in (the server says 2 here)
-    expect(at(1)).toBe("3-day trial, 3 days left");
-    expect(at(23.9)).toBe("3-day trial, 3 days left");
-    expect(at(24)).toBe("3-day trial, 2 days left");
-    expect(at(47)).toBe("3-day trial, 2 days left");
-    expect(at(48.5)).toBe("3-day trial, ends today"); // the last day
-    expect(at(71.9)).toBe("3-day trial, ends today");
-    expect(at(73)).toBe("3-day trial, ends today"); // a moment past the end, before the server has said so
-    expect(trialDaysLeft(account(), ends - 72 * HOUR)).toBe(3);
+    const ends = Date.parse("2026-11-29T12:00:00Z"); // a trial that began on the 22nd at noon
+    const at = (hoursIn: number) => planLine(account(), ends - 168 * HOUR + hoursIn * HOUR);
+    expect(at(0)).toBe("7-day trial, 7 days left"); // the moment they sign in (the server says 6 here)
+    expect(at(1)).toBe("7-day trial, 7 days left");
+    expect(at(23.9)).toBe("7-day trial, 7 days left");
+    expect(at(24)).toBe("7-day trial, 6 days left");
+    expect(at(121)).toBe("7-day trial, 2 days left");
+    expect(at(143)).toBe("7-day trial, 2 days left");
+    expect(at(144.5)).toBe("7-day trial, ends today"); // the last day
+    expect(at(167.9)).toBe("7-day trial, ends today");
+    expect(at(169)).toBe("7-day trial, ends today"); // a moment past the end, before the server has said so
+    expect(trialDaysLeft(account(), ends - 168 * HOUR)).toBe(7);
     expect(trialDaysLeft(account(), ends - 1)).toBe(1);
   });
 
   it("falls back to the server's count of whole days when the end time is missing", () => {
-    // The server counts whole days still to come: 2 on day one, 0 on the last day.
-    expect(trialLine({ status: "trial", days_left: 2 })).toBe("3-day trial, 3 days left");
-    expect(trialLine({ status: "trial", days_left: 1 })).toBe("3-day trial, 2 days left");
-    expect(trialLine({ status: "trial", days_left: 0 })).toBe("3-day trial, ends today");
-    expect(trialLine({ status: "trial", days_left: null })).toBe("3-day trial");
-    expect(trialLine({ status: "trial", days_left: 0, trial_ends_at: "not a date" })).toBe("3-day trial, ends today");
+    // The server counts whole days still to come: 6 on day one, 0 on the last day.
+    expect(trialLine({ status: "trial", days_left: 6 })).toBe("7-day trial, 7 days left");
+    expect(trialLine({ status: "trial", days_left: 1 })).toBe("7-day trial, 2 days left");
+    expect(trialLine({ status: "trial", days_left: 0 })).toBe("7-day trial, ends today");
+    expect(trialLine({ status: "trial", days_left: null })).toBe("7-day trial");
+    expect(trialLine({ status: "trial", days_left: 0, trial_ends_at: "not a date" })).toBe("7-day trial, ends today");
     expect(trialLine({ status: "active", days_left: null })).toBe("");
   });
 
@@ -73,7 +74,7 @@ describe("the account's words", () => {
     expect(PLANS.map((p) => [p.id, price(p, false), price(p, true)])).toEqual([
       ["starter", "$9 a month", "$90 a year"],
       ["pro", "$19 a month", "$180 a year"],
-      ["max", "$39 a month", "$372 a year"],
+      ["max", "$49 a month", "$468 a year"],
     ]);
   });
 
@@ -149,6 +150,6 @@ describe("the plan picker's labels", () => {
     expect(planLit("pro", { picked: null })).toBe(true);
     expect(planTag("pro", { status: "ended", trial_ends_at: "2026-11-29T12:00:00Z", picked: null })).toBe("What your trial was on");
     expect(planTag("pro", { status: "ended", trial_ends_at: null, picked: null })).toBe("");
-    expect(PLANS.map(yearlySaving)).toEqual([18, 48, 96]);
+    expect(PLANS.map(yearlySaving)).toEqual([18, 48, 120]);
   });
 });

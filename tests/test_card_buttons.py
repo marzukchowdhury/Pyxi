@@ -79,7 +79,7 @@ def test_the_buttons_that_were_there_keep_their_lines():
 
     assert pw.action_for(GOOGLE_EXPIRED) == "google"  # not "settings", though it names Settings
     assert pw.action_for(pw.GOOGLE_PERMISSION) == "google"
-    assert pw.action_for("Your 3-day trial has ended. Choose a plan to keep going.") == "choose_plan"
+    assert pw.action_for("Your 7-day trial has ended. Choose a plan to keep going.") == "choose_plan"
     # Nothing to press for these: a file to close, something that just went wrong.
     assert pw.action_for("budget.xlsx is open in another app. Close it there, then ask again.") == ""
     assert pw.action_for(pw.UNKNOWN) == "" and pw.action_for("") == ""

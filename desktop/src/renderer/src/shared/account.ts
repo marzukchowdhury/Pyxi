@@ -74,7 +74,7 @@ if (typeof window !== "undefined")
 export const PLANS: { id: PaidPlan; name: string; for: string; month: number; year: number }[] = [
   { id: "starter", name: "Starter", for: "For the odd question and a few errands.", month: 9, year: 90 },
   { id: "pro", name: "Pro", for: "For using Pyxi through the working day.", month: 19, year: 180 },
-  { id: "max", name: "Max", for: "For handing Pyxi real work, all day.", month: 39, year: 372 },
+  { id: "max", name: "Max", for: "For handing Pyxi real work, all day.", month: 49, year: 468 },
 ];
 
 /** "$19 a month", "$180 a year". */
@@ -114,8 +114,8 @@ const NAMES: Record<string, string> = { starter: "Starter", pro: "Pro", max: "Ma
 const DAY_MS = 86_400_000;
 
 /** The days of the trial still to go, counted the way people count them: any part of a day is
- * a day, so a 3-day trial has 3 left on day one and 1 on its last day. Worked out from when
- * the trial ends. (The server's own count is of whole days still to come, one fewer: 2 on day
+ * a day, so a 7-day trial has 7 left on day one and 1 on its last day. Worked out from when
+ * the trial ends. (The server's own count is of whole days still to come, one fewer: 6 on day
  * one and 0 on the last day. It is used only when the end time is missing.) */
 export function trialDaysLeft(a: { trial_ends_at?: string | null; days_left: number | null }, now: number = Date.now()): number | null {
   const ends = a.trial_ends_at ? new Date(a.trial_ends_at).getTime() : Number.NaN;
@@ -123,12 +123,12 @@ export function trialDaysLeft(a: { trial_ends_at?: string | null; days_left: num
   return a.days_left === null ? null : Math.max(0, a.days_left) + 1;
 }
 
-/** "3-day trial, 3 days left" on day one, "3-day trial, ends today" on the last day (Settings). */
+/** "7-day trial, 7 days left" on day one, "7-day trial, ends today" on the last day (Settings). */
 export function trialLine(a: Pick<AccountState, "status" | "days_left"> & { trial_ends_at?: string | null }, now: number = Date.now()): string {
   if (a.status !== "trial") return "";
   const days = trialDaysLeft(a, now);
-  if (days === null) return "3-day trial";
-  return days <= 1 ? "3-day trial, ends today" : `3-day trial, ${days} days left`;
+  if (days === null) return "7-day trial";
+  return days <= 1 ? "7-day trial, ends today" : `7-day trial, ${days} days left`;
 }
 
 /** The plan in one line: the trial and its days, the plan and when it renews or ends. */

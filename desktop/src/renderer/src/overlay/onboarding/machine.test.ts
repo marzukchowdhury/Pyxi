@@ -322,7 +322,7 @@ describe("signing in, when the server has it on", () => {
   it("opens on Continue with Google when sign_in is true, and on the invite code when it is not", () => {
     const on = first({ signIn: true });
     expect([on.step, on.phase]).toEqual(["code", "signin"]);
-    expect(lineFor(on)).toEqual({ id: "signin", text: "First, sign in.", sub: "Your 3-day trial starts when you do. No card needed." });
+    expect(lineFor(on)).toEqual({ id: "signin", text: "First, sign in.", sub: "Your 7-day trial starts when you do. No card needed." });
     const off = first({ signIn: false });
     expect([off.step, off.phase]).toEqual(["code", "enter"]);
     expect(lineFor(off)).toEqual({ id: "code", text: "First, your invite code.", sub: "It came with your invitation. It lets me think." });
@@ -337,8 +337,8 @@ describe("signing in, when the server has it on", () => {
     expect([t.phase, lineFor(t)?.text]).toEqual(["browser", "Finish in your browser."]);
     expect(screenClear(t)).toBe(true); // Google's page is under it: no dim in the way
     expect(run(t, { type: "skip_step" }).phase).toBe("browser"); // Esc does not drop a sign-in under way
-    t = run(t, { type: "signed_in", welcome: "Your 3-day trial has 3 days left." });
-    expect([t.phase, lineFor(t)?.text, lineFor(t)?.sub]).toEqual(["joined", "You're in.", "Your 3-day trial has 3 days left. One moment while I get ready."]);
+    t = run(t, { type: "signed_in", welcome: "Your 7-day trial has 7 days left." });
+    expect([t.phase, lineFor(t)?.text, lineFor(t)?.sub]).toEqual(["joined", "You're in.", "Your 7-day trial has 7 days left. One moment while I get ready."]);
     t = run(t, wait(20_000)); // the brain restarts
     expect([t.phase, t.ended]).toEqual(["joined", null]);
     t = run(t, { type: "ready", demo: false });
@@ -404,7 +404,7 @@ describe("signing in, when the server has it on", () => {
   });
 
   it("keeps its lines free of em dashes, emoji and jargon", () => {
-    const moments = [first(), first({ offline: true }), first({ signIn: true, only: true }), run(first(), { type: "sign_in" }), run(first(), { type: "signed_in", welcome: "Your 3-day trial has 3 days left." }), run(first(), { type: "no_code" })];
+    const moments = [first(), first({ offline: true }), first({ signIn: true, only: true }), run(first(), { type: "sign_in" }), run(first(), { type: "signed_in", welcome: "Your 7-day trial has 7 days left." }), run(first(), { type: "no_code" })];
     for (const t of moments) expect(spoken(lineFor(t)!)).not.toMatch(/[—–]|\p{Extended_Pictographic}|token|OAuth|webhook/u);
   });
 });

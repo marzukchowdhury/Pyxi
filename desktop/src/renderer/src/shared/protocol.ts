@@ -444,7 +444,7 @@ export interface Hello {
 }
 
 /**
- * The Pyxi account: sign in with Google, a 3-day trial, then a plan (pyxi/account.py; the
+ * The Pyxi account: sign in with Google, a 7-day trial, then a plan (pyxi/account.py; the
  * server's side is the contract in .pyxi/ACCOUNTS-CONTRACT.md). The brain keeps it and sends
  * the whole of it in one event, `account`. It never holds a token of any kind.
  */

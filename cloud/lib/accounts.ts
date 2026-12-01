@@ -1,4 +1,4 @@
-// Accounts: one per Google account, any number of devices, a 3-day trial that starts at the
+// Accounts: one per Google account, any number of devices, a 7-day trial that starts at the
 // first sign-in and never starts again, then a paid plan with a monthly allowance.
 // What is kept per account is listed in cloud/README.md; test/accounts.test.ts proves the list.
 
@@ -8,13 +8,13 @@ import { type KeySource, verifyGoogleIdToken } from "./google.js";
 import type { Store } from "./store.js";
 import { bearer, fail, json, overLimit, randomToken, sameSecret, sha256, tooMany } from "./util.js";
 
-export const TRIAL_DAYS = 3;
+export const TRIAL_DAYS = 7;
 const DAY_MS = 86_400_000;
 const MONTH_TTL = 40 * 86400;
 
 /** The sentences a person reads, exactly as the desktop app and the website expect them. */
 export const WORDS = {
-  trial_ended: "Your 3-day trial has ended. Choose a plan to keep going.",
+  trial_ended: "Your 7-day trial has ended. Choose a plan to keep going.",
   subscription_ended: "Your Pyxi plan has ended. Choose a plan to carry on.",
   payment_failed: "Your last payment didn't go through. Update your card to keep Pyxi working.",
   allowance_used: (date: string) =>
@@ -261,7 +261,7 @@ const WEB_SIGN_IN_MS = 60 * 60 * 1000;
  * things: reading the account (/api/me) and opening Stripe's pages (/api/billing/...). It never
  * reaches a model, so a token lifted from a browser can't spend anyone's allowance.
  * It never makes an account either: the trial starts in the app, the first time they sign in
- * there, so nobody burns their 3 days by visiting a web page. */
+ * there, so nobody burns their 7 days by visiting a web page. */
 export async function signInWeb(store: Store, cfg: Config, req: Request, keys: KeySource): Promise<Response> {
   if (!cfg.googleClientId || !cfg.googleWebClientId) return fail(503, "sign_in_off", WORDS.sign_in_off);
   const wait = await overLimit(store, "auth", req, cfg.authPerIpPerHour);

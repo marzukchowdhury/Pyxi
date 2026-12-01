@@ -1,4 +1,4 @@
-"""The Pyxi account: sign in with Google, a 3-day trial, then a plan.
+"""The Pyxi account: sign in with Google, a 7-day trial, then a plan.
 
 The brain's half of accounts and subscriptions (the server's half is ``cloud/``; both are
 built to ``.pyxi/ACCOUNTS-CONTRACT.md``). One :class:`Account` per brain keeps what is known
@@ -48,7 +48,7 @@ PLAN_NAMES = {"trial": "Trial", "starter": "Starter", "pro": "Pro", "max": "Max"
 
 # The words both sides use, exactly as the contract has them.
 SENTENCES = {
-    "trial_ended": "Your 3-day trial has ended. Choose a plan to keep going.",
+    "trial_ended": "Your 7-day trial has ended. Choose a plan to keep going.",
     "subscription_ended": "Your Pyxi plan has ended. Choose a plan to carry on.",
     "payment_failed": "Your last payment didn't go through. Update your card to keep Pyxi working.",
     "allowance_used": "You've used this month's allowance on your plan. It resets on {date}, or you can move up a plan.",
@@ -94,7 +94,7 @@ _MESSAGE = re.compile(r"""['"]message['"]\s*:\s*(?:"((?:[^"\\]|\\.){1,300})"|'((
 _UNAUTHORIZED = re.compile(r"\bAPI error: Error code: 401\b")
 # How each gate's sentence begins, for a failure of which only the words are left.
 _OPENINGS = {
-    "trial_ended": "Your 3-day trial has ended.",
+    "trial_ended": "-day trial has ended.",
     "subscription_ended": "Your Pyxi plan has ended.",
     "payment_failed": "Your last payment didn't go through.",
     "allowance_used": "You've used this month's allowance on your plan.",
@@ -262,13 +262,13 @@ def _clean(raw: Any) -> dict[str, Any] | None:
 
 
 def trial_line(info: dict[str, Any] | None) -> str:
-    """'3-day trial, 2 days left' (the tour says it once; Settings always shows it)."""
+    """'7-day trial, 2 days left' (the tour says it once; Settings always shows it)."""
     if not info or info.get("status") != "trial":
         return ""
     days = info.get("days_left")
     if days is None:
-        return "3-day trial"
-    return "3-day trial, last day" if days <= 0 else f"3-day trial, {days} day{'' if days == 1 else 's'} left"
+        return "7-day trial"
+    return "7-day trial, last day" if days <= 0 else f"7-day trial, {days} day{'' if days == 1 else 's'} left"
 
 
 def welcome(info: dict[str, Any] | None, pick: dict[str, Any] | None = None) -> str:
@@ -285,15 +285,15 @@ def welcome(info: dict[str, Any] | None, pick: dict[str, Any] | None = None) -> 
             if pick and pick.get("plan") in PLANS and pick["plan"] != "pro":
                 name = PLAN_NAMES[pick["plan"]]
                 return (
-                    "Your 3-day trial of Pro has started. No card needed. "
+                    "Your 7-day trial of Pro has started. No card needed. "
                     f"{name}, the plan you picked, is ready for when it ends."
                 )
             if pick and pick.get("plan") == "pro":
-                return "Your 3-day trial of Pro has started. No card needed. Pro, the plan you picked, is ready for when it ends."
-            return "Your 3-day trial has started. No card needed."
+                return "Your 7-day trial of Pro has started. No card needed. Pro, the plan you picked, is ready for when it ends."
+            return "Your 7-day trial has started. No card needed."
         if days <= 0:
-            return "Today is the last day of your 3-day trial."
-        return "Your 3-day trial has 1 day left after today."
+            return "Today is the last day of your 7-day trial."
+        return "Your 7-day trial has 1 day left after today."
     if info["status"] in ("active", "past_due") and info["plan"] in PLANS:
         return f"You're on the {PLAN_NAMES[info['plan']]} plan."
     return "You're signed in."
@@ -563,7 +563,7 @@ class Account:
                 await self._card(
                     "account-trial-warning",
                     "Your trial ends today",
-                    "Today is the last day of your 3-day trial. Choose a plan to keep going.",
+                    "Today is the last day of your 7-day trial. Choose a plan to keep going.",
                     "choose_plan",
                     ok=True,
                 )

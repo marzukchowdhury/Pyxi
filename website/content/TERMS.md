@@ -10,7 +10,7 @@ Pyxi is a desktop assistant for Windows. It looks at your screen when you ask, e
 
 ## 2. The trial, plans and payment
 
-**The trial.** When you first sign in to Pyxi with Google, you get a free trial of 3 days. No card is needed. The trial has its own allowance of AI use. When the trial's time or allowance runs out, Pyxi stops answering until you choose a plan. One trial per person: signing in with another Google account on a computer that has already had its trials does not start a new one.
+**The trial.** When you first sign in to Pyxi with Google, you get a free trial of 7 days. No card is needed. The trial has its own allowance of AI use. When the trial's time or allowance runs out, Pyxi stops answering until you choose a plan. One trial per person: signing in with another Google account on a computer that has already had its trials does not start a new one.
 
 **Plans.** Pyxi is sold as a subscription: Starter, Pro or Max, paid monthly or yearly. The prices are on the [pricing page](/pricing) and in the app, in US dollars. Tax is added at checkout where it applies.
 

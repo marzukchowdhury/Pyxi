@@ -45,7 +45,7 @@ export function AccountCard() {
     return (
       <div className="beta-card account-card">
         <b>Account</b>
-        <p>Sign in to start your 3-day trial of Pro. No card needed.</p>
+        <p>Sign in to start your 7-day trial of Pro. No card needed.</p>
         <div className="beta-row"><SignInButton busy={busy === "sign_in"} label="Continue with Google" /></div>
         {message}
       </div>

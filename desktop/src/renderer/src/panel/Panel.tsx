@@ -50,7 +50,7 @@ export function Panel() {
         <div className="demo-banner">
           {hello.beta?.can_join
             ? hello.account?.offered
-              ? <>Demo mode: Pyxi is using a scripted brain. Sign in from <b>Settings</b> to start your 3-day trial.</>
+              ? <>Demo mode: Pyxi is using a scripted brain. Sign in from <b>Settings</b> to start your 7-day trial.</>
               : <>Demo mode: Pyxi is using a scripted brain. Have an invite code? Type it in <b>Settings</b>.</>
             : <>Demo mode: no API key found, so Pyxi uses a scripted brain. Add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to <code>.env</code>, or run <code>pyxi serve --local</code>.</>}
         </div>

@@ -31,7 +31,7 @@ export function planLine(a) {
   const when = friendlyDate(a.renews_at);
   if (a.status === "trial") {
     const ends = friendlyDate(a.trial_ends_at);
-    return `3-day trial of Pro${ends ? `, ends on ${ends}` : ""}`;
+    return `7-day trial of Pro${ends ? `, ends on ${ends}` : ""}`;
   }
   if (a.status === "ended" || !name) return a.trial_ends_at ? "Your trial has ended" : "Your plan has ended";
   if (a.status === "past_due") return `${name} plan. Your last payment didn't go through`;

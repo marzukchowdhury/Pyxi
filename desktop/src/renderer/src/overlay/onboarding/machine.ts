@@ -72,7 +72,7 @@ export interface Tour {
   offline: boolean;
   /** Only this step, no tour after it: they signed out, and are signing back in. */
   only: boolean;
-  /** Said once, under "You're in.": "3-day trial, 3 days left." */
+  /** Said once, under "You're in.": "7-day trial, 7 days left." */
   welcome: string;
   /** Set once: the tour is over, and how. */
   ended: Ending | null;
@@ -346,7 +346,7 @@ export function lineFor(t: Tour, keys: string[] = ["Ctrl", "Alt"]): Line | null 
     case "code/joining": return { id: "code", text: "First, your invite code.", sub: "It came with your invitation. It lets me think." };
     case "code/signin": return t.only
       ? { id: "signin-again", text: "Sign in to carry on.", sub: "Everything you set up is still here." }
-      : { id: "signin", text: "First, sign in.", sub: "Your 3-day trial starts when you do. No card needed." };
+      : { id: "signin", text: "First, sign in.", sub: "Your 7-day trial starts when you do. No card needed." };
     case "code/browser": return { id: "signin-browser", text: "Finish in your browser.", sub: "Google's page opened on this PC. Pick your account there." };
     case "code/offline": return { id: "signin-offline", text: "I can't reach Pyxi right now.", sub: "Check your internet, then try again." };
     case "code/joined": return { id: "code-joined", text: "You're in.", sub: t.welcome ? `${t.welcome} One moment while I get ready.` : "One moment while I get ready." };

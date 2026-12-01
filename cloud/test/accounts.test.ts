@@ -136,7 +136,7 @@ describe("GET /api/config", () => {
 });
 
 describe("POST /api/auth/google", () => {
-  it("makes the account, starts a 3-day trial of Pro and hands this device a token", async () => {
+  it("makes the account, starts a 7-day trial of Pro and hands this device a token", async () => {
     at(T0);
     const store = new MemoryStore();
     const { token, account } = await signInAs(store);
@@ -145,8 +145,8 @@ describe("POST /api/auth/google", () => {
       email: "anna@example.com",
       plan: "trial",
       status: "trial",
-      trial_ends_at: new Date(T0 + 3 * DAY).toISOString(),
-      days_left: 2,
+      trial_ends_at: new Date(T0 + 7 * DAY).toISOString(),
+      days_left: 6,
       renews_at: null,
       cancels: false,
       allowance: { used_usd: 0, limit_usd: 1.5, resets_at: null },
@@ -159,18 +159,18 @@ describe("POST /api/auth/google", () => {
     expect(mine.left_today_usd).toBe(1.5);
   });
 
-  it("counts the trial down: 2, 1, 0 on the last day, then ended", async () => {
+  it("counts the trial down: 1, then 0 on the last day, then ended", async () => {
     at(T0);
     const store = new MemoryStore();
     const { token } = await signInAs(store);
     const left = async () => (await meOf(store, token)).account!;
-    at(T0 + DAY + 1000);
+    at(T0 + 5 * DAY + 1000);
     expect((await left()).days_left).toBe(1);
-    at(T0 + 2 * DAY + 1000);
+    at(T0 + 6 * DAY + 1000);
     expect((await left()).days_left).toBe(0);
     expect((await left()).status).toBe("trial");
-    at(T0 + 3 * DAY + 1000);
-    expect(await left()).toMatchObject({ plan: "none", status: "ended", days_left: null, trial_ends_at: new Date(T0 + 3 * DAY).toISOString(), allowance: { used_usd: 0, limit_usd: 0, resets_at: null } });
+    at(T0 + 7 * DAY + 1000);
+    expect(await left()).toMatchObject({ plan: "none", status: "ended", days_left: null, trial_ends_at: new Date(T0 + 7 * DAY).toISOString(), allowance: { used_usd: 0, limit_usd: 0, resets_at: null } });
   });
 
   it("answers 401 bad_sign_in in the agreed words for anything that isn't a good token", async () => {
@@ -215,7 +215,7 @@ describe("one account, any number of devices, one trial", () => {
     const laptop = await signInAs(store);
     expect(laptop.token).not.toBe(pc.token);
     expect(laptop.account.trial_ends_at).toBe(pc.account.trial_ends_at);
-    expect(laptop.account.days_left).toBe(1);
+    expect(laptop.account.days_left).toBe(5);
     expect([...store.data.keys()].filter((k) => k.startsWith("acct:")).length).toBe(1);
     // What either device spends counts against the one allowance.
     expect((await ask(store, pc.token, costing(0.4))).status).toBe(200);
@@ -250,7 +250,7 @@ describe("one account, any number of devices, one trial", () => {
     const store = new MemoryStore();
     const pc = await signInAs(store);
     const laptop = await signInAs(store);
-    at(T0 + 2 * DAY);
+    at(T0 + 6 * DAY);
     const out = await signOut(store, post("/api/auth/signout", {}, as(pc.token)));
     expect(await out.json()).toEqual({ ok: true });
     expect((await ask(store, pc.token)).status).toBe(401);
@@ -261,7 +261,7 @@ describe("one account, any number of devices, one trial", () => {
     const again = await signInAs(store);
     expect(again.account.trial_ends_at).toBe(pc.account.trial_ends_at);
     expect(again.account.days_left).toBe(0);
-    at(T0 + 4 * DAY);
+    at(T0 + 8 * DAY);
     const late = await signInAs(store); // after the trial: still the old clock
     expect(late.account).toMatchObject({ plan: "none", status: "ended", trial_ends_at: pc.account.trial_ends_at });
     expect((await ask(store, late.token, never)).status).toBe(402);
@@ -306,15 +306,15 @@ describe("one account, any number of devices, one trial", () => {
 });
 
 describe("what chat answers for an account", () => {
-  it("trial: works, then 402 trial_ended when the three days are over", async () => {
+  it("trial: works, then 402 trial_ended when the seven days are over", async () => {
     at(T0);
     const store = new MemoryStore();
     const { token } = await signInAs(store);
     expect((await ask(store, token)).status).toBe(200);
-    at(T0 + 3 * DAY + 1);
+    at(T0 + 7 * DAY + 1);
     const res = await ask(store, token, never);
     expect(res.status).toBe(402);
-    expect(await errorOf(res)).toEqual({ code: "trial_ended", message: "Your 3-day trial has ended. Choose a plan to keep going." });
+    expect(await errorOf(res)).toEqual({ code: "trial_ended", message: "Your 7-day trial has ended. Choose a plan to keep going." });
   });
 
   it("trial: 429 allowance_used once the trial's total allowance is spent, even across months", async () => {
@@ -509,7 +509,7 @@ describe("the founder's account admin", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       ok: true,
-      account: { email: "anna@example.com", plan: "trial", status: "trial", days_left: 2 },
+      account: { email: "anna@example.com", plan: "trial", status: "trial", days_left: 6 },
       created: new Date(T0).toISOString(),
       revoked: false,
       stripe_customer: null,
@@ -580,7 +580,7 @@ describe("the founder's account admin", () => {
     await ask(store, token, costing(1.6));
     expect((await ask(store, token, never)).status).toBe(429);
     const res = await run(store, { email: "anna@example.com", extend_trial_days: 7 });
-    expect(((await res.json()) as { account: Account }).account).toMatchObject({ status: "trial", trial_ends_at: new Date(T0 + 10 * DAY).toISOString(), days_left: 9, allowance: { used_usd: 0 } });
+    expect(((await res.json()) as { account: Account }).account).toMatchObject({ status: "trial", trial_ends_at: new Date(T0 + 14 * DAY).toISOString(), days_left: 13, allowance: { used_usd: 0 } });
     expect((await ask(store, token)).status).toBe(200);
     at(T0 + 20 * DAY); // long over
     expect((await ask(store, token, never)).status).toBe(402);
@@ -621,12 +621,12 @@ describe("the founder's account admin", () => {
     expect([...store.data.keys()].filter((k) => k.startsWith("email:") || k.startsWith("cus:"))).toEqual([]);
     expect((await run(store, { email: "anna@example.com" })).status).toBe(404);
     // Signing in again finds the old clock and the old spend: no second trial.
-    at(T0 + 2 * DAY);
+    at(T0 + 6 * DAY);
     const again = await signInAs(store);
     expect(again.account.trial_ends_at).toBe(account.trial_ends_at);
     expect(again.account.days_left).toBe(0);
     expect(again.account.allowance.used_usd).toBeCloseTo(0.9);
-    at(T0 + 5 * DAY);
+    at(T0 + 8 * DAY);
     await run(store, { email: "anna@example.com", erase: true });
     const late = await signInAs(store);
     expect(late.account).toMatchObject({ plan: "none", status: "ended" });

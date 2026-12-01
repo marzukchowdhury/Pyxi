@@ -457,7 +457,7 @@ async def test_a_computer_with_no_id_signs_in_as_before(world, monkeypatch):
             assert TOKEN.encode() not in text
     done = world.rec.of("account")[-1]
     assert (done["what"], done["ok"]) == ("sign_in", True)
-    assert done["message"] == "Your 3-day trial has started. No card needed."
+    assert done["message"] == "Your 7-day trial has started. No card needed."
     assert done["account"]["signed_in"] is True and done["account"]["email"] == "sam@example.com"
     assert done["account"]["busy"] == "" and world.restarts == [1]
     never_a_token(world)
@@ -470,7 +470,7 @@ async def test_the_plan_they_pressed_on_the_website_is_kept_and_said_back(world)
     assert await world.account.sign_in() is True
     done = world.rec.of("account")[-1]
     assert done["message"] == (
-        "Your 3-day trial of Pro has started. No card needed. "
+        "Your 7-day trial of Pro has started. No card needed. "
         "Starter, the plan you picked, is ready for when it ends."
     )
     assert done["account"]["picked"] == {"plan": "starter", "yearly": False}
@@ -592,7 +592,7 @@ GATE_CASES = [
 
 def test_the_contracts_sentences_are_word_for_word():
     assert SENTENCES == {
-        "trial_ended": "Your 3-day trial has ended. Choose a plan to keep going.",
+        "trial_ended": "Your 7-day trial has ended. Choose a plan to keep going.",
         "subscription_ended": "Your Pyxi plan has ended. Choose a plan to carry on.",
         "payment_failed": "Your last payment didn't go through. Update your card to keep Pyxi working.",
         "allowance_used": "You've used this month's allowance on your plan. It resets on {date}, or you can move up a plan.",
@@ -740,7 +740,7 @@ async def test_settings_gets_the_plan_and_allowance_and_no_token(world):
     assert state["signed_in"] is True and state["plan"] == "trial" and state["days_left"] == 1
     assert state["allowance"] == {"used_usd": 0.1, "limit_usd": 1.5, "resets_at": None}
     assert ("GET", "/api/me", None, f"Bearer {TOKEN}") in world.server.calls
-    assert account.trial_line(world.account.info) == "3-day trial, 1 day left"
+    assert account.trial_line(world.account.info) == "7-day trial, 1 day left"
     assert cards(world.rec) == []
     never_a_token(world)
 

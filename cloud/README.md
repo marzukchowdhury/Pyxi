@@ -3,7 +3,7 @@
 A tiny Vercel project that lets people run Pyxi without an API key. It holds the founder's OpenRouter key, and:
 
 - swaps invite codes for tokens (the beta testers);
-- signs people in with Google, gives each account a 3-day trial of Pro with no card, then a paid plan through Stripe;
+- signs people in with Google, gives each account a 7-day trial of Pro with no card, then a paid plan through Stripe;
 - passes each user's model calls to OpenRouter;
 - keeps every tester inside a daily allowance, every account inside its plan's monthly allowance, and the whole service inside a monthly cap.
 
@@ -55,7 +55,7 @@ Nobody ever sees someone else's usage or account: every count is keyed by a hash
 How accounts work:
 
 - One account per Google account, on any number of devices, each device with its own token.
-- The trial is 3 days of Pro from the first sign-in, with `TRIAL_LIMIT_USD` of model cost for the whole trial. It never starts again: not by signing out and in, not from a second device, and not after the founder erases the account.
+- The trial is 7 days of Pro from the first sign-in, with `TRIAL_LIMIT_USD` of model cost for the whole trial. It never starts again: not by signing out and in, not from a second device, and not after the founder erases the account.
 - A paid plan has a monthly allowance (`STARTER_LIMIT_USD`, `PRO_LIMIT_USD`, `MAX_LIMIT_USD`) that refills on the 1st of each month (UTC).
 - The plan an account is on only ever comes from Stripe. On every Stripe event the server asks Stripe what the subscription is now and writes that down, so events in the wrong order or sent twice do no harm, and nothing in a request can raise a plan.
 - If a payment fails, Pyxi keeps working for `GRACE_DAYS` (default 3), then chat answers `payment_failed` until the card is fixed.
@@ -189,7 +189,7 @@ A blocked version is refused by the server ("This version of Pyxi has a problem.
 
 ## Repeat trials and unused devices
 
-- **One computer, a few trials.** The app sends a hash of the computer's id when it signs in. The first `TRIALS_PER_DEVICE` (2) accounts made on a computer get the 3-day trial; any after that are made with the trial already over and are asked to choose a plan. `admin.ts extend-trial` still lets anyone in. An older app that sends no id signs in as before.
+- **One computer, a few trials.** The app sends a hash of the computer's id when it signs in. The first `TRIALS_PER_DEVICE` (2) accounts made on a computer get the 7-day trial; any after that are made with the trial already over and are asked to choose a plan. `admin.ts extend-trial` still lets anyone in. An older app that sends no id signs in as before.
 - **Unused devices.** A device that hasn't been used for `IDLE_DAYS` (90) is signed out; signing in again is all it takes.
 
 ## Looking after accounts
@@ -256,7 +256,7 @@ In Stripe, open **Product catalogue** and add three products. Each gets two pric
 |---|---|---|
 | Pyxi Starter | $9 every month | $90 every year |
 | Pyxi Pro | $19 every month | $180 every year |
-| Pyxi Max | $39 every month | $372 every year |
+| Pyxi Max | $49 every month | $468 every year |
 
 Open each price and copy its id. A price id starts with `price_`. You will have six.
 
@@ -314,7 +314,7 @@ npx vercel --prod
 
 Use a Google account of your own that has never signed in to Pyxi.
 
-1. Start Pyxi and sign in with Google. It should say you have a 3-day trial. Ask it something: it answers.
+1. Start Pyxi and sign in with Google. It should say you have a 7-day trial. Ask it something: it answers.
 2. Choose Pro, monthly. Stripe's page opens. Pay with Stripe's test card: number `4242 4242 4242 4242`, any date in the future, any three digits, any name and postcode. No real money moves in test mode.
 3. Back in Pyxi, within a few seconds your plan shows as Pro. In Stripe, **Developers**, **Webhooks**, your endpoint: every delivery should show `200`. A `400` there means `STRIPE_WEBHOOK_SECRET` is not this endpoint's secret. A `500` with `unknown_price` means one of the six price names holds the wrong id.
 4. In Pyxi, open your plan to manage it. Stripe's page opens. Switch to Max: Pyxi shows Max. Cancel: Pyxi still works, and shows the day the plan ends.
