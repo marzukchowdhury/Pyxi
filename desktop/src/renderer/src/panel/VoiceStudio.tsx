@@ -10,7 +10,7 @@ import { Play, Stop } from "../shared/icons";
 import type { VoiceInfo, VoicePublic } from "../shared/protocol";
 import { brain } from "../shared/socket";
 import { usePanel } from "./store";
-import { type Engine, ENGINES, keySteps, looksLikeKey, packButton, packLine } from "./voiceText";
+import { type Engine, ENGINES, keySteps, looksLikeKey, packButton, packLine, previewToPlay } from "./voiceText";
 
 const player = new AudioQueue();
 
@@ -78,12 +78,18 @@ export function VoiceStudio() {
     if (live) setEngine(live.engine);
   }, [live?.engine]);
 
-  // Play previews as they arrive.
+  // Play a preview when it arrives, and only one asked for here: pressing a voice. Opening
+  // the tab plays nothing (the last preview is still in the store), and leaving it stops one
+  // that is playing.
+  const opened = useRef(Date.now());
+  const played = useRef(0);
   useEffect(() => {
-    if (!preview) return;
+    if (!preview || !previewToPlay(preview, opened.current, played.current)) return;
+    played.current = preview.at;
     player.stop();
     player.enqueue({ b64: preview.audio, text: preview.text, onEnd: () => setPlaying(null) });
   }, [preview]);
+  useEffect(() => () => player.stop(), []);
 
   if (!live) return <p className="muted">Pyxi is waking up…</p>;
   const set = (key: string, value: unknown) => brain.send({ type: "set", key, value });

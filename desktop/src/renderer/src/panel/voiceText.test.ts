@@ -68,3 +68,20 @@ describe("the Voice tab's set-up words", () => {
     expect(source).toMatch(/brain\.send\(\{ type: "voice_key", engine, key: key\.trim\(\) \}\);\s*setKey\(""\)/);
   });
 });
+
+describe("the Voice tab only speaks when a voice is pressed", () => {
+  it("plays nothing on opening, though the last preview is still there", async () => {
+    const { previewToPlay } = await import("./voiceText");
+    const earlier = { at: 1000 };
+    expect(previewToPlay(earlier, 5000, 0)).toBe(false); // heard before the tab was opened
+    expect(previewToPlay(null, 5000, 0)).toBe(false);
+  });
+
+  it("plays one asked for since it was opened, once", async () => {
+    const { previewToPlay } = await import("./voiceText");
+    const pressed = { at: 6000 };
+    expect(previewToPlay(pressed, 5000, 0)).toBe(true);
+    expect(previewToPlay(pressed, 5000, 6000)).toBe(false); // the same one again (a redraw)
+    expect(previewToPlay({ at: 7000 }, 5000, 6000)).toBe(true); // the next voice pressed
+  });
+});

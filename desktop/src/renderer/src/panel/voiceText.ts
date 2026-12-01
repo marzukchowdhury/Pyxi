@@ -42,3 +42,10 @@ export function looksLikeKey(text: string): boolean {
   const t = text.trim();
   return t.length >= 12 && !/\s/.test(t);
 }
+
+/** Should the Voice tab play this preview? Only one that was asked for since the tab was
+ * opened. The last preview stays in the panel's store, and playing whatever is there made the
+ * tab speak by itself every time it was opened. */
+export function previewToPlay(preview: { at: number } | null, openedAt: number, lastPlayedAt: number): boolean {
+  return !!preview && preview.at >= openedAt && preview.at !== lastPlayedAt;
+}
