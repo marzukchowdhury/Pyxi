@@ -1,6 +1,6 @@
 # Pyxi privacy policy
 
-*Last updated 30 November 2026. It describes how the software works today.*
+*Last updated 1 December 2026. It describes how the software works today.*
 
 Pyxi is a desktop assistant that can see your screen, read the files you point it at and work in the accounts you connect, so privacy is the core of the product, not a footnote. This page says plainly what Pyxi looks at, what leaves your computer, what is kept, and how to delete it.
 
@@ -60,6 +60,8 @@ Your computer's sound can be heard this way even while the speakers are muted, s
 ## Your files
 
 **Searching your files is off until you allow it.** The first time Pyxi wants to look, it asks with a card, and you can switch "Let Pyxi search my files" on or off in Settings. It only looks inside the folders you allow (Documents, Desktop, Downloads and Pictures to start with), using the Windows Search index or a quick look through those folders.
+
+**The file you have open.** When you ask about a document that is open in an app on your screen, Pyxi finds the file behind that window or tab by its exact name, whether or not searching your files is switched on: it looks in Windows' list of recently opened files and in your Desktop, Documents and Downloads folders, and asks Windows Search for a file with exactly that name, and it looks for nothing else.
 
 **Files you hand to a teammate** are read on your computer. What happens next depends on the job:
 
@@ -126,6 +128,8 @@ Pyxi never sends an email, posts, messages, invites someone or cancels anything 
 - how many devices have used each invite code;
 - what each device spent each day (kept 3 days), what your account spent during its trial and in each month (months kept about 40 days), and what the whole service spent each month (kept about 40 days), to enforce the allowance;
 - if you sign in with Google: your Google account's ID and email address, when the account was made, when its trial ends, your plan and its status, when the paid period ends, and Stripe's customer and subscription IDs. It never keeps the Google sign-in itself, and never card details: you type those on Stripe's own page, and Stripe keeps them. When you choose a plan, your email address is given to Stripe so it can take the payment and send receipts;
+- what you have used of each one-time taste: how many lines Pyxi has spoken in Google's voices, how many 3D models it has built for you, how many times your routine has run, and when your integration beyond Google was first used. For the routine and the integration we keep a short scrambled code that stands for which one it was, never its name or what it does. This stays with your account, and stays after your account is erased, so that a taste cannot be had twice;
+- a few dates, so we can count how many people get how far: the day of your first request and of the first later day you came back, the day you first used each taste and first reached each limit, the day you first opened the payment page, and the day your first plan started and which plan it was. Dates only, never what you asked. They are deleted when your account is erased;
 - for a few people we have invited by email: a scrambled (hashed) form of that email address, marking that it may connect Gmail or has a larger allowance. Not the address itself;
 - short-lived counters, each gone within minutes or an hour: how many times one address tried to sign in or open a payment page in an hour, how many requests one device made in a minute, and that Stripe was asked about a subscription.
 
@@ -144,6 +148,7 @@ Everything lives in `%APPDATA%\Pyxi\.pyxi`:
 - short notes on how apps and websites work ("the PivotTable button is on the Insert tab"), which Pyxi writes after doing a task in one so the next task there is quicker. At most six per app or site, in `learned.json`. They are about the app, not about you: what you typed, your files, names and numbers are kept out. "Wipe everything" clears them, and you can open or delete the file yourself;
 - the email addresses you confirmed on the "is this the address you meant?" card, so Pyxi doesn't ask about the same one twice. Only the addresses (at most 500), in `confirmed_addresses.json`; nothing about what was sent. "Wipe everything" clears them, and you can open or delete the file yourself;
 - teammates' task records, flashcard decks and budgets;
+- a copy of each Google Sheet that Pyxi read to answer a question about it, in the `sheet-reads` folder, replaced the next time that sheet is read; you can delete the folder yourself;
 - the booking details you saved (name, email, phone, date of birth, city and preferences). Health card, passport and other ID numbers are never saved;
 - what you told Pyxi in the welcome tour, the first time it ran. Every answer is optional, and none of it is sent to us or to any server to be stored:
   - your name, email and date of birth go into the booking details above (`profile.json`), so forms and bookings you ask for can use them;
@@ -168,7 +173,7 @@ Pyxi controls your mouse and keyboard only after you press **Allow** on its requ
   - Disconnect an account in Settings to remove its tokens.
   - Turn off "Let Pyxi search my files" in Settings.
   - Uninstalling Pyxi and deleting `%APPDATA%\Pyxi` removes everything.
-- **Your account on our server:** email **[contact email]** from the address on your account and we will delete it: your email address, your Google account's ID, your plan and its history, and your Stripe customer and subscription IDs. Cancel your subscription first, or tell us to. We do this within 30 days. One thing stays: a record, with no email address in it, that this Google account has had its trial, so that deleting an account is not a way to start another. Payment records stay with Stripe for as long as tax and accounting law requires.
+- **Your account on our server:** email **[contact email]** from the address on your account and we will delete it: your email address, your Google account's ID, your plan and its history, the dates we keep for counting, and your Stripe customer and subscription IDs. Cancel your subscription first, or tell us to. We do this within 30 days. Two things stay, with no email address in them: a record that this Google account has had its trial, and what it has used of each one-time taste, so that deleting an account is not a way to start another trial or to have a taste twice. Payment records stay with Stripe for as long as tax and accounting law requires.
 - **A copy, or a correction:** email the same address to ask what we hold about you, or to have it corrected. Wherever you live, you can ask; in many places (Canada, the EU and UK, California and others) the law gives you these rights, and the right to complain to your privacy regulator.
 - **How long we keep it:** an account is kept while it is open and until you ask us to delete it. The spending totals are kept about 40 days. Nothing you ask Pyxi, and nothing from your screen, is kept on our server at all.
 - **Where it is:** our server and its database are run by Vercel and Upstash, and your requests are processed by the AI providers named above. Their servers may be in the United States or other countries, so your information can leave the country you live in.

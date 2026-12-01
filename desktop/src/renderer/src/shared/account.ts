@@ -104,6 +104,12 @@ export function price(plan: Plan, yearly: boolean): string {
   return yearly ? `${dollars(perMonth(plan, true))} a month, billed yearly` : `${dollars(plan.month)} a month`;
 }
 
+/** Does the plan picker open on yearly prices? Yes, as the website's pricing page does, unless
+ * they pressed a plan on the website with monthly showing: then it opens as they left it. */
+export function opensYearly(account: { picked?: { yearly: boolean } | null } | null | undefined): boolean {
+  return account?.picked ? account.picked.yearly !== false : true;
+}
+
 /** What a year costs less than twelve months, in dollars: 48. */
 export function yearlySaving(plan: Plan): number {
   return plan.month * 12 - plan.year;

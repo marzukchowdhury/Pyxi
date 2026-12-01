@@ -14,7 +14,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dictationAccelerator, dictationPrefs, type DictationPrefs } from "./dictationPrefs";
 import { earlyBuildsPref } from "./earlyBuilds";
+import { coveredOn, FrontWindow, titleOf } from "./frontWindow";
 import { dictationState, pasteText, startHoldToTalk, stopHoldToTalk } from "./holdToTalk";
+import { OpenOnce } from "./openOnce";
 import { tableClip } from "./tableClip";
 import { TRAY_PNG_16, TRAY_PNG_32, TRAY_PNG_64 } from "./trayImage";
 import { trayTemplate } from "./trayMenu";
@@ -169,12 +171,15 @@ function ownPage(url: string): boolean {
   }
 }
 
+const opened = new OpenOnce();
+
 /** Opens a link in the user's browser: http and https only (never file:, ms-settings:, etc.). */
 function openExternalSafe(url: unknown): void {
   if (typeof url !== "string") return;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") void shell.openExternal(parsed.toString());
+    // One press, one tab (openOnce.ts): the same address again within a few seconds is dropped.
+    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && opened.allow(parsed.toString())) void shell.openExternal(parsed.toString());
   } catch {
     /* not a URL */
   }
@@ -719,6 +724,77 @@ ipcMain.on("voice-stop", (e, ids?: string[]) => {
 ipcMain.on("say-started", (e, key: string) => {
   for (const win of liveOverlays()) if (win.webContents.id !== e.sender.id) win.webContents.send("say-started", key);
 });
+// The first-run tour's lights: the screen it plays on says how dark its room is, and the other
+// screens dim with it. (The pages also try a BroadcastChannel; this reaches them either way.)
+ipcMain.on("tour-room", (e, level: unknown) => {
+  if (typeof level !== "number" || !Number.isFinite(level)) return;
+  const heard = Math.max(0, Math.min(1, level));
+  for (const win of liveOverlays()) if (win.webContents.id !== e.sender.id) win.webContents.send("tour-room", heard);
+});
+
+// What is in front, for the tour (frontWindow.ts). Asked by Pyxi's own overlay pages only, read
+// on this PC, and handed to that page alone: the title is never logged or sent anywhere else.
+const frontWindow = new FrontWindow(join(app.getPath("userData"), "helpers"));
+const overlayDisplay = (sender: Electron.WebContents): number | null => {
+  for (const [id, win] of overlays) if (!win.isDestroyed() && win.webContents.id === sender.id) return id;
+  return null;
+};
+/** Which display a point in physical screen px is on. */
+function displayAtPhysical(x: number, y: number): number | null {
+  try {
+    const at = process.platform === "win32" ? screen.screenToDipPoint({ x: Math.round(x), y: Math.round(y) }) : { x, y };
+    return screen.getDisplayNearestPoint(at).id;
+  } catch {
+    return null;
+  }
+}
+async function screenCovered(sender: Electron.WebContents): Promise<boolean> {
+  const asking = overlayDisplay(sender);
+  if (asking === null) return false;
+  return coveredOn(await frontWindow.ask(), asking, displayAtPhysical);
+}
+ipcMain.handle("foreground-title", async (e) => {
+  if (!ownPage(e.senderFrame?.url ?? "") || overlayDisplay(e.sender) === null) return null;
+  return titleOf(await frontWindow.ask(), [process.pid]);
+});
+ipcMain.handle("screen-covered", async (e) => (ownPage(e.senderFrame?.url ?? "") ? screenCovered(e.sender) : false));
+// While a page is watching (the tour is up), it is told when that changes.
+const COVER_WATCH_MS = 2000;
+const coverWatchers = new Map<number, { count: number; last: boolean | null }>();
+let coverTimer: NodeJS.Timeout | null = null;
+async function checkCover(): Promise<void> {
+  for (const [id, watcher] of coverWatchers) {
+    const sender = webContents.fromId(id);
+    if (!sender || sender.isDestroyed()) {
+      coverWatchers.delete(id);
+      continue;
+    }
+    const covered = await screenCovered(sender);
+    if (covered !== watcher.last && coverWatchers.get(id) === watcher && !sender.isDestroyed()) {
+      watcher.last = covered;
+      sender.send("screen-covered", covered);
+    }
+  }
+  if (!coverWatchers.size && coverTimer) {
+    clearInterval(coverTimer);
+    coverTimer = null;
+  }
+}
+ipcMain.on("watch-screen-covered", (e, on: unknown) => {
+  if (!ownPage(e.senderFrame?.url ?? "")) return;
+  const id = e.sender.id;
+  const watcher = coverWatchers.get(id);
+  if (on) {
+    if (watcher) watcher.count += 1;
+    else coverWatchers.set(id, { count: 1, last: null });
+    coverTimer ??= setInterval(() => void checkCover(), COVER_WATCH_MS);
+  } else if (watcher && --watcher.count <= 0) coverWatchers.delete(id);
+});
+// The tour is about to start: have the helper up before its first question.
+ipcMain.on("warm-front-window", (e) => {
+  if (ownPage(e.senderFrame?.url ?? "")) frontWindow.warm();
+});
+
 // After typing to Pyxi, the keyboard goes back to the app you were in.
 ipcMain.on("release-focus", (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
@@ -986,6 +1062,8 @@ ipcMain.on("focus-overlay", (e) => {
 
 app.on("before-quit", () => {
   stopHoldToTalk();
+  frontWindow.stop();
+  if (coverTimer) clearInterval(coverTimer);
   (app as unknown as { quitting?: boolean }).quitting = true;
   globalShortcut.unregisterAll();
   brain?.kill();

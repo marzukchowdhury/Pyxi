@@ -561,9 +561,9 @@ export type Features = Partial<Record<FeatureId, FeatureAccess>> & Record<string
 
 /**
  * A taste was just used, or the server refused one (pyxi's side of `POST /api/taste`, and the
- * voice route's 402). NOT SENT BY THE BRAIN YET: the app works without it, from the account's
- * `features` alone (shared/tastes.ts). With it, the count moves at once and the offer card can
- * say what was done.
+ * voice route's 402). Sent by the brain (src/pyxi/tastes.py). An older brain sends none, and
+ * the app works without it, from the account's `features` alone (shared/tastes.ts). With it,
+ * the count moves at once and the offer card can say what was done.
  */
 export interface TasteEvent {
   type: "taste";
@@ -904,7 +904,7 @@ export type ClientMessage =
   | { type: "disconnect"; id: string }
   | { type: "guide_cancel" }
   | { type: "object_closed"; by_them?: boolean }
-  /** `text` (not read by the brain yet): say this sentence instead of the voice's sample line,
+  /** `text` (at most 300 letters are spoken; an older brain ignores it): say this sentence instead of the voice's sample line,
    * for "Hear the difference" (overlay/OfferCard.tsx). The reply's `text` says what was spoken,
    * so the card knows which it got. A line spoken for this must not come off the voice taste. */
   | { type: "voice_preview"; engine: string; voice: string; speed?: number; text?: string }

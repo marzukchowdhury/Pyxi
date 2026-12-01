@@ -52,15 +52,23 @@ type Have = Partial<Record<"first_name" | "email" | "date_of_birth", string>>;
 type Way = { signIn: boolean; inviteCodes: boolean; offline: boolean; only: boolean };
 
 /**
- * Things the tour can use when the app gives them, and does without when it does not (none of
- * them exists in the bridge yet: each would be a small addition to the preload and the main process).
+ * Things the tour can use when the app gives them, and does without when it does not (the
+ * installed app has them: main/frontWindow.ts; an older preload or a browser preview may not).
  *  - foregroundTitle: the title of the window in front, read on this PC by the app itself, for
  *    the first line. Without it the first line is the general one.
  *  - screenCovered / onScreenCovered: something Pyxi can't draw over is in front (a full-screen
  *    game, say), so the dark would only cover part of what they see. Without it the tour can't
  *    tell, and dims as usual.
  */
-type Extras = { foregroundTitle?: () => Promise<string | null>; screenCovered?: () => Promise<boolean>; onScreenCovered?: (fn: (covered: boolean) => void) => () => void };
+type Extras = {
+  foregroundTitle?: () => Promise<string | null>;
+  warmForegroundTitle?: () => void;
+  screenCovered?: () => Promise<boolean>;
+  onScreenCovered?: (fn: (covered: boolean) => void) => () => void;
+  /** The same word as the BroadcastChannel below, carried by the app between its windows. */
+  tourRoom?: (level: number) => void;
+  onTourRoom?: (fn: (level: number) => void) => () => void;
+};
 const extras = bridge as unknown as Extras;
 
 /** The app in front, when it is one that is safe to name (title.ts decides). Asked of this PC
@@ -120,6 +128,7 @@ export function Onboarding() {
   useEffect(() => {
     if (!due || !isPrimary || asked.current || !AUTO) return;
     asked.current = true;
+    extras.warmForegroundTitle?.(); // so the window in front can be named within its moment
     window.setTimeout(askToStart, START_DELAY_MS);
   }, [due]);
 
@@ -191,18 +200,22 @@ function Elsewhere() {
       setLevel(0);
       return undefined;
     }
+    // Heard two ways, and either is enough: a BroadcastChannel (when the app's windows share
+    // one) and the app's own relay between its windows (main process, "tour-room").
     const ch = room();
-    if (!ch) return undefined;
     let stale = 0;
-    ch.onmessage = (e: MessageEvent<{ level?: number }>) => {
-      const heard = typeof e.data?.level === "number" ? Math.max(0, Math.min(1, e.data.level)) : 0;
+    const hear = (said: unknown) => {
+      const heard = typeof said === "number" && Number.isFinite(said) ? Math.max(0, Math.min(1, said)) : 0;
       setLevel(heard);
       window.clearTimeout(stale);
       stale = window.setTimeout(() => setLevel(0), ROOM_BEAT_MS * 3);
     };
+    if (ch) ch.onmessage = (e: MessageEvent<{ level?: number }>) => hear(e.data?.level);
+    const off = extras.onTourRoom?.(hear);
     return () => {
       window.clearTimeout(stale);
-      ch.close();
+      ch?.close();
+      off?.();
     };
   }, [touring]);
   if (!touring && level === 0) return null;
@@ -580,13 +593,16 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
   const shared = leaving ? 0 : dim.level;
   useEffect(() => {
     const ch = room();
-    if (!ch) return undefined;
-    ch.postMessage({ level: shared });
-    const id = window.setInterval(() => ch.postMessage({ level: shared }), ROOM_BEAT_MS);
+    const say = (level: number) => {
+      ch?.postMessage({ level });
+      extras.tourRoom?.(level); // the app's own relay, for windows that share no channel
+    };
+    say(shared);
+    const id = window.setInterval(() => say(shared), ROOM_BEAT_MS);
     return () => {
       window.clearInterval(id);
-      ch.postMessage({ level: 0 });
-      ch.close();
+      say(0);
+      ch?.close();
     };
   }, [shared]);
 

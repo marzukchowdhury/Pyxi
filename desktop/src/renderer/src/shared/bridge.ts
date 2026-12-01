@@ -126,6 +126,20 @@ export interface Bridge {
   /** The main screen started saying a line: other monitors reveal its cue-card points now. */
   sayStarted(key: string): void;
   onSayStarted(fn: (key: string) => void): () => void;
+  /** The first-run tour's lights: the screen it plays on says how dark its room is (0 to 1),
+   * and the overlays on the other screens hear it. */
+  tourRoom(level: number): void;
+  onTourRoom(fn: (level: number) => void): () => void;
+  /** The title of the window in front, read on this PC by the app itself (null: none, or it
+   * could not be read in time). For the tour's first line only; overlay/onboarding/title.ts
+   * decides what is safe to name. It is never logged or sent anywhere. */
+  foregroundTitle(): Promise<string | null>;
+  /** The tour is about to start: get ready to answer `foregroundTitle` quickly. */
+  warmForegroundTitle(): void;
+  /** Is a full-screen app that Pyxi can't draw over (a game that owns the screen) in front on
+   * this window's screen? `onScreenCovered` says so again whenever it changes, while listened to. */
+  screenCovered(): Promise<boolean>;
+  onScreenCovered(fn: (covered: boolean) => void): () => void;
   /** Hand the keyboard back to the app the user was in. */
   releaseFocus(): void;
   /** The firefly window moves itself (top-left, screen DIP); only the firefly page may. */
@@ -167,6 +181,14 @@ function mockBridge(): Bridge {
     onVoiceStop: noop,
     sayStarted: () => {},
     onSayStarted: noop,
+    tourRoom: () => {},
+    onTourRoom: noop,
+    // A browser preview has no window in front and nothing over it (the tour reads ?front= and
+    // ?tourdim= there instead).
+    foregroundTitle: async () => null,
+    warmForegroundTitle: () => {},
+    screenCovered: async () => false,
+    onScreenCovered: noop,
     releaseFocus: () => {},
     fireflyMove: () => {},
     fireflyState: () => {},

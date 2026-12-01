@@ -14,7 +14,7 @@ import { drawShape, fitView, placeText, timeline } from "../scene/sketchPaths";
 import { type Seated, seatLabels } from "../scene/sketchSeat";
 import { CardTab, RankBody, Stamp, VoiceBars } from "./cardKit";
 import { settleCard } from "./cardPlace";
-import { rankingOf, toneOf } from "./cardShape";
+import { litPoints, rankingOf, settledNext, toneOf } from "./cardShape";
 import { Interactive } from "./Interactive";
 import "./notesCard.css";
 import { useOverlay, voice } from "./store";
@@ -22,7 +22,6 @@ import { useOverlay, voice } from "./store";
 const CARD_W = 372; // keep in step with CARD_W in src/pyxi/companion/notes.py
 const MIN_W = 290;
 const PAD_X = 20; // the card's side padding (cards.css)
-const SETTLE_MS = 1200; // quiet this long, and Pyxi has finished talking the card through
 
 /** A process or structure drawn small inside the card (src/pyxi/companion/notes.py NoteDiagram). */
 interface Diagram {
@@ -146,19 +145,26 @@ export function NotesCard() {
     setTalking(false);
     setSettled(false);
     quietSince.current = 0;
+    const was = { settled: false, saidThen: 0 };
     const tick = () => {
       const s = useOverlay.getState();
       const now = s.state === "speaking" || voice.busy;
       setTalking(now);
-      if (now || s.state !== "idle") {
-        quietSince.current = 0;
-        setSettled(false);
-        return;
-      }
-      if (!quietSince.current) quietSince.current = performance.now();
-      // (A card that has only just arrived is not "finished": Pyxi has yet to start on it.)
-      const shown = performance.now() - (s.notes?.at ?? 0);
-      if (performance.now() - quietSince.current > SETTLE_MS && (shown > 2500 || (s.notes?.revealed.length ?? 0) > 0)) setSettled(true);
+      if (now) quietSince.current = 0;
+      else if (!quietSince.current) quietSince.current = performance.now();
+      const revealed = s.notes?.revealed.length ?? 0;
+      // The rule is cardShape.ts settledNext: a card that is not read aloud (muted, fewer
+      // sentences than points, Pyxi busy with something else) is never left dim.
+      const next = settledNext(was, {
+        talking: now,
+        idle: s.state === "idle",
+        quietMs: quietSince.current ? performance.now() - quietSince.current : 0,
+        shownMs: performance.now() - (s.notes?.at ?? 0),
+        revealed,
+      });
+      if (next && !was.settled) was.saidThen = revealed;
+      was.settled = next;
+      setSettled(next);
     };
     tick();
     const id = window.setInterval(tick, 200);
@@ -211,7 +217,7 @@ export function NotesCard() {
   useLayoutEffect(() => {
     if (!notes) return;
     const next: Record<number, Pt> = {};
-    for (const n of notes.revealed) {
+    for (const n of litPoints(notes.card.items.map((i) => i.n), notes.revealed, settled)) {
       const el = rows.current.get(n);
       if (!el) continue;
       const r = el.getBoundingClientRect();
@@ -222,14 +228,17 @@ export function NotesCard() {
     setAnchors((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   });
 
-  if (notes?.card.style === "picture") return <PictureTags items={notes.card.items} revealed={notes.revealed} id={notes.card.id} leaving={leaving} />;
+  // What is shown as said: the points Pyxi has said, and every one of them once she has finished
+  // (their marks on the screen, their sketches and their tags on a picture come with them).
+  const lit = notes ? litPoints(notes.card.items.map((i) => i.n), notes.revealed, settled) : [];
+  if (notes?.card.style === "picture") return <PictureTags items={notes.card.items} revealed={lit} id={notes.card.id} leaving={leaving} />;
   if (!notes || !placed) return null;
   // A card that has only its title so far (its points are still arriving) is not drawn: live,
   // a large empty box sat on the page for many seconds while a page loaded.
   if (!notes.card.items.length) return null;
   const { card, revealed } = notes;
-  const shown = card.items.filter((i) => revealed.includes(i.n));
-  const sketches = card.sketches.filter((s) => s.after === 0 || revealed.includes(s.after));
+  const shown = card.items.filter((i) => lit.includes(i.n));
+  const sketches = card.sketches.filter((s) => s.after === 0 || settled || lit.includes(s.after));
   const firstTop = cardH ? Math.max(12, Math.min(placed.top, innerHeight - cardH - 14)) : placed.top;
   // The card as really drawn, kept off everything its own points mark (cardPlace.ts).
   const marked = card.items.filter((i) => i.rect && i.mark !== "none").map((i) => rectToLocal(i.rect!));
@@ -264,7 +273,7 @@ export function NotesCard() {
         <button className="pc-close" onClick={close} aria-label="Close notes"><Close /></button>
         <div className="pc-title">{card.title}</div>
         {(card as CardWithDiagram).diagram?.shapes.length ? (
-          <NoteDiagram key={card.id} diagram={(card as CardWithDiagram).diagram!} revealed={settled ? card.items.map((i) => i.n) : revealed} width={placed.width - PAD_X * 2} />
+          <NoteDiagram key={card.id} diagram={(card as CardWithDiagram).diagram!} revealed={lit} width={placed.width - PAD_X * 2} />
         ) : null}
         <div className="pc-points">
         {card.items.map((item, i) => {

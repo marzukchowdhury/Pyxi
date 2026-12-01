@@ -11,6 +11,21 @@
 - The dependency audit, `scripts/security_check.py`: nothing high or critical in what ships.
 - The installer's Python is installed from the hash-pinned lock, `requirements/installer.txt` (`build_installer.py` stops if a dependency isn't locked).
 
+## Early builds
+
+An early build is a fix for people to try before everyone gets it. Only apps with **Get early builds** switched on in Settings take it.
+
+```bash
+python scripts/release.py 0.1.25-beta.1 "What to try." --preview
+```
+
+- **The version** is the next public version with `-beta.N` after it: `0.1.25-beta.1`, then `0.1.25-beta.2`, then the public `0.1.25`. The word is always `beta`. The script stops if the number is not after the public one, if a `-beta` version is given without `--preview`, or if `--preview` is given with a public version.
+- **What it does:** runs the same automated checks, builds the installer, and publishes a GitHub pre-release `v0.1.25-beta.1` with the installer, its blockmap, the voice pack, and the update file twice (`beta.yml` and `latest.yml`). Then it checks that GitHub's latest link still gives the public version, and that the early build's own files name the new one.
+- **What it does not touch:** GitHub's latest release, so the website's download button and every app without the switch stay on the public version. The Firefox add-on, which lives at the latest link, is not part of an early build. Nothing is committed: the version files are set for the build and put back as they were.
+- `--build-only` and `--publish-built` work as they do for a public release: build, install and try it by hand, then publish that same build.
+- If the check afterwards says the latest link now gives the early build, delete that release on GitHub at once: everyone is being offered it.
+- The by-hand list below applies to an early build too, except its last line: install from the pre-release's own page, and check the update reached an install with the switch on and did not reach one with it off.
+
 ## By hand
 
 - [ ] Run the real app's security check: `cd desktop && npm run build && node e2e/security.mjs` (all checks pass).

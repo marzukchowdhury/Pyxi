@@ -258,6 +258,9 @@ def _clean(raw: Any) -> dict[str, Any] | None:
         },
         # The founder has let this account connect Gmail too (the server's `mail:` key).
         "mail_access": raw.get("mail_access") is True,
+        # What the plan may use (cloud/lib/tastes.ts), exactly as the server sent it. None
+        # when it sent none (an older server): everything is allowed then.
+        "features": raw["features"] if isinstance(raw.get("features"), dict) else None,
     }
 
 
@@ -282,14 +285,13 @@ def welcome(info: dict[str, Any] | None, pick: dict[str, Any] | None = None) -> 
         # just begun reads 2: "has started" says it better than a number would.
         days = info["days_left"]
         if days is None or days >= 2:
-            if pick and pick.get("plan") in PLANS and pick["plan"] != "pro":
+            # (Not "of Pro": the trial has a taste of what Pro and Max add, not all of it.)
+            if pick and pick.get("plan") in PLANS:
                 name = PLAN_NAMES[pick["plan"]]
                 return (
-                    "Your 7-day trial of Pro has started. No card needed. "
+                    "Your 7-day trial has started. No card needed. "
                     f"{name}, the plan you picked, is ready for when it ends."
                 )
-            if pick and pick.get("plan") == "pro":
-                return "Your 7-day trial of Pro has started. No card needed. Pro, the plan you picked, is ready for when it ends."
             return "Your 7-day trial has started. No card needed."
         if days <= 0:
             return "Today is the last day of your 7-day trial."
@@ -422,12 +424,25 @@ class Account:
             "renews_at": info["renews_at"] if info else None,
             "cancels": bool(info and info["cancels"]),
             "allowance": info["allowance"] if info else None,
+            # What the plan may use, as the server said it (None: everything is allowed).
+            "features": info.get("features") if info else None,
             "busy": self.busy,
             "gate": self.gate,
         }
 
     async def _emit(self, **extra: Any) -> None:
         await self.hub.emit("account", account=self.public(), **extra)
+
+    async def features_now(self, features: Any, *, tell: bool = True) -> None:
+        """The server sent ``features`` with another answer (a taste spent or refused,
+        pyxi/tastes.py): they are the account's from now on, and every window hears."""
+        if not isinstance(features, dict) or self.info is None:
+            return
+        if self.info.get("features") == features:
+            return
+        self.info = {**self.info, "features": features}
+        if tell:
+            await self._emit()
 
     def _spawn(self, coro: Any) -> asyncio.Task[Any]:
         task = asyncio.get_running_loop().create_task(coro)

@@ -65,6 +65,20 @@ contextBridge.exposeInMainWorld("pyxiBridge", {
   onVoiceStop: (fn: Listener<unknown>) => on("voice-stop", fn),
   sayStarted: (key: string) => ipcRenderer.send("say-started", key),
   onSayStarted: (fn: Listener<string>) => on("say-started", fn),
+  tourRoom: (level: number) => ipcRenderer.send("tour-room", level),
+  onTourRoom: (fn: Listener<number>) => on("tour-room", fn),
+  // The window in front, read on this PC for the tour: never logged, never sent anywhere.
+  foregroundTitle: () => ipcRenderer.invoke("foreground-title"),
+  warmForegroundTitle: () => ipcRenderer.send("warm-front-window"),
+  screenCovered: () => ipcRenderer.invoke("screen-covered"),
+  onScreenCovered: (fn: Listener<boolean>) => {
+    const off = on("screen-covered", fn);
+    ipcRenderer.send("watch-screen-covered", true);
+    return () => {
+      off();
+      ipcRenderer.send("watch-screen-covered", false);
+    };
+  },
   releaseFocus: () => ipcRenderer.send("release-focus"),
   fireflyMove: (x: number, y: number) => ipcRenderer.send("firefly-move", x, y),
   fireflyState: (s: unknown) => ipcRenderer.send("firefly-state", s),

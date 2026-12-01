@@ -470,9 +470,10 @@ async def test_the_plan_they_pressed_on_the_website_is_kept_and_said_back(world)
     assert await world.account.sign_in() is True
     done = world.rec.of("account")[-1]
     assert done["message"] == (
-        "Your 7-day trial of Pro has started. No card needed. "
+        "Your 7-day trial has started. No card needed. "
         "Starter, the plan you picked, is ready for when it ends."
     )
+    assert "of Pro" not in done["message"]  # the trial has a taste of what Pro adds, not all of it
     assert done["account"]["picked"] == {"plan": "starter", "yearly": False}
     never_a_token(world)
     # It is remembered on this PC, so a later sign-in does not go by the website again...

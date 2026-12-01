@@ -1,5 +1,78 @@
 import { describe, expect, it } from "vitest";
-import { barShare, factShape, figureOf, rankingOf, toneOf, versusHeads } from "./cardShape";
+import { barShare, type CardQuiet, factShape, figureOf, litPoints, rankingOf, SETTLE_ANYWAY_MS, SETTLE_MS, settledNext, toneOf, versusHeads } from "./cardShape";
+
+/** A cue card lived through, one look every 200 ms as the card itself does: what was lit when. */
+function live(points: number[], script: (ms: number) => { talking: boolean; idle: boolean; revealed: number[] }, forMs: number) {
+  const was = { settled: false, saidThen: 0 };
+  let quietSince = -1;
+  const seen: { ms: number; tones: string[] }[] = [];
+  for (let ms = 0; ms <= forMs; ms += 200) {
+    const now = script(ms);
+    if (now.talking) quietSince = -1;
+    else if (quietSince < 0) quietSince = ms;
+    const q: CardQuiet = { talking: now.talking, idle: now.idle, quietMs: quietSince < 0 ? 0 : ms - quietSince, shownMs: ms, revealed: now.revealed.length };
+    const next = settledNext(was, q);
+    if (next && !was.settled) was.saidThen = now.revealed.length;
+    was.settled = next;
+    seen.push({ ms, tones: points.map((n) => toneOf(n, now.revealed, now.talking, next)) });
+  }
+  return seen;
+}
+const at = (seen: { ms: number; tones: string[] }[], ms: number) => seen.find((s) => s.ms === ms)!.tones;
+const allSaid = (tones: string[]) => tones.every((t) => t === "said");
+
+describe("a cue card that is not read aloud point by point is never left dim", () => {
+  const POINTS = [1, 2, 3, 4, 5];
+  it("fewer sentences than points: every point is lit a moment after Pyxi stops", () => {
+    // Two sentences, each two seconds, for a card of five points.
+    const seen = live(POINTS, (ms) => ({ talking: ms < 4000, idle: ms >= 4000, revealed: ms < 2000 ? [1] : [1, 2] }), 8000);
+    expect(at(seen, 1000)).toEqual(["live", "waiting", "waiting", "waiting", "waiting"]);
+    expect(at(seen, 3000)).toEqual(["said", "live", "waiting", "waiting", "waiting"]);
+    expect(allSaid(at(seen, 4000 + SETTLE_MS + 200))).toBe(true);
+    expect(allSaid(at(seen, 8000))).toBe(true);
+  });
+  it("muted: the words take their time in silence, then every point is lit", () => {
+    // Muted, a line still counts as being said for as long as it would have taken (shared/audio.ts).
+    const seen = live(POINTS, (ms) => ({ talking: ms >= 400 && ms < 3000, idle: ms >= 3000, revealed: ms >= 400 ? [1] : [] }), 6000);
+    expect(allSaid(at(seen, 3000 + SETTLE_MS + 200))).toBe(true);
+  });
+  it("nothing said at all: the card is given a moment, then shown in full", () => {
+    const seen = live(POINTS, () => ({ talking: false, idle: true, revealed: [] }), 5000);
+    expect(at(seen, 1400)).toEqual(["waiting", "waiting", "waiting", "waiting", "waiting"]);
+    expect(allSaid(at(seen, 2600))).toBe(true);
+  });
+  it("Pyxi busy with something else after two points: lit after a short while, not at the end of the job", () => {
+    const seen = live(POINTS, (ms) => ({ talking: ms < 2000, idle: false, revealed: [1, 2] }), 12000);
+    expect(allSaid(at(seen, 2000 + SETTLE_MS + 200))).toBe(false); // she may only be drawing breath
+    expect(allSaid(at(seen, 2000 + SETTLE_ANYWAY_MS + 200))).toBe(true);
+  });
+  it("stays lit through later talk that is not about the card", () => {
+    const seen = live(POINTS, (ms) => ({ talking: ms < 2000 || (ms >= 6000 && ms < 8000), idle: (ms >= 2000 && ms < 6000) || ms >= 8000, revealed: [1, 2] }), 9000);
+    expect(allSaid(at(seen, 5000))).toBe(true);
+    expect(allSaid(at(seen, 7000))).toBe(true); // talking again: nothing goes dim, nothing shows as being said
+  });
+  it("goes back to being talked through only when she says a point she had not said, and settles again", () => {
+    // The card settled before the voice was ready; then she talks it through after all.
+    const seen = live(POINTS, (ms) => ({ talking: ms >= 5000 && ms < 9000, idle: ms < 5000 || ms >= 9000, revealed: ms < 5000 ? [] : ms < 7000 ? [1] : [1, 2] }), 12000);
+    expect(allSaid(at(seen, 4000))).toBe(true);
+    expect(at(seen, 6000)).toEqual(["live", "waiting", "waiting", "waiting", "waiting"]);
+    expect(at(seen, 8000)).toEqual(["said", "live", "waiting", "waiting", "waiting"]);
+    expect(allSaid(at(seen, 9000 + SETTLE_MS + 200))).toBe(true);
+  });
+  it("never calls a card finished while Pyxi is talking it through", () => {
+    expect(settledNext({ settled: false, saidThen: 0 }, { talking: true, idle: false, quietMs: 0, shownMs: 60000, revealed: 2 })).toBe(false);
+  });
+});
+
+describe("litPoints: the marks, sketches and picture tags that come with the points", () => {
+  it("is what has been said while Pyxi is talking", () => {
+    expect(litPoints([1, 2, 3], [2], false)).toEqual([2]);
+  });
+  it("is every point once she has finished, the said ones first and none twice", () => {
+    expect(litPoints([1, 2, 3], [2], true)).toEqual([2, 1, 3]);
+    expect(litPoints([1, 2, 3], [], true)).toEqual([1, 2, 3]);
+  });
+});
 
 describe("figureOf: a line that carries a figure", () => {
   it("reads a name, its figure and what follows", () => {

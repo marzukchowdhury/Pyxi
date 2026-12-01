@@ -120,6 +120,22 @@ class Connectors:
         self.discord = DiscordConnector()
         self.linkedin = LinkedInConnector(self.dir)
         self.all: list[Connector] = [self.google, self.discord, self.linkedin]
+        # Integrations beyond Google come with Pro and Max; the trial and Starter get one
+        # connection for 48 hours (pyxi/tastes.py). The brain sets this: it is asked before
+        # every use of a connector other than Google, and answers "" to go ahead or the
+        # sentence to say. Google is never asked about.
+        self.gate: Callable[[Connector, str], Awaitable[str]] | None = None
+
+    def _gated(self, connector: Connector, t: Tool) -> Tool:
+        async def handler(args: dict[str, Any]) -> Result:
+            if self.gate is not None and (line := await self.gate(connector, t.spec.name)):
+                return (
+                    f"{t.spec.name}: not done, and nothing was read or sent. Say exactly this, "
+                    f'and nothing else about it: "{line}"'
+                )
+            return await t.handler(args)
+
+        return Tool(t.spec, handler, t.info)
 
     def shown(self) -> list[Connector]:
         """The accounts someone can connect on this PC (Settings lists these and no others)."""
@@ -129,7 +145,12 @@ class Connectors:
         return [c for c in self.all if not c.available()]
 
     def tools(self) -> list[Tool]:
-        return [t for c in self.shown() if c.connected() for t in c.tools()]
+        return [
+            t if c.id == "google" or self.gate is None else self._gated(c, t)
+            for c in self.shown()
+            if c.connected()
+            for t in c.tools()
+        ]
 
     def find(self, name: str) -> Tool | None:
         return next((t for t in self.tools() if t.spec.name == name), None)

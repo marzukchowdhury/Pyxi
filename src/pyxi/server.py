@@ -475,6 +475,12 @@ def create_app(
     async def _connect(service: str) -> None:
         """Run the service's browser sign-in (it opens on this PC) and report back."""
         connector = getattr(brain.connectors, service)
+        # A connection beyond Google comes off the plan's taste first (pyxi/tastes.py): one
+        # connection, for 48 hours. Refused, no sign-in page opens. Google is never asked about.
+        if service != "google" and (line := await brain._integration_gate(connector, "connect")):
+            await hub.emit("connectors", connectors=brain.connectors.statuses(), message=line)
+            await hub.emit("notice", message=line)
+            return
         try:
             who = await asyncio.to_thread(connector.sign_in)
             # Google's name says Gmail only when the mailbox was granted (shown_name).
@@ -491,12 +497,14 @@ def create_app(
         await hub.emit("notice", message=message + again)
 
     async def _preview(msg: dict[str, Any]) -> None:
-        """Speak a sample line in a voice without changing the setting (the voice picker)."""
+        """Speak a sample line in a voice without changing the setting (the voice picker), or
+        the sentence the app gives as ``text`` (the offer card's "Hear the difference")."""
         studio = brain.studio
         if studio is None:
             return
         engine, voice = str(msg.get("engine", "kokoro")), str(msg.get("voice", ""))
-        speech = await studio.preview(engine, voice, msg.get("speed"))
+        text = msg.get("text") if isinstance(msg.get("text"), str) else None
+        speech = await studio.preview(engine, voice, msg.get("speed"), text)
         await hub.emit(
             "voice_preview",
             engine=engine,
@@ -732,8 +740,18 @@ def create_app(
             # The Routines tab's own form: what, which days, what time (or every N minutes).
             days = [d for d in msg.get("days") or [] if d in ROUTINE_DAYS] or ["every day"]
             every = msg.get("every_minutes")
+            # One more routine of theirs: the plan is asked first (pyxi/tastes.py). Refused,
+            # nothing is saved and they read the server's sentence.
+            from pyxi.routines import new_id
+
+            rid = new_id()
+            if line := await brain.routine_claim(rid, str(msg["task"])):
+                await hub.emit("routines", routines=brain.routines.public())
+                await hub.emit("notice", message=line)
+                return
             brain.routines.add(
                 str(msg["task"]),
+                id=rid,
                 days=days,
                 time=None if every else str(msg.get("time") or "09:00"),
                 every_minutes=int(every) if every else None,
@@ -750,11 +768,7 @@ def create_app(
         elif kind == "routine_run" and msg.get("id"):
             r = next((r for r in brain.routines.items if r.id == msg["id"]), None)
             if r is not None and r.kind == "turn":
-                brain._spawn(
-                    brain.turn(
-                        f"(Routine: {r.task})", shown=f"Routine: {r.task[:80]}", synthetic=True
-                    )
-                )
+                brain._spawn(brain.run_routine_now(r))  # a run like any other: asked, then run
         elif kind == "connectors":
             await hub.emit("connectors", connectors=brain.connectors.statuses())
         elif kind == "connect" and msg.get("id") in _can_sign_in():

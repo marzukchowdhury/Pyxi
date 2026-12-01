@@ -28,7 +28,9 @@ import json
 import logging
 import os
 import re
+import time
 import wave
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -62,6 +64,9 @@ STYLE: dict[str, str] = {
     "whisper": "a soft conspiratorial half-whisper",
 }
 SPEED_BY_TONE = {"excited": 1.06, "calm": 0.94, "whisper": 0.92, "dry": 0.97}
+TASTE_USED = "voice_taste_used"  # the server's code once the 15 lines in Google's voices are heard
+REFUSED_FOR_S = 600.0  # with no account to read it from, a refusal is believed this long
+PREVIEW_MAX = 300  # letters of a sentence the app asks to hear as a preview
 
 
 class VoiceInfo(BaseModel):
@@ -389,6 +394,13 @@ class VoiceStudio:
         self._prep: Any = None
         self._eleven_voices: list[VoiceInfo] | None = None
         self.name = "studio"
+        # Google's voices come with Pro and Max; the trial and Starter hear 15 lines (the
+        # server counts them, cloud/lib/speak.ts). The brain sets these two (pyxi/tastes.py):
+        # where the account stands with Google's voices ("yes", "taste", "no", or "" when
+        # nothing is known), and who to tell when the server refuses a line.
+        self.voice_access: Callable[[], str] = lambda: ""
+        self.on_voice_refused: Callable[[str, Any], Awaitable[None]] | None = None
+        self._refused_until = 0.0  # the server said the taste is used: not asked again before this
 
     # ------------------------------------------------------------------ language
     @property
@@ -593,6 +605,12 @@ class VoiceStudio:
         bengali = is_bengali(text)
         if bengali and (engine == "kokoro" or not self.available().get(engine)):
             return await self._bengali(text, speed)
+        if engine == "gemini" and not self.keys.get("gemini") and self._taste_used():
+            # Their 15 lines in Google's voices are heard: the voice on this PC says it, with
+            # nothing sent to be refused and nothing shown as a fault.
+            if bengali:
+                return await self._bengali(text, speed)
+            return await self._kokoro("af_heart", text, speed, lang)
         try:
             if engine == "elevenlabs":
                 return await self._eleven(voice, text, speed)
@@ -602,19 +620,38 @@ class VoiceStudio:
             # The panel shows this: why in plain words and what to check, not the raw reply
             # (it used to read "elevenlabs voice failed (HTTP 401: {"detail": ...").
             name = {"elevenlabs": "ElevenLabs", "gemini": "Gemini"}.get(engine, engine)
-            msg = (
-                exc.said()
-                if isinstance(exc, PyxiVoiceError)
-                else f"The {name} voice failed ({_why(exc)}), so Pyxi's own voice is speaking for "
-                f"now. {_next(name, exc)}"
-            )
-            if msg != self.last_error:
-                log.warning("%s voice failed: %s", name, _short(exc))
-            self.last_error = msg
+            if isinstance(exc, PyxiVoiceError) and exc.code == TASTE_USED:
+                # Not a fault: the taste of Google's voices is used. The line is said by the
+                # voice on this PC, and the app shows its own offer (the `taste` event).
+                self._refused_until = time.monotonic() + REFUSED_FOR_S
+                if self.on_voice_refused is not None:
+                    try:
+                        await self.on_voice_refused(exc.message, exc.features)
+                    except Exception:
+                        log.exception("telling the app about the voice taste failed")
+            else:
+                msg = (
+                    exc.said()
+                    if isinstance(exc, PyxiVoiceError)
+                    else f"The {name} voice failed ({_why(exc)}), so Pyxi's own voice is speaking "
+                    f"for now. {_next(name, exc)}"
+                )
+                if msg != self.last_error:
+                    log.warning("%s voice failed: %s", name, _short(exc))
+                self.last_error = msg
             voice = self.kokoro.config.voice
             if bengali:
                 return await self._bengali(text, speed)
         return await self._kokoro(voice if engine == "kokoro" else "af_heart", text, speed, lang)
+
+    def _taste_used(self) -> bool:
+        """Is the taste of Google's voices known to be used up? The account's own answer
+        when there is one (so a move to Pro is heard at once); else the server's last
+        refusal, for a while."""
+        access = self.voice_access()
+        if access:
+            return access == "no"
+        return time.monotonic() < self._refused_until
 
     async def _kokoro(self, voice: str, text: str, speed: float, lang: str) -> Speech:
         if voice == BENGALI_VOICE:  # Mitali chosen, but this line isn't Bengali
@@ -733,19 +770,39 @@ class VoiceStudio:
             )
         if r.status_code >= 400:
             try:
-                error = r.json().get("error") or {}
-            except ValueError:
+                answer = r.json()
+                error = answer.get("error") or {}
+            except (ValueError, AttributeError):
+                answer, error = {}, {}
+            if not isinstance(error, dict):
                 error = {}
             if error.get("code") == "voice_off":
                 self._server_voice_off = True  # this server has no voice: stop offering it
-            raise PyxiVoiceError(r.status_code, str(error.get("code") or ""), str(error.get("message") or ""))
+            raise PyxiVoiceError(
+                r.status_code,
+                str(error.get("code") or ""),
+                str(error.get("message") or ""),
+                features=answer.get("features"),  # the taste as it now stands (with a 402)
+            )
         audio = r.content
         seconds = _wav_duration(audio)
         if not seconds:
             raise RuntimeError("no audio in the response")
         return Speech(text=clean, wav=audio, duration_s=seconds)
 
-    async def preview(self, engine: str, voice: str, speed: float | None = None) -> Speech:
+    async def preview(
+        self, engine: str, voice: str, speed: float | None = None, text: str | None = None
+    ) -> Speech:
+        """A voice's sample line, or (``text``) a sentence the app gives: the offer card's
+        "Hear the difference" has the voice on this PC say the line a Google voice just said.
+        A given sentence never comes off the taste of Google's voices: where the server would
+        count it, nothing is spoken (the app keeps the sound it already heard)."""
+        said = " ".join(str(text or "").split())[:PREVIEW_MAX]
+        if said:
+            if engine == "gemini" and not self.keys.get("gemini") and self.voice_access() in ("taste", "no"):
+                return Speech(text=said, wav=None)
+            tone, said = split_tone(said)
+            return await self.speak_as(engine, voice, said, tone=tone, speed=speed)
         sample = next(
             (v.sample for v in [*KOKORO_CATALOG, *GEMINI_CATALOG] if v.id == voice and v.sample), ""
         )
@@ -769,9 +826,10 @@ class PyxiVoiceError(RuntimeError):
     """Pyxi's server didn't speak a line. It says why in its own words (the allowance is
     used up, Pyxi is paused), which are for the person; anything else gets a plain line."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, features: Any = None) -> None:
         super().__init__(f"HTTP {status}: {code or message}"[:160])
         self.status, self.code, self.message = status, code, message
+        self.features = features if isinstance(features, dict) else None
 
     def said(self) -> str:
         tail = "Pyxi's own voice is speaking for now."

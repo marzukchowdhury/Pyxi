@@ -136,3 +136,47 @@ export function toneOf(n: number, revealed: number[], speaking: boolean, settled
   if (at < 0) return settled ? "said" : "waiting";
   return speaking && !settled && at === revealed.length - 1 ? "live" : "said";
 }
+
+/** Quiet this long with nothing else going on, and Pyxi has finished talking the card through. */
+export const SETTLE_MS = 1200;
+/** Quiet this long while Pyxi is busy with something else (thinking, using the mouse, hearing
+ * them out): the card is not being read aloud now, so it is not left dim meanwhile. */
+export const SETTLE_ANYWAY_MS = 6000;
+/** A card that has only just arrived is not "finished": Pyxi has yet to start on it. */
+const JUST_ARRIVED_MS = 2500;
+
+/** Where a cue card stands, at one look. */
+export interface CardQuiet {
+  /** Pyxi is saying something now (aloud, or silently when muted: the words still take their time). */
+  talking: boolean;
+  /** Nothing is going on at all (not thinking, not listening, not acting). */
+  idle: boolean;
+  /** How long it has been since Pyxi last said anything while this card was up (ms). */
+  quietMs: number;
+  /** How long the card has been on screen (ms). */
+  shownMs: number;
+  /** How many of its points have been said. */
+  revealed: number;
+}
+
+/**
+ * Has Pyxi finished with the card, so that every point (and every mark) is shown in full?
+ * `was`: whether it had, and how many points had been said when it did.
+ *
+ * It settles a moment after the talking stops, whether or not every point was said: muted, a
+ * reply with fewer sentences than the card has points, an interruption. It also settles when
+ * the card is not read aloud at all. Once settled it stays settled through anything that is not
+ * about the card; only Pyxi saying a point she had not said yet takes it back to being talked
+ * through, and it settles again when she stops.
+ */
+export function settledNext(was: { settled: boolean; saidThen: number }, q: CardQuiet): boolean {
+  if (was.settled) return !(q.talking && q.revealed > was.saidThen);
+  if (q.talking) return false;
+  if (q.revealed === 0 && q.shownMs <= JUST_ARRIVED_MS) return false;
+  return q.quietMs > (q.idle ? SETTLE_MS : SETTLE_ANYWAY_MS);
+}
+
+/** The points to show as said: the ones Pyxi has said, or all of them once she has finished. */
+export function litPoints(all: number[], revealed: number[], settled: boolean): number[] {
+  return settled ? [...new Set([...revealed, ...all])] : revealed;
+}

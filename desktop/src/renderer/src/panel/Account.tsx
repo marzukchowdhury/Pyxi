@@ -8,7 +8,7 @@
  * server has no sign-in on.
  */
 import { useEffect, useState } from "react";
-import { allowanceLine, allowanceShare, ask, hasPlan, planLine, planLit, PLANS, planTag, priceParts, showPlans, useAccount } from "../shared/account";
+import { allowanceLine, allowanceShare, ask, hasPlan, opensYearly, planLine, planLit, PLANS, planTag, priceParts, showPlans, useAccount } from "../shared/account";
 import type { AccountState } from "../shared/protocol";
 import { brain } from "../shared/socket";
 import { PlanIncludes } from "./PlanNote";
@@ -97,9 +97,10 @@ function SignInButton({ busy, label }: { busy: boolean; label: string }) {
 }
 
 /** Starter, Pro, Max; monthly or yearly. A press opens Stripe Checkout in the browser. The plan
- * they pressed on the website (if any) is marked and its billing is already chosen. */
+ * they pressed on the website (if any) is marked and its billing is already chosen; with no
+ * pick it opens on yearly, as the website's pricing page does. */
 export function PlanPicker({ busy, account = null }: { busy: boolean; account?: AccountState | null }) {
-  const [yearly, setYearly] = useState(!!account?.picked?.yearly);
+  const [yearly, setYearly] = useState(() => opensYearly(account));
   return (
     <div className="plan-picker tn-picker">
       <div className="plan-bill" role="group" aria-label="Billing">

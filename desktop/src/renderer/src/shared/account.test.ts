@@ -175,4 +175,13 @@ describe("the plan picker's labels", () => {
     expect(planTag("starter", { picked: null })).toBe("");
     expect(PLANS.map(yearlySaving)).toEqual([18, 48, 120]);
   });
+
+  it("opens on yearly, like the website, unless they picked monthly there", async () => {
+    const { opensYearly } = await import("./account");
+    expect(opensYearly(null)).toBe(true); // nobody signed in
+    expect(opensYearly({})).toBe(true); // an older brain: no word about a pick
+    expect(opensYearly({ picked: null })).toBe(true); // no plan pressed on the website
+    expect(opensYearly({ picked: { yearly: true } })).toBe(true);
+    expect(opensYearly({ picked: { yearly: false } })).toBe(false); // monthly, pressed on the website
+  });
 });

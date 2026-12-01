@@ -8,8 +8,8 @@
  * plain functions in shared/offers.ts; this only feeds them and keeps what they decide. The
  * card is drawn by overlay/OfferCard.tsx on the main screen, which also says when Pyxi is quiet.
  *
- * What the brain does not send yet (the `taste` event, shared/protocol.ts) is not needed for
- * any of it: a taste running out is seen in the account's own `features` the next time the
+ * The brain's `taste` event (shared/protocol.ts) moves the count at once and says what was
+ * done. An older brain sends none, and it is not needed for any of it: a taste running out is seen in the account's own `features` the next time the
  * account is fetched, which the app asks for after every turn and every finished job.
  */
 import { create } from "zustand";

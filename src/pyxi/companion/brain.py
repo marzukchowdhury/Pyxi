@@ -42,7 +42,19 @@ from otto.types import ToolCall, Usage
 from PIL import Image
 from pydantic import ValidationError
 
-from pyxi import alarms, booking, hands, media, plainwords, safety, tidy, weather, web, windows
+from pyxi import (
+    alarms,
+    booking,
+    hands,
+    media,
+    plainwords,
+    safety,
+    tastes,
+    tidy,
+    weather,
+    web,
+    windows,
+)
 from pyxi.agents import AgentProfile, AgentRegistry, Job, JobManager
 from pyxi.companion import (
     addresscheck,
@@ -120,7 +132,7 @@ from pyxi.mailwatch import MailWatchStore
 from pyxi.memory import SpatialMemory
 from pyxi.palace import ActivityLog, causal_scene, parse_when, snapshot_scene, strip_when
 from pyxi.partial_json import complete_items, first_chunk, partial_string, picture_head
-from pyxi.routines import RoutineStore
+from pyxi.routines import Routine, RoutineStore
 from pyxi.scenes import SceneSpec, build_exploded_scene, get_scene, parse_scene
 from pyxi.scenes import library as model_library
 from pyxi.scenes.builder import build_model, explain_library_model
@@ -298,6 +310,17 @@ class Brain:
         # Gmail is asked of Google only for an account the founder has let in (account.py).
         self.connectors.google.mail_allowed = lambda: self.account.mail_access
         self.routines = RoutineStore(settings.data_dir / "routines.json")
+        # What Pro and Max add, and the taste of each the trial and Starter get: asked of
+        # the server before a 3D build, a routine, an integration beyond Google (pyxi/tastes.py).
+        from pyxi.tastes import Tastes
+
+        self.tastes = Tastes(self.account, hub, settings.data_dir)
+        # Routines whose run the plan refused, and how the account stood then (_routine_use).
+        self._routines_refused: dict[str, str] = {}
+        self.connectors.gate = self._integration_gate
+        if (studio := self.studio) is not None:
+            studio.voice_access = self.tastes.voice_access
+            studio.on_voice_refused = self.tastes.voice_refused
         self.mailwatch = MailWatchStore(settings.data_dir / "mailwatch.json")
         tabwork.setup(self)  # Pyxi in your browser: self.browser, the extension's bridge
         listening.setup(self)  # meeting notes and live captions: self.listening (nothing starts)
@@ -2273,6 +2296,41 @@ class Brain:
         if wait > 0:
             await asyncio.sleep(min(wait, 12.0))
         await self.show_object(result.model, restart=True, background=True)
+        self.tastes.done(tastes.MODELS)  # it is up: that was the build the taste was asked for
+
+    async def model_taste(self, title: str) -> str:
+        """Before a 3D model is built for them (from words, from parts, from a photo): ""
+        to go ahead, or the sentence to say because their plan's one build is used. The
+        ready-made gallery scenes and edits to a model already up never come here."""
+        title = " ".join(title.split()) or "a model"
+        use = await self.tastes.spend(
+            tastes.MODELS, shown={"id": "", "name": title}, did=f"Built {title} in 3D"
+        )
+        return "" if use else use.line
+
+    def _tasted_tools(self) -> set[str]:
+        """The tools the plan may refuse, for an account with tastes (nobody else: for them
+        Pyxi talks while a model is built, as always)."""
+        out: set[str] = set()
+        if self.tastes.counted(tastes.MODELS):
+            out |= {"build_3d_model", "model_from_photo"}
+        if self.tastes.counted(tastes.ROUTINES):
+            out.add("schedule_routine")
+        if self.tastes.counted(tastes.INTEGRATIONS):
+            out |= set(tastes.INTEGRATION_DID)
+        return out
+
+    async def _integration_gate(self, connector: Any, tool_name: str) -> str:
+        """Before Discord or LinkedIn is used (connectors.gate): "" or the sentence to say."""
+        use = await self.tastes.spend(
+            tastes.INTEGRATIONS,
+            item=tastes.item_id("integration", connector.id),
+            shown={"id": connector.id, "name": connector.name},
+            did=f"Connected {connector.name}"
+            if tool_name == "connect"
+            else tastes.INTEGRATION_DID.get(tool_name, f"Used {connector.name}"),
+        )
+        return "" if use else use.line
 
     async def _explain_on_library_model(
         self, real: model_library.LibraryModel, subject: str, brief: str, context: str
@@ -2296,6 +2354,7 @@ class Brain:
         await self.show_object(
             at_rest.model_copy(update={"auto_play": False}), restart=False, background=True
         )
+        self.tastes.done(tastes.MODELS)  # a model is up for them: that was the build
         try:
             result = await explain
         except Exception:
@@ -2744,7 +2803,7 @@ class Brain:
 
     async def run_due_routines(self, now: datetime | None = None) -> int:
         """Run routines that are due, one at a time, when Pyxi isn't in the middle of something."""
-        ran = 0
+        ran, skipped = 0, False
         for r in self.routines.due(now):
             if r.kind != "turn":  # a reminder or a quiet check: no model, no need to wait
                 self.routines.mark_ran(r, now)
@@ -2762,12 +2821,85 @@ class Brain:
                 continue
             if self._lock.locked() or self.state != "idle":
                 break
+            # A routine of theirs: a run comes off the plan's taste first (pyxi/tastes.py).
+            # The run's id is the routine and the time it was due, so asking twice about
+            # the same run (Pyxi closed before it was written down) never counts it twice.
+            use = await self._routine_use(r, tastes.run_id(r.id, r.next_run))
+            if use is None:
+                self.routines.skip(r, now)
+                skipped = True
+                continue
             self.routines.mark_ran(r, now)
             await self.turn(f"(Routine: {r.task})", shown=f"Routine: {r.task[:80]}", synthetic=True)
+            await self._routine_ran(r, use)
             ran += 1
-        if ran:
+        if ran or skipped:
             await self.hub.emit("routines", routines=self.routines.public())
         return ran
+
+    @staticmethod
+    def _routine_shown(r: Routine) -> dict[str, str]:
+        return {"id": r.id, "name": r.task[:120]}
+
+    async def routine_claim(self, routine_id: str, task: str) -> str:
+        """Before a routine of theirs is made: "" to go ahead, or the sentence to say (their
+        plan has one routine to try, and this would be another). Spends no run. Alarms,
+        reminders and Pyxi's own quiet checks are not routines of theirs and never come here."""
+        use = await self.tastes.spend(
+            tastes.ROUTINES,
+            use_id=f"claim:{routine_id}",
+            item=tastes.item_id("routine", routine_id),
+            shown={"id": routine_id, "name": task.strip()[:120]},
+            claim_only=True,
+        )
+        return "" if use else use.line
+
+    async def _routine_use(self, r: Routine, use_id: str, *, asked_for: bool = False) -> Any:
+        """Before a routine of theirs runs: how asking went (go ahead), or None when their
+        plan does not allow the run. They are told once, in the server's sentence; after
+        that the routine waits quietly until something about the account changes (a move to
+        Pro or Max lets it run again by itself). ``asked_for``: they pressed Run now, so
+        they are always answered."""
+        stands = dumps(self.tastes.entry(tastes.ROUTINES))
+        if not asked_for and stands != "null" and self._routines_refused.get(r.id) == stands:
+            return None
+        use = await self.tastes.spend(
+            tastes.ROUTINES,
+            use_id=use_id,
+            item=tastes.item_id("routine", r.id),
+            shown=self._routine_shown(r),
+            tell=False,  # said once it has run, with what the run did (_routine_ran)
+        )
+        if use:
+            self._routines_refused.pop(r.id, None)
+            return use
+        first = r.id not in self._routines_refused
+        self._routines_refused[r.id] = dumps(self.tastes.entry(tastes.ROUTINES))
+        if (first or asked_for) and use.code in tastes.REFUSALS:
+            await self.hub.emit("notice", message=use.line)
+        return None
+
+    async def _routine_ran(self, r: Routine, use: Any) -> None:
+        """A run that came off the taste has finished: the windows hear what it did."""
+        if not use.spent:
+            return
+        said = " ".join(" ".join(self._said).split())
+        first = split_sentences(said)[0] if said else ""
+        still = r in self.routines.items and r.enabled
+        await self.tastes.tell_spent(
+            tastes.ROUTINES,
+            shown=self._routine_shown(r),
+            did=first[:160],
+            next_run=r.next_run if still else None,
+        )
+
+    async def run_routine_now(self, r: Routine) -> None:
+        """Run now, pressed on a routine in the panel: a run like any other."""
+        use = await self._routine_use(r, tastes.run_id(r.id, time.time()), asked_for=True)
+        if use is None:
+            return
+        await self.turn(f"(Routine: {r.task})", shown=f"Routine: {r.task[:80]}", synthetic=True)
+        await self._routine_ran(r, use)
 
     async def _guide_target(
         self, ctx: ScreenContext | None, args: dict[str, Any], label: str
@@ -4100,6 +4232,7 @@ class Brain:
             system += tabwork.prompt(self)  # only while a browser is connected
             system += tabroute.prompt_note(self.connectors.google)  # connected, but not for mail
             system += self.connectors.prompt_note()  # LinkedIn and Discord: on offer here, or not
+            system += self.tastes.prompt_note()  # a plan with tastes: never promise a locked one
             now_t = time.time()
             jobs = "\n".join(
                 j.brief()
@@ -4420,6 +4553,9 @@ class Brain:
                 | ({"show_answer"} if answers.price_bound(self._user_text or "") else set())
                 | {c.name for c in calls if c.name == "show_answer" and pages.live_in(c.arguments)}
                 | {"show_places"}
+                # On a plan with tastes, "Coming up" waits for the plan's answer too: a build
+                # or a routine the plan refuses is said as that, in the server's sentence.
+                | self._tasted_tools()
             )
             gate = max((i for i, c in enumerate(calls) if c.name in can_refuse), default=-1)
             waits = [c for c in calls[: max(gate, 0)] if c.name == "say" and c.id not in early]
@@ -5272,6 +5408,9 @@ class Brain:
         if name == "model_from_photo":  # a photo made into a 3D model: companion/photomodel.py
             return await photomodel.handle(self, args)
         if name == "build_3d_model" and self._builder_on() and not args.get("parts"):
+            # A model built for them comes off the plan's taste first (pyxi/tastes.py).
+            if line := await self.model_taste(str(args.get("subject") or "a model")[:80]):
+                return tastes.refused_note(name, line)
             # A brief: the 3D builder makes the model in the background while Pyxi talks.
             self._visual_turn = True
             self._spawn(self._build_from_brief(args))
@@ -5286,8 +5425,11 @@ class Brain:
                 return f"MODEL_INVALID: fix these and call build_3d_model again: {exc.errors()[:6]}"
             from pyxi.scenes.check import tidy
 
+            if line := await self.model_taste(model.title[:80]):
+                return tastes.refused_note(name, line)
             model, _ = tidy(model)  # the look before showing: what has one right answer
             await self.show_object(model, restart=True)
+            self.tastes.done(tastes.MODELS)  # it is up: that was the build
             note = f"Showing 3D model '{model.title}' ({len(model.parts)} parts, {len(model.beats)} beats)."
             return f"{note} Repairs: {'; '.join(model.notes[:6])}" if model.notes else None
         if name == "edit_3d_model":
@@ -5519,8 +5661,14 @@ class Brain:
                 now = datetime.now()
                 at = now.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
                 once = (at if at > now else at + timedelta(days=1)).date().isoformat()
+            from pyxi.routines import new_id
+
+            rid = new_id()
+            if not alarm and (line := await self.routine_claim(rid, str(args["task"]))):
+                return tastes.refused_note(name, line)  # nothing was saved
             r = self.routines.add(
                 str(args["task"]),
+                id=rid,
                 days=days,
                 time=args.get("time"),
                 every_minutes=None if alarm else args.get("every_minutes"),
