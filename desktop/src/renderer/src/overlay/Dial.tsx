@@ -20,7 +20,8 @@ import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactN
 import { Activity } from "../panel/Activity";
 import { Routines } from "../panel/Connections";
 import { Integrations } from "../panel/Integrations";
-import { Chat, Gallery, Palace, Settings, type Tab, TABS, Team, useGoTo } from "../panel/Panel";
+import { Chat, Gallery, isTab, Palace, Settings, type Tab, TABS, Team, useGoTo } from "../panel/Panel";
+import { TasteLamps } from "../panel/PlanNote";
 import { VoiceStudio } from "../panel/VoiceStudio";
 import { Close, Next, Prev } from "../shared/icons";
 import { useMood } from "../shared/mood";
@@ -274,6 +275,8 @@ export function Dial({ tab, onTab, size, folding, status, live, spin, card, onCl
               className={`dial-area area-${area} ${last.current.by > 0 ? "from-right" : last.current.by < 0 ? "from-left" : ""}`}
             >
               <p className="dial-about">{ABOUT[area]}</p>
+              {/* What there is to try on the trial or Starter: seen when the panel opens, silent. */}
+              {area === "chat" && <TasteLamps onGo={(to) => isTab(to) && onTab(to)} />}
               {area === "chat" && <Cards card={card} onFold={onClose} />}
               <div className="dial-body">
                 <Area area={area} />

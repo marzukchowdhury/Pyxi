@@ -534,6 +534,55 @@ export interface AccountState {
   /** The plan they pressed on the website's pricing page before downloading, until they have a
    * paid plan. It arrives at the end of the Google sign-in (pyxi/account_signin.py). */
   picked?: { plan: PaidPlan; yearly: boolean } | null;
+  /** What the plan may use (the server's `account.features`, cloud/lib/tastes.ts), passed on as
+   * it came. Missing (an older server or brain) means everything is allowed; so does an entry
+   * that is missing or not understood. Read it through shared/features.ts, never directly. */
+  features?: Features | null;
+}
+
+/** The four things Pro and Max add. The trial and Starter get one taste of each. */
+export type FeatureId = "cloud_voice" | "models_3d" | "routines" | "integrations";
+export type FeatureAccess =
+  | { access: "yes" }
+  | {
+      access: "taste";
+      /** What is left of the taste, in `unit`. */
+      left: number;
+      of: number;
+      unit: "lines" | "builds" | "runs" | "hours";
+      /** Routines and integrations: true once the one routine or connection has been chosen. */
+      bound?: boolean;
+      /** Integrations: when the 48 hours are up (null until the first use starts them). */
+      ends_at?: string | null;
+    }
+  | { access: "no"; why: "taste_used" | "no_plan"; message: string };
+/** Keyed by feature. A server may name features this app does not know: they are ignored. */
+export type Features = Partial<Record<FeatureId, FeatureAccess>> & Record<string, unknown>;
+
+/**
+ * A taste was just used, or the server refused one (pyxi's side of `POST /api/taste`, and the
+ * voice route's 402). NOT SENT BY THE BRAIN YET: the app works without it, from the account's
+ * `features` alone (shared/tastes.ts). With it, the count moves at once and the offer card can
+ * say what was done.
+ */
+export interface TasteEvent {
+  type: "taste";
+  feature: FeatureId;
+  /** "spent": one use came off the taste and the thing is going ahead. "refused": the server
+   * said no (402), so the thing did not happen (the voice: the line was said by the PC's voice). */
+  what: "spent" | "refused";
+  /** The server's code for a refusal. */
+  code?: "taste_used" | "taste_other" | "voice_taste_used";
+  /** The server's sentence for a refusal, as it should be shown. */
+  message?: string;
+  /** `features` as the server now has them (its reply carries them). */
+  features?: Features | null;
+  /** What it was used on: the routine (its task), the integration (its name), the model (its title). */
+  item?: { id: string; name: string } | null;
+  /** What that use did, in one plain line ("Two new emails from your professor"). */
+  did?: string | null;
+  /** Routines: when this routine would run next (Unix seconds). */
+  next_run?: number | null;
 }
 /** The account, and (when something was just tried) how that went, in words for the user. */
 export interface AccountEvent {
@@ -755,6 +804,7 @@ export type BrainEvent =
   | { type: "memories"; memories: MemoryItem[] }
   | { type: "beta"; ok: boolean; message: string }
   | AccountEvent
+  | TasteEvent
   | { type: "profile"; profile: Record<string, string>; saved?: boolean }
   | ({ type: "file_access" } & FileAccessState)
   | ({ type: "libreoffice" } & ConverterState)
@@ -854,7 +904,10 @@ export type ClientMessage =
   | { type: "disconnect"; id: string }
   | { type: "guide_cancel" }
   | { type: "object_closed"; by_them?: boolean }
-  | { type: "voice_preview"; engine: string; voice: string; speed?: number }
+  /** `text` (not read by the brain yet): say this sentence instead of the voice's sample line,
+   * for "Hear the difference" (overlay/OfferCard.tsx). The reply's `text` says what was spoken,
+   * so the card knows which it got. A line spoken for this must not come off the voice taste. */
+  | { type: "voice_preview"; engine: string; voice: string; speed?: number; text?: string }
   /** "Try again" on a failure card: the brain runs what that card stands for, once. */
   | { type: "retry"; job_id: string }
   /** Download Pyxi's own voice (`repair`: fetch it afresh over the one that is here). */

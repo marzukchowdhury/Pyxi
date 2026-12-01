@@ -18,6 +18,8 @@ import { Integrations } from "./Integrations";
 import { useMoodChoice } from "../shared/mood";
 import { MOOD_CHOICES, type MoodChoice } from "../shared/moodChoice";
 import { FileAccess } from "./FileAccess";
+import { KeptModel } from "./KeptModel";
+import { PlanNote } from "./PlanNote";
 import { PriceChecks } from "./PriceChecks";
 import { VoiceStudio } from "./VoiceStudio";
 import { offlineLabel } from "../shared/waking";
@@ -509,6 +511,8 @@ export function Gallery() {
   const { hello } = usePanel();
   return (
     <div className="gallery">
+      <PlanNote feature="models_3d">The ready-made scenes below are in every plan. This is for a model I build for you.</PlanNote>
+      <KeptModel />
       <p className="muted">Ready-made scenes that show off the 3D layer. Click one and it floats over your screen with narration. Orbit with the mouse, step with the arrows.</p>
       {Object.entries(hello?.gallery ?? {}).map(([name, title]) => (
         <button key={name} className={`scene-card s-${name}`} onClick={() => brain.send({ type: "show_scene", name })}>

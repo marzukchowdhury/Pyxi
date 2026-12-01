@@ -5,6 +5,9 @@
 import { useEffect, useState } from "react";
 import { Clock } from "../shared/icons";
 import { brain } from "../shared/socket";
+import { useAccount } from "../shared/account";
+import { accessOf, mayStartAnother, oneOnlyLine, standingOf } from "../shared/features";
+import { PlanNote } from "./PlanNote";
 import { usePanel } from "./store";
 
 /** Routines Pyxi runs on a schedule while it's open. Ask for one in plain words. */
@@ -24,6 +27,9 @@ export function Routines() {
   const [time, setTime] = useState("09:00");
   const [hourly, setHourly] = useState(false);
   useEffect(() => brain.send({ type: "routines" }), []);
+  // The trial and Starter have one routine to try: once it is chosen, another cannot be added.
+  const account = useAccount((s) => s.account);
+  const mayAdd = mayStartAnother(account, "routines");
   const pick = (d: string) =>
     setDays((now) => {
       if (DAY_CHOICES.some(([id]) => id === d)) return [d];
@@ -32,12 +38,13 @@ export function Routines() {
       return next.length ? next : ["every day"];
     });
   const add = () => {
-    if (!task.trim()) return;
+    if (!task.trim() || !mayAdd) return;
     brain.send({ type: "routine_add", task: task.trim(), days, time, every_minutes: hourly ? 60 : null });
     setTask("");
   };
   return (
     <div className="routines">
+      <PlanNote feature="routines">{!mayAdd && standingOf(accessOf(account, "routines")) === "taste" ? "This is for the routine you chose. A second one comes with Pro and Max." : null}</PlanNote>
       <div className="routine-form">
         <input
           value={task}
@@ -58,7 +65,7 @@ export function Routines() {
         <div className="routine-when">
           <label><input type="checkbox" checked={hourly} onChange={(e) => setHourly(e.target.checked)} /> Every hour</label>
           {!hourly && <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />}
-          <button className="primary" disabled={!task.trim()} onClick={add}>Add routine</button>
+          <button className="primary" disabled={!task.trim() || !mayAdd} title={mayAdd ? undefined : oneOnlyLine("routines")} onClick={add}>Add routine</button>
         </div>
         {!task && (
           <div className="routine-ideas">

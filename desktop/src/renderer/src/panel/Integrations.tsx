@@ -13,6 +13,10 @@ import { STUCK_MS, STUCK_WORDS } from "../shared/connectWait";
 import type { ConnectorStatus } from "../shared/protocol";
 import { brain } from "../shared/socket";
 import { abilities, markFor } from "./integrationText";
+import { useAccount } from "../shared/account";
+import { accessOf, mayStartAnother, oneOnlyLine, standingOf, tasting } from "../shared/features";
+import { useTastes } from "../shared/tastes";
+import { PlanNote, ProMark } from "./PlanNote";
 import { usePanel } from "./store";
 
 const SIGN_IN = new Set(["google", "linkedin"]);
@@ -42,7 +46,13 @@ export function Integrations() {
     setBusy(id);
     brain.send({ type: "connect", id });
   };
+  const account = useAccount((s) => s.account);
+  const tried = useTastes((s) => s.integration);
   if (!list) return <p className="muted">Pyxi is waking up…</p>;
+  // Beyond Google is part of Pro and Max: one connection to try, for 48 hours from its first use.
+  const planned = tasting(account) && standingOf(accessOf(account, "integrations")) !== "open";
+  const beyond = list.some((c) => c.id !== "google");
+  const another = mayStartAnother(account, "integrations");
   const on = list.filter((c) => c.connected);
   const off = list.filter((c) => !c.connected);
   const card = (c: ConnectorStatus) => (
@@ -55,11 +65,14 @@ export function Integrations() {
       onConnect={() => connect(c.id)}
       onDisconnect={() => brain.send({ type: "disconnect", id: c.id })}
       onSteps={() => setOpen(open === c.id ? null : c.id)}
+      planned={planned && c.id !== "google"}
+      locked={planned && c.id !== "google" && !c.connected && !another}
     />
   );
   return (
     <div className="integrations">
       <p className="promise"><b>A connected account never sends or posts on its own.</b> Reading is instant. Sending, posting and invites always show you an approval card first.</p>
+      {beyond && <PlanNote feature="integrations">{tried?.did.length ? `So far with ${tried.name}: ${tried.did.slice(-2).join(". ")}.` : "Google is in every plan. This is for Discord and LinkedIn."}</PlanNote>}
       <h4 className="grp">Connected <span className="count">{on.length}</span></h4>
       <div className="svcs">
         {on.map(card)}
@@ -85,9 +98,13 @@ interface ServiceProps {
   onConnect: () => void;
   onDisconnect: () => void;
   onSteps: () => void;
+  /** Part of Pro and Max, shown to someone on the trial or Starter. */
+  planned?: boolean;
+  /** Their one connection to try is another one, or its 48 hours are over. */
+  locked?: boolean;
 }
 
-function Service({ c, busy, stuck, open, onConnect, onDisconnect, onSteps }: ServiceProps) {
+function Service({ c, busy, stuck, open, onConnect, onDisconnect, onSteps, planned = false, locked = false }: ServiceProps) {
   const can = abilities(c.id, c.name);
   const signIn = SIGN_IN.has(c.id);
   return (
@@ -95,7 +112,7 @@ function Service({ c, busy, stuck, open, onConnect, onDisconnect, onSteps }: Ser
       <div className="svc-top">
         <span className={`svc-mark m-${c.id}`} aria-hidden="true">{markFor(c.id, c.name)}</span>
         <div className="svc-text">
-          <b>{c.name}</b>
+          <b>{c.name}{planned && <ProMark feature="integrations" />}</b>
           <span title={c.detail}>{c.detail}</span>
         </div>
         <span className="svc-state"><i />{c.connected ? "Connected" : "Not connected"}</span>
@@ -127,7 +144,7 @@ function Service({ c, busy, stuck, open, onConnect, onDisconnect, onSteps }: Ser
         ) : c.connected ? (
           signIn && <button className="ghost" onClick={onDisconnect}>Disconnect</button>
         ) : signIn && c.detail.startsWith("Ready") ? (
-          <button className="primary" disabled={busy} onClick={onConnect}>{busy ? "Check your browser" : stuck ? "Try again" : "Connect"}</button>
+          <button className="primary" disabled={busy || locked} title={locked ? oneOnlyLine("integrations") : undefined} onClick={onConnect}>{busy ? "Check your browser" : stuck ? "Try again" : "Connect"}</button>
         ) : (
           <button className="ghost" aria-expanded={open} onClick={onSteps}>{open ? "Hide" : "Set up"}</button>
         )}

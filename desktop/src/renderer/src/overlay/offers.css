@@ -1,0 +1,101 @@
+/* The offer cards (OfferCard.tsx), in the cards' own look (cards.css: paper, ink, butter, the
+   tab, 2 px outlines on a hard shadow; lights off for dark). Every rule starts at
+   .overlay .pc-offer, one class heavier than the card kit, so it holds whichever sheet loads
+   last. Animations are switched off with the rest of the cards (cards.css, part 11). */
+
+.overlay .pc-card.pc-offer { z-index: 28; padding-bottom: 14px; }
+.overlay .pc-offer .pc-title { font-size: 25px; }
+.overlay .pc-offer .of-say { margin: 9px 0 0; font: 500 15px/1.45 var(--pc-font); color: var(--pc-body); text-wrap: pretty; }
+.overlay .pc-offer .of-note { margin: 10px 0 0; font: 500 13px/1.4 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-offer .of-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 16px; }
+.overlay .pc-offer .of-acts .pc-btn.primary { height: 42px; padding: 0 18px; font-size: 15px; }
+/* Declining is as easy as accepting, and quieter: plain words, one press. */
+.overlay .pc-offer .of-acts .of-no { border-color: transparent; background: none; color: var(--pc-body); font-weight: 600; box-shadow: none; }
+.overlay .pc-offer .of-acts .of-no:hover { transform: none; box-shadow: none; border-color: var(--pc-edge); color: var(--pc-ink); background: var(--pc-paper); }
+.overlay .pc-offer .of-fine { margin: 10px 0 0; font: 500 12.5px/1.4 var(--pc-font); color: var(--pc-soft); }
+
+/* ---- Google's voices: the sentence, and two ways to hear it */
+.overlay .pc-offer .of-quote { position: relative; margin: 12px 0 0; padding: 10px 13px 11px 15px; border-radius: 12px; background: var(--pc-hover); color: var(--pc-ink); font: 600 15.5px/1.4 var(--pc-font); letter-spacing: -0.012em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.overlay .pc-offer .of-voices { display: grid; gap: 8px; margin-top: 10px; }
+.overlay .pc-offer .of-voice { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 14px 9px 9px; border: 2px solid var(--pc-edge); border-radius: 14px; background: var(--pc-paper); color: var(--pc-ink); text-align: left; cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease; }
+.overlay .pc-offer .of-voice:hover:not(:disabled) { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--pc-shade); }
+.overlay .pc-offer .of-voice:disabled { cursor: default; opacity: 0.7; }
+.overlay .pc-offer .of-voice.on { background: var(--pc-wash); }
+.overlay .pc-offer .of-play { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; border: 2px solid var(--pc-fill); background: var(--pc-fill); color: var(--pc-on-fill); }
+.overlay .pc-offer .of-voice.plain .of-play { border-color: var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); }
+.overlay .pc-offer .of-voice-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.overlay .pc-offer .of-voice-text b { font: 700 15.5px/1.2 var(--pc-font); letter-spacing: -0.025em; }
+.overlay .pc-offer .of-voice-text small { font: 500 13px/1.3 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-offer .of-voice .pc-wave { height: 16px; color: var(--pc-ink); opacity: 0.35; }
+.overlay .pc-offer .of-voice.on .pc-wave { opacity: 1; }
+/* The built-in voice is the plainer one, and its bars say so: flatter. */
+.overlay .pc-offer .of-voice.plain .pc-wave:not(.live) i { transform: scaleY(0.42); }
+
+/* ---- 3D models: the one that is theirs, and outlines of what could be next */
+.overlay .pc-offer .of-shelf { display: flex; align-items: stretch; gap: 10px; margin-top: 13px; }
+.overlay .pc-offer .of-built { flex: none; width: 136px; display: grid; justify-items: start; align-content: start; gap: 3px; padding: 10px 11px 11px; border: 2px solid var(--pc-edge); border-radius: 14px; background: var(--pc-paper); color: var(--pc-ink); text-align: left; cursor: pointer; box-shadow: 3px 3px 0 var(--pc-butter), 3px 3px 0 2px var(--pc-edge); margin: 0 5px 5px 0; }
+.overlay[data-cards="dark"] .pc-offer .of-built { box-shadow: 3px 3px 0 var(--pc-shade); }
+.overlay .pc-offer .of-built-art { display: grid; place-items: center; width: 100%; height: 62px; margin-bottom: 4px; border-radius: 9px; background: var(--pc-butter); color: #111; }
+.overlay .pc-offer .of-built-art svg { width: 34px; height: 34px; stroke-width: 1.4; }
+.overlay .pc-offer .of-built b { max-width: 100%; font: 700 14.5px/1.2 var(--pc-font); letter-spacing: -0.025em; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.overlay .pc-offer .of-built small { font: 500 12px/1.3 var(--pc-font); color: var(--pc-soft); }
+.overlay .pc-offer .of-next { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.overlay .pc-offer .of-ghost { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 8px 4px 9px; border: 1.5px dashed var(--pc-soft); border-radius: 12px; opacity: 0.62; text-align: center; }
+.overlay .pc-offer .of-ghost svg { width: 46px; height: 46px; fill: none; stroke: var(--pc-ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 3 3.2; }
+.overlay .pc-offer .of-ghost small { font: 600 12px/1.2 var(--pc-font); color: var(--pc-body); }
+
+/* ---- routines: the receipt. A slip of paper, in both moods (as on the website). */
+.overlay .pc-offer .of-receipt { position: relative; margin: 14px 6px 4px 2px; padding: 16px 16px 24px; background: #fffdf4; color: #1c1a14; font: 500 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; transform: rotate(-0.8deg); filter: drop-shadow(4px 5px 0 var(--pc-shade));
+  --tooth: 7px; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--tooth)) 51% repeat-x, linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 0.5px) no-repeat; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--tooth)) 51% repeat-x, linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 0.5px) no-repeat; }
+.overlay:not([data-cards="dark"]) .pc-offer .of-receipt { outline: 0; box-shadow: inset 0 0 0 1.5px #1c1a14; }
+.overlay .pc-offer .of-receipt header { padding-bottom: 9px; border-bottom: 2px dashed #1c1a14; text-align: center; }
+.overlay .pc-offer .of-receipt header b { display: block; font: 700 19px/1 var(--pc-font); letter-spacing: 0.16em; }
+.overlay .pc-offer .of-receipt header span { display: block; margin-top: 4px; font-size: 11.5px; }
+.overlay .pc-offer .of-rc-task { padding: 9px 0; border-bottom: 2px dashed #1c1a14; text-align: center; font-size: 13.5px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.overlay .pc-offer .of-receipt dl { margin: 8px 0 0; }
+.overlay .pc-offer .of-receipt dl div { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+.overlay .pc-offer .of-receipt dt { flex: 1; min-width: 0; font-weight: 700; }
+.overlay .pc-offer .of-receipt dt span { margin-left: 10px; font-weight: 500; }
+.overlay .pc-offer .of-receipt dt em { display: block; font-style: normal; font-weight: 500; color: #5c584c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overlay .pc-offer .of-receipt dd { flex: none; margin: 0; font-weight: 700; }
+.overlay .pc-offer .of-rc-next { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 9px; padding-top: 9px; border-top: 2px dashed #1c1a14; }
+.overlay .pc-offer .of-rc-next b { font: 700 13.5px/1.2 var(--pc-font); text-align: right; text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.overlay .pc-offer .of-receipt footer { margin-top: 9px; padding-top: 9px; border-top: 2px dashed #1c1a14; font-size: 11.5px; color: #4a4639; text-align: center; }
+.overlay .pc-offer .of-stamp { position: absolute; right: 8px; top: 8px; padding: 4px 8px 3px; border: 2.5px solid #d63a1f; border-radius: 7px; color: #d63a1f; font: 800 10px/1.15 var(--pc-font); font-style: normal; letter-spacing: 0.06em; text-transform: uppercase; text-align: center; transform: rotate(9deg); opacity: 0.85; }
+
+/* ---- integrations: the lamp, out */
+.overlay .pc-offer .of-clock { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.overlay .pc-offer .of-clock .of-say { margin-top: 0; }
+.overlay .pc-offer .of-clock .of-say { flex: 1; min-width: 0; }
+.overlay .pc-offer .of-big-lamp { flex: none; position: relative; width: 34px; height: 34px; margin-top: 8px; border-radius: 50%; border: 2px dashed var(--pc-soft); }
+.overlay .pc-offer .of-big-lamp::before { content: ""; position: absolute; left: 50%; top: -12px; width: 1.5px; height: 10px; margin-left: -0.75px; background: var(--pc-soft); }
+.overlay .pc-offer .of-big-lamp::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: var(--pc-line); }
+.overlay .pc-offer .of-did { margin-top: 12px; padding: 10px 13px 11px; border-radius: 12px; background: var(--pc-hover); }
+.overlay .pc-offer .of-did h5 { margin: 0 0 5px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
+.overlay .pc-offer .of-did ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.overlay .pc-offer .of-did li { position: relative; padding-left: 15px; font: 500 14px/1.4 var(--pc-font); color: var(--pc-ink); overflow-wrap: anywhere; }
+.overlay .pc-offer .of-did li::before { content: ""; position: absolute; left: 1px; top: 7px; width: 7px; height: 7px; border-radius: 2px; background: var(--pc-ink); }
+
+/* ---- the trial: the week, in the app's own numbers */
+.overlay .pc-offer .of-week { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 13px; }
+.overlay .pc-offer .of-fig { display: grid; gap: 2px; padding: 10px 12px 11px; border: 2px solid var(--pc-edge); border-radius: 14px; background: var(--pc-paper); }
+.overlay .pc-offer .of-fig:first-child { background: var(--pc-butter); color: #111; }
+.overlay .pc-offer .of-fig:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+.overlay .pc-offer .of-fig b { font: 700 30px/1 var(--pc-font); letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+.overlay .pc-offer .of-fig span { font: 600 13px/1.25 var(--pc-font); color: var(--pc-body); }
+.overlay .pc-offer .of-fig:first-child span { color: #2a2618; }
+.overlay .pc-offer .of-week + .of-say { margin-top: 13px; }
+
+/* A short screen (a 768 px laptop): the receipt with less air, so the whole card is in view. */
+@media (max-height: 820px) {
+  .overlay .pc-card.pc-offer.offer-routines { padding-top: 38px; padding-bottom: 12px; }
+  .overlay .offer-routines .of-say { margin-top: 5px; font-size: 14px; }
+  .overlay .offer-routines .of-receipt { margin-top: 10px; padding: 12px 14px 20px; font-size: 12px; line-height: 1.4; }
+  .overlay .offer-routines .of-receipt header { padding-bottom: 6px; }
+  .overlay .offer-routines .of-rc-task { padding: 6px 0; font-size: 12.5px; }
+  .overlay .offer-routines .of-receipt dl { margin-top: 5px; }
+  .overlay .offer-routines .of-receipt dl div { padding: 1px 0; }
+  .overlay .offer-routines .of-rc-next, .overlay .offer-routines .of-receipt footer { margin-top: 6px; padding-top: 6px; }
+  .overlay .offer-routines .of-acts { margin-top: 11px; }
+  .overlay .offer-routines .of-fine { margin-top: 7px; }
+}

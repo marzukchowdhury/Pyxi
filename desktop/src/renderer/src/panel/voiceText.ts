@@ -10,6 +10,10 @@ export const ENGINES: { id: Engine; name: string; blurb: string; site?: string }
   { id: "gemini", name: "Google Gemini", blurb: "Expressive, acts out the tone of each line. Comes with Pyxi when you're signed in, or uses your own Google AI key.", site: "https://aistudio.google.com/apikey" },
 ];
 
+/** The same two voices, said for someone on the trial or Starter, where Google's are a taste. */
+export const GEMINI_ON_A_TASTE = "Expressive, acts out the tone of each line. Comes with Pro and Max, or uses your own Google AI key.";
+export const KOKORO_ON_A_TASTE = "Free in every plan, and private. Works offline.";
+
 export const PACK_SIZE = "about 350 MB";
 
 /** The voice pack's button: what it says, and whether it can be pressed. */

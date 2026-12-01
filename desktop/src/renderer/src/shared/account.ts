@@ -70,29 +70,59 @@ if (typeof window !== "undefined")
   });
 
 // ---------------------------------------------------------------------------- the words
-/** The plans and prices, as on the website's pricing page. */
-export const PLANS: { id: PaidPlan; name: string; for: string; month: number; year: number }[] = [
-  { id: "starter", name: "Starter", for: "For the odd question and a few errands.", month: 9, year: 90 },
-  { id: "pro", name: "Pro", for: "For using Pyxi through the working day.", month: 19, year: 180 },
-  { id: "max", name: "Max", for: "For handing Pyxi real work, all day.", month: 49, year: 468 },
+/** The plans and prices, as on the website's pricing page. `includes` says what each has, in
+ * the same words the website's plan cards use. */
+export interface Plan {
+  id: PaidPlan;
+  name: string;
+  for: string;
+  month: number;
+  year: number;
+  includes: string[];
+}
+export const PLANS: Plan[] = [
+  { id: "starter", name: "Starter", for: "For the odd question and a few errands.", month: 9, year: 90,
+    includes: ["The smallest monthly allowance", "Answers about your screen, shown where to click", "Spoken answers with cards, and teammates", "A taste of each Pro feature, once"] },
+  { id: "pro", name: "Pro", for: "Everything Pyxi does, through the working day.", month: 19, year: 180,
+    includes: ["A monthly allowance a little over twice Starter's", "Everything in Starter", "Google's voices and 3D models built for you", "Routines, and integrations beyond Google"] },
+  { id: "max", name: "Max", for: "For handing Pyxi real work, all day.", month: 49, year: 468,
+    includes: ["The biggest monthly allowance, about five times Starter's", "Everything in Pro"] },
 ];
 
-/** "$19 a month", "$180 a year". */
-export function price(plan: (typeof PLANS)[number], yearly: boolean): string {
-  return yearly ? `$${plan.year} a year` : `$${plan.month} a month`;
+/** "$7.50", "$15": cents only when there are some. */
+export function dollars(amount: number): string {
+  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
 }
 
-/** What a year costs less than twelve months, in dollars: "save $48". */
-export function yearlySaving(plan: (typeof PLANS)[number]): number {
+/** What a month comes to: the monthly price, or a twelfth of the yearly one. */
+export function perMonth(plan: Plan, yearly: boolean): number {
+  return yearly ? plan.year / 12 : plan.month;
+}
+
+/** "$19 a month"; by the year it reads as a monthly figure too: "$15 a month, billed yearly". */
+export function price(plan: Plan, yearly: boolean): string {
+  return yearly ? `${dollars(perMonth(plan, true))} a month, billed yearly` : `${dollars(plan.month)} a month`;
+}
+
+/** What a year costs less than twelve months, in dollars: 48. */
+export function yearlySaving(plan: Plan): number {
   return plan.month * 12 - plan.year;
 }
 
-/** The small label beside a plan in the picker: the one they pressed on the website, and the
- * one the trial has been running on, so the choice is not made from a blank list. */
-export function planTag(id: PaidPlan, a: Pick<AccountState, "status" | "picked" | "trial_ends_at"> | null): string {
+/** The price as the plan picker draws it, the way the website's pricing page does: the monthly
+ * figure large, what paying by the year saves a month beside it, and the other way to pay
+ * under it. Every figure is worked out from the two real prices. */
+export function priceParts(plan: Plan, yearly: boolean): { figure: string; per: string; save: string; under: string } {
+  const byYear = dollars(perMonth(plan, true));
+  if (!yearly) return { figure: dollars(plan.month), per: "a month", save: "", under: `or ${byYear} a month, billed yearly` };
+  return { figure: byYear, per: "a month", save: `save ${dollars(plan.month - plan.year / 12)} a month`, under: `${dollars(plan.year)} billed yearly. By the month it is ${dollars(plan.month)}` };
+}
+
+/** The small label beside a plan in the picker: the one they pressed on the website; else Pro
+ * says what it is, the plan with all of Pyxi in it (the website's own badge for it). */
+export function planTag(id: PaidPlan, a: Pick<AccountState, "picked"> | null): string {
   if (a?.picked?.plan === id) return "Your pick";
-  if (id === "pro" && a && (a.status === "trial" || (a.status === "ended" && !!a.trial_ends_at))) return a.status === "trial" ? "Your trial is on this" : "What your trial was on";
-  return "";
+  return id === "pro" ? "All of Pyxi" : "";
 }
 
 /** The row the eye should land on: their pick when there is one, else Pro. */

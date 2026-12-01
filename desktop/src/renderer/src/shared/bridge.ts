@@ -346,7 +346,45 @@ function mockBridge(): Bridge {
   };
 }
 
-export const bridge: Bridge = window.pyxiBridge ?? mockBridge();
+const realBridge: Bridge = window.pyxiBridge ?? mockBridge();
+
+// The notch unfolds when the app asks it to (the tray's "Open Settings"). A card on the same
+// screen can ask too (an offer's button opens the plans, shared/tastes.ts): it reaches the very
+// listeners the notch gave to onNotchOpen and onNotchToggle, so the notch itself is unchanged.
+const notchOpeners = new Set<(tab: string) => void>();
+const notchTogglers = new Set<() => void>();
+export const bridge: Bridge = {
+  ...realBridge,
+  onNotchOpen(fn) {
+    notchOpeners.add(fn);
+    const off = realBridge.onNotchOpen(fn);
+    return () => {
+      notchOpeners.delete(fn);
+      off();
+    };
+  },
+  onNotchToggle(fn) {
+    notchTogglers.add(fn);
+    const off = realBridge.onNotchToggle(fn);
+    return () => {
+      notchTogglers.delete(fn);
+      off();
+    };
+  },
+};
+
+/** Unfold the panel on this screen at an area ("settings", "voice"). False when this window has
+ * no notch (the old panel window, another monitor's overlay). */
+export function openNotch(tab: string): boolean {
+  notchOpeners.forEach((fn) => fn(tab));
+  return notchOpeners.size > 0;
+}
+
+/** Fold the panel if it is open, open it if it is folded: what Ctrl+Alt+W does. */
+export function toggleNotch(): boolean {
+  notchTogglers.forEach((fn) => fn());
+  return notchTogglers.size > 0;
+}
 
 const params = new URLSearchParams(location.search);
 

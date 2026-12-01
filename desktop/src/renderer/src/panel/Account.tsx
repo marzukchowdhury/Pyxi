@@ -8,9 +8,10 @@
  * server has no sign-in on.
  */
 import { useEffect, useState } from "react";
-import { allowanceLine, allowanceShare, ask, hasPlan, planLine, planLit, PLANS, planTag, price, showPlans, useAccount, yearlySaving } from "../shared/account";
+import { allowanceLine, allowanceShare, ask, hasPlan, planLine, planLit, PLANS, planTag, priceParts, showPlans, useAccount } from "../shared/account";
 import type { AccountState } from "../shared/protocol";
 import { brain } from "../shared/socket";
+import { PlanIncludes } from "./PlanNote";
 import { usePanel } from "./store";
 
 export function AccountCard() {
@@ -45,7 +46,7 @@ export function AccountCard() {
     return (
       <div className="beta-card account-card">
         <b>Account</b>
-        <p>Sign in to start your 7-day trial of Pro. No card needed.</p>
+        <p>Sign in to start your 7-day trial. No card needed.</p>
         <div className="beta-row"><SignInButton busy={busy === "sign_in"} label="Continue with Google" /></div>
         {message}
       </div>
@@ -55,7 +56,7 @@ export function AccountCard() {
   const share = allowanceShare(account);
   const paid = hasPlan(account);
   return (
-    <div className="beta-card account-card">
+    <div className="beta-card account-card" id="settings-account">
       <b>Account</b>
       {account.email && <div className="kv"><span>Signed in as</span><b>{account.email}</b></div>}
       {account.status && <div className="kv"><span>Plan</span><b>{planLine(account)}</b></div>}
@@ -65,6 +66,7 @@ export function AccountCard() {
           <div className={`account-bar ${share >= 100 ? "full" : share >= 80 ? "near" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share} aria-label="Allowance used"><i style={{ width: `${share}%` }} /></div>
         </div>
       )}
+      <PlanIncludes />
       <div className="beta-row account-actions">
         {paid ? (
           <>
@@ -99,22 +101,31 @@ function SignInButton({ busy, label }: { busy: boolean; label: string }) {
 export function PlanPicker({ busy, account = null }: { busy: boolean; account?: AccountState | null }) {
   const [yearly, setYearly] = useState(!!account?.picked?.yearly);
   return (
-    <div className="plan-picker">
+    <div className="plan-picker tn-picker">
       <div className="plan-bill" role="group" aria-label="Billing">
         <button type="button" aria-pressed={!yearly} className={yearly ? "" : "on"} onClick={() => setYearly(false)}>Monthly</button>
-        <button type="button" aria-pressed={yearly} className={yearly ? "on" : ""} onClick={() => setYearly(true)}>Yearly <i>two months free</i></button>
+        <button type="button" aria-pressed={yearly} className={yearly ? "on" : ""} onClick={() => setYearly(true)}>Yearly <i>save up to 21%</i></button>
       </div>
       <div className="plan-list">
-        {PLANS.map((p) => (
-          <div key={p.id} className={`plan-row ${planLit(p.id, account) ? "pro" : ""}`}>
-            <div className="plan-text">
-              <b>{p.name}{planTag(p.id, account) && <em className="plan-tag">{planTag(p.id, account)}</em>}</b>
-              <span>{p.for}</span>
+        {PLANS.map((p) => {
+          const cost = priceParts(p, yearly);
+          const tag = planTag(p.id, account);
+          return (
+            <div key={p.id} className={`plan-row ${planLit(p.id, account) ? "pro" : ""}`}>
+              <div className="plan-text">
+                <b>{p.name}{tag && <em className="plan-tag">{tag}</em>}</b>
+                <span>{p.for}</span>
+                <ul className="tn-in">{p.includes.map((line) => <li key={line}>{line}</li>)}</ul>
+              </div>
+              <div className="tn-cost">
+                <span className="tn-figure"><b>{cost.figure}</b> {cost.per}</span>
+                {cost.save && <em className="tn-save">{cost.save}</em>}
+                <small>{cost.under}</small>
+                <button type="button" className={planLit(p.id, account) ? "primary" : "ghost"} disabled={busy} aria-label={`Choose ${p.name}`} onClick={() => ask({ type: "account", action: "checkout", plan: p.id, yearly })}>Choose {p.name}</button>
+              </div>
             </div>
-            <span className="plan-price">{price(p, yearly)}{yearly && <i>save ${yearlySaving(p)}</i>}</span>
-            <button type="button" className="primary" disabled={busy} onClick={() => ask({ type: "account", action: "checkout", plan: p.id, yearly })}>Choose</button>
-          </div>
-        ))}
+          );
+        })}
       </div>
       <p>{busy ? "Opening checkout in your browser." : "Prices in US dollars. You pay on Stripe's page in your browser. Pyxi never sees your card. Your plan starts here a few seconds after you pay."}</p>
     </div>

@@ -13,6 +13,7 @@ import { Hearing } from "./Hearing";
 import { NotesCard } from "./NotesCard";
 import { Notch } from "./Notch";
 import { ObjectPanel } from "./ObjectPanel";
+import { OfferCard } from "./OfferCard";
 import { Onboarding } from "./onboarding/Onboarding";
 import { SketchBoard } from "./SketchBoard";
 import { Presence } from "./Presence";
@@ -269,6 +270,7 @@ export function Overlay() {
       <AnswerCard />
       <PlacesCard />
       <ResultSheet />
+      <OfferCard />
       <ClearChip />
       <ScenePanel />
       <ObjectPanel />

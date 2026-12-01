@@ -72,10 +72,31 @@ describe("the account's words", () => {
 
   it("has the website's plans and prices", () => {
     expect(PLANS.map((p) => [p.id, price(p, false), price(p, true)])).toEqual([
-      ["starter", "$9 a month", "$90 a year"],
-      ["pro", "$19 a month", "$180 a year"],
-      ["max", "$49 a month", "$468 a year"],
+      ["starter", "$9 a month", "$7.50 a month, billed yearly"],
+      ["pro", "$19 a month", "$15 a month, billed yearly"],
+      ["max", "$49 a month", "$39 a month, billed yearly"],
     ]);
+    // The prices themselves are the founder's: this test is the lock on them.
+    expect(PLANS.map((p) => [p.month, p.year])).toEqual([[9, 90], [19, 180], [49, 468]]);
+  });
+
+  it("draws a yearly price the way the website does: the month's figure, the saving, the total under it", async () => {
+    const { priceParts } = await import("./account");
+    const [starter, pro, max] = PLANS;
+    expect(priceParts(pro, false)).toEqual({ figure: "$19", per: "a month", save: "", under: "or $15 a month, billed yearly" });
+    expect(priceParts(pro, true)).toEqual({ figure: "$15", per: "a month", save: "save $4 a month", under: "$180 billed yearly. By the month it is $19" });
+    expect(priceParts(starter, true)).toEqual({ figure: "$7.50", per: "a month", save: "save $1.50 a month", under: "$90 billed yearly. By the month it is $9" });
+    expect(priceParts(max, true)).toEqual({ figure: "$39", per: "a month", save: "save $10 a month", under: "$468 billed yearly. By the month it is $49" });
+    expect(priceParts(max, false).under).toBe("or $39 a month, billed yearly");
+  });
+
+  it("says on each plan what it includes, in the new terms", () => {
+    const [starter, pro, max] = PLANS;
+    expect(starter.includes).toContain("A taste of each Pro feature, once");
+    expect(pro.includes.join(" ")).toMatch(/Google's voices.*3D models/);
+    expect(pro.includes.join(" ")).toMatch(/Routines.*integrations beyond Google/);
+    expect(max.includes).toContain("Everything in Pro");
+    for (const p of PLANS) for (const line of p.includes) expect(line).not.toMatch(/[\u2014\u2013]/);
   });
 
   it("gives each gate's card its one button", () => {
@@ -138,18 +159,20 @@ describe("the account store", () => {
 });
 
 describe("the plan picker's labels", () => {
-  it("marks the plan pressed on the website, and what the trial runs on", async () => {
+  it("marks the plan pressed on the website, and says what Pro is", async () => {
     const { planLit, PLANS, planTag, yearlySaving } = await import("./account");
-    const trial = { status: "trial" as const, trial_ends_at: "2026-11-29T12:00:00Z", picked: { plan: "starter" as const, yearly: true } };
+    const trial = { picked: { plan: "starter" as const, yearly: true } };
     expect(planTag("starter", trial)).toBe("Your pick");
-    expect(planTag("pro", trial)).toBe("Your trial is on this");
+    // The trial gets what Starter gets now: Pro is no longer "what your trial is on".
+    expect(planTag("pro", trial)).toBe("All of Pyxi");
     expect(planTag("max", trial)).toBe("");
     expect(planLit("starter", trial)).toBe(true);
     expect(planLit("pro", trial)).toBe(false);
     // no pick: Pro is the row that stands out, as before
     expect(planLit("pro", { picked: null })).toBe(true);
-    expect(planTag("pro", { status: "ended", trial_ends_at: "2026-11-29T12:00:00Z", picked: null })).toBe("What your trial was on");
-    expect(planTag("pro", { status: "ended", trial_ends_at: null, picked: null })).toBe("");
+    expect(planTag("pro", { picked: null })).toBe("All of Pyxi");
+    expect(planTag("pro", { picked: { plan: "pro", yearly: false } })).toBe("Your pick");
+    expect(planTag("starter", { picked: null })).toBe("");
     expect(PLANS.map(yearlySaving)).toEqual([18, 48, 120]);
   });
 });
