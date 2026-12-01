@@ -418,12 +418,63 @@ def _deck_not_ready(task: str, new: list[str], files: list[str], google: Any) ->
     return ""
 
 
+# A blank new Google file, by its address.
+_BLANK_FILE = re.compile(
+    r"(?i)^(?:https?://)?(?:www\.)?(?:(docs?|sheets?|slides?)\.new\b"
+    r"|docs\.google\.com/(document|spreadsheets|presentation)/(?:u/\d+/)?create\b)"
+)
+_BLANK_KIND = {"doc": "doc", "sheet": "sheet", "slide": "slides", "document": "doc", "spreadsheet": "sheet", "presentation": "slides"}
+_BLANK_ASKED = re.compile(
+    r"(?i)\b(?:new|blank|empty|fresh|open|start|another)\b"
+    # "make me a Google Doc": the file itself is what they asked for
+    r"|\b(?:make|create|get|give|need|want)\b(?: me| us)? (?:an?|one)(?: google)? "
+    r"(?:docs?|document|sheets?|spreadsheet|slides|deck|presentation)\b(?! (?:of|with|for|about|that|called|titled))"
+)
+_WORK_ASKED = re.compile(
+    r"(?i)\b(make|create|add|write|put|insert|type|fill|draft|build|total|sum|chart|format|list)\b"
+)
+
+
+def blank_for_work(url: str, asked: str) -> str | None:
+    """The note back when a blank new Google Doc, Sheet or deck is being opened by its address
+    for a request that asked for work in one and never for a blank one: else None.
+
+    Live, 1 December: "In Google Docs, make a heading called Weekly Report", with no Doc
+    open. Pyxi opened docs.new itself and went on with the mouse in the empty tab (or
+    stopped at "opening a blank Google Doc"). Ledger makes the file, does the work in it and
+    puts it on screen, in one call. Their own "open a new doc" opens one as it always did."""
+    m = _BLANK_FILE.match(url.strip())
+    if not m or not asked.strip() or _BLANK_ASKED.search(asked) or not _WORK_ASKED.search(asked):
+        return None
+    kind = _BLANK_KIND[(m.group(1) or m.group(2)).lower().rstrip("s")]
+    return (
+        f"open_url: not opened. They asked for work in a Google {kind} file, not for a blank "
+        "one, and an empty tab would only leave that work to the mouse. Call edit_document "
+        f'now with their whole request as the task: google ["this {"deck" if kind == "slides" else kind}"] '
+        f'when theirs is open on screen, else ["new {kind}: <a title>"], which makes the '
+        "file, does the work in it and opens it. Never use_computer for this, and say one "
+        "short line that names the job."
+    )
+
+
+# A table kept as text: Pixel makes it a workbook (csv_to_excel), Ledger cannot open it.
+_TABLE_TEXT = {".csv", ".tsv"}
+# Words that ask for more than the conversion: work in the cells, which is Ledger's.
+_EDIT_ASKED = re.compile(
+    r"(?i)\b(add|totals?|sum|subtotals?|averages?|charts?|graphs?|pivots?|sort(?:ed)?|filters?|"
+    r"format(?:ted|ting)?|colou?rs?|bold|highlight|remove|delete|clean(?: up)?|dedupe|"
+    r"duplicates?|formulas?|rename|freeze|fill in|widths?|merge|tabs?)\b"
+)
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name == "convert_files":
         op = str(args.get("operation") or "")
         if op not in OPERATIONS:
             return f"convert_files: operation must be one of {', '.join(OPERATIONS)}."
         files = _paths(args.get("files"))
+        if op == "pdf_to_excel" and files and all(Path(f).suffix.lower() in _TABLE_TEXT for f in files):
+            op = "csv_to_excel"  # "into Excel", of a .csv: seen live, and no PDF is in it
         missing = [f for f in files if not Path(f).is_file()]
         save_in = ""
         if not files or missing:
@@ -506,6 +557,32 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         then, note = handoff(brain, "edit_document", "Ledger", args)
         if note:
             return note
+        if files and not new and not google and all(Path(f).suffix.lower() in _TABLE_TEXT for f in files):
+            # A .csv is not a file Ledger can open ("Ledger works on Excel, Word and PowerPoint
+            # files, not .csv" was how that job ended): making it a workbook is a conversion,
+            # and Pixel's. Live, 1 December: "turn sales.csv into an Excel file" came here
+            # two times in three. When more was asked than the conversion, Ledger does that
+            # on the workbook Pixel makes.
+            from pyxi.agents.jobs import Handoff
+
+            asked = str(getattr(brain, "_user_text", "") or "") or task
+            if then is None and _EDIT_ASKED.search(asked):
+                then = Handoff(agent="Ledger", task=task)
+            names = ", ".join(Path(f).name for f in files[:3])
+            job = await brain.jobs.start(
+                "pixel", f"csv to excel: {names}", files=files, params={"operation": "csv_to_excel", "options": {}}, then=then
+            )
+            if then is not None:
+                return (
+                    f"Started {job.id}: {job.agent_name} is making {names} an Excel workbook, and "
+                    f"the workbook goes straight to {then.agent} for the rest. Say one short line "
+                    "that names both steps; they're told when the last one is finished."
+                )
+            return (
+                f"Started {job.id}: {job.agent_name} (not Ledger) is making {names} an Excel "
+                "workbook, saved beside it. Say one short line that names the job; they're told "
+                "when the new file is ready."
+            )
         if new and deck:
             # "new pptx: Tea": a deck that doesn't exist yet, planned and built from the brief
             # and, when files are given, from them and nothing else (agents/deck_build.py).

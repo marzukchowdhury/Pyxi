@@ -1459,6 +1459,10 @@ class Brain:
             url = safe_url(value)
             if url is None:
                 return "open_url: that isn't a web address."
+            if not getattr(self, "_synthetic", False) and (
+                no := filework.blank_for_work(url, self._user_text or "")
+            ):
+                return no  # work in a Google file is Ledger's, not an empty tab and the mouse
             url = _no_made_up_account(url, self._user_text or "", addresscheck.own_addresses(self))
             g = self.connectors.google
             url = in_account(url, g._saved_email() if g.connected() else None)
@@ -7018,14 +7022,27 @@ def same_goal(guide: Guide | None, goal: str) -> bool:
 def scroll_words(ctx: ScreenContext, args: dict[str, Any], label: str) -> str:
     """The words a scroll step is scrolling to, to read off the screen whether they are in
     view yet: the quote, else the control's name when it is short enough to be found as it
-    is written, else the label when the control's name has it. Empty when there are none."""
+    is written, else the label when the control's name has it. Empty when there are none.
+
+    They are the thing scrolled TO, never where the scroll starts from: empty too when the
+    step's own label names something else ("System page, Recovery below" on the control
+    "System"), when a quote comes with an id that is no control on screen (what the step is
+    for was not read off this screen at all), or with the id of another control and no
+    label to say which is meant. Words that are in view then say nothing about whether the
+    scroll is needed (_guide_no, _showing_now)."""
+    from pyxi.companion.notes import names_more, same_thing
+
     quote = str(args.get("quote") or "").strip()
-    if quote:
-        return quote[:60]
-    e = ctx.element(int(args["element_id"])) if str(args.get("element_id") or "").isdigit() else None
+    by_id = str(args.get("element_id") or "").isdigit()
+    e = ctx.element(int(args["element_id"])) if by_id else None
     name = (e.name if e else "").strip()
+    own = "" if label == "here" or (name and label == name[:40]) else label  # the model's own
+    if quote:
+        if names_more(own, quote) or (by_id and (e is None or (not own and not same_thing(e, quote)))):
+            return ""
+        return quote[:60]
     if name and len(name.split()) <= 4:
-        return name[:60]
+        return "" if names_more(own, name) else name[:60]
     plain = re.sub(r"\s*\([^)]*\)\s*$", "", label).strip()
     return plain if len(plain) >= 3 and plain.lower() in name.lower() else ""
 

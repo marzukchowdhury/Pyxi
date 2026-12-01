@@ -1076,6 +1076,32 @@ def two_places(ctx: ScreenContext | None, raw: dict[str, Any]) -> str | None:
     )
 
 
+# Words in a scroll step's label that say which way or whereabouts, and name nothing.
+_WAYS = frozenset({
+    "scroll", "down", "up", "left", "right", "below", "above", "under", "further", "more",
+    "here", "there", "last", "first", "next", "bottom", "top", "until", "find", "see",
+})  # fmt: skip
+
+
+def names_more(label: str, words: str) -> bool:
+    """Does a scroll step's own label name something its words (the quote, the control's
+    name) do not? "System page, Recovery below" with the words "System": the words are
+    where to scroll, and what is being scrolled to is something else, not on screen yet.
+    Live (a recorded Settings page, Recovery under the bottom edge) the scroll was refused
+    because 'System' was in view."""
+    told = _stems(label) - _KIND_WORDS - _SCROLLS - _WAYS
+    return bool(told) and not told <= _stems(words)
+
+
+def same_thing(e: Any, quote: str) -> bool:
+    """Are a scroll step's element and its quote one thing (the row and the words on it)?
+    An id that is not on screen, or a control named something else, with words that are in
+    view: an anchor to scroll from, as likely as the thing to scroll to."""
+    if e is None:
+        return False
+    return e.role == "ScreenText" or not e.name.strip() or bool(_stems(quote) & _stems(e.name))
+
+
 def aimed_scroll(ctx: ScreenContext | None, raw: dict[str, Any], label: str) -> bool:
     """Does a scroll step say what it is scrolling to (a row, some words), or only what to
     scroll in ("Menu panel", "the page")? Only the first can be read off the screen."""
