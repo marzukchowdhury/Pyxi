@@ -143,7 +143,7 @@ from pyxi.scenes.objects import ObjectEdit, ObjectScene, apply_edit, object_summ
 from pyxi.scenes.sketch import Sketchboard, steps_from_speech
 from pyxi.scenes.spec import SceneAnchor
 from pyxi.screen import ScreenContext, ScreenReader, uia
-from pyxi.stream_llm import StreamingChat
+from pyxi.stream_llm import StreamingChat, cache_for
 from pyxi.timecontext import now_block
 from pyxi.voice import Transcriber, make_tts, split_sentences
 from pyxi.voice.studio import LANGUAGES, VoiceStudio
@@ -341,12 +341,14 @@ class Brain:
         self._prefetch = asyncio.create_task(self._capture())
         self._spawn(self.set_state("listening"))
         self.warm_voice(listening=True)
+        self._spawn(self._warm_model())
 
     def look_ahead(self) -> None:
         """They started typing to Pyxi: capture the screen now, so the answer starts sooner."""
         if self._prefetch is None and not self._lock.locked():
             self._prefetch = asyncio.create_task(self._capture())
         self.warm_voice()
+        self._spawn(self._warm_model())
 
     def warm_voice(self, *, listening: bool = False) -> None:
         """Load the models a question needs while it is still being asked: the ears while they
@@ -2158,6 +2160,58 @@ class Brain:
 
     def _builder_on(self) -> bool:
         return bool(self.settings.model_3d) and not self.settings.local_mode
+
+    def _system(self) -> str:
+        """The rules every round of a turn is asked with. With the tools, this is what the
+        model keeps cached, so it is put together in one place: the warm-up before a
+        question (``_warm_model``) must send the very same words."""
+        pyxi = self.registry.get("pyxi")
+        system = prompts.system_prompt(pyxi.persona if pyxi else "", self.registry.roster_text())
+        system += tabwork.prompt(self)  # only while a browser is connected
+        system += tabroute.prompt_note(self.connectors.google)  # connected, but not for mail
+        system += self.connectors.prompt_note()  # LinkedIn and Discord: on offer here, or not
+        system += self.tastes.prompt_note()  # a plan with tastes: never promise a locked one
+        return system
+
+    def _round_tools(self, connector_tools: list | None = None) -> list:
+        """Every tool a round is asked with: Pyxi's own, then what the connected accounts can
+        read. Reading accounts happens in the turn; anything that sends, books or creates is
+        an errand: background, checked, approved, and reported in the notch."""
+        if connector_tools is None:
+            connector_tools = self.connectors.tools()
+        return [*self._companion_tools(), *(t.spec for t in connector_tools if t.info)]
+
+    async def _warm_model(self) -> None:
+        """They have started to ask (talk pressed, or typing) and the model has not been asked
+        anything for most of an hour: its cache of the rules and tools has lapsed, and the
+        question would wait some 2.5 s longer while 60,000 tokens are read afresh. Read them
+        now, while the person is still asking. One token is asked for and nothing is said.
+
+        Never when a turn is running, when today's budget is spent, or for a model that is
+        not cached this way."""
+        llm = self.llm
+        if not getattr(llm, "cache_ttl", "") or self._lock.locked() or getattr(self, "_warming", False):
+            return
+        if time.monotonic() - getattr(self, "_model_asked_at", float("-inf")) < WARM_AFTER_S:
+            return
+        self._warming = True
+        try:
+            if self.turns.spent_today() >= self.settings.budget.daily_cost_usd:
+                return
+            said, self._user_text = self._user_text, ""  # the tools of an everyday question
+            try:
+                system, tools = self._system(), self._round_tools()
+            finally:
+                self._user_text = said
+            self._model_asked_at = time.monotonic()
+            response = await llm.complete(
+                system=system, messages=[Message("user", [TextPart("ok")])], tools=tools, max_tokens=1
+            )
+            self.turns.add_spend("warm", getattr(response.usage, "cost_usd", 0.0) or 0.0)
+        except Exception:
+            log.info("the model warm-up did not go through", exc_info=True)
+        finally:
+            self._warming = False
 
     def _companion_tools(self) -> list:
         """The tools for this turn. 3D is only on the table when they asked for it: a normal
@@ -4236,14 +4290,9 @@ class Brain:
                 return {"stop": "interrupted", "needs_more": False}
             await self.set_state("thinking")
             self._say_in_board = False  # a board only takes over the reply of its own round
-            pyxi = self.registry.get("pyxi")
-            system = prompts.system_prompt(
-                pyxi.persona if pyxi else "", self.registry.roster_text()
-            )
-            system += tabwork.prompt(self)  # only while a browser is connected
-            system += tabroute.prompt_note(self.connectors.google)  # connected, but not for mail
-            system += self.connectors.prompt_note()  # LinkedIn and Discord: on offer here, or not
-            system += self.tastes.prompt_note()  # a plan with tastes: never promise a locked one
+            self._lap("told the screen")
+            system = self._system()
+            self._lap("rules")
             now_t = time.time()
             jobs = "\n".join(
                 j.brief()
@@ -4273,6 +4322,9 @@ class Brain:
             known = [f for f, _ in onboarding.basics(self) if "first name" not in f or "Call them" not in memories]
             if known:
                 memories = "\n".join(x for x in (memories, " ".join(known)) if x)
+            self._lap("jobs and memory")
+            clock = (await self._now()) + answers.where_line()
+            self._lap("clock")
             text = prompts.turn_prompt(
                 user_text=cfg["user_text"],
                 history=self.history,
@@ -4306,7 +4358,7 @@ class Brain:
                     )
                     if x
                 ),
-                now=(await self._now()) + answers.where_line(),
+                now=clock,
                 language=self._reply_language(),
                 budget_line=f"spent today ${self.turns.spent_today():.3f} of ${budget.daily_cost_usd:.2f}; this turn ${self._usage.cost_usd:.3f} of ${budget.max_cost_usd:.2f}",
             )
@@ -4316,6 +4368,7 @@ class Brain:
             if getattr(self, "_attached", None) is not None:
                 # The picture they put in the chat box, after the screen: "the last image".
                 parts.append(ImagePart(self._attached.jpeg(768), "image/jpeg"))
+            self._lap("screen text and picture")
             connector_tools = self.connectors.tools()
             early: set[str] = set()
 
@@ -4468,12 +4521,11 @@ class Brain:
             if isinstance(self.llm, StreamingChat):
                 extra = {"on_call": speak_early, "on_partial": as_it_streams}
             self._mark("got ready")
+            self._model_asked_at = time.monotonic()
             response = await self.llm.complete(
                 system=system,
                 messages=[Message("user", parts)],
-                # Reading accounts happens here; anything that sends, books or creates is an
-                # errand: background, checked, approved, and reported in the notch.
-                tools=[*self._companion_tools(), *(t.spec for t in connector_tools if t.info)],
+                tools=self._round_tools(connector_tools),
                 max_tokens=9000,  # a detailed 3D model is a long tool call
                 **extra,
             )
@@ -6025,6 +6077,15 @@ class Brain:
         stages = getattr(self, "_stages", None)
         if stages is not None and len(stages) < 40:
             stages.append((stage, time.monotonic()))
+
+    def _lap(self, stage: str) -> None:
+        """A piece of getting a round ready, noted only when it was slow (a quarter of a
+        second or more), so the log line of a slow turn names it. Live, 1 December, every
+        round spent about a second "getting ready" on the founder's PC and nothing in the
+        line said on what; the same code takes a hundredth of that in the tests."""
+        stages = getattr(self, "_stages", None)
+        if stages and time.monotonic() - stages[-1][1] >= 0.25:
+            self._mark(stage)
 
     def _where_the_time_went(self) -> str:
         """'looked 5.8s, asked the model 0.1s, model answered 2.2s, spoke 21.0s'."""
@@ -7705,7 +7766,8 @@ ACTS = (CAN_REFUSE - {"ask_sheet", "guide"}) | {
 }  # fmt: skip
 _HAS_PRICE = re.compile(r"[$£€]\s?\d|\d\s?(?:dollars|bucks)", re.I)
 OPENER_WORDS = 10  # a line said before a lookup: this short, or it is "On it."
-EARLY_WORDS = 12  # a first sentence this short is spoken as it arrives; a longer one waits
+WARM_AFTER_S = 55 * 60  # the model's cache lasts an hour from its last read (stream_llm.cache_for)
+EARLY_WORDS = 12# a first sentence this short is spoken as it arrives; a longer one waits
 SAY_LIMIT = {False: (3, 2), True: (6, 5)}  # sentences a turn, and of them the answer's
 _ASKS_LONG = re.compile(
     r"(?i)\b(?:explain|describe|summar(?:y|ise|ize|ies)|tell me (?:more|about|everything|a story|"
@@ -7985,7 +8047,9 @@ def make_chat_llm(settings: PyxiSettings) -> LLMProvider:
     from otto.config import infer_provider
 
     if not settings.local_mode and infer_provider(settings.model) == "openrouter":
-        return StreamingChat(settings.model, reasoning=thinking_for(settings.thinking))  # type: ignore[return-value]
+        return StreamingChat(  # type: ignore[return-value]
+            settings.model, reasoning=thinking_for(settings.thinking), cache_ttl=cache_for(settings.model)
+        )
     return make_llm(settings)
 
 

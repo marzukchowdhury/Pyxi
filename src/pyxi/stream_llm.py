@@ -35,14 +35,28 @@ OnCall = Callable[[ToolCall], Awaitable[None]]
 OnPartial = Callable[[int, str, str], Awaitable[None]]  # (index, tool name, arguments so far)
 
 
+def cache_for(model: str) -> str:
+    """How long the conversation model keeps the tools and system prompt: an hour for Claude.
+
+    Measured on the founder's own turns, 1 December: a question within five minutes of the
+    last took 5.2 s and $0.002 a round; one after a longer pause took 7.7 s and $0.010, because
+    the five-minute cache had lapsed and some 60,000 tokens were read afresh. People pause.
+    An hour's cache costs 2x to write (1.25x for five minutes) and every read renews it."""
+    name = (model or "").lower()
+    return "1h" if "claude" in name or name.startswith("anthropic/") else ""
+
+
 class StreamingChat:
     """OpenRouter chat completions, streamed, with the system prompt cached."""
 
-    def __init__(self, model: str, reasoning: dict[str, Any] | None = None) -> None:
+    def __init__(self, model: str, reasoning: dict[str, Any] | None = None, cache_ttl: str = "") -> None:
         """``reasoning``: OpenRouter's reasoning setting, e.g. {"effort": "low"} (models that
-        always think, like the 3D builder's, otherwise think at length before answering)."""
+        always think, like the 3D builder's, otherwise think at length before answering).
+        ``cache_ttl``: "1h" keeps the cached tools and system prompt for an hour, not the
+        usual five minutes (Claude models only; see ``cache_for``)."""
         self.model = model
         self.reasoning = reasoning
+        self.cache_ttl = cache_ttl
         self.client = openai.AsyncOpenAI(
             api_key=os.getenv("OPENROUTER_API_KEY") or "missing-openrouter-key",
             # The beta routes through its own server (pyxi.cloud); otherwise straight to OpenRouter.
@@ -70,7 +84,14 @@ class StreamingChat:
                 {
                     "role": "system",
                     "content": [
-                        {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+                        {
+                            "type": "text",
+                            "text": system,
+                            "cache_control": {
+                                "type": "ephemeral",
+                                **({"ttl": ttl} if (ttl := getattr(self, "cache_ttl", "")) else {}),
+                            },
+                        }
                     ],
                 },
                 *[_to_openai(m) for m in messages],
