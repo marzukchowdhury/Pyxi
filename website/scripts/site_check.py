@@ -10,7 +10,8 @@ and that every internal link and every file a page asks for is in dist/. Then th
 move: the 3D stage, the heart clip and the film with sound, lights off, the Ctrl + Alt bar, the
 receipt, the changelog's headings, the plan pressed on the pricing page reaching /signed-in, and the
 account page signed out and (with a made-up server) signed in.
-Also reads dist/sitemap.xml and looks through dist/ and the sources for addresses that must not ship.
+Also reads dist/sitemap.xml and looks through dist/ and the sources for addresses that must not ship,
+and reads what the built pages promise about plans (the trial, what every plan has, the tastes).
 Screenshots go to .shots/site/. Exits 1 if anything failed.
 
 It uses the installed Edge or Chrome when there is one, because the film is H.264, which
@@ -484,8 +485,51 @@ def files() -> None:
         print("   no /drafts/, drafts/d, .pyxi/ folder, Windows user path or dev-server address in dist/ or the sources")
 
 
+def offer() -> None:
+    """What the pages promise about plans. Every plan has the heart of Pyxi; Google's voices, 3D
+    models, routines and integrations beyond Google come with Pro and Max; the trial and Starter
+    get one taste of each. No page may still say the trial is Pro, or that every plan does
+    everything."""
+    print("== the offer, as the pages state it")
+    words = lambda name: re.sub(r"\s+", " ", html_text((DIST / f"{name}.html").read_text(encoding="utf-8")))  # noqa: E731
+    old = re.compile(r"(trial|days) of Pro\b|does everything|only thing that differs|differ only in|differ in one thing|Most popular", re.I)
+    for name in PAGES + HIDDEN:
+        for m in old.finditer(words(name)):
+            fail(f"{name}: still says {m.group(0)!r}")
+    js = " ".join(f.read_text(encoding="utf-8", errors="replace") for f in (DIST / "assets").glob("*.js") if f.stat().st_size < 400_000)
+    for m in old.finditer(js):
+        fail(f"a script still says {m.group(0)!r}")
+    pricing = words("pricing")
+    must = {
+        "pricing": ["Try Pyxi free for 7 days", "In every plan", "Comes with Pro and Max", "your first 15 spoken lines", "your first build", "one routine, for its first three runs", "one connection, for 48 hours", "A taste is yours once", "$9", "$19", "$49", "$90", "$180", "$468"],
+        "index": ["Try Pyxi free for 7 days", "the trial and Starter include a taste of each"],
+        "faq": ["What do I get in the trial?", "What is a taste?", "What happens when a taste runs out?"],
+        "terms": ["Some features need Pro or Max", "A taste is one-time."],
+    }
+    for name, wants in must.items():
+        text = words(name)
+        for want in wants:
+            if want not in text:
+                fail(f"{name}: does not say {want!r}")
+    raw = (DIST / "pricing.html").read_text(encoding="utf-8")
+    plans = re.findall(r'class="tile plan[^"]*" data-plan="(\w+)"', raw)
+    rows = len(re.findall(r'<span class="sip">', raw))
+    print(f"   pricing: plans {plans}, {rows} tasted features in the table, {len(pricing)} characters of text")
+    if plans != ["starter", "pro", "max"] or rows != 4:
+        fail(f"pricing: plans {plans}, tasted rows {rows}")
+
+
+def html_text(page: str) -> str:
+    """A page's words: tags out, entities read."""
+    import html as _html
+
+    body = re.sub(r"<(script|style)\b.*?</\1>", " ", page, flags=re.S)
+    return _html.unescape(re.sub(r"<[^>]+>", " ", body))
+
+
 async def main() -> None:
     files()
+    offer()
     async with async_playwright() as p:
         browser = None
         for channel in ("msedge", "chrome", None):

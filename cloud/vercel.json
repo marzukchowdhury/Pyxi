@@ -6,6 +6,7 @@
   "rewrites": [
     { "source": "/api/health", "destination": "/api/config?health=1" },
     { "source": "/api/admin/switch", "destination": "/api/admin/revoke?switch=1" },
-    { "source": "/api/v1/audio/speech", "destination": "/api/v1/chat/completions?speak=1" }
+    { "source": "/api/v1/audio/speech", "destination": "/api/v1/chat/completions?speak=1" },
+    { "source": "/api/taste", "destination": "/api/me?taste=1" }
   ]
 }

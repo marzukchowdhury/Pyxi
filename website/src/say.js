@@ -425,7 +425,7 @@ const LINES = {
   ],
   pricing: [
     "Tells: If you were asking how much: free for 7 days with no card, then from $9 a month.",
-    "Tells: The plans differ in one thing only, the size of the monthly allowance. Every plan does everything.",
+    "Tells: Every plan answers, points and has the teammates. Pro and Max add Google's voices, 3D models, routines and integrations beyond Google.",
     "Tells: And if you change your mind, ask within 14 days of a charge and that charge is refunded.",
   ],
   faq: [

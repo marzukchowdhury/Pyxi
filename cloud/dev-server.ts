@@ -18,7 +18,7 @@ registerHooks({
     }
   },
 });
-const { chat, configFromEnv, joinRequest, json, me, revoke } = await import("./lib/beta.ts");
+const { chat, configFromEnv, joinRequest, json, me, revoke, tasteRequest } = await import("./lib/beta.ts");
 const { adminAccount, config, signIn, signInWeb, signOut } = await import("./lib/accounts.ts");
 const { checkout, portal, stripeFromConfig, webhook } = await import("./lib/billing.ts");
 const { googleKeys } = await import("./lib/google.ts");
@@ -52,6 +52,8 @@ createServer(async (req, res) => {
   let response: Response;
   if (req.url === "/api/join" && post) {
     response = await joinRequest(store, cfg, request);
+  } else if (req.url === "/api/taste" && post) {
+    response = await tasteRequest(store, cfg, request, stripe);
   } else if (req.url === "/api/me") {
     response = await me(store, cfg, request);
   } else if (req.url === "/api/config") {

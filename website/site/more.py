@@ -150,8 +150,8 @@ CHANGES = [
         ("Fixed", ["Pyxi no longer asks before every tab it closes.", "It sees menus that open on busy pages.", "Charts made from totals have the right numbers.", "It says how far it got when a job in a browser tab runs long."]),
         ("Better", ["Scout answers from web search when a site blocks it.", "If Google is not connected, email and calendar requests are done in your own browser tab.", "A trial that is getting good use is shown the plans once."]),
     ]),
-    ("0.1.16", "27 November 2026", "Plans, and a free trial of Pro.", [
-        ("New", ["Sign in with Google to start a free trial of Pro, then choose Starter, Pro or Max inside Pyxi. You pay on Stripe's own page.", "The plan you press on the website's pricing page is kept ready for you.", "Meeting notes without a bot.", "Live captions with translation.", "Dictation anywhere.", "A photo made into a 3D model.", "Slide decks from Ledger."]),
+    ("0.1.16", "27 November 2026", "Plans, and a free trial.", [
+        ("New", ["Sign in with Google to start a free trial, then choose Starter, Pro or Max inside Pyxi. You pay on Stripe's own page.", "The plan you press on the website's pricing page is kept ready for you.", "Meeting notes without a bot.", "Live captions with translation.", "Dictation anywhere.", "A photo made into a 3D model.", "Slide decks from Ledger."]),
         ("Better", ["Every failure now says what happened and what to do next."]),
     ]),
     ("0.1.15", "25 November 2026", "Maps picks fit the day you asked for.", [

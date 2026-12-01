@@ -346,13 +346,14 @@ describe("the beta server keeps nothing it doesn't need", () => {
       expect(everything.split("anna@example.com").length - 1).toBe(1); // the email: once, in the account
 
       const kinds = new Set([...store.data.keys()].map((k) => k.split(":")[0]));
-      expect([...kinds].sort()).toEqual(["acct", "cus", "email", "evt", "rl", "spend", "tok"]);
+      expect([...kinds].sort()).toEqual(["acct", "cus", "email", "evt", "fun", "rl", "spend", "tok"]);
       const shapes = new Set([...store.data.keys()].map((k) => k.replace(/[0-9a-f]{24,}/g, "<hash>").replace(/\d{4}-\d\d(-\d\d)?/, "<date>").replace(/evt_test_\d+/, "<event>").replace(/:\d{6}$/, ":<hour>").replace(/:\d{8}$/, ":<minute>")));
       expect([...shapes].sort()).toEqual([
         "acct:108000000000000000001",
         "cus:cus_test1",
         "email:<hash>",
         "evt:<event>",
+        "fun:108000000000000000001",
         "rl:auth:<hash>:<hour>",
         "rl:bill:<hash>:<hour>",
         "rl:chat:<hash>:<minute>",
@@ -366,6 +367,8 @@ describe("the beta server keeps nothing it doesn't need", () => {
       expect(Object.keys(record).sort()).toEqual([
         "cancels", "created", "customer", "email", "erased", "past_due_since", "period_end", "plan", "revoked", "status", "sub", "subscription", "trial_ends",
       ]);
+      // The founder's funnel: day stamps and the first plan paid for, nothing else.
+      expect(JSON.parse(store.data.get("fun:108000000000000000001")!)).toEqual({ first: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), checkout: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), paid: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), paid_plan: "pro" });
       const toks = [...store.data.entries()].filter(([k]) => k.startsWith("tok:"));
       expect(toks.length).toBe(1); // the signed-out device's is gone
       expect(JSON.parse(toks[0][1])).toEqual({ acct: "108000000000000000001", created: expect.any(Number), seen: expect.any(Number) });

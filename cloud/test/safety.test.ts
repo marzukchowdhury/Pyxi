@@ -294,6 +294,35 @@ describe("the founder's switches", () => {
     expect((await flip(store, { block_version: "latest" })).status).toBe(400);
   });
 
+  it("an early build (0.1.25-beta.1) can be blocked on its own: it and its release are different versions", async () => {
+    const store = new MemoryStore();
+    const token = await signedIn(store);
+    const from = (version: string) => ask(store, token, paidCfg, net().fetchImpl, { "X-Pyxi-Version": version });
+    // Blocking the early build stops it, and nothing else: not its release, not the next early build.
+    expect(await (await flip(store, { block_version: "v0.1.25-beta.1" })).json()).toEqual({ ok: true, paused: false, blocked_versions: ["0.1.25-beta.1"] });
+    expect((await from("0.1.25-beta.1")).status).toBe(426);
+    expect((await from("v0.1.25-beta.1")).status).toBe(426);
+    for (const other of ["0.1.25", "0.1.25-beta.2", "0.1.25-beta.10", "0.1.24"]) expect((await from(other)).status, other).toBe(200);
+    expect((await switches(store)).blocked).toEqual(["0.1.25-beta.1"]);
+    // The other way round: blocking the release leaves its early builds alone.
+    await flip(store, { unblock_version: "0.1.25-beta.1" });
+    expect(await (await flip(store, { block_version: "0.1.25" })).json()).toMatchObject({ blocked_versions: ["0.1.25"] });
+    expect((await from("0.1.25")).status).toBe(426);
+    expect((await from("0.1.25-beta.1")).status).toBe(200);
+    // Both at once, and each comes off on its own.
+    await flip(store, { block_version: "0.1.25-beta.1" });
+    expect((await switches(store)).blocked).toEqual(["0.1.25", "0.1.25-beta.1"]);
+    await flip(store, { unblock_version: "0.1.25" });
+    expect((await switches(store)).blocked).toEqual(["0.1.25-beta.1"]);
+    // Only that one shape of suffix is a version.
+    for (const bad of ["0.1.25-beta", "0.1.25-beta.", "0.1.25-rc.1", "0.1.25-beta.1.2", "0.1.25-beta.12345", "0.1.25 -beta.1", "0.1-beta.1"])
+      expect((await flip(store, { block_version: bad })).status, bad).toBe(400);
+    // The founder's command takes the same form.
+    expect(switchBodyFor("block-version", "0.1.25-beta.1")).toEqual({ block_version: "0.1.25-beta.1" });
+    expect(switchBodyFor("unblock-version", "v0.1.25-beta.1")).toEqual({ unblock_version: "v0.1.25-beta.1" });
+    for (const bad of ["0.1.25-beta", "0.1.25-rc.1", "0.1.25-beta.1.2"]) expect(switchBodyFor("block-version", bad)).toBeNull();
+  });
+
   it("the admin command sends the right body to the right route", async () => {
     expect(switchBodyFor("switches")).toEqual({});
     expect(switchBodyFor("pause")).toEqual({ pause: true });
@@ -446,6 +475,7 @@ describe("two routes share a function with another (Vercel's free plan allows tw
       { source: "/api/health", destination: "/api/config?health=1" },
       { source: "/api/admin/switch", destination: "/api/admin/revoke?switch=1" },
       { source: "/api/v1/audio/speech", destination: "/api/v1/chat/completions?speak=1" },
+      { source: "/api/taste", destination: "/api/me?taste=1" },
     ]);
     expect(wantsSpeak(post("/api/v1/audio/speech", {}))).toBe(true);
     expect(wantsSpeak(post("/api/v1/chat/completions?speak=1", {}))).toBe(true);

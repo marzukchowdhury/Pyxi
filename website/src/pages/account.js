@@ -12,9 +12,9 @@ import "./account.css";
 import { PLAN_NAMES, readPick } from "../pick.js";
 
 const PLANS = [
-  { id: "starter", for: "For the odd question and a few errands.", month: 9, year: 90 },
-  { id: "pro", for: "For using Pyxi through the working day.", month: 19, year: 180 },
-  { id: "max", for: "For handing Pyxi real work, all day.", month: 49, year: 468 },
+  { id: "starter", for: "For the odd question and a few errands. Includes a taste of what Pro adds.", month: 9, year: 90 },
+  { id: "pro", for: "Everything Pyxi does: adds Google's voices, 3D models, routines and integrations beyond Google.", month: 19, year: 180 },
+  { id: "max", for: "Everything in Pro, with the biggest allowance.", month: 49, year: 468 },
 ];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const OFFLINE = "That didn't reach Pyxi's server. Check your internet and try again.";
@@ -31,7 +31,7 @@ export function planLine(a) {
   const when = friendlyDate(a.renews_at);
   if (a.status === "trial") {
     const ends = friendlyDate(a.trial_ends_at);
-    return `7-day trial of Pro${ends ? `, ends on ${ends}` : ""}`;
+    return `7-day free trial${ends ? `, ends on ${ends}` : ""}`;
   }
   if (a.status === "ended" || !name) return a.trial_ends_at ? "Your trial has ended" : "Your plan has ended";
   if (a.status === "past_due") return `${name} plan. Your last payment didn't go through`;
@@ -76,7 +76,9 @@ function init() {
     const box = $("acct-plans");
     box.textContent = "";
     for (const p of PLANS) {
-      const tag = pick && pick.plan === p.id ? "Your pick" : p.id === "pro" && (account.status === "trial" || account.trial_ends_at) ? (account.status === "trial" ? "Your trial is on this" : "What your trial was on") : "";
+      // The trial is not a plan (it has every plan's heart and a taste of what Pro and Max
+      // add), so no row is marked as "your trial": only the plan they pressed on the pricing page.
+      const tag = pick && pick.plan === p.id ? "Your pick" : "";
       const row = document.createElement("div");
       row.className = `acct-plan${(pick ? pick.plan === p.id : p.id === "pro") ? " lit" : ""}`;
       const text = document.createElement("div");

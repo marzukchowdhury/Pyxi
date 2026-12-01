@@ -6,6 +6,7 @@ import type { Config, PaidPlan } from "./beta.js";
 import { alert } from "./alert.js";
 import { type KeySource, verifyGoogleIdToken } from "./google.js";
 import type { Store } from "./store.js";
+import { type Features, featuresOf, funnel, funnelRange } from "./tastes.js";
 import { bearer, fail, json, overLimit, randomToken, sameSecret, sha256, tooMany } from "./util.js";
 
 export const TRIAL_DAYS = 7;
@@ -67,6 +68,9 @@ export interface AccountView {
   allowance: { used_usd: number; limit_usd: number; resets_at: string | null };
   /** The founder has let this account ask Google for its mailbox too (see mailKey). */
   mail_access: boolean;
+  /** What the plan may use of the four paid features (lib/tastes.ts): "yes", a "taste" with
+   * what is left of it, or "no". An app from before this was added never reads it. */
+  features: Features;
 }
 
 export async function accountOf(store: Store, sub: string): Promise<AccountRecord | null> {
@@ -160,6 +164,7 @@ export async function accountView(store: Store, cfg: Config, acct: AccountRecord
     cancels: paid && acct.cancels,
     allowance: { used_usd, limit_usd, resets_at },
     mail_access: acct.email ? Boolean(await store.get(await mailKey(acct.email))) : false,
+    features: await featuresOf(store, cfg, acct, now),
   };
 }
 
@@ -292,9 +297,10 @@ export async function signOut(store: Store, req: Request): Promise<Response> {
 /** Who has signed up, for the founder ({"signups": true} on the admin route; admin.ts
  * "signups"): how many accounts there are and where they stand, how many arrived today and
  * in the last 7 and 30 days, and the fifty newest with their email, when they signed up and
- * their plan. Nothing here is new information: it is the accounts the server already keeps,
- * read in one go instead of one email at a time. */
-export async function signups(store: Store, cfg: Config, now = Date.now()) {
+ * their plan. With it, the funnel (lib/tastes.ts): of the accounts made between two days, how
+ * many asked something, came back another day, used each taste, met each lock, opened a
+ * payment page and paid. The funnel is counts only. */
+export async function signups(store: Store, cfg: Config, now = Date.now(), from?: unknown, to?: unknown) {
   const keys = await store.keys("acct:", 5000);
   const all: AccountRecord[] = [];
   for (let i = 0; i < keys.length; i += 25) {
@@ -313,7 +319,16 @@ export async function signups(store: Store, cfg: Config, now = Date.now()) {
     const s = standing(a, cfg, now);
     return { email: a.email, signed_up: new Date(a.created).toISOString(), plan: s.plan, status: s.status };
   });
-  return { ok: true, accounts: live.length, today: count(DAY_MS), last_7_days: count(7 * DAY_MS), last_30_days: count(30 * DAY_MS), where_they_stand: by, newest };
+  return {
+    ok: true,
+    accounts: live.length,
+    today: count(DAY_MS),
+    last_7_days: count(7 * DAY_MS),
+    last_30_days: count(30 * DAY_MS),
+    where_they_stand: by,
+    funnel: await funnel(store, live, funnelRange(from, to, now)),
+    newest,
+  };
 }
 
 /** POST /api/admin/account (Bearer ADMIN_TOKEN), for the founder (cloud/admin.ts calls it):
@@ -326,7 +341,7 @@ export async function adminAccount(store: Store, cfg: Config, req: Request): Pro
   if (!cfg.adminToken) return json({ error: "not found" }, 404);
   if (!(await sameSecret(bearer(req), cfg.adminToken))) return json({ error: "not allowed" }, 403);
   const body = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
-  if (body.signups === true) return json(await signups(store, cfg));
+  if (body.signups === true) return json(await signups(store, cfg, Date.now(), body.from, body.to));
   const email = String(body.email ?? "").trim().toLowerCase();
   if (!email.includes("@")) return json({ error: 'Send {"email": "..."}.' }, 400);
   const sub = await store.get(await emailKey(email));
@@ -378,6 +393,9 @@ export async function adminAccount(store: Store, cfg: Config, req: Request): Pro
       return json({ error: "This account has a running plan. Cancel it in Stripe first, then erase." }, 409);
     await store.del(await emailKey(acct.email));
     if (acct.customer) await store.del(`cus:${acct.customer}`);
+    // The founder's day stamps for this account go too. The tastes used stay, as the trial
+    // clock does: signing in again must not bring them back.
+    await store.del(`fun:${acct.sub}`);
     acct = { ...acct, email: "", customer: "", subscription: "", period_end: 0, cancels: false, past_due_since: 0, plan: "trial", status: "trial", erased: now };
     await saveAccount(store, acct);
     return json({ ok: true, did: "erased: the email and Stripe ids are gone; the trial clock stays" });

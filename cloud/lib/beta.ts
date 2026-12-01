@@ -7,6 +7,7 @@ import { alert, alertUrl, crossed } from "./alert.js";
 import { reconcile } from "./billing.js";
 import type { Stripe } from "./stripe.js";
 import type { Store } from "./store.js";
+import { mark, taste } from "./tastes.js";
 import { bearer, clientIp, json, randomToken, sameSecret, sha256 } from "./util.js";
 
 export { clientIp, json };
@@ -164,7 +165,9 @@ export interface Switches {
   paused: string;
   blocked: string[];
 }
-const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+// A release, or an early build of one ("0.1.25-beta.1"). The two are different versions:
+// blocking one never blocks the other, because a version is only ever compared whole.
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-beta\.\d{1,4})?$/;
 export const PAUSED_WORDS = "Pyxi is paused for a short while. We're working on it. Please try again later.";
 export const UPDATE_WORDS = "This version of Pyxi has a problem. Update Pyxi to carry on.";
 
@@ -200,7 +203,7 @@ export async function adminSwitch(store: Store, cfg: Config, req: Request): Prom
   for (const [key, on] of [["block_version", true], ["unblock_version", false]] as const) {
     if (body[key] === undefined) continue;
     const v = String(body[key]).trim().replace(/^v/i, "");
-    if (!VERSION.test(v)) return json({ error: `"${key}" is a version like 0.1.23.` }, 400);
+    if (!VERSION.test(v)) return json({ error: `"${key}" is a version like 0.1.23, or an early build like 0.1.23-beta.1.` }, 400);
     now.blocked = now.blocked.filter((b) => b !== v);
     if (on) now.blocked.push(v);
     if (now.blocked.length > 50) return json({ error: "Too many blocked versions." }, 400);
@@ -327,6 +330,26 @@ export async function me(store: Store, cfg: Config, req: Request, stripe: Stripe
   if (who.account) who.account = await reconcile(store, cfg, who.account, stripe);
   const account = who.account ? await accountView(store, cfg, who.account) : null;
   return json({ ...(await usage(store, cfg, who)), account });
+}
+
+/** Is this request for /api/taste? By its own path, or by the mark the rewrite adds (the route
+ * shares a function with /api/me: the plan allows twelve). */
+export function wantsTaste(req: Request): boolean {
+  try {
+    const url = new URL(req.url);
+    return url.pathname.replace(/\/$/, "").endsWith("/taste") || url.searchParams.has("taste");
+  } catch {
+    return false;
+  }
+}
+
+/** POST /api/taste: spend one use of a tasted feature, for the caller's own account
+ * (lib/tastes.ts has the contract). Someone who has just paid is asked about at Stripe first,
+ * as /api/me does, so a late event never costs them a taste they no longer need. */
+export async function tasteRequest(store: Store, cfg: Config, req: Request, stripe: Stripe | null = null): Promise<Response> {
+  const who = await identify(store, req, cfg);
+  if (who?.account) who.account = await reconcile(store, cfg, who.account, stripe);
+  return taste(store, cfg, req, who);
 }
 
 /** POST /api/admin/revoke (Bearer ADMIN_TOKEN), for the founder (cloud/admin.ts calls it):
@@ -457,7 +480,8 @@ export async function admit(
   }
   // One device asking faster than any person or teammate does is a loop or a script.
   const minute = Math.floor(Date.now() / 60_000);
-  if ((await store.incr(`rl:${kind}:${who.id}:${minute}`, 1, 120)) > (kind === "speak" ? cfg.speakPerMinute : cfg.chatPerMinute))
+  const asks = await store.incr(`rl:${kind}:${who.id}:${minute}`, 1, 120);
+  if (asks > (kind === "speak" ? cfg.speakPerMinute : cfg.chatPerMinute))
     return json({ error: { code: "too_fast", message: "Pyxi is being asked too fast. Give it a minute, then try again." } }, 429);
   const all = Number((await store.get(`spend:all:${month()}`)) ?? 0);
   // The monthly cap is for free use. Someone who pays is held to their own plan's allowance
@@ -476,6 +500,10 @@ export async function admit(
       },
       429,
     );
+  // For the founder's funnel: the day an account first asked something, and the first later
+  // day it came back (two dates, nothing about what was asked). Looked at once a minute at
+  // most, on a device's first ask of that minute.
+  if (who.account && asks === 1) await mark(store, who.account.sub, { active: true });
   return who;
 }
 

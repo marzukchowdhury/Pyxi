@@ -10,6 +10,7 @@ import { type AccountRecord, WORDS, accountOf, saveAccount, standing } from "./a
 import { type Config, PAID_PLANS, type PaidPlan, identify } from "./beta.js";
 import type { Store } from "./store.js";
 import { type Stripe, type Subscription, stripeFromKey, validStripeSignature } from "./stripe.js";
+import { mark } from "./tastes.js";
 import { fail, json, overLimit, tooMany } from "./util.js";
 
 const EVENT_TTL = 7 * 86400; // Stripe retries an event for up to three days
@@ -65,6 +66,7 @@ export async function checkout(store: Store, cfg: Config, req: Request, stripe: 
       successUrl: `${cfg.siteUrl}/welcome`,
       cancelUrl: `${cfg.siteUrl}/billing-cancelled`,
     });
+    await mark(store, acct.sub, { checkout: true }); // the founder's funnel: a day stamp, once
     return json({ url });
   } catch {
     return fail(502, "billing_trouble", "The payment page didn't open. Try again in a moment.");
@@ -135,6 +137,11 @@ export function applySubscription(cfg: Config, acct: AccountRecord, sub: Subscri
   return null; // "incomplete" (first payment not finished) grants nothing
 }
 
+/** For the founder's funnel: the day an account's first plan started, and which plan. */
+async function markPaid(store: Store, acct: AccountRecord): Promise<void> {
+  if (acct.status === "active" && acct.plan !== "trial" && acct.plan !== "none") await mark(store, acct.sub, { paid: acct.plan });
+}
+
 const RECONCILE_S = 300; // at most one look at Stripe per account in five minutes
 
 /** Ask Stripe where an account's subscription stands, when what the server has written down
@@ -166,6 +173,7 @@ export async function reconcile(store: Store, cfg: Config, acct: AccountRecord, 
     const next = applySubscription(cfg, acct, found, now);
     if (next && next !== "unknown_price") {
       await saveAccount(store, next);
+      await markPaid(store, next);
       return next;
     }
   } catch {
@@ -259,7 +267,10 @@ export async function webhook(store: Store, cfg: Config, req: Request, stripe: S
         await alert(store, cfg.alertUrl, "unknown_price", "a subscription has a price that isn't one of the six set for Pyxi. Whoever paid has no plan until the STRIPE_PRICE settings are put right.", 3600, fetchImpl);
         return fail(500, "unknown_price", "This subscription's price isn't one of the six set for Pyxi.");
       }
-      if (next) await saveAccount(store, next);
+      if (next) {
+        await saveAccount(store, next);
+        await markPaid(store, next);
+      }
     }
   } else if (event.type === "charge.refunded" || event.type === "charge.dispute.created") {
     const ended = await moneyBack(store, event, stripe);

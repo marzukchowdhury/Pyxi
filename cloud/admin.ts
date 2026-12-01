@@ -16,7 +16,8 @@
 //   ADMIN_TOKEN=... node admin.ts revoke-mail anna@example.com      take that back
 //   ADMIN_TOKEN=... node admin.ts set-allowance anna@example.com 5  let them spend up to $5 (0: back to the plan's)
 //
-//   ADMIN_TOKEN=... node admin.ts signups                  who has signed up: totals, and the fifty newest
+//   ADMIN_TOKEN=... node admin.ts signups                  who has signed up: totals, the funnel for the last 30 days, and the fifty newest
+//   ADMIN_TOKEN=... node admin.ts signups 2026-12-01 2026-12-31   the same, with the funnel for accounts made between those days
 //
 //   ADMIN_TOKEN=... node admin.ts switches                 what is paused or blocked now
 //   ADMIN_TOKEN=... node admin.ts pause                    stop every reply (an incident); "pause <sentence>" says it your way
@@ -32,7 +33,7 @@ export const USAGE =
   "usage: node admin.ts revoke-all | revoke-user <id> | revoke-code <CODE> | restore-all | restore-user <id> | restore-code <CODE>\n" +
   "       node admin.ts account <email> | extend-trial <email> <days> | revoke-account <email> | restore-account <email> | erase-account <email>\n" +
   "       node admin.ts grant-mail <email> | revoke-mail <email> | set-allowance <email> <usd>\n" +
-  "       node admin.ts signups\n" +
+  "       node admin.ts signups [from YYYY-MM-DD] [to YYYY-MM-DD]\n" +
   "       node admin.ts switches | pause [sentence] | resume | block-version <version> | unblock-version <version>";
 
 /** The switch route's body for a command, or null if the command isn't one. */
@@ -47,7 +48,8 @@ export function switchBodyFor(command: string, arg = ""): Record<string, unknown
       return { pause: false };
     case "block-version":
     case "unblock-version":
-      return /^v?\d+\.\d+\.\d+$/i.test(what) ? { [command.replace("-", "_")]: what } : null;
+      // A release ("0.1.23") or an early build of one ("0.1.23-beta.1"), as the server takes them.
+      return /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-beta\.\d{1,4})?$/i.test(what) ? { [command.replace("-", "_")]: what } : null;
     default:
       return null;
   }
@@ -93,6 +95,14 @@ export function accountBodyFor(command: string, email = "", extra = ""): Record<
   }
 }
 
+/** The account route's body for "signups": on its own, or with the two days the funnel covers
+ * (one day alone is where it starts; it then runs to today). Null if a day isn't a date. */
+export function signupsBodyFor(from = "", to = ""): Record<string, unknown> | null {
+  const day = (v: string) => /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v));
+  if ((from && !day(from)) || (to && !day(to))) return null;
+  return { signups: true, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
 export async function run(
   argv: string[],
   env: Record<string, string | undefined>,
@@ -100,7 +110,7 @@ export async function run(
   out: (line: string) => void = console.log,
 ): Promise<number> {
   const [command = "", arg = "", extra = ""] = argv;
-  const account = command === "signups" ? { signups: true } : accountBodyFor(command, arg, extra);
+  const account = command === "signups" ? signupsBodyFor(arg, extra) : accountBodyFor(command, arg, extra);
   const flip = account ? null : switchBodyFor(command, command === "pause" ? argv.slice(1).join(" ") : arg);
   const body = account ?? flip ?? bodyFor(command, arg);
   if (!body) {

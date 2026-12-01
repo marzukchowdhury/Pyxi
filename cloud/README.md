@@ -3,7 +3,8 @@
 A tiny Vercel project that lets people run Pyxi without an API key. It holds the founder's OpenRouter key, and:
 
 - swaps invite codes for tokens (the beta testers);
-- signs people in with Google, gives each account a 7-day trial of Pro with no card, then a paid plan through Stripe;
+- signs people in with Google, gives each account a 7-day trial with no card, then a paid plan through Stripe;
+- says what each plan may use: four features come with Pro and Max, and the trial and Starter get one taste of each (see [What a plan may use](#what-a-plan-may-use));
 - passes each user's model calls to OpenRouter;
 - keeps every tester inside a daily allowance, every account inside its plan's monthly allowance, and the whole service inside a monthly cap.
 
@@ -20,9 +21,13 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `spend:trial:<Google account id>` | what the account spent over its trial | with the account |
 | `spend:acct:<Google account id>:<month>` | what the account spent that month | about 40 days |
 | `spend:all:<month>` | the whole service's cost that month | about 40 days |
+| `taste:<Google account id>:voice`, `:models`, `:runs` | how much of each taste the account has used: lines spoken in Google's voices, 3D models built, runs of its routine (three counts) | with the account, and after it is erased, so signing in again can't bring a taste back |
+| `taste:<Google account id>:routine`, `:integration` | which routine and which integration the taste is for (a short hash of the app's own id for it, never its name), and when it was first used | the same |
+| `taste:<Google account id>:id:<hash>` | that one use of a taste was already counted, so a retry isn't counted twice (at most four per account) | the same |
+| `fun:<Google account id>` | the founder's funnel, as dates only: the day of the account's first request and of the first later day it came back, the day each taste was first used and each lock first met, the day a payment page was first opened, the day a plan first started and which plan | until erased |
 | `evt:<Stripe event id>` | that this Stripe event was already handled (nothing from inside the event) | 7 days |
 | `rl:join:<hash of the IP address>:<hour>`, `rl:auth:...`, `rl:bill:...` | join, sign-in and payment-page tries from one address in that hour | 1 hour |
-| `rl:chat:<token hash>:<minute>` | how many model calls that device made in that minute (at most `CHAT_PER_MINUTE`, 90 unless set) | 2 minutes |
+| `rl:chat:<token hash>:<minute>`, `rl:speak:...`, `rl:taste:...` | how many model calls that device made in that minute (at most `CHAT_PER_MINUTE`, 90 unless set), how many spoken lines, and how many asks of `/api/taste` | 2 minutes |
 | `recon:<account id>` | that Stripe was asked about this account's subscription in the last five minutes | 5 minutes |
 | `mail:<hash of an email address>` | that the founder let this address connect Gmail (`admin.ts grant-mail`) | until taken back |
 | `allow:<hash of an email address>` | a bigger allowance the founder gave this address, in USD (`admin.ts set-allowance`) | until taken back |
@@ -40,7 +45,9 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `POST /api/join` `{"code": "..."}` | Invite code → `{"token": "pyxi_..."}`. Each code works on `USES_PER_CODE` devices |
 | `POST /api/auth/google` `{"id_token": "..."}` | A Google sign-in → `{"token": "pyxi_...", "account": {...}}`. The first one makes the account and starts the trial. 401 `bad_sign_in` |
 | `POST /api/auth/signout` | This device's token stops working. Other devices carry on |
-| `GET /api/me` | Today's spend and what's left, for the caller only, their short device id (`user`), and `account` (null for a tester's device) |
+| `GET /api/me` | Today's spend and what's left, for the caller only, their short device id (`user`), and `account` (null for a tester's device). `account.features` says what the plan may use |
+| `POST /api/taste` `{"feature", "id", "item"?, "claim_only"?}` | Spend one use of a tasted feature before using it: a 3D build, a routine's run, an integration's connection. 402 `taste_used`, `taste_other`. See [What a plan may use](#what-a-plan-may-use) |
+| `POST /api/v1/audio/speech` `{"input", "voice", "instructions"?}` | One line of a reply, spoken in one of Google's voices, as a WAV. Counted against the allowance. 402 `voice_taste_used` once a trial or Starter account has heard its 15 lines |
 | `POST /api/billing/checkout` `{"plan": "starter"/"pro"/"max", "yearly": bool}` | `{"url"}` of a Stripe Checkout page for the caller's account. 503 `billing_off` until Stripe is set up |
 | `POST /api/billing/portal` | `{"url"}` of Stripe's own page: change plan or card, cancel, receipts. 409 `no_subscription` |
 | `POST /api/billing/webhook` | Stripe's events, signature checked → `{"received": true}` |
@@ -55,11 +62,74 @@ Nobody ever sees someone else's usage or account: every count is keyed by a hash
 How accounts work:
 
 - One account per Google account, on any number of devices, each device with its own token.
-- The trial is 7 days of Pro from the first sign-in, with `TRIAL_LIMIT_USD` of model cost for the whole trial. It never starts again: not by signing out and in, not from a second device, and not after the founder erases the account.
+- The trial is 7 days from the first sign-in, with `TRIAL_LIMIT_USD` of model cost for the whole trial. It never starts again: not by signing out and in, not from a second device, and not after the founder erases the account.
 - A paid plan has a monthly allowance (`STARTER_LIMIT_USD`, `PRO_LIMIT_USD`, `MAX_LIMIT_USD`) that refills on the 1st of each month (UTC).
 - The plan an account is on only ever comes from Stripe. On every Stripe event the server asks Stripe what the subscription is now and writes that down, so events in the wrong order or sent twice do no harm, and nothing in a request can raise a plan.
 - If a payment fails, Pyxi keeps working for `GRACE_DAYS` (default 3), then chat answers `payment_failed` until the card is fixed.
 - If Stripe's news of a renewal never arrives, the plan stops `GRACE_DAYS` after the paid period ran out, rather than running free.
+
+## What a plan may use
+
+Everyone, the trial included, gets the heart of Pyxi: asking about the screen, being shown where to click, spoken answers with cards, and teammates working in the background. Four features come with Pro and Max. The trial and Starter get one taste of each, then it locks with an offer to move up:
+
+| Feature (its name in the API) | The taste |
+|---|---|
+| Google's voices (`cloud_voice`) | the first 15 spoken lines |
+| 3D models (`models_3d`) | the first build |
+| Routines (`routines`) | one routine, for its first three runs |
+| Integrations beyond Google (`integrations`) | one connection, for 48 hours from its first use |
+
+A taste belongs to the account and is used once, ever. It is counted here, so a new device, a fresh install, a longer trial from the founder, a plan that came and went, or being erased and signing in again never bring one back. (A second Google account is a second account: `TRIALS_PER_DEVICE` is what limits those.)
+
+`lib/tastes.ts` has the whole rule as one function, `entitlements`:
+
+| Where the account stands | `cloud_voice` | `models_3d` | `routines` | `integrations` |
+|---|---|---|---|---|
+| Trial | taste | taste | taste | taste |
+| Starter | taste | taste | taste | taste |
+| Pro, Max | yes | yes | yes | yes |
+| Payment failed, inside `GRACE_DAYS` | what the plan gave | the same | the same | the same |
+| Payment failed, grace over | no | no | no | no |
+| Trial over or plan ended | no | no | no | no |
+| Invite-code tester (no account) | yes | yes | yes | yes |
+
+Starter's tastes are the trial's: what was used on the trial is used. An invite-code tester has no account to count against and no plan to move up to, so nothing is locked for them; that ends with the invite-code beta.
+
+**What the app is told.** `account.features`, in `GET /api/me` and in the sign-in reply, has one entry per feature. An app from before this never reads it.
+
+```json
+"features": {
+  "cloud_voice":  {"access": "taste", "left": 15, "of": 15, "unit": "lines"},
+  "models_3d":    {"access": "taste", "left": 1, "of": 1, "unit": "builds"},
+  "routines":     {"access": "taste", "left": 3, "of": 3, "unit": "runs", "bound": false},
+  "integrations": {"access": "taste", "left": 48, "of": 48, "unit": "hours", "bound": false, "ends_at": null}
+}
+```
+
+`"access"` is `"yes"`, `"taste"` or `"no"`. A `"no"` carries `"why"` (`"taste_used"`, or `"no_plan"` when the trial or plan is over) and the `"message"` to show. `bound` turns true once the account has chosen the one routine or the one integration its taste is for; `ends_at` is when the 48 hours are up. When `account` is null (an invite-code tester) everything is allowed.
+
+**The voice** is counted where it is spoken. On Pro and Max `POST /api/v1/audio/speech` is never refused for this and never counted. On the trial and Starter each line that is spoken counts (a line that fails is given back); after the fifteenth the answer is 402 `{"error": {"code": "voice_taste_used", "message": "You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.", "feature": "cloud_voice"}, "features": {...}}`, and the app says the line with the voice on the PC.
+
+**Everything else** the app asks about first, because only the app can see it being used: `POST /api/taste` with the device's token.
+
+| Field | |
+|---|---|
+| `feature` | `"models_3d"`, `"routines"` or `"integrations"` |
+| `id` | the app's own id for this one use, 8 to 80 letters, digits, `-`, `_`, `.` or `:`. The same id again is the same use and is never counted twice, so a retry is safe |
+| `item` | routines and integrations only: the app's own id for the routine or the integration (same shape as `id`, not its name). The taste is for the first one named. Only a short hash is kept |
+| `claim_only` | routines only: `true` when the routine is being made rather than run. It chooses the routine and spends no run |
+
+It answers 200 `{"ok": true, "feature", "access": "yes" or "taste", "spent": true or false, "features": {...}}` when the use may go ahead. `spent` is false on Pro and Max, for a tester, for a repeat of the same `id`, for `claim_only`, and for an integration already inside its 48 hours. Otherwise:
+
+| Status and code | When | The sentence |
+|---|---|---|
+| 402 `taste_used` | the taste is gone | "You've built your free 3D model. More come with Pro and Max." / "Your routine has had its three free runs. Routines come with Pro and Max." / "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max." |
+| 402 `taste_other` | the taste is for another routine or integration | "Your plan includes one routine to try. More come with Pro and Max." / "Your plan includes one connection beyond Google to try. More come with Pro and Max." |
+| 402 `trial_ended`, `subscription_ended`, `payment_failed`; 429 `allowance_used` | Pyxi itself is stopped; nothing is spent | the same sentences chat gives |
+| 400 `bad_taste_request` | not a feature, no `id`, no `item` | |
+| 401 `not_signed_in`, 429 `too_fast` | | |
+
+The two taste refusals are `{"error": {"code", "message", "feature"}, "features": {...}}`, so the app has the new state without asking again. Someone who has just paid is looked up at Stripe first, as `/api/me` does, so a late event never costs them a taste.
 
 The same chat route also accepts the listening model (`EARS_MODELS`, default `google/gemini-3.1-flash-lite`) for Bengali speech to text, but only as a transcription: one message with one audio clip (about 80 seconds at most), no tools, images or streaming, and a short answer. It costs about $0.001 per minute of speech and counts against the same daily allowance.
 
@@ -185,12 +255,21 @@ It takes effect at once, with no deploy. Signing in, plans and payments carry on
 ADMIN_TOKEN=... node admin.ts block-version 0.1.23
 ```
 
-A blocked version is refused by the server ("This version of Pyxi has a problem. Update Pyxi to carry on."), and the app, seeing its own version on the list, downloads the newest release and installs it without waiting to be asked. `unblock-version` lets it back; `switches` shows what is set.
+A blocked version is refused by the server ("This version of Pyxi has a problem. Update Pyxi to carry on."), and the app, seeing its own version on the list, downloads the newest release and installs it without waiting to be asked. `unblock-version` lets it back; `switches` shows what is set. An early build has a version of its own (`0.1.25-beta.1`) and is blocked by that: blocking `0.1.25` leaves `0.1.25-beta.1` alone, and the other way round.
 
 ## Repeat trials and unused devices
 
 - **One computer, a few trials.** The app sends a hash of the computer's id when it signs in. The first `TRIALS_PER_DEVICE` (2) accounts made on a computer get the 7-day trial; any after that are made with the trial already over and are asked to choose a plan. `admin.ts extend-trial` still lets anyone in. An older app that sends no id signs in as before.
 - **Unused devices.** A device that hasn't been used for `IDLE_DAYS` (90) is signed out; signing in again is all it takes.
+
+## How far people get
+
+```bash
+node admin.ts signups                         # the funnel for accounts made in the last 30 days
+node admin.ts signups 2026-12-01 2026-12-31   # or between two days (UTC, both included)
+```
+
+Besides the totals and the fifty newest accounts, the answer has a `funnel`: of the accounts made in those days, how many made at least one request, were active on a second day, used each taste, met each lock, opened a payment page, and paid (and for which plan first). It follows those accounts to today, so a January sign-up who pays in February counts as paid in January's funnel. It is counts only: no address, no id, nothing anyone asked. What it is counted from is the `fun:` record above: a few dates per account.
 
 ## Looking after accounts
 
@@ -218,7 +297,7 @@ Switches the account off on every device at once; signing in again doesn't get r
 node admin.ts erase-account anna@example.com
 ```
 
-For someone who asks for their details to be removed. It takes away the email address and the Stripe ids and signs every device out. It refuses while a plan is running: cancel it in Stripe first. The account's id and trial dates stay, so the same Google account can't get a second trial. Delete the customer in Stripe too if they want that gone.
+For someone who asks for their details to be removed. It takes away the email address and the Stripe ids and signs every device out. It refuses while a plan is running: cancel it in Stripe first. The account's id and trial dates stay, so the same Google account can't get a second trial, and so do the tastes it used, so it can't get those again either. Its funnel dates are removed. Delete the customer in Stripe too if they want that gone.
 
 ```bash
 node admin.ts grant-mail anna@example.com
