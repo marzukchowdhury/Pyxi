@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { begin, lineFor, needsCode, reduce, screenClear, SIGN_IN_SLOW, spoken, STEPS, T, type Tour, type TourEvent } from "./machine";
+import { begin, lineFor, needsCode, reduce, screenClear, showing, SIGN_IN_SLOW, spoken, STEPS, T, type Tour, type TourEvent, writing } from "./machine";
 
 const run = (t: Tour, ...events: TourEvent[]) => events.reduce(reduce, t);
 const wait = (ms: number, speaking = false): TourEvent => ({ type: "tick", ms, speaking });
@@ -406,6 +406,140 @@ describe("signing in, when the server has it on", () => {
   it("keeps its lines free of em dashes, emoji and jargon", () => {
     const moments = [first(), first({ offline: true }), first({ signIn: true, only: true }), run(first(), { type: "sign_in" }), run(first(), { type: "signed_in", welcome: "Your 7-day trial has 7 days left." }), run(first(), { type: "no_code" })];
     for (const t of moments) expect(spoken(lineFor(t)!)).not.toMatch(/[—–]|\p{Extended_Pictographic}|token|OAuth|webhook/u);
+  });
+});
+
+describe("lights off: the opening", () => {
+  it("says nothing while the lights go down and the firefly flies in, then its first line", () => {
+    expect(lineFor(begin())).toBeNull();
+    expect(lineFor(run(begin(), wait(T.land - 100)))).toBeNull();
+    const landed = run(begin(), wait(T.land));
+    expect([landed.step, landed.phase]).toEqual(["arrival", "fly"]);
+    expect(spoken(lineFor(landed)!)).toBe("I turned the lights down. Only for a minute. Everything under me stays exactly as it is.");
+    expect(lineFor(run(begin({ code: true }), wait(T.land)))?.id).toBe("lights"); // the same before the sign-in
+    expect(run(landed, wait(T.fly)).phase).toBe("hello");
+  });
+
+  it("names the app in front on screen, and never in what is sent to be spoken", () => {
+    const t = run(begin({ front: "Excel" }), wait(T.land));
+    expect(lineFor(t)?.sub).toBe("Only for a minute. That's Excel under me, and I'll leave it exactly as it is.");
+    expect(spoken(lineFor(t)!)).toBe("I turned the lights down. Only for a minute. Everything under me stays exactly as it is.");
+    expect(spoken(lineFor(t)!)).not.toContain("Excel");
+  });
+
+  it("waits for its first line to be said, and Enter still goes straight on", () => {
+    const t = run(begin(), wait(T.land), wait(T.fly, true));
+    expect(t.phase).toBe("fly"); // still speaking
+    expect(run(t, wait(100)).phase).toBe("hello");
+    expect(run(begin(), wait(T.land), { type: "next" }).phase).toBe("ask");
+    expect(run(begin({ code: true, signIn: true }), wait(T.land), { type: "next" }).phase).toBe("signin");
+  });
+
+  it("makes no speech about the lights when it is only signing back in", () => {
+    const only = begin({ code: true, signIn: true, only: true });
+    expect(lineFor(run(only, wait(T.land - 100)))).toBeNull();
+    expect(run(only, wait(T.land)).phase).toBe("signin");
+  });
+});
+
+describe("lights off: their name, written in light", () => {
+  const named = () => run(begin(), { type: "next" }, { type: "name", name: "Sam" });
+
+  it("holds the talk line back while the name is written, and no longer", () => {
+    let t = named();
+    expect([t.step, t.phase, writing(t)]).toEqual(["talk", "wait", true]);
+    expect(showing(t)).toBeNull();
+    expect(lineFor(t)?.id).toBe("talk"); // the line is the same: it only waits
+    t = run(t, wait(T.written - 100));
+    expect(writing(t)).toBe(true);
+    t = run(t, wait(100));
+    expect([writing(t), showing(t)?.id]).toEqual([false, "talk"]);
+  });
+
+  it("steps aside at once if they start talking, and does not come back", () => {
+    let t = run(named(), wait(800), { type: "keys", down: true });
+    expect([writing(t), showing(t)?.id]).toEqual([false, "talk"]);
+    t = run(t, { type: "keys", down: false });
+    expect(writing(t)).toBe(false);
+    expect(run(named(), { type: "heard", text: "hello" }).phase).toBe("answered"); // their hello is never lost to it
+  });
+
+  it("writes nothing when there is no name", () => {
+    expect(writing(run(begin(), { type: "next" }, { type: "name", name: "  " }))).toBe(false);
+    expect(writing(run(begin(), { type: "next" }, { type: "next" }))).toBe(false);
+    expect(writing(run(begin(), { type: "skip_step" }))).toBe(false);
+  });
+
+  it("shows their own words back to them", () => {
+    expect(run(named(), { type: "heard", text: " hello there " }).said).toBe("hello there");
+    let t = run(named(), { type: "heard", text: "hi" }, wait(T.talkAnswered));
+    expect([t.step, t.said]).toEqual(["screen", ""]); // a new step starts clean
+    t = run(t, { type: "asked", text: "what is this?" });
+    expect(t.said).toBe("what is this?");
+  });
+});
+
+describe("lights off: the first Allow, rehearsed", () => {
+  const ask = () => run(at("demos"), { type: "demo", demo: "tidy" });
+
+  it("asks before it tidies, and waits", () => {
+    let t = ask();
+    expect([t.phase, t.demo, lineFor(t)?.text]).toEqual(["allow", "tidy", "First, I ask."]);
+    t = run(t, wait(30_000), { type: "next" });
+    expect(t.phase).toBe("allow"); // Enter is not an answer: the card's own buttons are
+  });
+
+  it("Allow plays it; Don't leaves everything as it was", () => {
+    const yes = run(ask(), { type: "allow", yes: true });
+    expect([yes.phase, yes.demo, lineFor(yes)?.text]).toEqual(["play", "tidy", "Done."]);
+    expect(run(yes, wait(T.demo)).phase).toBe("pick");
+    const no = run(ask(), { type: "allow", yes: false });
+    expect([no.phase, lineFor(no)?.text, lineFor(no)?.sub]).toEqual(["declined", "Left exactly as it was.", "Don't always means don't."]);
+    expect([run(no, wait(T.declined)).phase, run(no, wait(T.declined)).demo]).toEqual(["pick", null]);
+    expect(run(no, { type: "next" }).phase).toBe("pick");
+  });
+
+  it("left alone, it goes back to the three as if they had said Don't", () => {
+    const t = run(ask(), wait(T.allow));
+    expect([t.step, t.phase, t.demo]).toEqual(["demos", "pick", null]);
+  });
+
+  it("an answer with no card in front of it changes nothing", () => {
+    const t = at("demos");
+    expect(run(t, { type: "allow", yes: true })).toBe(t);
+    expect(run(run(t, { type: "demo", demo: "build" }), { type: "allow", yes: false }).phase).toBe("play");
+  });
+
+  it("each demo has its own line while it plays", () => {
+    expect(lineFor(run(at("demos"), { type: "demo", demo: "explain" }))?.id).toBe("demo-explain");
+    expect(lineFor(run(at("demos"), { type: "demo", demo: "build" }))?.text).toBe("Sketch builds it.");
+  });
+});
+
+describe("lights off: Google, later", () => {
+  it("Maybe later says the rooms stay dark, then moves on", () => {
+    let t = run(at("google"), { type: "next" });
+    expect([t.step, t.phase, lineFor(t)?.text]).toEqual(["google", "later", "They stay dark until you say."]);
+    expect(run(t, wait(T.later)).step).toBe("demos");
+    expect(run(t, { type: "next" }).step).toBe("demos");
+    expect(run(t, { type: "skip_step" }).step).toBe("demos");
+    t = run(at("google"), { type: "next", done: true }); // connected before the tour: nothing to say
+    expect(t.step).toBe("demos");
+  });
+});
+
+describe("lights off: the new lines", () => {
+  it("are plain: no em dash, no emoji, no jargon, and short enough to be spoken", () => {
+    const moments = [
+      run(begin(), wait(T.land)), run(begin({ front: "Excel" }), wait(T.land)), run(at("google"), { type: "next" }),
+      run(at("demos"), { type: "demo", demo: "tidy" }), run(at("demos"), { type: "demo", demo: "tidy" }, { type: "allow", yes: true }), run(at("demos"), { type: "demo", demo: "tidy" }, { type: "allow", yes: false }),
+      run(at("demos"), { type: "demo", demo: "explain" }), run(at("demos"), { type: "demo", demo: "build" }), run(begin({ code: true, signIn: true }), { type: "next" }, { type: "sign_in" }),
+    ];
+    for (const t of moments) {
+      const l = lineFor(t)!;
+      expect(`${l.text} ${l.sub ?? ""} ${spoken(l)}`).not.toMatch(/[—–]|\p{Extended_Pictographic}|token|OAuth|permission/u);
+      expect(spoken(l).length, l.id).toBeLessThanOrEqual(240); // the brain voices no more than this
+    }
   });
 });
 

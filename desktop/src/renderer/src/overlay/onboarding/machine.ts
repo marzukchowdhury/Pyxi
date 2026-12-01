@@ -3,17 +3,22 @@
  * way out can be tested without a screen (machine.test.ts). Onboarding.tsx feeds it what
  * happens (a key held, words heard, a clock tick) and draws what it says.
  *
+ * It is staged as "Lights off": the desktop dims, the firefly is the only light, and every step
+ * that gets done leaves a lamp lit (lights.ts turns this machine's state into the dim, the lamps
+ * and the pools of light).
+ *
  *   code     only for someone who needs it (needsCode), before the tour itself. When the server
  *            has sign-in on: "Continue with Google" (and a small "I have an invite code").
  *            Otherwise, as before: "First, your invite code."
- *   arrival  the firefly flies in, says hello, asks what to call them
- *   talk     "Hold Ctrl and Alt, and say hello": their first words, answered by name
+ *   arrival  the lights go down, the firefly flies in, says hello, asks what to call them
+ *   talk     their name is written in light; then "Hold Ctrl and Alt, and say hello": their
+ *            first words, answered by name
  *   screen   "point me at something": one real question about their screen (in demo mode,
  *            where the brain is scripted, one honest line instead)
  *   about    the jar: email, date of birth, what they like, what the PC is for
  *   google   connect Google, or maybe later
- *   demos    three tiny demos to tap, or skip
- *   landing  the firefly flies up into the notch; the dim lifts
+ *   demos    three tiny demos to tap, or skip; "Tidy my desktop" rehearses the first Allow
+ *   landing  the firefly flies up into the notch; the lights come back on
  *
  * Every step can be skipped (Esc), the whole tour can be skipped from any step, and nothing
  * waits forever: a step that needs them offers "Next" after a while.
@@ -35,10 +40,10 @@ export type Phase =
   | "wait" | "working" | "answered" | "demo"
   // about
   | "form" | "saving" | "thanks" | "underage"
-  // google
-  | "offer" | "connecting" | "connected"
-  // demos
-  | "pick" | "play"
+  // google ("later": "They stay dark until you say.")
+  | "offer" | "connecting" | "connected" | "later"
+  // demos ("allow": the rehearsed Allow card is waiting; "declined": they pressed Don't)
+  | "pick" | "play" | "allow" | "declined"
   // landing
   | "rise" | "glow";
 
@@ -76,6 +81,23 @@ export interface Tour {
   welcome: string;
   /** Set once: the tour is over, and how. */
   ended: Ending | null;
+  /** It opened with the step before the tour (so that step has a lamp too). */
+  withCode: boolean;
+  /** The steps that were done (each has a lit lamp), and the ones passed by (an unlit one). */
+  lit: Step[];
+  passed: Step[];
+  /** How long the talk keys have been held, in milliseconds: their voice brings the room up.
+   * It falls back again once they let go. */
+  held: number;
+  /** Their name has been written in light (or they began to talk instead of watching). */
+  written: boolean;
+  /** Their own words, as heard: shown back to them in the voice bar. */
+  said: string;
+  /** They asked for the lights to come up (to use something under the tour): the dim is off
+   * until the next step, or until they come back to the tour. */
+  up: boolean;
+  /** The app in front when the tour began, when it is one that is safe to name (title.ts). */
+  front: string;
 }
 
 export type TourEvent =
@@ -101,17 +123,23 @@ export type TourEvent =
   | { type: "keys"; down: boolean }
   /** Their words in the talk step, as the brain heard them ("" when it could not). */
   | { type: "heard"; text: string }
-  /** A real turn began (their question), and ended. */
-  | { type: "asked" }
+  /** A real turn began (their question, when the brain says what it was), and ended. */
+  | { type: "asked"; text?: string }
   | { type: "answered" }
-  | { type: "submit" }
+  /** The about card was sent. `told: false`: nothing was filled in, so its lamp stays unlit. */
+  | { type: "submit"; told?: boolean }
   | { type: "saved" }
   | { type: "underage" }
   | { type: "connect" }
   | { type: "connected" }
   | { type: "demo"; demo: Demo }
-  /** Enter, or the step's own way on. */
-  | { type: "next" }
+  /** The rehearsed Allow card: Allow, or Don't. */
+  | { type: "allow"; yes: boolean }
+  /** The lights, on demand: up to use what is under the tour, down again to carry on. */
+  | { type: "lights"; up: boolean }
+  /** Enter, or the step's own way on. `done`: the step was already done (Google was connected
+   * before the tour), so its lamp is lit. */
+  | { type: "next"; done?: boolean }
   /** Esc: leave this step. */
   | { type: "skip_step" }
   | { type: "skip_tour" }
@@ -119,8 +147,10 @@ export type TourEvent =
 
 /** How long things take, in milliseconds. */
 export const T = {
-  fly: 1700, // the firefly's way in
+  land: 1500, // the lights go down and the firefly flies in: then it speaks
+  fly: 5600, // its way in, and its first line: "I turned the lights down."
   hello: 3400, // "Hi. I'm Pyxi. I live in the corner of your screen."
+  written: 3600, // their name, written in light, before the talk step's own line
   talkHint: 12000, // then: "or double-tap Ctrl to type", and Next
   talkAnswered: 3000, // "Hello, Sam. I can hear you."
   screenHint: 15000,
@@ -130,7 +160,10 @@ export const T = {
   thanks: 1500,
   underage: 9000,
   connected: 2600,
+  later: 2600, // "They stay dark until you say."
   demo: 5200,
+  allow: 60000, // the rehearsed Allow card, left alone: back to the three, as if they said Don't
+  declined: 3200, // "Left exactly as it was."
   rise: 2600, // up into the notch
   glow: 2400,
   maxSpeaking: 15000, // a line still being said holds a phase this long at most
@@ -138,6 +171,7 @@ export const T = {
   restart: 90000, // "You're in.": the brain restarts; one that never comes back ends the tour
   screenDemo: 6000, // "That one needs your invite code."
   signIn: 330000, // Google's page left open: the brain gives up at five minutes, this just after
+  voiceFull: 3000, // held this long, their voice has brought the room all the way up
 } as const;
 
 export const SIGN_IN_SLOW = "The sign-in took too long. Try again.";
@@ -148,10 +182,11 @@ export function needsCode(beta: { joined: boolean; can_join: boolean; own_key?: 
   return !dev && !!beta && beta.can_join && !beta.joined && !beta.own_key;
 }
 
-export function begin(opts: { code?: boolean; demo?: boolean; signIn?: boolean; inviteCodes?: boolean; offline?: boolean; only?: boolean } = {}): Tour {
+export function begin(opts: { code?: boolean; demo?: boolean; signIn?: boolean; inviteCodes?: boolean; offline?: boolean; only?: boolean; front?: string } = {}): Tour {
   return {
     step: opts.code ? "code" : "arrival", phase: "fly", name: "", elapsed: 0, hint: false, keys: false, again: false, demo: null, played: [], demoMode: !!opts.demo, note: "",
     signIn: !!opts.signIn, inviteCodes: opts.inviteCodes ?? true, offline: !!opts.offline, only: !!opts.only && !!opts.code, welcome: "", ended: null,
+    withCode: !!opts.code, lit: [], passed: [], held: 0, written: false, said: "", up: false, front: opts.front ?? "",
   };
 }
 
@@ -170,23 +205,42 @@ const FIRST_PHASE: Record<Step, Phase> = { code: "fly", arrival: "fly", talk: "w
 function enter(t: Tour, step: Step): Tour {
   // A scripted brain would only pretend to look at their screen: it says so instead.
   const first = step === "screen" && t.demoMode ? "demo" : FIRST_PHASE[step];
-  return { ...t, step, phase: first, elapsed: 0, hint: false, again: false, demo: null };
+  return { ...t, step, phase: first, elapsed: 0, hint: false, again: false, demo: null, held: 0, said: "", up: false };
+}
+
+/** Was this step done, as it stands now? (Else leaving it is passing it by.) */
+function done(t: Tour): boolean {
+  switch (t.step) {
+    case "code": return t.phase === "joined";
+    case "talk": return t.phase === "answered";
+    case "screen": return t.phase === "working" || t.phase === "answered";
+    case "about": return t.phase === "saving" || t.phase === "thanks";
+    case "google": return t.phase === "connected";
+    case "demos": return t.played.length > 0;
+    default: return false; // arrival is done by giving a name; the landing has no lamp
+  }
+}
+
+/** Leaving this step: its lamp is lit, or stays unlit. Marked once (the first word stands). */
+function mark(t: Tour, lit: boolean): Tour {
+  if (t.step === "landing" || t.lit.includes(t.step) || t.passed.includes(t.step)) return t;
+  return lit ? { ...t, lit: [...t.lit, t.step] } : { ...t, passed: [...t.passed, t.step] };
 }
 
 /** From the code step into the tour: the firefly is already here, so it says hello at once. */
 function arrive(t: Tour): Tour {
-  return { ...enter(t, "arrival"), phase: "hello", note: "" };
+  return { ...enter(mark(t, done(t)), "arrival"), phase: "hello", note: "" };
 }
 
 function phase(t: Tour, to: Phase): Tour {
-  return { ...t, phase: to, elapsed: 0 };
+  return { ...t, phase: to, elapsed: 0, held: 0 };
 }
 
 /** The step after this one. */
-function onward(t: Tour): Tour {
+function onward(t: Tour, lit: boolean = done(t)): Tour {
   if (t.step === "code") return arrive(t);
   const i = STEPS.indexOf(t.step);
-  return i < STEPS.length - 1 ? enter(t, STEPS[i + 1]) : { ...t, ended: "finished" };
+  return i < STEPS.length - 1 ? enter(mark(t, lit), STEPS[i + 1]) : { ...t, ended: "finished" };
 }
 
 /** One line, at most 40 characters: what they typed, tidied. */
@@ -197,7 +251,7 @@ export function tidyName(raw: string): string {
 /** Phases that end by themselves once their time is up (and the line has been said). */
 function timeout(t: Tour): number | null {
   switch (`${t.step}/${t.phase}`) {
-    case "code/fly":
+    case "code/fly": return t.only ? T.land : T.fly; // signing back in: no speech about the lights
     case "arrival/fly": return T.fly;
     case "code/joining": return T.joining;
     case "code/joined": return T.restart;
@@ -211,7 +265,10 @@ function timeout(t: Tour): number | null {
     case "about/thanks": return T.thanks;
     case "about/underage": return T.underage;
     case "google/connected": return T.connected;
+    case "google/later": return T.later;
     case "demos/play": return T.demo;
+    case "demos/allow": return T.allow;
+    case "demos/declined": return T.declined;
     case "landing/rise": return T.rise;
     case "landing/glow": return T.glow;
     default: return null;
@@ -229,19 +286,25 @@ function timedOut(t: Tour): Tour {
     case "screen/working": return phase(t, "answered");
     case "about/saving": return phase(t, "thanks");
     case "about/underage": return { ...t, ended: "underage" };
-    case "demos/play": return { ...phase(t, "pick"), demo: null };
+    case "demos/play":
+    case "demos/allow":
+    case "demos/declined": return { ...phase(t, "pick"), demo: null };
     case "landing/rise": return phase(t, "glow");
     case "landing/glow": return { ...t, ended: "finished" };
-    default: return onward(t); // talk/answered, screen/demo, screen/answered, about/thanks, google/connected
+    default: return onward(t); // talk/answered, screen/demo, screen/answered, about/thanks, google/connected, google/later
   }
 }
 
 function tick(t: Tour, ms: number, speaking: boolean): Tour {
   const limit = timeout(t);
+  const waiting = t.phase === "wait" && (t.step === "talk" || t.step === "screen");
+  // Their voice brings the room up while the keys are down; it settles again after.
+  const held = waiting && t.keys ? Math.min(T.voiceFull, t.held + ms) : Math.max(0, t.held - ms);
   // A line still being said holds the phase (its words are the point), but never for long.
-  const next = { ...t, elapsed: t.elapsed + ms };
-  const held = speaking && limit !== null && next.elapsed < limit + T.maxSpeaking && t.phase !== "play" && t.phase !== "working" && t.phase !== "fly";
-  if (limit !== null && next.elapsed >= limit && !held) return timedOut(next);
+  const next = { ...t, elapsed: t.elapsed + ms, held };
+  const holds = speaking && limit !== null && next.elapsed < limit + T.maxSpeaking && t.phase !== "working" && t.phase !== "allow";
+  if (limit !== null && next.elapsed >= limit && !holds) return timedOut(next);
+  if (t.step === "talk" && t.phase === "wait" && !t.written && next.elapsed >= T.written) next.written = true;
   if (t.phase === "wait" && !t.hint && next.elapsed >= (t.step === "talk" ? T.talkHint : T.screenHint)) return { ...next, hint: true };
   return next;
 }
@@ -257,7 +320,10 @@ export function reduce(t: Tour, e: TourEvent): Tour {
       // A child's tour has already ended for its own reason.
       return { ...t, ended: t.phase === "underage" ? "underage" : "skipped" };
     case "keys":
-      return { ...t, keys: e.down };
+      // Talking is coming back to the tour: the lights go down again, and the name steps aside.
+      return { ...t, keys: e.down, written: t.written || (e.down && t.step === "talk"), up: e.down && (t.step === "talk" || t.step === "screen") ? false : t.up };
+    case "lights":
+      return t.up === e.up ? t : { ...t, up: e.up };
     case "join":
       return t.step === "code" && t.phase === "enter" ? { ...phase(t, "joining"), note: "" } : t;
     case "join_failed":
@@ -288,17 +354,21 @@ export function reduce(t: Tour, e: TourEvent): Tour {
       return t.step === "code" && t.phase === "enter" && t.signIn ? { ...phase(t, "signin"), note: "" } : t;
     case "ready":
       return t.step === "code" ? through({ ...t, demoMode: e.demo }, "finished") : t;
-    case "name":
-      return t.step === "arrival" ? enter({ ...t, name: tidyName(e.name) }, "talk") : t;
+    case "name": {
+      if (t.step !== "arrival") return t;
+      const name = tidyName(e.name);
+      return { ...enter(mark({ ...t, name }, !!name), "talk"), written: !name };
+    }
     case "heard":
       if (t.step !== "talk" || t.phase !== "wait") return t;
-      return e.text.trim() ? phase({ ...t, again: false }, "answered") : { ...t, again: true, hint: true };
+      return e.text.trim() ? { ...phase({ ...t, again: false }, "answered"), said: e.text.trim() } : { ...t, again: true, hint: true, held: 0 };
     case "asked":
-      return t.step === "screen" && t.phase === "wait" ? phase(t, "working") : t;
+      return t.step === "screen" && t.phase === "wait" ? { ...phase(t, "working"), said: (e.text ?? "").trim() } : t;
     case "answered":
       return t.step === "screen" && t.phase === "working" ? phase(t, "answered") : t;
     case "submit":
-      return t.step === "about" && t.phase === "form" ? phase(t, "saving") : t;
+      // Nothing told: the card is passed by, whatever comes next.
+      return t.step === "about" && t.phase === "form" ? phase(e.told === false ? mark(t, false) : t, "saving") : t;
     case "saved":
       return t.step === "about" && t.phase === "saving" ? phase(t, "thanks") : t;
     case "underage":
@@ -307,23 +377,31 @@ export function reduce(t: Tour, e: TourEvent): Tour {
       return t.step === "google" && t.phase === "offer" ? phase(t, "connecting") : t;
     case "connected":
       return t.step === "google" && t.phase !== "connected" ? phase(t, "connected") : t;
-    case "demo":
-      return t.step === "demos" ? { ...phase(t, "play"), demo: e.demo, played: t.played.includes(e.demo) ? t.played : [...t.played, e.demo] } : t;
+    case "demo": {
+      if (t.step !== "demos") return t;
+      const played = t.played.includes(e.demo) ? t.played : [...t.played, e.demo];
+      // Tidying is something Pyxi does: it asks first, here as everywhere.
+      return { ...phase(t, e.demo === "tidy" ? "allow" : "play"), demo: e.demo, played };
+    }
+    case "allow":
+      return t.step === "demos" && t.phase === "allow" ? phase(t, e.yes ? "play" : "declined") : t;
     case "next":
       if (t.phase === "underage") return { ...t, ended: "underage" };
       if (t.step === "code") return t.phase === "fly" ? phase(t, firstWay(t)) : t.phase === "without" ? through(t, "skipped") : t; // the box's own form sends the code
       if (t.step === "arrival" && t.phase !== "ask") return phase(t, "ask"); // straight to the question
-      if (t.step === "arrival") return enter(t, "talk"); // no name given
+      if (t.step === "arrival") return enter(mark(t, false), "talk"); // no name given
       if (t.step === "about" && t.phase === "form") return t; // the card's own button submits it
-      if (t.step === "demos" && t.phase === "play") return { ...phase(t, "pick"), demo: null };
+      if (t.step === "google" && t.phase === "offer" && !e.done) return phase(t, "later"); // "Maybe later"
+      if (t.step === "demos" && t.phase === "allow") return t; // the card's own buttons answer it
+      if (t.step === "demos" && (t.phase === "play" || t.phase === "declined")) return { ...phase(t, "pick"), demo: null };
       if (t.step === "landing") return { ...t, ended: "finished" };
-      return onward(t);
+      return onward(t, e.done || done(t));
     case "skip_step":
       if (t.phase === "underage") return { ...t, ended: "underage" };
       // Esc on the code: first what going without one means, then on. Never while it is joining.
       // (Nor while Google's page is open: its own Cancel ends that.)
       if (t.step === "code") return t.phase === "without" ? through(t, "skipped") : t.phase === "joining" || t.phase === "joined" || t.phase === "browser" ? t : { ...phase(t, "without"), note: "" };
-      if (t.step === "demos" && t.phase === "play") return { ...phase(t, "pick"), demo: null };
+      if (t.step === "demos" && t.phase !== "pick") return { ...phase(t, "pick"), demo: null };
       if (t.step === "landing") return { ...t, ended: "finished" };
       return onward(t);
   }
@@ -335,19 +413,31 @@ export interface Line {
   text: string;
   /** A second, smaller line under it. */
   sub?: string;
+  /** What is spoken, when that is not what is shown: the shown line may name the app in
+   * front, and that name never leaves this PC, not even to be turned into a voice. */
+  say?: string;
 }
+
+const LIGHTS_SUB = "Only for a minute. Everything under me stays exactly as it is.";
 
 /** What Pyxi is saying at this moment of the tour: shown in large type, and spoken. */
 export function lineFor(t: Tour, keys: string[] = ["Ctrl", "Alt"]): Line | null {
   const hold = keys.length ? `Hold ${keys.join(" and ")}` : "Click the notch";
   const named = t.name ? `, ${t.name}` : "";
   switch (`${t.step}/${t.phase}`) {
+    case "code/fly":
+    case "arrival/fly":
+      // The lights go down and the firefly flies in first. Signing back in gets no speech.
+      if (t.only || t.elapsed < T.land) return null;
+      return t.front
+        ? { id: "lights", text: "I turned the lights down.", sub: `Only for a minute. That's ${t.front} under me, and I'll leave it exactly as it is.`, say: `I turned the lights down. ${LIGHTS_SUB}` }
+        : { id: "lights", text: "I turned the lights down.", sub: LIGHTS_SUB };
     case "code/enter":
     case "code/joining": return { id: "code", text: "First, your invite code.", sub: "It came with your invitation. It lets me think." };
     case "code/signin": return t.only
       ? { id: "signin-again", text: "Sign in to carry on.", sub: "Everything you set up is still here." }
       : { id: "signin", text: "First, sign in.", sub: "Your 7-day trial starts when you do. No card needed." };
-    case "code/browser": return { id: "signin-browser", text: "Finish in your browser.", sub: "Google's page opened on this PC. Pick your account there." };
+    case "code/browser": return { id: "signin-browser", text: "Finish in your browser.", sub: "Google's page opened on this PC. Pick your account there. I've put the lights back on for it." };
     case "code/offline": return { id: "signin-offline", text: "I can't reach Pyxi right now.", sub: "Check your internet, then try again." };
     case "code/joined": return { id: "code-joined", text: "You're in.", sub: t.welcome ? `${t.welcome} One moment while I get ready.` : "One moment while I get ready." };
     case "code/without": return { id: "code-without", text: "That's fine.", sub: t.signIn ? "I'll run as a demo until you sign in from Settings." : "I'll run as a demo until you enter a code in Settings." };
@@ -371,8 +461,15 @@ export function lineFor(t: Tour, keys: string[] = ["Ctrl", "Alt"]): Line | null 
     case "google/offer":
     case "google/connecting": return { id: "google", text: "Want me to help with your calendar, email, Sheets and Docs?" };
     case "google/connected": return { id: "google-connected", text: "Connected.", sub: "Ask me what's on your calendar any time." };
-    case "demos/pick":
-    case "demos/play": return { id: "demos", text: "A few things I can do.", sub: "Tap one, or carry on." };
+    case "google/later": return { id: "google-later", text: "They stay dark until you say.", sub: "Settings, Connected accounts, any time." };
+    case "demos/pick": return { id: "demos", text: "A few things I can do.", sub: "Tap one, or carry on." };
+    case "demos/allow": return { id: "demo-allow", text: "First, I ask.", sub: "I list exactly what I'd touch, and wait. Nothing moves until you say." };
+    case "demos/declined": return { id: "demo-declined", text: "Left exactly as it was.", sub: "Don't always means don't." };
+    case "demos/play":
+      if (t.demo === "explain") return { id: "demo-explain", text: "I read it, so you don't have to.", sub: "A page, a contract, an error message. Anything you can see." };
+      if (t.demo === "build") return { id: "demo-build", text: "Sketch builds it.", sub: "Ask how something works, and you get a model to turn over. Not a paragraph." };
+      if (t.demo === "tidy") return { id: "demo-tidy", text: "Done.", sub: "Six files, two folders. That is all Allow ever is: one plain question, and I wait." };
+      return { id: "demos", text: "A few things I can do.", sub: "Tap one, or carry on." };
     case "landing/rise":
     case "landing/glow": return { id: "landing", text: "I'll be right here.", sub: `${hold} whenever you need me.` };
     default: return null;
@@ -381,7 +478,18 @@ export function lineFor(t: Tour, keys: string[] = ["Ctrl", "Alt"]): Line | null 
 
 /** The words to speak for a line (the big line and the small one, as one sentence run). */
 export function spoken(line: Line): string {
-  return line.sub ? `${line.text} ${line.sub}` : line.text;
+  return line.say ?? (line.sub ? `${line.text} ${line.sub}` : line.text);
+}
+
+/** Is their name being written in light right now? (The talk step's own line waits for it.) */
+export function writing(t: Tour): boolean {
+  return t.step === "talk" && t.phase === "wait" && !!t.name && !t.written && !t.again;
+}
+
+/** The line on screen: what `lineFor` says, except that nothing is said over the name while
+ * it is being written. */
+export function showing(t: Tour, keys: string[] = ["Ctrl", "Alt"]): Line | null {
+  return writing(t) ? null : lineFor(t, keys);
 }
 
 /** Does this moment leave the screen clear (no dim), so they can use what is under it? */

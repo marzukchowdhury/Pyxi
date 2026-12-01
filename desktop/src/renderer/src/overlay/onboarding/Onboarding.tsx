@@ -1,23 +1,35 @@
 /**
- * The first-run tour, played on the user's real desktop: no setup window and no slides. A
- * firefly flies in, says hello in large type (and in Pyxi's voice), and each thing is learned
- * by doing it once. See machine.ts for the steps and docs/PRIVACY.md for what is kept.
+ * The first-run tour, played on the user's real desktop: no setup window and no slides. It is
+ * staged as "Lights off": the whole screen dims as if the lights were turned down, and one
+ * firefly is the only light on it. Whatever it talks about, it lights; their voice brings the
+ * room up; their name is written in light; each step that gets done leaves a lamp lit along the
+ * top; and at the end the firefly flies into the notch and the lights come back on.
+ * See machine.ts for the steps, lights.ts for the dim and the lights, dark.ts for the painter,
+ * and docs/PRIVACY.md for what is kept.
  *
- * - It draws on one screen: the one the cursor is on when it starts.
- * - Nothing here catches the mouse except its own cards (Interactive), so the PC stays usable.
- * - Every step can be skipped (Esc, or the step's own "Next"); "Skip tour" is always on it.
+ * - It draws on one screen: the one the cursor is on when it starts. The others dim a little,
+ *   evenly, with one line saying why (when this screen can tell them: see Elsewhere).
+ * - Nothing here catches the mouse except its own cards (Interactive), so the PC stays usable:
+ *   the dark is only painted, never in the way of a click. A click on anything under the tour
+ *   brings the lights up; so does "Lights up".
+ * - Every step can be skipped (Esc, "Skip step", or the step's own "Next"); "Skip tour" is always on it.
  * - Any error, or the brain going away, ends it quietly: the brain offers it again next start.
  * - The lines are always shown; the voice is extra (quiet, or no voice yet: captions carry it).
+ * - Signing in happens in the browser, and Pyxi can't know which window that is: the lights
+ *   come up on this screen for it, and the firefly and the lamps stay.
  */
-import { Component, type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { bridge, cursorToLocal, keysOf } from "../../shared/bridge";
+import { Component, type FormEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { bridge, cursorToLocal, keysOf, onThisDisplay, toLocal } from "../../shared/bridge";
 import type { ConnectorStatus, OnboardingEnding } from "../../shared/protocol";
 import { useAccount } from "../../shared/account";
 import { STUCK_MS, STUCK_WORDS } from "../../shared/connectWait";
 import { brain } from "../../shared/socket";
 import { Interactive } from "../Interactive";
 import { isPrimary, useOverlay, voice } from "../store";
-import { begin, type Demo, DEMOS, lineFor, needsCode, reduce, screenClear, spoken, STEPS, type Tour, type TourEvent } from "./machine";
+import { Dark } from "./dark";
+import { arc, aside, DAWN, dimFor, flightMs, flyHome, flyTarget, lampRow, lampWords, lightsFor, namePlan, nameReveal, nameSize, ownFirefly, type Point, type Rect, type Seen, stagePlace, telling, unitDelays } from "./lights";
+import { begin, type Demo, DEMOS, type Line, needsCode, reduce, showing, spoken, type Step, type Tour, type TourEvent, writing } from "./machine";
+import { safeTitle } from "./title";
 import { type About, birthdayFromIso, details, EMPTY_ABOUT, lights, LIKES, MONTHS, problems, tooYoung, USES } from "./validate";
 import "./onboarding.css";
 
@@ -30,23 +42,73 @@ const VOICE_OWNER = "tour";
 /** "Start the tour": with the invite code first, for someone who needs one (never in the
  * developer build, as in Settings). The brain has the last word on it. */
 const askToStart = () => brain.send({ type: "onboarding", action: "start", code: needsCode(useOverlay.getState().beta, import.meta.env.DEV) });
+const query = new URLSearchParams(location.search);
 /** It starts by itself in the app. A browser preview (used by checks and recordings against a
  * brain with an empty data folder) only does when asked: ?tour=1. */
-const AUTO = bridge.electron || new URLSearchParams(location.search).get("tour") === "1";
+const AUTO = bridge.electron || query.get("tour") === "1";
 
 type Have = Partial<Record<"first_name" | "email" | "date_of_birth", string>>;
 /** What the step before the tour offers (the server's /api/config, through the brain). */
 type Way = { signIn: boolean; inviteCodes: boolean; offline: boolean; only: boolean };
 
+/**
+ * Things the tour can use when the app gives them, and does without when it does not (none of
+ * them exists in the bridge yet: each would be a small addition to the preload and the main process).
+ *  - foregroundTitle: the title of the window in front, read on this PC by the app itself, for
+ *    the first line. Without it the first line is the general one.
+ *  - screenCovered / onScreenCovered: something Pyxi can't draw over is in front (a full-screen
+ *    game, say), so the dark would only cover part of what they see. Without it the tour can't
+ *    tell, and dims as usual.
+ */
+type Extras = { foregroundTitle?: () => Promise<string | null>; screenCovered?: () => Promise<boolean>; onScreenCovered?: (fn: (covered: boolean) => void) => () => void };
+const extras = bridge as unknown as Extras;
+
+/** The app in front, when it is one that is safe to name (title.ts decides). Asked of this PC
+ * only, and never waited for long. */
+async function frontApp(): Promise<string> {
+  // A browser preview has no window in front: ?front= stands in, for checks.
+  if (!bridge.electron) return safeTitle(query.get("front"));
+  if (!extras.foregroundTitle) return "";
+  try {
+    return safeTitle(await Promise.race([extras.foregroundTitle(), new Promise<null>((done) => window.setTimeout(() => done(null), 300))]));
+  } catch {
+    return "";
+  }
+}
+
 /** Where the cursor last was on this screen (null: on another one), and whether we ever heard. */
 const pointer: { at: [number, number] | null; heard: boolean } = { at: null, heard: false };
+const pointerMoved = new Set<(at: [number, number] | null) => void>();
 bridge.onCursor((p) => {
   pointer.heard = true;
   pointer.at = cursorToLocal(p);
+  pointerMoved.forEach((fn) => fn(pointer.at));
 });
 
+/** The screen the tour plays on tells the others how dark it is, so they can dim with it. */
+const ROOM = "pyxi-tour-room";
+const ROOM_BEAT_MS = 1500;
+function room(): BroadcastChannel | null {
+  try {
+    return new BroadcastChannel(ROOM);
+  } catch {
+    return null; // no such thing here: the other screens stay as they are
+  }
+}
+
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    const q = matchMedia("(prefers-reduced-motion: reduce)");
+    const heard = () => setReduced(q.matches);
+    q.addEventListener("change", heard);
+    return () => q.removeEventListener("change", heard);
+  }, []);
+  return reduced;
+}
+
 export function Onboarding() {
-  const [run, setRun] = useState<{ id: number; have: Have; code: boolean; way: Way; anchor: [number, number] } | null>(null);
+  const [run, setRun] = useState<{ id: number; have: Have; code: boolean; way: Way; front: string } | null>(null);
   const runs = useRef(0);
   const asked = useRef(false);
   const askedSignIn = useRef(false);
@@ -76,14 +138,15 @@ export function Onboarding() {
         // It plays on the screen the cursor is on (the main one when nobody knows).
         const mine = pointer.heard ? pointer.at !== null : isPrimary;
         if (!mine) return;
-        const at = pointer.at;
         const way: Way = { signIn: !!e.sign_in, inviteCodes: e.invite_codes ?? true, offline: !!e.offline, only: !!e.only };
-        setRun((now) => now ?? { id: ++runs.current, have: e.have ?? {}, code: !!e.code && !e.replay, way, anchor: at ? [at[0] + 36, at[1] - 30] : [innerWidth * 0.5 - 300, innerHeight * 0.26] });
+        const start = { have: e.have ?? {}, code: !!e.code && !e.replay, way };
+        // What is in front, for its first line (asked on this PC; a moment at most).
+        void frontApp().then((front) => setRun((now) => now ?? { id: ++runs.current, ...start, front }));
       }),
     [],
   );
 
-  if (!run) return null;
+  if (!run) return <Elsewhere />;
   const over = (how: OnboardingEnding, tell: boolean) => {
     if (tell) brain.send({ type: "onboarding", action: "finish", how });
     voice.stop(VOICE_OWNER);
@@ -93,7 +156,7 @@ export function Onboarding() {
   };
   return (
     <Guard key={run.id} onError={() => over("failed", true)}>
-      <Play have={run.have} code={run.code} way={run.way} anchor={run.anchor} onOver={over} />
+      <Play have={run.have} code={run.code} way={run.way} front={run.front} onOver={over} />
     </Guard>
   );
 }
@@ -113,23 +176,133 @@ class Guard extends Component<{ children: ReactNode; onError: () => void }, { br
   }
 }
 
-function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; way: Way; anchor: [number, number]; onOver: (how: OnboardingEnding, tell: boolean) => void }) {
-  const [tour, setTour] = useState<Tour>(() => begin({ code, demo: useOverlay.getState().demo, ...way }));
+/**
+ * A screen the tour is not playing on. When the playing screen says how dark its room is, this
+ * one dims with it, evenly and a little less, and says why in one line: the lights go down in
+ * the whole room, not on one monitor. It never catches the mouse, and it lifts by itself the
+ * moment the playing screen stops saying so (the tour ended, or went away). When it hears
+ * nothing at all, it stays exactly as it is.
+ */
+function Elsewhere() {
+  const touring = useOverlay((s) => s.touring);
+  const [level, setLevel] = useState(0);
+  useEffect(() => {
+    if (!touring) {
+      setLevel(0);
+      return undefined;
+    }
+    const ch = room();
+    if (!ch) return undefined;
+    let stale = 0;
+    ch.onmessage = (e: MessageEvent<{ level?: number }>) => {
+      const heard = typeof e.data?.level === "number" ? Math.max(0, Math.min(1, e.data.level)) : 0;
+      setLevel(heard);
+      window.clearTimeout(stale);
+      stale = window.setTimeout(() => setLevel(0), ROOM_BEAT_MS * 3);
+    };
+    return () => {
+      window.clearTimeout(stale);
+      ch.close();
+    };
+  }, [touring]);
+  if (!touring && level === 0) return null;
+  const dim = Math.min(0.62, level * 0.75);
+  return (
+    <div className={`ob-far ${dim > 0 ? "on" : ""}`} style={{ ["--far" as string]: dim }} aria-hidden={dim === 0}>
+      <p>Pyxi is saying hello on your other screen. The lights come back on in a minute.</p>
+    </div>
+  );
+}
+
+/** The firefly's flight: one element, moved by one transform, and only while it is flying. */
+class Flight {
+  at: Point = [-80, 300];
+  private token = 0;
+  constructor(private apply: (p: Point) => void) {}
+  /** Put it there, now. */
+  place(p: Point): void {
+    this.token++;
+    this.at = p;
+    this.apply(p);
+  }
+  /** Fly there along a gentle curve (`snap`: reduced motion, so it steps there instead). */
+  to(p: Point, o: { ms?: number; bend?: number; snap?: boolean } = {}): void {
+    const from = this.at;
+    const d = Math.hypot(p[0] - from[0], p[1] - from[1]);
+    if (o.snap || d < 2) return this.place(p);
+    const mine = ++this.token;
+    const ms = o.ms ?? flightMs(d);
+    const began = performance.now();
+    const frame = (now: number) => {
+      if (mine !== this.token) return;
+      const u = Math.min(1, (now - began) / ms);
+      this.at = arc(from, p, u, o.bend);
+      this.apply(this.at);
+      if (u < 1) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+  stop(): void {
+    this.token++;
+  }
+}
+
+/** Is the dark not to be trusted on this screen? Then: no dim, cards on a backing. */
+function usePlain(): boolean {
+  const [plain, setPlain] = useState(() => (!bridge.electron && query.get("tourdim") === "plain") || matchMedia("(forced-colors: active)").matches);
+  useEffect(() => {
+    void extras.screenCovered?.().then((covered) => covered && setPlain(true)).catch(() => {});
+    return extras.onScreenCovered?.((covered) => setPlain(covered));
+  }, []);
+  return plain;
+}
+
+const NO_SEEN: Seen = { view: { w: innerWidth, h: innerHeight }, fly: null, cursor: null, lamps: {}, jar: null, jarLights: 0, name: null, card: null, notch: [innerWidth / 2, 16] };
+const sameRect = (a: Rect | null, b: Rect | null) => a === b || (!!a && !!b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1);
+
+function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; way: Way; front: string; onOver: (how: OnboardingEnding, tell: boolean) => void }) {
+  const [tour, setTour] = useState<Tour>(() => begin({ code, demo: useOverlay.getState().demo, front, ...way }));
   const send = (e: TourEvent) => setTour((t) => reduce(t, e));
   const [about, setAbout] = useState<About>(() => ({ ...EMPTY_ABOUT, email: have.email ?? "", birthday: birthdayFromIso(have.date_of_birth) }));
   const [google, setGoogle] = useState<{ status: ConnectorStatus | null; note: string }>({ status: null, note: "" });
   const [leaving, setLeaving] = useState(false);
   const [hold, setHold] = useState<string[]>(["Ctrl", "Alt"]);
-  const stage = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<[number, number]>(anchor);
   const tourRef = useRef(tour);
   tourRef.current = tour;
   const toldBrain = useRef(false); // the brain ended it itself: no need to say so back
+  const reduced = useReducedMotion();
+  const covered = usePlain();
+
+  // What is drawn, and where it is on this screen.
+  const root = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const bug = useRef<HTMLDivElement>(null);
+  const dark = useRef<Dark | null>(null);
+  const [noDark, setNoDark] = useState(false);
+  const [view, setView] = useState({ w: innerWidth, h: innerHeight });
+  const [size, setSize] = useState({ w: 520, h: 200 });
+  const [seen, setSeen] = useState<Seen>(NO_SEEN);
+  const plain = covered || noDark;
+  const flight = useRef<Flight | null>(null);
+  if (!flight.current)
+    flight.current = new Flight((p) => {
+      if (bug.current) bug.current.style.transform = `translate(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px)`;
+      dark.current?.move("fly", p[0], p[1]);
+    });
 
   useEffect(() => {
     void bridge.hotkeys().then((h) => setHold(h.hold ? keysOf(h.hold) : h.talk ? keysOf(h.talk) : []));
     // Hooks for the browser preview and UI checks (never in the installed app).
-    if (!window.pyxiBridge || import.meta.env.DEV) (window as unknown as { __pyxiTour?: unknown }).__pyxiTour = { send, state: () => tourRef.current };
+    if (!window.pyxiBridge || import.meta.env.DEV)
+      (window as unknown as { __pyxiTour?: unknown }).__pyxiTour = {
+        send,
+        state: () => tourRef.current,
+        // How the dark is doing: frames painted, and how long they took (the build's frame-time check).
+        frames: () => dark.current?.painted ?? 0,
+        perf: () => dark.current?.stats() ?? null,
+        resetPerf: () => dark.current?.resetStats(),
+      };
   }, []);
 
   // The clock. A line still being said holds the phase that ends with it.
@@ -168,7 +341,7 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
           else if (e.type === "hello") brain.send({ type: "onboarding", action: "start", code: needsCode(e.beta, import.meta.env.DEV) });
           else if (e.type === "onboarding" && e.event === "start" && !e.replay && (!e.code || tourRef.current.phase === "joined")) send({ type: "ready", demo: useOverlay.getState().demo });
         }
-        if (e.type === "user") send({ type: "asked" });
+        if (e.type === "user") send({ type: "asked", text: e.text });
         else if (e.type === "turn_done" || e.type === "error") send({ type: "answered" });
         else if (e.type === "connectors") {
           const g = e.connectors.find((c) => c.id === "google") ?? null;
@@ -181,7 +354,7 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
           else if (e.event === "ended" && e.how === "failed") {
             toldBrain.current = true;
             send({ type: "fail" });
-          } else if (e.event === "voice" && lineFor(tourRef.current, hold)?.id === e.line) {
+          } else if (e.event === "voice" && showing(tourRef.current, hold)?.id === e.line) {
             // Pyxi's own voice for the line that is on screen now (a line that has gone is dropped).
             voice.enqueue({ b64: e.audio, text: e.text, owner: VOICE_OWNER });
           }
@@ -191,27 +364,32 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
     return () => offs.forEach((off) => off());
   }, [hold]);
 
-  // Tell the brain which step this is; give the keyboard to the steps that are typed into.
+  // Tell the brain which step this is (not the talk step until their name has been written:
+  // the brain starts listening for their hello with it, and the cursor's firefly comes back).
+  const told = telling(tour);
   useEffect(() => {
-    brain.send({ type: "onboarding", action: "step", step: tour.step });
-    if (tour.step === "google") brain.send({ type: "connectors" });
+    brain.send({ type: "onboarding", action: "step", step: told });
+    if (told === "google") brain.send({ type: "connectors" });
+  }, [told]);
+  // Give the keyboard to the steps that are typed into.
+  useEffect(() => {
     const typed = tour.step === "code" || tour.step === "about" || tour.step === "google" || tour.step === "demos";
     if (typed) bridge.focusOverlay();
     else if (tour.step !== "arrival") bridge.releaseFocus();
   }, [tour.step]);
 
   // Say the line that is on screen (shown either way; the voice arrives as an event).
-  const line = lineFor(tour, hold);
+  const line = showing(tour, hold);
   useEffect(() => {
     voice.stop(VOICE_OWNER);
     if (line && !UNSPOKEN.has(line.id)) brain.send({ type: "onboarding", action: "say", line: line.id, text: spoken(line) });
   }, [line?.id]);
 
   // The notch and the cursor's own firefly know the tour is on.
-  const ownFirefly = tour.step !== "talk" && tour.step !== "screen";
+  const own = ownFirefly(tour);
   useEffect(() => {
-    useOverlay.setState({ touring: true, tourFirefly: ownFirefly });
-  }, [ownFirefly]);
+    useOverlay.setState({ touring: true, tourFirefly: own });
+  }, [own]);
   useEffect(() => () => useOverlay.setState({ touring: false, tourFirefly: false }), []);
 
   // Enter moves on, Esc skips the step (when the tour has the keyboard).
@@ -220,12 +398,31 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
       const field = e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName);
       if (e.key === "Escape") {
         e.preventDefault();
-        if (tourRef.current.step === "about" && tourRef.current.phase === "form") skipAbout();
-        else send({ type: "skip_step" });
+        skipStep();
       } else if (e.key === "Enter" && !field) send({ type: "next" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The lights, on demand. A click on anything under the tour means they are using it: the
+  // lights come up, and stay up until they come back to the tour (a click on one of its cards).
+  useEffect(() => {
+    const mine = (el: Element | null) => !!el?.closest(".ob-own");
+    const off = bridge.onGlobalClick((p) => {
+      if (bridge.electron && !onThisDisplay(p.x, p.y)) return;
+      const [x, y] = bridge.electron ? toLocal(p.x, p.y) : [p.x, p.y];
+      if (!mine(document.elementFromPoint(x, y))) send({ type: "lights", up: true });
+    });
+    const back = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target : null;
+      if (mine(el) && !el?.closest(".ob-lights")) send({ type: "lights", up: false });
+    };
+    window.addEventListener("mousedown", back, true);
+    return () => {
+      off();
+      window.removeEventListener("mousedown", back, true);
+    };
   }, []);
 
   // Over: fade, then tell the brain how it ended.
@@ -242,27 +439,158 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
     if (tour.step === "landing" && tour.phase === "glow") useOverlay.setState({ notchGlow: performance.now() });
   }, [tour.step, tour.phase]);
 
-  // Keep the whole stage on this screen, clear of the notch and the taskbar, whatever its size.
+  /* ---------------------------------------------------------------- the dark, the lights, the firefly */
+
+  // The painter.
+  useLayoutEffect(() => {
+    if (!canvas.current) return undefined;
+    const d = new Dark(canvas.current);
+    dark.current = d;
+    if (!d.ok) setNoDark(true); // no canvas to paint on: cards on a backing instead
+    d.size(innerWidth, innerHeight);
+    const resize = () => {
+      d.size(innerWidth, innerHeight);
+      setView({ w: innerWidth, h: innerHeight });
+    };
+    window.addEventListener("resize", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      d.stop();
+      flight.current?.stop();
+      dark.current = null;
+    };
+  }, []);
+
+  // Keep the whole stage on this screen, clear of the lamps and the taskbar, whatever its size.
   useLayoutEffect(() => {
     const el = stage.current;
-    if (!el) return;
-    const fit = () => {
-      const { width, height } = el.getBoundingClientRect();
-      // Asking about their screen: the words step aside to the bottom corner, out of the way.
-      const aside = screenClear(tourRef.current) && (tourRef.current.step === "screen" || tourRef.current.step === "google" || tourRef.current.step === "code");
-      const x = aside ? 64 : Math.max(40, Math.min(anchor[0], innerWidth - width - 40));
-      const y = aside ? innerHeight - height - 96 : Math.max(120, Math.min(anchor[1], innerHeight - height - 64));
-      setPlace((p) => (Math.abs(p[0] - x) < 0.5 && Math.abs(p[1] - y) < 0.5 ? p : [x, y]));
-    };
+    if (!el) return undefined;
+    const fit = () => setSize((s) => (Math.abs(s.w - el.offsetWidth) < 0.5 && Math.abs(s.h - el.offsetHeight) < 0.5 ? s : { w: el.offsetWidth, h: el.offsetHeight }));
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    window.addEventListener("resize", fit);
     fit();
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", fit);
+    return () => ro.disconnect();
+  }, []);
+  const stepped = aside(tour);
+  const place = useMemo(() => stagePlace(tour, size, view), [stepped, size, view]);
+
+  // Their name, written in light.
+  const scribing = writing(tour);
+  const reveal = useMemo(() => (tour.name ? nameReveal(tour.name) : null), [tour.name]);
+  const plan = useMemo(() => (reveal ? namePlan(reveal) : null), [reveal]);
+
+  // Measure what the lights need: once things have landed, and whenever they move.
+  const lamps = lampRow(tour);
+  const jarLights = lights(tour.name, about);
+  const lampSig = lamps.map((l) => l.state[0]).join("");
+  const measure = () => {
+    const el = root.current;
+    const st = stage.current;
+    if (!el || !st) return;
+    const box = (node: Element | null): Rect | null => {
+      if (!node) return null;
+      const r = node.getBoundingClientRect();
+      return r.width > 0 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
     };
-  }, [anchor, tour.step, tour.phase]);
+    // The stage glides to its place: things on it are measured against it, and put where it will be.
+    const sr = st.getBoundingClientRect();
+    const onStage = (node: Element | null): Rect | null => {
+      const r = box(node);
+      return r && { x: place[0] + (r.x - sr.left), y: place[1] + (r.y - sr.top), w: r.w, h: r.h };
+    };
+    const lampAt: Partial<Record<Step, Point>> = {};
+    el.querySelectorAll<HTMLElement>(".ob-lamps li").forEach((li) => {
+      const r = box(li.querySelector("i"));
+      if (r && li.dataset.step) lampAt[li.dataset.step as Step] = [r.x + r.w / 2, r.y + r.h / 2];
+    });
+    const lineBox = onStage(st.querySelector(".ob-line"));
+    const home = flyHome({ x: place[0], y: place[1], w: size.w, h: size.h }, lineBox);
+    const next: Seen = {
+      view,
+      fly: home,
+      cursor: pointer.at,
+      lamps: lampAt,
+      jar: onStage(st.querySelector(".ob-jar svg")),
+      jarLights,
+      name: box(el.querySelector(".ob-name-ink")),
+      card: onStage(st.querySelector(".ob-lit-card")),
+      notch: [view.w / 2, 16],
+    };
+    setSeen((was) => {
+      const same =
+        was.view === next.view && was.jarLights === next.jarLights && sameRect(was.jar, next.jar) && sameRect(was.name, next.name) && sameRect(was.card, next.card) &&
+        !!was.fly && Math.abs(was.fly[0] - home[0]) < 1 && Math.abs(was.fly[1] - home[1]) < 1 &&
+        JSON.stringify(was.lamps) === JSON.stringify(next.lamps) && String(was.cursor) === String(next.cursor);
+      return same ? was : next;
+    });
+  };
+  useLayoutEffect(measure, [tour.step, tour.phase, line?.id, place, size, view, lampSig, jarLights, scribing, tour.demo]);
+  const measureNow = useRef(measure);
+  measureNow.current = measure;
+  useEffect(() => {
+    // Cards land with a small move of their own: measure again once they are still.
+    const el = root.current;
+    if (!el) return undefined;
+    const again = () => measureNow.current();
+    el.addEventListener("animationend", again);
+    return () => el.removeEventListener("animationend", again);
+  }, []);
+
+  // Where the firefly is headed, and its flight there.
+  const target = flyTarget(tour, { home: seen.fly ?? [place[0] - 46, place[1] + 30], cursor: seen.cursor, name: seen.name, notch: seen.notch, plan });
+  const started = useRef(false);
+  const targetSig = target ? `${Math.round(target[0])},${Math.round(target[1])}` : "none";
+  useEffect(() => {
+    const f = flight.current;
+    if (!f || !target) return;
+    if (!started.current) {
+      // It comes in from the left edge, low, as the lights go down.
+      started.current = true;
+      f.place([-70, view.h * 0.62]);
+      f.to(target, { ms: 1300, bend: -0.3, snap: reduced });
+      return;
+    }
+    const sweeping = scribing && plan && tour.elapsed >= plan.start;
+    f.to(target, { snap: reduced, ms: sweeping ? plan.sweep : tour.step === "landing" ? 1400 : undefined, bend: sweeping ? 0 : tour.step === "landing" ? 0.3 : undefined });
+  }, [targetSig, reduced]);
+
+  // The room and its lights, handed to the painter only when they change.
+  const dim = dimFor(tour, { plain });
+  const lit = lightsFor(tour, { ...seen, fly: own && target ? flight.current?.at ?? target : null });
+  const lightSig = `${dim.level}|${reduced}|${lit.map((l) => ("r" in l ? `${l.id}:${l.r}:${l.k}` : `${l.id}:${Math.round(l.x)}:${Math.round(l.y)}:${Math.round(l.w)}:${Math.round(l.h)}:${l.k}`)).join(";")}|${lampSig}|${JSON.stringify(seen.lamps)}|${seen.jar ? Math.round(seen.jar.x + seen.jar.y) : ""}`;
+  useEffect(() => {
+    dark.current?.set(leaving ? 0 : dim.level, leaving ? [] : lit, reduced);
+  }, [lightSig, leaving]);
+
+  // In the talk and screen steps the light is at their cursor, and follows it.
+  useEffect(() => {
+    if (own) return undefined;
+    const moved = (at: [number, number] | null) => {
+      if (at) dark.current?.move("cursor", at[0], at[1]);
+      else setSeen((s) => (s.cursor ? { ...s, cursor: null } : s));
+      if (at && !seenRef.current.cursor) setSeen((s) => ({ ...s, cursor: at }));
+    };
+    pointerMoved.add(moved);
+    return () => void pointerMoved.delete(moved);
+  }, [own]);
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
+
+  // The other screens dim with this one (when they can hear it: see Elsewhere).
+  const shared = leaving ? 0 : dim.level;
+  useEffect(() => {
+    const ch = room();
+    if (!ch) return undefined;
+    ch.postMessage({ level: shared });
+    const id = window.setInterval(() => ch.postMessage({ level: shared }), ROOM_BEAT_MS);
+    return () => {
+      window.clearInterval(id);
+      ch.postMessage({ level: 0 });
+      ch.close();
+    };
+  }, [shared]);
+
+  /* ---------------------------------------------------------------- what the cards do */
 
   const saveAbout = (e?: FormEvent) => {
     e?.preventDefault();
@@ -274,7 +602,8 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
       return;
     }
     brain.send({ type: "onboarding", action: "save", details: details(tour.name, about) });
-    send({ type: "submit" });
+    // Only their name (or nothing): the card was passed by, so its lamp stays unlit.
+    send({ type: "submit", told: lights(tour.name, about) > (tour.name ? 1 : 0) });
   };
   /** "Not now": only what they asked to be called is kept. */
   const skipAbout = () => {
@@ -282,24 +611,52 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
     if (name) brain.send({ type: "onboarding", action: "save", details: { name } });
     send({ type: "skip_step" });
   };
+  /** Esc, or "Skip step". */
+  const skipStep = () => {
+    if (tourRef.current.step === "about" && tourRef.current.phase === "form") skipAbout();
+    else send({ type: "skip_step" });
+  };
 
-  const flying = tour.phase === "fly";
-  const dots: Tour["step"][] = code ? ["code", ...STEPS] : STEPS;
-  const rising = tour.step === "landing";
-  const clear = screenClear(tour) || leaving;
+  const landing = tour.step === "landing";
+  const dawn = landing && (tour.phase === "glow" || tour.elapsed >= DAWN);
+  // The tour has the keyboard (so Esc reaches it) in the steps that are typed into.
+  const hasKeys = tour.step === "code" || tour.step === "about" || tour.step === "google" || tour.step === "demos" || (tour.step === "arrival" && tour.phase === "ask");
+  const listening = (tour.step === "talk" || tour.step === "screen") && tour.phase === "wait" && tour.keys;
+  const backed = dim.backing && !landing && !leaving;
   return (
-    <div className={`ob ${leaving ? "leaving" : ""} ${clear ? "clear" : ""} step-${tour.step} phase-${tour.phase}`} style={{ ["--ax" as string]: `${place[0]}px`, ["--ay" as string]: `${place[1]}px` }}>
-      <div className={`ob-dim ${clear ? "clear" : ""}`} />
-      <div ref={stage} className="ob-stage" style={{ left: place[0], top: place[1] }}>
-        <div className="ob-head">
-          <div className={`ob-fly ${flying ? "flying" : ""} ${rising ? "rising" : ""} ${ownFirefly ? "" : "away"}`}><Bug /></div>
-          {line && (
-            <div className="ob-say" key={line.id} aria-live="polite">
-              <div className="ob-line">{line.text}</div>
-              {line.sub && <div className="ob-sub">{line.sub}</div>}
-            </div>
-          )}
+    <div ref={root} className={`ob ${leaving ? "leaving" : ""} ${backed ? "backed" : ""} ${plain ? "plain" : ""} ${reduced ? "still" : ""} step-${tour.step} phase-${tour.phase}`}>
+      <canvas ref={canvas} className="ob-dark" aria-hidden="true" />
+
+      {lamps.length > 0 && (
+        <ol className={`ob-lamps ${dawn ? "merge" : ""}`} aria-label={lampWords(lamps)}>
+          {lamps.map((l) => (
+            <li key={l.step} data-step={l.step} className={l.state} style={{ ["--cord" as string]: `${l.cord}px` }}>
+              <i />
+              <span className="ob-sr">{l.label}{l.state === "lit" ? ", done" : l.state === "passed" ? ", skipped" : l.state === "now" ? ", now" : ""}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {/* Their name, kept beside the lamps once it is written. */}
+      {tour.name && lamps.length > 0 && <div className={`ob-sig ${!scribing && !dawn ? "on" : ""}`} dir="auto" aria-hidden="true">{tour.name}</div>}
+      {scribing && reveal && plan && <NameLight name={tour.name} reveal={reveal} lift={tour.elapsed >= plan.lift} view={view} onSized={measure} />}
+
+      {(listening || (tour.said && (tour.phase === "answered" || tour.phase === "working"))) && (
+        <div className={`ob-vbar ${listening ? "live" : ""}`} role="status">
+          <span className="ob-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+          <span className="ob-words" dir="auto">{listening ? "Listening" : tour.said}</span>
         </div>
+      )}
+
+      <div ref={bug} className={`ob-bug ${own && !leaving && !(landing && dawn) ? "on" : ""}`} aria-hidden="true"><Bug /></div>
+
+      <div ref={stage} className={`ob-stage ${stepped ? "aside" : ""} ${scribing || (landing && dawn) ? "hide" : ""}`} style={{ left: place[0], top: place[1] }}>
+        {line && (
+          <div className="ob-say" key={line.id} aria-live="polite">
+            <p className="ob-line">{line.text}</p>
+            {line.sub && <p className="ob-sub"><Sub line={line} mark={tour.front} /></p>}
+          </div>
+        )}
 
         {tour.step === "code" && (tour.phase === "enter" || tour.phase === "joining") && (
           <CodeBox
@@ -332,19 +689,18 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
           />
         )}
         {((tour.step === "code" && tour.phase === "without") || (tour.step === "screen" && tour.phase === "demo")) && (
-          <Interactive className="ob-row ob-go">
-            <button className="ob-btn" onClick={() => send({ type: "next" })}>Continue</button>
+          <Interactive className="ob-own ob-row">
+            <button className="ob-btn" autoFocus onClick={() => send({ type: "next" })}>Carry on</button>
           </Interactive>
         )}
 
         {tour.step === "arrival" && tour.phase === "ask" && <NameBox onName={(name) => send({ type: "name", name })} />}
 
-        {(tour.step === "talk" || tour.step === "screen") && tour.phase === "wait" && (
-          <div className="ob-keys">
-            {hold.map((k) => <kbd key={k} className={tour.keys ? "held" : ""}>{k}</kbd>)}
-            {tour.keys && <span className="ob-listening">Listening</span>}
+        {(tour.step === "talk" || tour.step === "screen") && tour.phase === "wait" && !scribing && (
+          <div className={`ob-keys ${tour.keys ? "held" : ""}`}>
+            {hold.map((k) => <kbd key={k}>{k}</kbd>)}
             {tour.hint && (
-              <Interactive className="ob-hint">
+              <Interactive className="ob-own ob-hint">
                 {tour.step === "talk" && <span>or double-tap <kbd>Ctrl</kbd> to type</span>}
                 <button className="ob-link" onClick={() => send({ type: "next" })}>Next</button>
               </Interactive>
@@ -356,12 +712,12 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
           <AboutCard name={tour.name} about={about} busy={tour.phase !== "form"} onChange={setAbout} onSave={saveAbout} onSkip={skipAbout} />
         )}
         {tour.phase === "underage" && (
-          <Interactive className="ob-row">
-            <button className="ob-btn" onClick={() => send({ type: "next" })}>Close</button>
+          <Interactive className="ob-own ob-row">
+            <button className="ob-btn" autoFocus onClick={() => send({ type: "next" })}>Close</button>
           </Interactive>
         )}
 
-        {tour.step === "google" && (
+        {tour.step === "google" && tour.phase !== "later" && (
           <GoogleCard
             status={google.status}
             note={google.note}
@@ -371,41 +727,87 @@ function Play({ have, code, way, anchor, onOver }: { have: Have; code: boolean; 
               brain.send({ type: "connect", id: "google" }); // the same sign-in Settings uses
               send({ type: "connect" });
             }}
-            onLater={() => send({ type: "next" })}
+            onLater={(done) => send({ type: "next", done })}
           />
         )}
 
-        {tour.step === "demos" && <Demos playing={tour.demo} played={tour.played} onPlay={(demo) => send({ type: "demo", demo })} onNext={() => send({ type: "next" })} />}
-
-        {tour.step !== "landing" && tour.phase !== "underage" && (
-          <div className="ob-foot">
-            <span className="ob-dots" aria-label={`Step ${dots.indexOf(tour.step) + 1} of ${dots.length}`}>
-              {dots.map((s, i) => <i key={s} className={i < dots.indexOf(tour.step) ? "done" : i === dots.indexOf(tour.step) ? "on" : ""} />)}
-            </span>
-            <Interactive className="ob-skip">
-              <button onClick={() => send({ type: "skip_tour" })}>Skip tour</button>
-            </Interactive>
-          </div>
+        {tour.step === "demos" && (
+          <Demos
+            phase={tour.phase}
+            playing={tour.phase === "play" ? tour.demo : null}
+            played={tour.played}
+            onPlay={(demo) => send({ type: "demo", demo })}
+            onAllow={(yes) => send({ type: "allow", yes })}
+            onNext={() => send({ type: "next" })}
+          />
         )}
       </div>
+
+      {!landing && tour.phase !== "underage" && (
+        <Interactive className="ob-own ob-foot">
+          {hasKeys && <span className="ob-esc"><kbd>Esc</kbd> skips a step</span>}
+          {!tour.only && <button className="ob-link" onClick={skipStep}>Skip step</button>}
+          {!plain && (
+            <button className="ob-link ob-lights" aria-pressed={tour.up} onClick={() => send({ type: "lights", up: !tour.up })}>{tour.up ? "Lights down" : "Lights up"}</button>
+          )}
+          <button className="ob-link" onClick={() => send({ type: "skip_tour" })}>{tour.only ? "Not now" : "Skip tour"}</button>
+        </Interactive>
+      )}
     </div>
   );
 }
 
-/** The firefly, large: the tour's one character. */
+/** The small line, with the app's name picked out when the line names it. */
+function Sub({ line, mark }: { line: Line; mark: string }) {
+  const sub = line.sub ?? "";
+  const at = line.id === "lights" && mark ? sub.indexOf(mark) : -1;
+  if (at < 0) return <>{sub}</>;
+  return <>{sub.slice(0, at)}<b>{mark}</b>{sub.slice(at + mark.length)}</>;
+}
+
+/** The firefly: the tour's one character, and the only light in the room. */
 function Bug() {
   return (
-    <svg width="64" height="64" viewBox="-32 -32 64 64" aria-hidden="true">
-      <defs>
-        <radialGradient id="ob-halo"><stop offset="0" stopColor="#ffd98a" stopOpacity=".55" /><stop offset="1" stopColor="#ffc861" stopOpacity="0" /></radialGradient>
-        <radialGradient id="ob-tail"><stop offset="0" stopColor="#fff8e0" /><stop offset=".55" stopColor="#ffd27a" /><stop offset="1" stopColor="#ffb648" /></radialGradient>
-      </defs>
-      <circle className="ob-bug-halo" r="30" fill="url(#ob-halo)" />
-      <ellipse className="ob-bug-wing l" cx="-9" cy="-11" rx="10" ry="4.4" transform="rotate(38 -9 -11)" />
-      <ellipse className="ob-bug-wing r" cx="9" cy="-11" rx="10" ry="4.4" transform="rotate(-38 9 -11)" />
-      <ellipse className="ob-bug-body" cx="0" cy="-4" rx="3.6" ry="6.5" />
-      <ellipse className="ob-bug-tail" cx="0" cy="5" rx="5.4" ry="7" fill="url(#ob-tail)" />
-    </svg>
+    <span className="ob-fly">
+      <svg viewBox="-9.5 -13.2 17 18.6">
+        <g transform="rotate(-30)">
+          <ellipse className="ob-fly-wing" cx="-2.4" cy="-5" rx="3.8" ry="1.7" transform="rotate(-38 -2.4 -5)" />
+          <ellipse className="ob-fly-wing" cx="2.4" cy="-5" rx="3.8" ry="1.7" transform="rotate(38 2.4 -5)" />
+          <ellipse className="ob-fly-body" cx="0" cy="-5" rx="2.3" ry="2.6" />
+          <circle className="ob-fly-body" cx="0" cy="-8.3" r="1.6" />
+          <ellipse className="ob-fly-core" cx="0" cy="0" rx="3" ry="3.7" />
+        </g>
+      </svg>
+    </span>
+  );
+}
+
+const NAME_FONT = '"Segoe Script", "Ink Free", "Bradley Hand", "Segoe Print", cursive';
+let ruler: CanvasRenderingContext2D | null | undefined;
+/** How wide a name is when set at 100 px (whatever script it is in: the system finds a font). */
+function naturalWidth(name: string): number {
+  if (ruler === undefined) ruler = document.createElement("canvas").getContext("2d");
+  if (!ruler) return name.length * 55;
+  ruler.font = `400 100px ${NAME_FONT}`;
+  return ruler.measureText(name).width;
+}
+
+/**
+ * Their name, written across the dark. A script whose letters stand alone is lit one letter at
+ * a time; a joined one (Arabic, Bangla and the like) is one piece of text, uncovered in its own
+ * direction, so it is always drawn as it should be. Then it lifts to its place by the lamps.
+ */
+function NameLight({ name, reveal, lift, view, onSized }: { name: string; reveal: ReturnType<typeof nameReveal>; lift: boolean; view: { w: number; h: number }; onSized: () => void }) {
+  const size = useMemo(() => nameSize(naturalWidth(name), view), [name, view]);
+  const delays = useMemo(() => unitDelays(reveal), [reveal]);
+  const plan = useMemo(() => namePlan(reveal), [reveal]);
+  useLayoutEffect(onSized, [size]);
+  return (
+    <div className={`ob-name-light ${lift ? "lift" : ""} ${reveal.mode}`} aria-hidden="true">
+      <span className="ob-name-ink" dir={reveal.rtl ? "rtl" : "ltr"} style={{ fontSize: size, ["--start" as string]: `${plan.start}ms`, ["--sweep" as string]: `${plan.sweep}ms` }}>
+        {reveal.mode === "letters" ? reveal.units.map((u, i) => <span key={i} style={{ animationDelay: `${delays[i]}ms` }}>{u}</span>) : name}
+      </span>
+    </div>
   );
 }
 
@@ -418,8 +820,8 @@ function NameBox({ onName }: { onName: (name: string) => void }) {
     return () => window.clearTimeout(id);
   }, []);
   return (
-    <Interactive className="ob-name">
-      <form onSubmit={(e) => { e.preventDefault(); onName(name); }}>
+    <Interactive className="ob-own ob-field-wrap">
+      <form className="ob-field" onSubmit={(e) => { e.preventDefault(); onName(name); }}>
         <input
           ref={input}
           value={name}
@@ -428,6 +830,7 @@ function NameBox({ onName }: { onName: (name: string) => void }) {
           aria-label="What should I call you?"
           autoComplete="off"
           spellCheck={false}
+          dir="auto"
           onMouseDown={() => bridge.focusOverlay()}
           onChange={(e) => setName(e.target.value)}
         />
@@ -449,8 +852,8 @@ function CodeBox({ busy, note, onCode, onNone, onSignIn }: { busy: boolean; note
   }, []);
   const tidy = code.replace(/\s+/g, "");
   return (
-    <Interactive className="ob-name ob-code">
-      <form onSubmit={(e) => { e.preventDefault(); if (tidy && !busy) onCode(tidy); }}>
+    <Interactive className="ob-own ob-field-wrap">
+      <form className="ob-field ob-code" onSubmit={(e) => { e.preventDefault(); if (tidy && !busy) onCode(tidy); }}>
         <input
           ref={input}
           value={code}
@@ -465,9 +868,11 @@ function CodeBox({ busy, note, onCode, onNone, onSignIn }: { busy: boolean; note
         />
         <button type="submit" className="ob-enter" aria-label="Join" disabled={busy}><kbd>Enter</kbd></button>
       </form>
-      <p className={note ? "ob-wrong" : "ob-code-wait"} role="status">{busy ? "Checking your code." : note}</p>
-      <button type="button" className="ob-none" disabled={busy} onClick={onNone}>I don't have one</button>
-      {onSignIn && <button type="button" className="ob-none ob-other" disabled={busy} onClick={onSignIn}>Sign in with Google instead</button>}
+      <p className={note ? "ob-wrong" : "ob-fine"} role="status">{busy ? "Checking your code." : note}</p>
+      <div className="ob-ways">
+        {onSignIn && <button type="button" className="ob-link" disabled={busy} onClick={onSignIn}>Sign in with Google instead</button>}
+        <button type="button" className="ob-link" disabled={busy} onClick={onNone}>I don't have one</button>
+      </div>
     </Interactive>
   );
 }
@@ -489,18 +894,22 @@ function SignInBox({ phase, note, codes, onSignIn, onCancel, onRetry, onCode, on
     window.setTimeout(() => setAsking(false), 8000);
   };
   return (
-    <Interactive className="ob-name ob-code ob-signin">
-      <div className="ob-signin-row">
+    <Interactive className="ob-own ob-field-wrap ob-signin">
+      <div className="ob-ways">
         {offline ? (
-          <button type="button" className="ob-btn primary" disabled={asking} onClick={retry}>{asking ? "Trying" : "Try again"}</button>
+          <button type="button" className="ob-btn lamp" disabled={asking} onClick={retry}>{asking ? "Trying" : "Try again"}</button>
         ) : (
-          <button type="button" className="ob-btn primary" disabled={waiting} onClick={onSignIn}>{waiting ? "Check your browser" : note ? "Try again" : "Continue with Google"}</button>
+          <button type="button" className="ob-btn lamp" disabled={waiting} onClick={onSignIn}>{waiting ? "Check your browser" : note ? "Try again" : "Continue with Google"}</button>
         )}
         {waiting && <button type="button" className="ob-btn quiet" onClick={onCancel}>Cancel</button>}
       </div>
-      <p className={note ? "ob-wrong" : "ob-code-wait"} role="status">{waiting ? "Waiting for you to finish on Google's page." : note}</p>
-      {!waiting && codes && <button type="button" className="ob-none" onClick={onCode}>I have an invite code</button>}
-      {!waiting && <button type="button" className="ob-none ob-other" onClick={onNone}>Not now</button>}
+      <p className={note ? "ob-wrong" : "ob-fine"} role="status">{waiting ? "Waiting for you to finish on Google's page. Google tells me your name, your email address and your picture. Never your password." : note}</p>
+      {!waiting && (
+        <div className="ob-ways">
+          {codes && <button type="button" className="ob-link" onClick={onCode}>I have an invite code</button>}
+          <button type="button" className="ob-link" onClick={onNone}>Not now</button>
+        </div>
+      )}
     </Interactive>
   );
 }
@@ -517,17 +926,17 @@ function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: stri
     return () => window.clearTimeout(id);
   }, []);
   return (
-    <Interactive className="ob-card ob-about">
+    <Interactive className="ob-own ob-card ob-about">
       <form onSubmit={(e) => { setChecked(true); onSave(e); }} onMouseDown={() => bridge.focusOverlay()}>
         <div className="ob-fields">
           <div className="ob-col">
-            <label className="ob-field">
+            <label className="ob-f">
               <span className="ob-label">Email <em>optional</em></span>
               <span className="ob-why">to fill forms for you and send you your files</span>
               <input ref={first} type="text" inputMode="email" autoComplete="off" spellCheck={false} placeholder="you@example.com" value={about.email} onChange={(e) => set({ email: e.target.value })} />
-              {checked && wrong.email && <span className="ob-wrong">{wrong.email}</span>}
+              {checked && wrong.email && <span className="ob-wrong" role="alert">{wrong.email}</span>}
             </label>
-            <div className="ob-field">
+            <div className="ob-f">
               <span className="ob-label">Date of birth <em>optional</em></span>
               <span className="ob-why">forms and bookings often ask</span>
               <div className="ob-date">
@@ -538,37 +947,37 @@ function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: stri
                 </select>
                 <input aria-label="Year" inputMode="numeric" placeholder="Year" maxLength={4} value={about.birthday.year} onChange={(e) => set({ birthday: { ...about.birthday, year: e.target.value.replace(/\D/g, "") } })} />
               </div>
-              {checked && wrong.birthday && <span className="ob-wrong">{wrong.birthday}</span>}
+              {checked && wrong.birthday && <span className="ob-wrong" role="alert">{wrong.birthday}</span>}
             </div>
-            <div className="ob-field">
+            <div className="ob-f">
               <span className="ob-label">What do you mostly use your computer for? <em>optional</em></span>
               <span className="ob-why">so my suggestions fit what you do</span>
               <div className="ob-chips">
                 {USES.map(([id, label]) => (
-                  <button type="button" key={id} className={about.use === id ? "on" : ""} aria-pressed={about.use === id} onClick={() => set({ use: about.use === id ? "" : id })}>{label}</button>
+                  <button type="button" key={id} aria-pressed={about.use === id} onClick={() => set({ use: about.use === id ? "" : id })}>{label}</button>
                 ))}
               </div>
             </div>
           </div>
           <div className="ob-col">
-            <div className="ob-field">
+            <div className="ob-f">
               <span className="ob-label">A few things you like <em>optional</em></span>
               <span className="ob-why">so my examples are about things you care about</span>
               <div className="ob-chips">
                 {LIKES.map((like) => (
-                  <button type="button" key={like} className={about.likes.includes(like) ? "on" : ""} aria-pressed={about.likes.includes(like)} onClick={() => toggle(like)}>{like}</button>
+                  <button type="button" key={like} aria-pressed={about.likes.includes(like)} onClick={() => toggle(like)}>{like}</button>
                 ))}
               </div>
-              <input type="text" autoComplete="off" placeholder="or your own: chess, baking" maxLength={120} value={about.own} onChange={(e) => set({ own: e.target.value })} />
+              <input type="text" autoComplete="off" placeholder="or your own: chess, baking" aria-label="Other things you like" maxLength={120} value={about.own} onChange={(e) => set({ own: e.target.value })} />
             </div>
           </div>
           <Jar n={n} />
         </div>
         <div className="ob-actions">
           {/* Saved here and nowhere else; what Pyxi remembers does go with a request to the model (docs/PRIVACY.md). */}
-          <span className="ob-private">Saved only on this PC. You can change or delete it in Settings.</span>
+          <span className="ob-fine">Saved only on this PC. You can change or delete it in Settings.</span>
           <button type="button" className="ob-btn quiet" disabled={busy} onClick={onSkip}>Not now</button>
-          <button type="submit" className="ob-btn primary" disabled={busy}>{n > (name ? 1 : 0) ? "Keep these" : "Continue"}</button>
+          <button type="submit" className="ob-btn lamp" disabled={busy}>{n > (name ? 1 : 0) ? "Keep these" : "Continue"}</button>
         </div>
       </form>
     </Interactive>
@@ -578,15 +987,15 @@ function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: stri
 /** Where each light sits in the jar (five at most), so a new one always has its own place. */
 const SPOTS: [number, number][] = [[70, 132], [48, 104], [92, 96], [60, 70], [86, 150]];
 
-/** The jar: every answer adds a firefly to it. */
+/** The jar: every answer adds a firefly to it, and the room around it gets lighter. */
 function Jar({ n }: { n: number }) {
   return (
-    <div className="ob-jar" aria-label={`${n} of 5 lights in the jar`}>
-      <svg width="140" height="190" viewBox="0 0 140 190">
+    <div className="ob-jar" role="status" aria-label={`${n} of 5 lights in the jar`}>
+      <svg width="140" height="190" viewBox="0 0 140 190" aria-hidden="true">
         <defs>
-          <radialGradient id="ob-jar-glow"><stop offset="0" stopColor="#ffd27a" stopOpacity=".5" /><stop offset="1" stopColor="#ffc861" stopOpacity="0" /></radialGradient>
+          <radialGradient id="ob-jar-glow"><stop offset="0" stopColor="#ffd27a" stopOpacity=".6" /><stop offset="1" stopColor="#ffc861" stopOpacity="0" /></radialGradient>
         </defs>
-        <ellipse className="ob-jar-warm" cx="70" cy="112" rx="56" ry="64" fill="url(#ob-jar-glow)" style={{ opacity: Math.min(1, n * 0.2) }} />
+        <ellipse className="ob-jar-warm" cx="70" cy="112" rx="60" ry="68" fill="url(#ob-jar-glow)" style={{ opacity: Math.min(1, n * 0.24) }} />
         <rect className="ob-jar-lid" x="42" y="8" width="56" height="13" rx="4" />
         <path className="ob-jar-glass" d="M46 24 h48 v9 c20 7 30 22 30 40 v78 a22 22 0 0 1 -22 22 h-64 a22 22 0 0 1 -22 -22 v-78 c0 -18 10 -33 30 -40 z" />
         <path className="ob-jar-shine" d="M29 82 v62" />
@@ -604,10 +1013,18 @@ function Jar({ n }: { n: number }) {
   );
 }
 
-function GoogleCard({ status, note, phase, onConnect, onLater }: { status: ConnectorStatus | null; note: string; phase: string; onConnect: () => void; onLater: () => void }) {
+const ROOMS: [title: string, what: string][] = [
+  ["Your calendar", "what's on today, and new events when you ask"],
+  ["Your email", "find a message, draft a reply for you to read first"],
+  ["Sheets and Docs", "make them, fill them in, tidy them up"],
+];
+
+/** Three rooms that stay dark until they connect; then each one is lit. */
+function GoogleCard({ status, note, phase, onConnect, onLater }: { status: ConnectorStatus | null; note: string; phase: string; onConnect: () => void; onLater: (done: boolean) => void }) {
   const connected = !!status?.connected && !status.needs;
   const ready = !!status && !status.connected && status.detail.startsWith("Ready");
   const waiting = phase === "connecting";
+  const lit = connected || phase === "connected";
   // Google's page may never come back (it refuses an account it has not let in yet).
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -617,27 +1034,25 @@ function GoogleCard({ status, note, phase, onConnect, onLater }: { status: Conne
     return () => window.clearTimeout(id);
   }, [waiting]);
   return (
-    <Interactive className="ob-card ob-google">
-      <ul>
-        <li><b>Your calendar</b> what's on today, and new events when you ask</li>
-        <li><b>Your email</b> find a message, draft a reply for you to read first</li>
-        <li><b>Sheets and Docs</b> make them, fill them in, tidy them up</li>
+    <Interactive className={`ob-own ob-card ob-google ${lit ? "ob-lit-card" : ""}`}>
+      <ul className={`ob-rooms ${lit ? "lit" : ""}`}>
+        {ROOMS.map(([title, what]) => <li key={title}><b>{title}</b><span>{what}</span></li>)}
       </ul>
-      <p className="ob-promise">It never sends, deletes or pays without your <b>Allow</b>.</p>
-      {note && <p className="ob-wrong">{note}</p>}
+      <p className="ob-promise">{lit ? "Lit." : "Three dark rooms, until you connect."} And it never sends, deletes or pays without your <span className="ob-hl">Allow</span>.</p>
+      {note && <p className="ob-wrong" role="alert">{note}</p>}
       <div className="ob-actions">
-        <span className="ob-private">
+        <span className="ob-fine">
           {connected ? `Already connected${status?.detail && status.detail !== "Connected" ? ` as ${status.detail}` : ""}.`
-            : waiting ? (slow ? STUCK_WORDS : "Finish signing in in your browser. It opened on this PC.")
+            : waiting ? (slow ? STUCK_WORDS : "Finish signing in in your browser. It opened on this PC, and I've put the lights back on for it.")
             : status && !ready ? "Google isn't set up on this PC yet. Settings, Connected accounts, shows how."
             : "You can connect it any time from Settings."}
         </span>
-        {connected || phase === "connected" ? (
-          <button className="ob-btn primary" onClick={onLater}>Continue</button>
+        {lit ? (
+          <button className="ob-btn lamp" onClick={() => onLater(true)}>Continue</button>
         ) : (
           <>
-            <button className="ob-btn quiet" onClick={onLater}>Maybe later</button>
-            {ready && <button className="ob-btn primary" disabled={waiting} onClick={onConnect}>{waiting ? "Check your browser" : "Connect Google"}</button>}
+            <button className="ob-btn quiet" onClick={() => onLater(false)}>Maybe later</button>
+            {ready && <button className="ob-btn lamp" disabled={waiting} onClick={onConnect}>{waiting ? "Check your browser" : "Connect Google"}</button>}
           </>
         )}
       </div>
@@ -645,16 +1060,43 @@ function GoogleCard({ status, note, phase, onConnect, onLater }: { status: Conne
   );
 }
 
-const DEMO_TITLES: Record<Demo, [title: string, ask: string]> = {
-  explain: ["Explain something", "\"What's this about?\""],
-  build: ["Build it in 3D", "\"Show me how a wind turbine works.\""],
-  tidy: ["Do it for me", "\"Tidy my desktop.\""],
+const DEMO_TITLES: Record<Demo, [title: string, ask: string, mode: string]> = {
+  explain: ["Explain something", "\"What's this about?\"", "Tells"],
+  build: ["Build it in 3D", "\"Show me how a wind turbine works.\"", "Shows"],
+  tidy: ["Do it for me", "\"Tidy my desktop.\"", "Does"],
 };
+/** The drawn files in the "Tidy my desktop" tile, by the folder each would go to. They are
+ * made up: a real desktop's icons are never read or lit, and nothing on the PC is touched. */
+const TIDY: [folder: string, files: string[]][] = [
+  ["Photos", ["Beach.jpg", "Garden.jpg", "Picnic.jpg"]],
+  ["Papers", ["Invoice 118.pdf", "Notes.txt", "Receipt.pdf"]],
+];
 
-/** Three tiny demos, drawn here with made-up content; a tap plays one. */
-function Demos({ playing, played, onPlay, onNext }: { playing: Demo | null; played: Demo[]; onPlay: (d: Demo) => void; onNext: () => void }) {
+/** Three tiny demos, drawn here with made-up content; a tap plays one. "Tidy my desktop" asks
+ * first, as Pyxi always does before it changes anything: the card lists exactly what it would
+ * touch (lighting real desktop icons would mean guessing where they are). */
+function Demos({ phase, playing, played, onPlay, onAllow, onNext }: { phase: string; playing: Demo | null; played: Demo[]; onPlay: (d: Demo) => void; onAllow: (yes: boolean) => void; onNext: () => void }) {
+  const allow = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (phase === "allow") allow.current?.focus();
+  }, [phase]);
+  if (phase === "allow")
+    return (
+      <Interactive className="ob-own ob-card ob-allow ob-lit-card">
+        <span className="ob-who"><i />Pixel wants to tidy</span>
+        <h3>Move 6 files into 2 folders?</h3>
+        <ul className="ob-touch">
+          {TIDY.map(([folder, files]) => <li key={folder}><b>{folder}</b><span>{files.join(", ")}</span></li>)}
+        </ul>
+        <p className="ob-fine">A rehearsal: these six are drawn, not yours. Nothing on your PC is touched. The real one lists your own files like this, deletes nothing, and can be undone.</p>
+        <div className="ob-ways">
+          <button ref={allow} className="ob-btn lamp" onClick={() => onAllow(true)}>Allow</button>
+          <button className="ob-btn" onClick={() => onAllow(false)}>Don't</button>
+        </div>
+      </Interactive>
+    );
   return (
-    <Interactive className="ob-card ob-demos">
+    <Interactive className={`ob-own ob-card ob-demos ${playing === "tidy" ? "ob-lit-card" : ""}`}>
       <div className="ob-tiles">
         {DEMOS.map((d) => (
           <button key={d} className={`ob-tile demo-${d} ${playing === d ? "playing" : ""} ${played.includes(d) ? "played" : ""}`} onClick={() => onPlay(d)}>
@@ -663,14 +1105,14 @@ function Demos({ playing, played, onPlay, onNext }: { playing: Demo | null; play
               {d === "build" && <BuildDemo />}
               {d === "tidy" && <TidyDemo />}
             </span>
-            <b>{DEMO_TITLES[d][0]}<i className="ob-play" aria-hidden="true" /></b>
+            <b><span className="ob-mode">{DEMO_TITLES[d][2]}</span>{DEMO_TITLES[d][0]}</b>
             <span className="ob-ask">{DEMO_TITLES[d][1]}</span>
           </button>
         ))}
       </div>
       <div className="ob-actions">
-        <span className="ob-private strong">Ask me anything, any time.</span>
-        <button className="ob-btn primary" onClick={onNext}>Continue</button>
+        <span className="ob-fine strong">Ask me anything, any time.</span>
+        <button className={`ob-btn ${played.length ? "lamp" : ""}`} onClick={onNext}>Carry on</button>
       </div>
     </Interactive>
   );
@@ -701,7 +1143,7 @@ function TidyDemo() {
     <>
       {[0, 1, 2, 3, 4, 5].map((i) => <span key={i} className={`d-file f${i}`} />)}
       <span className="d-folder a"><u>Photos</u></span>
-      <span className="d-folder b"><u>School</u></span>
+      <span className="d-folder b"><u>Papers</u></span>
     </>
   );
 }
