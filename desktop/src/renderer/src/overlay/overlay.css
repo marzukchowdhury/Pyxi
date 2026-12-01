@@ -54,7 +54,9 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
 
 /* ============================================================ annotations */
 .annotations { position: fixed; inset: 0; overflow: visible; }
-.ann { transition: opacity .5s var(--ease); }
+.ann { transition: opacity .5s var(--ease), transform .09s linear; }
+.ann.away { transition: opacity .12s linear; } /* scrolled out of view: gone at once, not left behind fading */
+.ann-label:not(.click-label) { transition: left .09s linear, top .09s linear; } /* carried with its mark */
 .ann.leaving { opacity: 0; }
 .ring-wave { fill: none; stroke: var(--ice); stroke-width: 1.3; filter: var(--lum-edge); animation: wave 1.5s var(--ease) infinite; transform-box: fill-box; transform-origin: center; }
 .ring-wave.delay { animation-delay: .5s; }

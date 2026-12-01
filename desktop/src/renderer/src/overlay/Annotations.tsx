@@ -3,7 +3,7 @@
  * with viewfinder corners), motion is fast and springy, and light does the emphasis.
  */
 import { useEffect, useRef, useState } from "react";
-import { bridge, cursorToLocal, rectToLocal, toLocal } from "../shared/bridge";
+import { bridge, cursorToLocal, rectToLocal, spanToLocal, toLocal } from "../shared/bridge";
 import { brain } from "../shared/socket";
 import { type Box, labelSize, labelSpot } from "./guideMarks";
 import { Interactive } from "./Interactive";
@@ -38,16 +38,24 @@ export function Annotations() {
           </linearGradient>
         </defs>
         {live.map((a) => (
-          <g key={a.id} className={`ann ann-${a.kind} ${now - a.bornAt > a.ttl_s * 1000 - 500 ? "leaving" : ""}`}>
+          <g key={a.id} className={`ann ann-${a.kind} ${a.hidden || now - a.bornAt > a.ttl_s * 1000 - 500 ? "leaving" : ""} ${a.hidden ? "away" : ""}`} style={carried(a)}>
             <Shape a={a} />
           </g>
         ))}
       </svg>
-      {live.filter((a) => a.label && a.kind !== "arrow").map((a) => <Label key={`l${a.id}`} a={a} />)}
+      {live.filter((a) => a.label && a.kind !== "arrow" && !a.hidden).map((a) => <Label key={`l${a.id}`} a={a} />)}
       {pins.map((p) => <PinNote key={p.id} pin={p} />)}
       <Cheer />
     </>
   );
+}
+
+/** The page under a mark scrolled: the mark is carried with it, as drawn, by a transform (so a
+ * ring doesn't draw itself on again at each step of the scroll). */
+function carried(a: LiveAnnotation): { transform: string } | undefined {
+  if (!a.off || (!a.off[0] && !a.off[1])) return undefined;
+  const [x, y] = spanToLocal(a.off[0], a.off[1]);
+  return { transform: `translate(${x}px, ${y}px)` };
 }
 
 function Shape({ a }: { a: LiveAnnotation }) {
@@ -137,7 +145,8 @@ function Label({ a }: { a: LiveAnnotation }) {
     const [px, py] = toLocal(a.at[0], a.at[1]);
     ({ x, y } = labelSpot({ x: px, y: py, w: 0, h: 0 }, 22, labelSize(a.label ?? ""), { w: innerWidth, h: innerHeight }));
   }
-  return <div className={`ann-label ${side ? "side" : ""}`} style={{ left: x, top: y }}><i />{a.label}</div>;
+  const [ox, oy] = a.off ? spanToLocal(a.off[0], a.off[1]) : [0, 0];
+  return <div className={`ann-label ${side ? "side" : ""}`} style={{ left: x + ox, top: y + oy }}><i />{a.label}</div>;
 }
 
 // Where the pointer is, so a guide's arrow can start from it (eyes are already there).

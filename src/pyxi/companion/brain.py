@@ -77,6 +77,7 @@ from pyxi.companion.annotations import (
 )
 from pyxi.companion.errands import run_errand
 from pyxi.companion.filework import FILE_TOOLS
+from pyxi.companion.follow import Follower
 from pyxi.companion.layout import Placed
 from pyxi.companion.notes import (
     BOARD_SIZES,
@@ -252,6 +253,7 @@ class Brain:
         self._turn_card = None  # the note card drawn this turn, if any
         self._survey: asyncio.Task | None = None
         self._watcher: asyncio.Future[None] | None = None
+        self._follower = Follower(self._glance_plain, self.hub.emit)  # marks follow a scroll
         self._job_llm: LLMProvider | None = None
         self._user_text = ""  # the user's own words this turn (errands check addresses against it)
         self._visual_turn = False  # a 3D model or scene was shown this turn
@@ -1793,6 +1795,20 @@ class Brain:
         if hwnd and ctx is not None and ctx.window.hwnd == hwnd:
             return None
         return hwnd
+
+    def _glance_plain(self, rect: tuple[int, int, int, int]) -> Image.Image | None:
+        """One part of the screen without Pyxi's drawings in it, for following a mark. None
+        when that can't be had for free: a screen share that shows the overlay would need the
+        drawings blanked for every look, ten times a second, so there marks stay put."""
+        glance = getattr(self.screen, "glance", None)
+        if glance is None or self.overlay_in_capture:
+            return None
+        return glance(rect)
+
+    def _follow(self, anns: list[dict[str, Any]], ctx: ScreenContext | None, life_s: float = 0.0) -> None:
+        """Keep these marks on what they mark while the page under them scrolls."""
+        if anns and ctx is not None:
+            self._spawn(self._follower.track(anns, ctx.view_rect(), life_s))
 
     def _watch_window(self) -> None:
         """Drawings point at exact pixels; once the user switches window or tab they'd point at
@@ -4610,6 +4626,7 @@ class Brain:
             if ann is None:
                 return f"{name}: couldn't find that on screen."
             await self.hub.emit("annotate", annotations=[ann.model_dump()])
+            self._follow([ann.model_dump()], ctx)
             self._watch_window()
             return None
         if name == "arrow":
@@ -4617,12 +4634,9 @@ class Brain:
             b = resolve_point(ctx, args.get("to_element_id"), args.get("to_xy"))
             if not (a and b):
                 return "arrow: couldn't resolve both ends."
-            await self.hub.emit(
-                "annotate",
-                annotations=[
-                    Annotation(kind="arrow", at=a, to=b, label=args.get("label")).model_dump()
-                ],
-            )
+            arrow = Annotation(kind="arrow", at=a, to=b, label=args.get("label")).model_dump()
+            await self.hub.emit("annotate", annotations=[arrow])
+            self._follow([arrow], ctx)
             self._watch_window()
             return None
         if name == "clear_drawings":
@@ -5531,6 +5545,7 @@ class Brain:
                     annotations=anns,
                     notes=notes,
                 )
+                self._follow(anns, ctx, life_s=20.0)
                 continue
             speech = await self.tts.synthesize(clean, voice)
             if gen != self._speech_gen:
@@ -5548,6 +5563,8 @@ class Brain:
                 annotations=anns,
                 notes=notes,
             )
+            # A mark sent with a line is drawn when the line is spoken, which may be a while.
+            self._follow(anns, ctx, life_s=20.0)
             # Lines play one after another: remember when the last one will have finished.
             now = time.monotonic()
             self._talking_until = max(self._talking_until, now) + speech.duration_s

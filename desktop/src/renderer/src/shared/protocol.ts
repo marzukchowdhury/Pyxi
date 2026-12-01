@@ -652,6 +652,9 @@ export type BrainEvent =
   | { type: "annotate"; annotations: Annotation[] }
   | { type: "clear" }
   | { type: "capture_hide" }
+  // The page under some marks scrolled: how far each has moved from where it was drawn
+  // (physical px), or that what it marked is out of view.
+  | { type: "shift"; moves: { id: string; dx: number; dy: number; hidden: boolean }[] }
   | { type: "capture_show" }
   | { type: "capture"; app: string; window: string; excluded: string | null; elements: number }
   | { type: "scene"; scene: SceneSpec; place?: [number, number, number, number] | null }

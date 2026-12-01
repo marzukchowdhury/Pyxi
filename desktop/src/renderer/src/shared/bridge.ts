@@ -355,6 +355,11 @@ export function toLocal(x: number, y: number, d: DisplayInfo = currentDisplay())
   return [(x - d.physOrigin.x) / d.scaleFactor, (y - d.physOrigin.y) / d.scaleFactor];
 }
 
+/** A distance in physical px, in this overlay's own px. */
+export function spanToLocal(dx: number, dy: number, d: DisplayInfo = currentDisplay()): [number, number] {
+  return [dx / d.scaleFactor, dy / d.scaleFactor];
+}
+
 export function rectToLocal(r: [number, number, number, number], d: DisplayInfo = currentDisplay()) {
   const [x, y] = toLocal(r[0], r[1], d);
   return { x, y, w: r[2] / d.scaleFactor, h: r[3] / d.scaleFactor };

@@ -55,7 +55,15 @@ function answerClosed(card: AnswerCard | null): void {
 
 export interface LiveAnnotation extends Annotation {
   bornAt: number;
+  /** How far the page has carried it from where it was drawn (physical px). */
+  off?: [number, number];
+  /** What it marks has scrolled out of view. */
+  hidden?: boolean;
 }
+
+// A mark sent with a spoken line is drawn when the line is said. The page may have scrolled
+// by then, so the latest move for each mark is kept and applied when it is drawn.
+const shifts = new Map<string, { off: [number, number]; hidden: boolean }>();
 
 interface Clip {
   audio: string | null;
@@ -310,7 +318,7 @@ function onDisplay(a: Annotation): boolean {
 
 function addAnnotations(list: Annotation[]): void {
     const now = performance.now();
-  const mine = list.filter(onDisplay).map((a) => ({ ...a, bornAt: now }));
+  const mine = list.filter(onDisplay).map((a) => ({ ...a, bornAt: now, ...shifts.get(a.id) }));
   // A new click target replaces the old one.
   if (mine.some((a) => a.guide)) useOverlay.setState((s) => ({ annotations: s.annotations.filter((a) => !a.guide) }));
   if (!mine.length) return;
@@ -435,6 +443,14 @@ brain.on((e: BrainEvent) => {
       // points at specific pixels.
       useOverlay.setState({ annotations: [], flyTo: null, notes: null, sketch: null });
       break;
+    case "shift": {
+      for (const m of e.moves) shifts.set(m.id, { off: [m.dx, m.dy], hidden: m.hidden });
+      if (shifts.size > 200) for (const id of [...shifts.keys()].slice(0, 100)) shifts.delete(id);
+      useOverlay.setState((s) => ({
+        annotations: s.annotations.map((a) => (shifts.has(a.id) ? { ...a, ...shifts.get(a.id) } : a)),
+      }));
+      break;
+    }
     case "capture_hide":
       document.documentElement.classList.add("capturing");
       useOverlay.setState({ capturing: true });
