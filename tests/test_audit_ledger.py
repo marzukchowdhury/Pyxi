@@ -1079,7 +1079,7 @@ async def test_pivot_and_chart_do_not_hang_on_the_words_sum_of():
     r, _ = await on_google(g, SAMPLE_JOB)
     assert not r.problems and len(g.pivots()) == 1 and drawn(g) == (0, 4, 6, 7)
     await on_google(g, [{"file": 0, "op": "chart", "labels": "Region", "values": "Sales"}])
-    assert len(g.pivots()) == 2 and drawn(g) == (0, 4, 9, 10)
+    assert len(g.pivots()) == 2 and drawn(g) == (0, 4, 16, 17)  # clear of the chart the first job drew at J1
 
 
 async def test_an_edit_that_names_no_tab_follows_a_rename_and_a_delete():

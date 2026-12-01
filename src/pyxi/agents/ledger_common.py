@@ -135,6 +135,114 @@ def cell_rc(ref: Any) -> tuple[int, int]:
     return r1, c1
 
 
+_CELL = r"\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}"
+_CELL_LIKE = re.compile(rf"{_CELL}(?::{_CELL})?")
+
+
+def cell_like(name: Any) -> bool:
+    """Does this read as a cell or a block of cells (H1, $H$1, H1:J9, 'Sheet1'!H1) and not as
+    a tab's name? Live, a pivot asked for "beside the data, for example starting at column H"
+    came with the destination "H1", and a tab called H1 was made for it."""
+    return bool(_CELL_LIKE.fullmatch(split_tab(name)[1]))
+
+
+def not_a_tab(name: Any, what: str = "tab") -> str:
+    """What an edit is told when the new tab it asked for is named like a cell."""
+    return (
+        f"{str(name)!r} reads as a cell, not a {what}'s name, so no {what} was made. To put "
+        'something at that cell, name the cell in the edit that makes it ("at", or its range). '
+        f"If they did ask for a {what} called {name}, send add_sheet again with "
+        '"cell_like_name": true.'
+    )
+
+
+def asked_place(op: dict[str, Any], is_tab: Any) -> tuple[str, str | None, tuple[int, int] | None, str]:
+    """Where a pivot's edit wants it, as (the tab of its own it names or "", the tab a cell
+    was named on or None, that cell as (row, column) or None, the "target" that turned out to
+    be a cell or ""). "at" is a cell. "target" is a tab's name, unless no tab is called that
+    and it reads as a cell ("H1", "Sheet1!H1", "H1:J9"): then it is the cell."""
+    target = str(op.get("target") or "").strip()
+    on, spot, was_cell = None, None, ""
+    if op.get("at"):
+        on, raw = split_tab(op["at"])
+        spot = top_left(raw)
+    if target and not is_tab(target) and cell_like(target):
+        tab, raw = split_tab(target)
+        if spot is None:
+            on, spot = tab, top_left(raw)
+        target, was_cell = "", cell_name(*top_left(raw))
+    return target, on, spot, was_cell
+
+
+def cell_name(r: int, c: int) -> str:
+    """(row 1, column 8) -> 'H1'."""
+    return f"{col_letter(c)}{r}"
+
+
+def top_left(a1: Any) -> tuple[int, int]:
+    """'H1' or 'H1:J9' -> (row 1, column 8), 1-based: the cell a thing placed there starts at."""
+    c1, r1, _, _ = a1_bounds(str(a1).replace("$", ""))
+    if c1 is None or r1 is None:
+        raise LedgerError(f"{a1!r} isn't a cell like H1.")
+    return r1, c1
+
+
+# A Google Sheet's column and row as they come (pixels), and the chart Google draws when no
+# size is given. An Excel column is narrower, but the same few rows weigh about one column.
+COL_PX, ROW_PX = 100, 21
+CHART_PX = (600, 371)
+
+
+def px_cells(width: float, height: float, off_x: float = 0, off_y: float = 0) -> tuple[int, int]:
+    """How many (rows, columns) a thing this many pixels big covers from its corner cell."""
+    return max(1, -int(-(off_y + height) // ROW_PX)), max(1, -int(-(off_x + width) // COL_PX))
+
+
+class Taken:
+    """What is on a sheet already, as boxes of cells (first row, first column, last row, last
+    column, 1-based): the filled cells, a pivot's cells, each chart at its real size. A new
+    thing goes where it was asked for when that is clear of all of them, and otherwise to the
+    nearest place that is: right of everything or below everything, one blank column or row
+    between. Live, a chart was asked for at the very cell a pivot made a minute earlier
+    started at, and was drawn on top of it."""
+
+    def __init__(self) -> None:
+        self.boxes: list[tuple[int, int, int, int]] = []
+
+    def add(self, r1: int, c1: int, r2: int, c2: int) -> None:
+        self.boxes.append((r1, c1, max(r1, r2), max(c1, c2)))
+
+    def add_rows(self, rows: list[list[Any]], r0: int = 1, c0: int = 1) -> None:
+        """The filled cells of a grid, each run of them along a row as one box."""
+        for i, row in enumerate(rows):
+            start = None
+            for j, v in enumerate([*row, None]):
+                if v not in (None, ""):
+                    start = j if start is None else start
+                elif start is not None:
+                    self.boxes.append((r0 + i, c0 + start, r0 + i, c0 + j - 1))
+                    start = None
+
+    def hit(self, r1: int, c1: int, r2: int, c2: int) -> tuple[int, int, int, int] | None:
+        """The first thing a box of cells would land on, or None when it is clear."""
+        for b in self.boxes:
+            if b[0] <= r2 and r1 <= b[2] and b[1] <= c2 and c1 <= b[3]:
+                return b
+        return None
+
+    def place(self, r: int, c: int, rows: int, cols: int, *, asked: bool = True) -> tuple[int, int]:
+        """Where a thing ``rows`` by ``cols`` goes that was meant for (r, c). A place they
+        asked for gives way to whichever free one is nearer; the usual place, beside the
+        data, gives way to the right, so the thing stays level with the header row."""
+        if self.hit(r, c, r + rows - 1, c + cols - 1) is None:
+            return r, c
+        right = max(b[3] for b in self.boxes) + 2
+        below = max(b[2] for b in self.boxes) + 2
+        if not asked or (right - c) * COL_PX <= (below - r) * ROW_PX:
+            return r, right
+        return below, c
+
+
 def table_cells(op: dict[str, Any]) -> dict[tuple[int, int], str]:
     """The cells an edit names, as {(row, column): text}, 1-based. Either "cells" ({"A1": ".."}),
     "row" (a row number) with "values", "column" with "values", or "rows" (a block from "start")."""

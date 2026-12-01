@@ -1337,7 +1337,13 @@ async def test_after_reading_another_tab_and_a_made_up_address_ask_first(setting
         fetched.append(query)
         return "Results."
 
+    from pyxi.companion import pages
+
+    async def read_page(url: str, **kw) -> str:  # read_page goes through companion/pages.py now
+        return await read_text(url)
+
     monkeypatch.setattr(web, "read_text", read_text)
+    monkeypatch.setattr(pages, "read", read_page)
     monkeypatch.setattr(web, "search_text", search_text)
     brain = _brain(settings)
     browser = PretendBrowser(brain.browser)

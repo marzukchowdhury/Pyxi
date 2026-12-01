@@ -270,6 +270,46 @@ def open_in(exe: str, url: str, window: int | None = None) -> None:
     subprocess.Popen([exe, url])
 
 
+# "Open it here", "on this window", "in this browser", "in a new tab": the browser window
+# they are in. Live, 1 December: "open YouTube on Firefox on this window" opened elsewhere.
+HERE = re.compile(
+    r"(?i)\b(?:here|(?:in|on) this (?:window|browser|tab|one)|this (?:window|browser)|"
+    r"(?:in|on) (?:a|the) (?:new|same) tab|(?:a|the) new tab|the same (?:window|browser))\b"
+)
+
+
+def browser_window(like: int | None = None, exe: str = "") -> tuple[str, int | None]:
+    """(the browser, its window) a link asked for "here" opens in: the window they are in
+    when that is a browser (or a window of ``exe``, the browser they named); else the browser
+    window nearest the front. ('', None) when no browser is open."""
+    want = Path(exe).name.lower() if exe else ""
+    if like:
+        own = exe_of(like)
+        name = Path(own).name.lower()
+        if name in BROWSER_FLAGS and (not want or name == want):
+            return own, like
+    for hwnd, _title, _exe in open_windows():
+        own = exe_of(hwnd)
+        name = Path(own).name.lower()
+        if name in BROWSER_FLAGS and (not want or name == want):
+            return own, hwnd
+    return "", None
+
+
+# "This screen", "where my mouse is", "the one I'm hovering on": the screen under the pointer.
+# Live, 1 December: "put it on the screen I'm hovering on" looked at the other monitor.
+POINTER_SCREEN = re.compile(
+    r"(?i)\b(?:this|the same|the current) (?:screen|monitor|display)\b|"
+    r"\bwhere (?:my|the) (?:mouse|cursor|pointer) is\b|\bunder (?:my|the) (?:mouse|cursor|pointer)\b|"
+    r"\b(?:screen|monitor|display|one)\b[^.?!]{0,30}\bhover(?:ing)?\b|\bhover(?:ing)? (?:on|over|into|in)\b"
+)
+
+
+def pointer_screen(mouse: tuple[int, int] | None) -> dict | None:
+    """The screen the pointer is on (None when it can't be told)."""
+    return screen_of((*mouse, 1, 1), screens()) if mouse else None
+
+
 def their_browser() -> str:
     """The browser to open a site in when they are not in one: the one they have open (the
     window nearest the front), else their default one. '' when neither is one Pyxi knows."""
@@ -435,11 +475,14 @@ def screens_summary(mouse: tuple[int, int] | None = None, shown: str | None = No
         if s is not None and len(on[s["n"]]) < 5:
             on[s["n"]].append(title[:70])
     here = next((s for s in all_screens if s["name"] == shown), None) if shown else None
-    here = here or (screen_of((*mouse, 1, 1), all_screens) if mouse else None)
+    pointer = screen_of((*mouse, 1, 1), all_screens) if mouse else None
+    here = here or pointer
     lines = [f"The user has {len(all_screens)} screens, left to right (top window first on each):"]
     for s in all_screens:
         what = "; ".join(on[s["n"]]) or "nothing open (the desktop)"
         mark = " (THE SCREENSHOT IS OF THIS ONE)" if here is s else ""
+        # "This screen", "the one I'm hovering on", "where my mouse is" all mean this one.
+        mark += " (their pointer is on this one)" if pointer is s else ""
         lines.append(f"- {s['name'].capitalize()} screen{mark}: {what}")
     return "\n".join(lines)
 

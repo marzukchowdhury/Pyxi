@@ -56,6 +56,22 @@ _SIGN_IN = threading.Lock()  # one sign-in at a time (the closing page is swappe
 class GoogleExpired(RuntimeError):
     """Google turned the saved sign-in down: only signing in again mends it."""
 
+
+class OfficeInGoogle(RuntimeError):
+    """An Excel, Word or PowerPoint file that is open in Google's own editor. Google's Sheets,
+    Docs and Slides doors open only its own kind of file, so they refuse this one ("This
+    operation is not supported for this document"), whoever owns it."""
+
+
+# Said when Ledger is asked to change one. Live, 1 December: "Ledger couldn't finish that.
+# Google said 400", and nothing about why or what to do.
+OFFICE_IN_GOOGLE = (
+    "That's an Excel, Word or PowerPoint file open in Google's editor, and Google only lets "
+    "Pyxi change its own kind of file. In the editor choose File, then Save as Google Sheets "
+    "(or Docs, or Slides), and ask again on the copy it opens."
+)
+_OFFICE_REFUSAL = re.compile(r"(?i)not supported for this document|must not be an Office file")
+
 # What everyone is asked for. None of these is one of Google's "restricted" permissions, so
 # Google's ordinary review is all the app needs to offer them to the public.
 SCOPES = [
@@ -684,9 +700,23 @@ class GoogleConnector(Connector):
     async def _api(self, method: str, url: str, **kw: Any) -> Any:
         headers = {"Authorization": f"Bearer {await self._token()}"}
         r = await self._client().request(method, url, headers=headers, **kw)
+        if r.status_code == 400 and _OFFICE_REFUSAL.search(r.text or ""):
+            raise OfficeInGoogle(OFFICE_IN_GOOGLE)
         if r.status_code >= 400:
             raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
         return r.json() if r.content else {}
+
+    async def drive_download(self, file_id: str) -> bytes:
+        """A Drive file's own bytes (an .xlsx kept in Drive). Pyxi's Drive permission is
+        drive.file: Google gives it the files Pyxi made or was handed, and answers 403 or 404
+        for every other, which raises here like any refusal."""
+        headers = {"Authorization": f"Bearer {await self._token()}"}
+        r = await self._client().request(
+            "GET", f"{DRIVE}/{file_id}", headers=headers, params={"alt": "media"}, follow_redirects=True
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
+        return r.content
 
     # ------------------------------------------------------------------ gmail
     async def _now(self) -> datetime:
@@ -1290,6 +1320,34 @@ class GoogleConnector(Connector):
                 "sheets.charts(chartId,spec.title,position)"
             },
         )
+
+    async def sheet_table(
+        self, sheet_id: str, gid: int | None = None, tab: str = ""
+    ) -> tuple[str, str, list[list[Any]]]:
+        """Every cell of one tab of a Google Sheet, for adding up (agents/sheet_ask.py): the
+        tab named, else the one open in their browser (``gid``), else the first. Numbers come
+        as numbers and dates as they show. Returns (the file's title, the tab's, its rows)."""
+        from urllib.parse import quote
+
+        meta = await self.sheets_meta(sheet_id)
+        props = [s.get("properties") or {} for s in meta.get("sheets", [])]
+        want = " ".join(tab.split()).casefold()
+        pick = next((p for p in props if want and str(p.get("title", "")).casefold() == want), None)
+        if pick is None and want:
+            have = ", ".join(str(p.get("title", "")) for p in props)
+            raise ValueError(f"There's no tab called {tab!r} in that sheet. It has: {have}.")
+        if pick is None:
+            pick = next((p for p in props if gid is not None and p.get("sheetId") == gid), None)
+        if pick is None:
+            pick = props[0] if props else {}
+        title = str(pick.get("title") or "Sheet1")
+        a1 = "'" + title.replace("'", "''") + "'"
+        data = await self._api(
+            "GET",
+            f"{SHEETS}/{sheet_id}/values/{quote(a1, safe='')}",
+            params={"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"},
+        )
+        return str((meta.get("properties") or {}).get("title") or ""), title, data.get("values", [])
 
     async def sheets_charts(self, sheet_id: str) -> list[dict[str, Any]]:
         """Every chart with its whole spec (changing a chart means sending the spec back)."""

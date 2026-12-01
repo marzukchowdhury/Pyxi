@@ -133,6 +133,38 @@ def problem(address: str) -> str | None:
     return None
 
 
+# ------------------------------------------------------------------ a name said just before it
+# Words that come before an address without being part of it.
+_NOT_A_NAME = {
+    "email", "mail", "invite", "send", "message", "tell", "ask", "hey", "pyxi", "to", "with", "for",
+    "and", "at", "the", "my", "meeting", "call", "cc", "bcc", "it", "is", "its", "address", "on",
+}  # fmt: skip
+
+
+def readings(words: str, found: Found) -> list[str]:
+    """The other ways a spoken address may read, when a name was said right before it.
+
+    "A meeting with Sam Rivera SR at example dot com": the listener writes "Sam Rivera
+    SR@example.com", and the address may be sr@ or samriverasr@. Live, 1 December: the card
+    showed only the short one, and the person had to press Fix it and type the rest. So the
+    name joined to it is offered ready to tap (the longest first); the short one stays the
+    address shown, and nothing is sent until one of them is confirmed."""
+    at = words.find(found.raw)
+    if at <= 0:
+        return []
+    names: list[str] = []
+    for word in reversed(words[:at].split()[-3:]):
+        bare = word.strip(",.;:()\"'")
+        if not re.fullmatch(r"[A-Z][A-Za-z'’-]{1,20}", bare) or bare.lower() in _NOT_A_NAME:
+            break
+        names.insert(0, re.sub(r"[^a-z]", "", bare.lower()))
+    if not names:
+        return []
+    local, _, domain = found.address.partition("@")
+    out = ["".join(names) + local.lower(), names[-1] + local.lower()]
+    return [f"{name}@{domain.lower()}" for name in dict.fromkeys(out) if name != local.lower()]
+
+
 # ------------------------------------------------------------------ near misses
 DOMAIN_TYPOS = {
     "gmial.com": "gmail.com",
@@ -399,12 +431,19 @@ async def before(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 state.final[low] = a
                 continue
             raw = next((f.raw for f in spoken if f.address.lower() == low), "")
+            # Heard, with a name said right before it: the name may be part of the address.
+            other = readings(words, Found(raw, a)) if by_voice and raw else []
+            known = suggest(a, mine | kept | met) or next((r for r in other if r in (mine | kept | met)), None)
+            before_it = words[: words.find(raw)].split()[-3:] if other else []
+            name_said = " ".join(w for w in before_it if re.sub(r"[^a-z]", "", w.lower()) in other[0]) if other else ""
             items.append(
                 {
                     "address": a,
-                    "suggestion": suggest(a, mine | kept | met),
+                    "suggestion": known or (other[0] if other else None),
                     "problem": wrong,
-                    "heard": raw if by_voice and raw and raw != a else None,
+                    "heard": (f"{name_said} {raw}".strip() if other else raw) if by_voice and raw and (other or raw != a) else None,
+                    # Every reading, the one shown first: for a card that offers each to tap.
+                    **({"readings": [a, *other]} if other else {}),
                 }
             )
         if items:

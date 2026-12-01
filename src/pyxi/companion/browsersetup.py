@@ -209,6 +209,23 @@ def _holds(values: list[str], page: str, exact: bool = True) -> bool:
     return False
 
 
+_SITE = re.compile(
+    r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/@\s]+@)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#]|$)"
+)
+
+
+def site_of(hwnd: int) -> str:
+    """The site a browser window is on, as its address bar says it ("example.com"), or ""
+    when that can't be read (no address in it, a page of the browser's own). Read, never
+    typed into: a walk-through asks this to tell another site in the same window from the
+    next page of the same one (the window's title can't)."""
+    for value in _bar(hwnd):
+        found = _SITE.match(value.strip().lower())
+        if found:
+            return found.group(1).removeprefix("www.")
+    return ""
+
+
 def show_page(browser: Browser, exe: str, *more: str, stop: threading.Event | None = None) -> bool:
     """Open the browser's extensions page. The address is the browser's own (not a web link),
     and Chrome and Edge ignore it on the command line, so: a new window of the browser, then
@@ -1123,8 +1140,10 @@ def _log_failure(task: asyncio.Future[Any]) -> None:
         log.error("the browser offer failed", exc_info=task.exception())
 
 
-BUSY_S = 240.0  # how long the offer waits for the job in hand to finish before giving up
-AFTER_S = 1.5  # and how long it gives the tool that prompted it to start its work
+BUSY_S = 240.0  # how long the offer waits for a calm moment before giving up
+AFTER_S = 4.0  # how long nothing must have been going on before the offer is made
+HANDS_S = 1.0  # ...and how long their own mouse and keyboard must have been still
+READ_S = 2.5  # an Allow sooner than this after the card went up was not an answer to it
 
 
 def _busy(brain: Brain) -> bool:
@@ -1134,15 +1153,42 @@ def _busy(brain: Brain) -> bool:
     return any(getattr(j, "status", "") in ("queued", "running") for j in jobs.values())
 
 
+def _calm(brain: Brain) -> bool:
+    """Is this a moment for an offer nobody asked for? Nothing of Pyxi's is running (a job,
+    the hands, a request being answered, a walk-through, another card waiting), and their
+    own hands are off the mouse and keyboard."""
+    lock = getattr(brain, "_lock", None)
+    if _busy(brain) or (lock is not None and lock.locked()):
+        return False
+    if getattr(brain, "_guide", None) is not None or getattr(getattr(brain, "hub", None), "_pending", None):
+        return False
+    idle = getattr(getattr(brain, "screen", None), "input_idle_s", None)
+    still = idle() if idle is not None else None
+    return still is None or still >= HANDS_S
+
+
 async def _offer_after(brain: Brain, browser: Any, state: dict[str, Any]) -> None:
-    """The offer, once the job that prompted it is done: said once, on a card that waits for
-    an answer without anything waiting on it."""
+    """The offer, at a calm moment after the job that prompted it: one sentence, and a card
+    that waits for an answer without anything waiting on it.
+
+    Live, it came two seconds after the hands let go, while they were still at the page, and
+    its card was answered Allow within about a second of going up: Firefox's question and a
+    walk-through then started in the middle of what they were doing. A card that appears
+    under a click already on its way is not a yes. So the offer waits until nothing has
+    been going on for a while, their own hands included, and an Allow that comes sooner
+    than the card can be read does not count: the card is put up once more, and a second
+    such press leaves it at that."""
     began = time.monotonic()
-    await asyncio.sleep(AFTER_S)
-    while _busy(brain) and time.monotonic() - began < BUSY_S:
-        await asyncio.sleep(1.0)
-    if _busy(brain) or getattr(brain, "_browser_setup", False):
-        return  # still working after four minutes, or setup began another way: not now
+    calm_since: float | None = None
+    while True:
+        calm_since = (calm_since or time.monotonic()) if _calm(brain) else None
+        if calm_since is not None and time.monotonic() - calm_since >= AFTER_S:
+            break
+        if time.monotonic() - began >= BUSY_S:
+            return  # no calm moment in four minutes: not now
+        await asyncio.sleep(min(1.0, max(AFTER_S / 4, 0.05)))
+    if getattr(brain, "_browser_setup", False):
+        return  # setup began another way
     link = getattr(brain, "browser", None)
     if link is None or link.connected:
         return
@@ -1150,13 +1196,15 @@ async def _offer_after(brain: Brain, browser: Any, state: dict[str, Any]) -> Non
         f"Next time I can do that inside your {browser.name} tab, without taking your mouse, "
         "if your browser is connected."
     )
+    more = "\nChoose Don't and Pyxi carries on the usual way, and won't ask again."
     asked = time.monotonic()
-    ok = await _ask(
-        brain,
-        browser,
-        OFFER_S,
-        "\nChoose Don't and Pyxi carries on the usual way, and won't ask again.",
-    )
+    ok = await _ask(brain, browser, OFFER_S, more)
+    if ok and time.monotonic() - asked < READ_S:
+        log.info("the offer's card was answered before it could be read: asking once more")
+        asked = time.monotonic()
+        ok = await _ask(brain, browser, OFFER_S, more)
+        if ok and time.monotonic() - asked < READ_S:
+            return  # twice: a double click that was meant for something else
     if ok:
         start(brain, browser.key)
     elif ok is False:

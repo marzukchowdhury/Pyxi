@@ -15,12 +15,15 @@ from typing import Any
 
 from pyxi.agents.ledger_common import (
     LedgerError,
+    Taken,
     a1_bounds,
+    cell_name,
     col_letter,
     col_number,
     hex_color,
     split_tab,
     table_cells,
+    top_left,
 )
 
 _IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff"}
@@ -394,6 +397,73 @@ class WorkbookExtras:
                 return ws, c
         raise LedgerError(f"There's no chart {want!r}.")
 
+    # ---------------------------------------------------------------- free space
+    @staticmethod
+    def _cm_cells(ws, r: int, c: int, width: float, height: float) -> tuple[int, int]:
+        """How many (rows, columns) a chart this big (in cm) covers from cell (r, c), by the
+        widths and heights this sheet's own columns and rows have."""
+        left, wide = float(width) * 37.8, 0  # in pixels
+        while left > 0 and wide < 400:
+            letter = col_letter(c + wide)
+            w = ws.column_dimensions[letter].width if letter in ws.column_dimensions else None
+            left -= (w * 7 + 5) if w else 64
+            wide += 1
+        left, tall = float(height) * 37.8, 0
+        while left > 0 and tall < 4000:
+            h = ws.row_dimensions[r + tall].height if (r + tall) in ws.row_dimensions else None
+            left -= (h * 96 / 72) if h else 20
+            tall += 1
+        return max(tall, 1), max(wide, 1)
+
+    def _chart_box(self, ws, chart) -> tuple[int, int, int, int] | None:
+        """The cells a chart covers: from its corner to the cell a file says it ends at, or
+        as far as its size takes it."""
+        anchor = getattr(chart, "anchor", None)
+        width, height = getattr(chart, "width", 15) or 15, getattr(chart, "height", 7.5) or 7.5
+        if isinstance(anchor, str):
+            try:
+                r, c = top_left(anchor)
+            except LedgerError:
+                return None
+        else:
+            start = getattr(anchor, "_from", None)
+            if start is None:
+                return None
+            r, c = start.row + 1, start.col + 1
+            end = getattr(anchor, "to", None)
+            if end is not None:
+                return r, c, max(r, end.row + 1), max(c, end.col + 1)
+            ext = getattr(anchor, "ext", None)
+            if getattr(ext, "cx", None) and getattr(ext, "cy", None):
+                width, height = ext.cx / 360000, ext.cy / 360000  # EMU to cm
+        tall, wide = self._cm_cells(ws, r, c, width, height)
+        return r, c, r + tall - 1, c + wide - 1
+
+    def _taken(self, ws, skip: Any = None) -> Taken:
+        """Everything on a sheet a new chart must stay clear of: the filled cells and every
+        chart at the size it really is. A chart used to go two columns right of the data
+        whatever was there (a second chart exactly on top of the first), or at the cell asked
+        for whatever was under it."""
+        taken = Taken()
+        filled: dict[int, list[int]] = {}
+        for (r, c), cell in ws._cells.items():
+            if cell.value not in (None, ""):
+                filled.setdefault(r, []).append(c)
+        for r, cols in filled.items():
+            cols.sort()
+            start = prev = cols[0]
+            for c in cols[1:]:
+                if c != prev + 1:
+                    taken.add(r, start, r, prev)
+                    start = c
+                prev = c
+            taken.add(r, start, r, prev)
+        for chart in getattr(ws, "_charts", []):
+            box = None if chart is skip else self._chart_box(ws, chart)
+            if box is not None:
+                taken.add(*box)
+        return taken
+
     # ---------------------------------------------------------------- charts
     def op_move_chart(self, op: dict[str, Any]) -> str:
         ws, chart = self._chart(op)
@@ -402,13 +472,19 @@ class WorkbookExtras:
             chart.width = _n(op["width"], "width") / 37.8  # pixels to cm
         if op.get("height"):
             chart.height = _n(op["height"], "height") / 37.8
+        moved = ""
         if to:
-            a1_bounds(to)
-            chart.anchor = to
+            # Onto free cells, like a new chart (clear of everything but itself).
+            asked = top_left(split_tab(to)[1])
+            size = self._cm_cells(ws, *asked, chart.width, chart.height)
+            at = self._taken(ws, skip=chart).place(*asked, *size)
+            chart.anchor = to = cell_name(*at)
+            if at != asked:
+                moved = f" ({cell_name(*asked)} was asked for, but something is there already)"
         elif not (op.get("width") or op.get("height")):
             raise LedgerError('move_chart needs "to" (a cell like H2) or a width and height.')
         return f"Moved the chart {self._chart_title(chart)!r}" + (
-            f" to {to} on {ws.title}" if to else ""
+            f" to {to} on {ws.title}{moved}" if to else ""
         )
 
     def op_delete_chart(self, op: dict[str, Any]) -> str:

@@ -193,6 +193,8 @@ async def _reachable(brain: Brain, ref: str) -> bool:
     m = _GOOGLE_LINK.search(ref)
     if not m:
         return True  # a name or "new sheet:": Ledger finds or makes it in the connected account
+    from pyxi.connectors.google import OfficeInGoogle
+
     file_id = ref[m.start() :].split("/")[3]
     g = brain.connectors.google
     try:
@@ -206,6 +208,8 @@ async def _reachable(brain: Brain, ref: str) -> bool:
             )
         else:
             await g._api("GET", f"https://docs.googleapis.com/v1/documents/{file_id}", params={"fields": "title"})
+    except OfficeInGoogle:
+        raise  # an Excel, Word or PowerPoint file in Google's editor: said before any job starts
     except Exception as exc:
         return not re.search(r"\b(403|404)\b", str(exc))
     return True
@@ -619,7 +623,21 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 "guess by the name Untitled. Don't call edit_document again in this reply: say "
                 "that in one short line and stop."
             )
-        out_of_reach = [g for g in google if not await _reachable(brain, g)]
+        from pyxi.connectors.google import OfficeInGoogle
+
+        try:
+            out_of_reach = [g for g in google if not await _reachable(brain, g)]
+        except OfficeInGoogle:
+            # Known before a job starts. Live, 1 December: "Ledger's on it", then "Ledger
+            # couldn't finish that. Google said 400", twice, for a read-only question.
+            return (
+                "edit_document: not started. The file on their screen is an Excel file open in "
+                "Google Sheets (or a Word or PowerPoint file in Docs or Slides), and Google lets "
+                "Pyxi change only its own kind of file. Tell them that in one short sentence, "
+                "with the one thing to do: in the editor, File, then Save as Google Sheets, "
+                "and ask again on the copy that opens. For a question about its numbers call "
+                "ask_sheet (no file): it can read it. Don't call edit_document again in this reply."
+            )
         made_instead = False
         if out_of_reach:
             who = brain.connectors.google._saved_email() or "the connected Google account"

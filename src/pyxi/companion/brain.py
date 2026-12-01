@@ -50,10 +50,13 @@ from pyxi.companion import (
     filework,
     instant,
     listening,  # meeting notes with no bot, and live captions
+    pages,  # if the answer lives on a page, Pyxi reads the page
     paperwork,
     photomodel,  # a photo made into a 3D model
+    places,  # where to go and what to get there, on one card
     pricecheck,
     prompts,
+    sheetsource,  # a sheet question's rows, wherever the sheet is open
     specialists,
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
@@ -856,7 +859,10 @@ class Brain:
         window: int | None,
         come_back: bool = False,
         after_reading: list[str] | None = None,
+        then: Callable[[bool], Awaitable[None]] | None = None,
     ) -> None:
+        """``then``: what follows the job (it is given whether the job worked), in place of
+        the line said at its end: the hands were one step of something Pyxi goes on with."""
         # After reading mail, a page or a document, "Always allow" doesn't apply: the task may
         # have come from that content, so it asks on a fresh card.
         if after_reading or not self._hands_always():
@@ -967,6 +973,9 @@ class Brain:
         # story, word for word. A job that worked is "Done." unless it comes with a real
         # reservation or a question; once they have asked for something else it is not said
         # at all (they saw it); and one that did not work waits for a real silence.
+        if then is not None:
+            await then(out.ok)
+            return
         moved_on = self._lock.locked()
         plain = out.ok and not _RESERVATION.search(out.summary or "")
         line = "Done." if plain or not out.summary else split_sentences(out.summary)[0][:140]
@@ -1007,6 +1016,8 @@ class Brain:
         layout = str(args.get("layout") or "split")
         panes = [str(p).strip() for p in args.get("panes") or [] if str(p).strip()]
         on = windows.screen_named(str(args.get("screen") or "")) if args.get("screen") else None
+        if windows.POINTER_SCREEN.search(self._user_text or "") and (under := windows.pointer_screen(uia.cursor_pos())):
+            on = under  # "the screen I'm hovering on": the one the pointer is on, whatever was named
         if args.get("screen") and on is None:
             names = ", ".join(s["name"] for s in windows.screens()) or "one"
             return f"arrange_windows: there's no {args['screen']!r} screen (they have: {names})."
@@ -1184,7 +1195,17 @@ class Brain:
             try:
                 app = str(args.get("app") or "youtube_music")
                 played = None
-                if app == "spotify":
+                words = self._user_text or ""
+                named = windows._NAMED_BROWSER.search(words)
+                if app != "spotify" and (named or windows.HERE.search(words)):
+                    # "In Firefox, in a new tab", "on this window": a tab of the browser
+                    # they are in, never Pyxi's own player and never the mouse.
+                    exe, win = windows.browser_window(
+                        here, windows.browser_for(words, here) if named else ""
+                    )
+                    if exe:
+                        played = await media.play_in_tab(query, exe, win, music=app != "youtube")
+                if played is None and app == "spotify":
                     played = await media.play_spotify(query, back_to=here)
                 if played is None:  # no Spotify here: the song still plays, in Pyxi's player
                     played = await media.play(query, music=app != "youtube", back_to=here)
@@ -1207,6 +1228,77 @@ class Brain:
 
         self._spawn(go())
         return None
+
+    async def _find_fares(self, args: dict[str, Any]) -> str:
+        """Real fares or rooms for a date: the search page that takes the route and the date
+        in its address is opened and read, never a "from" price out of a search snippet.
+
+        Live, 1 December: "the cheapest flight on the 25th from YVR to Toronto" was answered
+        "about CA$108, per Expedia.ca" from two web searches: the site's all-year figure.
+        With their browser linked, the dated page opens in a tab and its results are read
+        here and now. Without it, the browser teammate reads it in the background and the
+        fares come on its card. When neither can, the dated page is opened for them and
+        Pyxi says so: no figure is given."""
+        kind = str(args.get("kind") or "flight").lower()
+        cc = answers.country()
+        money = {"ca": "CAD", "uk": "GBP", "au": "AUD", "us": "USD"}.get(cc, "")
+        url = pages.fare_page(
+            kind, str(args.get("from") or ""), str(args.get("to") or ""), str(args.get("date") or ""),
+            str(args.get("return_date") or ""), money,
+        )  # fmt: skip
+        if not url:
+            return (
+                "find_fares: it needs kind (flight or hotel), where to, and the date as "
+                "YYYY-MM-DD (a flight also where from; a hotel also return_date, the day they "
+                "leave). For a train or a bus, delegate to the browser teammate with the "
+                "route and the date in the task. Never answer a dated fare from a search."
+            )
+        what = "fares" if kind == "flight" else "rooms"
+        link = getattr(self, "browser", None)
+        linked = link is not None and getattr(link, "connected", False)
+        if linked and await self._quick_action("open_url", url) is None:
+            for _ in range(4):  # the results fill in over a few seconds
+                await asyncio.sleep(2.5)
+                try:
+                    page = str(await asyncio.wait_for(tabwork.handle(self, "read_tab", {}), 9) or "")
+                except Exception:
+                    page = ""
+                if not page.startswith("read_tab:") and len(pages.live(page)) >= 3:
+                    pages.record(self, url, page, "tab")
+                    self._turn_reads.append((safety.SOURCE_LABEL["read_tab"], page))
+                    return safety.fence(
+                        "read_tab",
+                        f"The real {what} for that date, read from the results page in their "
+                        f"browser ({url}):\n{page[:6000]}\n(Answer from these: the cheapest "
+                        "two or three, each with its airline or hotel, times, stops and price "
+                        f"as listed, on show_answer with `page` set to {url}. Give no figure "
+                        "that is not in this list.)",
+                    )
+        try:
+            job = await self.jobs.start(
+                "scout",
+                f"Open {url} and read the real {what} it lists for that date. Report the cheapest "
+                "three, each with its airline or hotel, departure and arrival times, stops and "
+                f"price in {money or 'the local currency'}, exactly as the page shows them, and "
+                "end with the page's address. Book nothing and sign in to nothing. If the page "
+                "shows no results, say so plainly: never report a 'from' price.",
+                start_url=url,
+                title=f"Real {what} for {args.get('date') or ''}",
+            )
+        except Exception:
+            log.info("no browser teammate for the fares", exc_info=True)
+            await self._quick_action("open_url", url)
+            return (
+                f"find_fares: the {what} could not be read from here, so the search for that "
+                "date is open on their screen now. Say that in one sentence and give no price."
+            )
+        self._fare_page = url
+        return (
+            f"Started {job.id}: {job.agent_name} is reading the real {what} for that date in the "
+            f"background ({url}). Say one short line now (\"Checking real {what} for the 25th.\") "
+            "and nothing else: no price, no 'from' figure. The cheapest come on a card when "
+            "they are read."
+        )
 
     async def _link_allowed(self, url: str) -> bool:
         """A link opens straight away when it's theirs. After Pyxi read an email, a document, a
@@ -1401,9 +1493,17 @@ class Brain:
             where = windows.browser_for(
                 words, self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
             )
+            here = self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
+            # "Here", "on this window", "in a new tab", or asked from inside a browser: a new
+            # tab in the browser window they are in, whichever browser is the default one.
+            # Live, 1 December: "open YouTube on Firefox on this window" went to another
+            # window (their default browser's own choice of where a link opens).
+            if windows.available():
+                exe, win = windows.browser_window(here, where)
+                if exe and (where or win == here or windows.HERE.search(self._user_text or "")):
+                    where, here = exe, win
             if where:
                 try:
-                    here = self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
                     await asyncio.to_thread(windows.open_in, where, url, here)
                     return None
                 except OSError:
@@ -2548,8 +2648,10 @@ class Brain:
         actions: list[str] | None = None,
         say: bool = False,
         retry: str = "",
+        figure: str = "",
     ) -> None:
-        """A notice on the notch. ``say``: also said aloud, in one short line, once the floor
+        """``figure``: a worked answer's headline number, on its own ("2,130").
+        A notice on the notch. ``say``: also said aloud, in one short line, once the floor
         is free. For the result of something they asked for and then allowed on a card (the
         files renamed, the fix applied, the follow-up sent): live, such a result was a ten
         second notice and nothing else, and "I didn't see anything". ``retry``: what Try
@@ -2557,6 +2659,14 @@ class Brain:
         if say and title:
             line = title if title[-1:] in ".!?" else f"{title}."
             self._spawn(self._say_when_free(hide_secrets(line)))
+        from pyxi.agents.jobs import said_once
+
+        if not ok:
+            # Whoever reports a failure, a provider's own words never go on the card
+            # ("Google said 400: ..." did, live): the plain line for it does.
+            body = plainwords.for_person(body)
+        # The detail and the list never only repeat the line above them (said_once).
+        body, changes = said_once(title, body, changes or [])
         # A failure that a button mends carries that button, whoever reports it.
         mend = [] if ok else [a for a in [plainwords.action_for(body)] if a]
         if plainwords.RETRY in mend and not retry:
@@ -2578,6 +2688,7 @@ class Brain:
             notes=notes or [],
             actions=actions or mend or (["link"] if link else []),
             retry=retry or None,
+            **({"figure": figure} if figure else {}),
         )
 
     # ------------------------------------------------------------------ "Try again"
@@ -2743,14 +2854,18 @@ class Brain:
             if getattr(self, "_guide_advanced", None) is guide:
                 return
             self._guide_advanced = guide
-        if how in ("elsewhere", "within", "moved", "seen") and self._guide_left(guide):
+        astray = how in ("elsewhere", "within", "moved", "seen")
+        # Another site in the same browser window (another tab, or where they went next):
+        # the window never changed, so this is asked of its address bar.
+        other_site = astray and await self._site_left(guide)
+        if other_site or (astray and self._guide_left(guide)):
             # They closed it, tucked it away or went to something else. Live, after Settings
             # was closed, Pyxi told them twice to start over from the Start button. Now it
             # says so once and waits for their words: no look, no model, no next step.
             await self._end_guide(
                 guide,
-                f"Looks like you've left {where_they_were(guide.title)}, so I'll stop here. "
-                "Say carry on when you want the next step.",
+                f"Looks like you've left {guide.site if other_site else where_they_were(guide.title)}, "
+                "so I'll stop here. Say carry on when you want the next step.",
             )
             return
         if how in ("moved", "seen"):
@@ -2797,8 +2912,11 @@ class Brain:
         # One rule with the guide tool's own words: carry on inside the app, never guess or
         # start over outside it. (It used to say "carry on from where I am", whatever was on
         # screen, and the tool said to stop.)
+        showing = await self._showing_now(guide)
+        if self._guide is not guide:
+            return
         await self.turn(
-            f"({said}{last} Look at the screen now and guide me to the next step toward: "
+            f"({said}{last}{showing} Look at the screen now and guide me to the next step toward: "
             f"{guide.goal}. If I went a different way in the same app, carry on from where I am. "
             "If what you need isn't on screen any more (I closed it or switched away), don't "
             "guess and don't start over: say one short line and don't call guide. Never give "
@@ -2895,6 +3013,143 @@ class Brain:
             same_app=bool(front) and windows.same_app(front, guide.hwnd),
         )
 
+    def _reads_sites(self, ctx: ScreenContext | None) -> bool:
+        """Is this look at a browser whose address bar can be read (a real screen)?"""
+        from pyxi.companion import browsersetup
+
+        return (
+            ctx is not None
+            and bool(ctx.window.hwnd)
+            and browsersetup.browser_of(ctx.window.process) is not None
+            and getattr(self.screen, "reads_windows", False)
+            and windows.available()
+        )
+
+    async def _note_site(self, guide: Guide) -> None:
+        """Which site a step in a browser was drawn on, from its address bar (_site_left)."""
+        from pyxi.companion import browsersetup
+
+        guide.site = await asyncio.to_thread(browsersetup.site_of, guide.hwnd)
+
+    async def _site_left(self, guide: Guide) -> bool:
+        """Is the browser window this step was drawn on showing another site now? The
+        window is the same one and still in front, so _guide_left sees nothing: a step for
+        one site would stay marked over another tab, or the next site they went to. Only
+        when the address bar was read then and can be read now; else nobody can tell."""
+        from pyxi.companion import browsersetup
+        from pyxi.companion.notes import same_site
+
+        if not guide.site or not guide.hwnd:
+            return False
+        now = await asyncio.to_thread(browsersetup.site_of, guide.hwnd)
+        return bool(now) and not same_site(now, guide.site)
+
+    def _told_once(self, what: str) -> bool:
+        """Is this the first time, this turn, that a step is sent back for ``what``? A check
+        that is only the code's guess (a name that doesn't match, words that look like the
+        goal) sends a step back once. Given again, the model has been told and stands by
+        it, and the step is marked."""
+        told = getattr(self, "_guide_told", None)
+        if told is None or told[0] != self._turn_id:
+            told = self._guide_told = (self._turn_id, set())
+        if what in told[1]:
+            return False
+        told[1].add(what)
+        return True
+
+    async def _guide_no(
+        self, ctx: ScreenContext | None, args: dict[str, Any], label: str, action: str
+    ) -> str | None:
+        """Why a guide step is not marked, as a note the model can act on: None when it may be.
+
+        From one live walk-through and the offer before it (1 December). A walk-through
+        began by itself, in the middle of other work. Step 1 was marked on the neighbour of
+        the control it meant. Then came "scroll down", "scroll down again" and "scroll up"
+        in a list that never had the thing in it, the last one while the words they wanted
+        were on screen. And a mark was tied to letters the screen's text had been misread
+        as."""
+        from pyxi.companion import notes
+
+        if (
+            getattr(self, "_synthetic", False)
+            and self._guide is None
+            and not getattr(self, "_browser_setup", False)
+        ):
+            # A routine, an offer, anything Pyxi starts: it may carry a walk-through on,
+            # never begin one. (Setting up the browser is begun by their own press.)
+            return (
+                "guide: a walk-through starts when they ask for one, never by itself. Nothing "
+                "was marked. Say one short line at most."
+            )
+        if (bad := notes.garbled_in(args)) is not None:
+            return bad
+        if action != "scroll":
+            named = str(args.get("element_id") or "")
+            wrong = notes.misnamed(ctx, args, label) if args.get("label") else None
+            if wrong and self._told_once("name " + named):
+                return wrong
+            twice = notes.two_places(ctx, args)
+            if twice and self._told_once("places " + str(args.get("quote"))):
+                return twice
+            return None
+        if ctx is None:
+            return None
+        goal = str(args.get("goal") or "")
+        fresh = getattr(self, "_guide_fresh", False)
+        going = self._guide if not fresh or same_goal(self._guide, goal) else None
+        trail = getattr(self, "_guide_trail", []) if going else []
+        # What they are after is on screen: that is the step, not a scroll.
+        view = ctx.view_rect()
+        words = scroll_words(ctx, args, label) if notes.aimed_scroll(ctx, args, label) else ""
+        cut = str(args.get("element_id") or "").isdigit() and int(args["element_id"]) in ctx.cut_off()
+        seen = ""
+        if words and not cut and view is not None:
+            whole = [r for r in ctx.find_places(words) if view[1] <= r[1] and r[1] + r[3] <= view[1] + view[3] - 4]
+            seen = words if whole else ""
+        seen = seen or notes.goal_line(goal, ctx.text, view, skip=trail)
+        if seen and self._told_once("seen " + seen.lower()):
+            return (
+                f"guide: '{seen}' is on screen now, so there is nothing to scroll for. Nothing "
+                f"was marked. Point at it: call guide with action click and quote '{seen}', and "
+                "say that step, not a scroll. (If it plainly isn't the thing, give the scroll again.)"
+            )
+        how = "" if fresh else getattr(self, "_guide_how", "")
+        shown_again = (
+            going is not None
+            and going.label.lower() == label.lower()
+            and going.action == action
+            and (fresh or how == "said")
+        )
+        found = bool(going and going.words and ctx.find_places(going.words))
+        why = notes.scroll_stop(
+            going, str(args.get("direction") or ""), shown_again=shown_again, found=found
+        )
+        return notes.scroll_note(why, going, goal) if why and going is not None else None
+
+    async def _showing_now(self, guide: Guide) -> str:
+        """A sentence for the next step's turn when what the walk-through is after is on
+        screen now (the words a scroll was for, or a line made of the goal's own words),
+        read off the pixels: else "". Live, "scroll up" was said with "Settings & privacy"
+        in plain view."""
+        from pyxi.companion.notes import goal_line
+        from pyxi.screen.ocr import find_places
+
+        view = getattr(self, "_guide_view", None)
+        lines = await self._lines_in(view) if view is not None else None
+        if not lines:
+            return ""
+        seen = ""
+        if guide.action == "scroll" and guide.aimed and guide.words:
+            whole = [r for r in find_places(lines, guide.words) if r[1] + r[3] <= view[1] + view[3] - 4]
+            seen = guide.words if whole else ""
+        seen = seen or goal_line(guide.goal, lines, view, skip=getattr(self, "_guide_trail", []))
+        if not seen:
+            return ""
+        return (
+            f" '{seen}' is on screen now: if that is where this is heading, the next step "
+            "points at it (a click step with those words as the quote), not a scroll."
+        )
+
     async def _end_guide(self, guide: Guide | None = None, line: str = "") -> None:
         """Stop the walk-through and take its mark off the screen. With a line, say why, and
         leave a note in the conversation so "carry on" knows what was being done."""
@@ -2944,23 +3199,29 @@ class Brain:
         self._reread = (ctx, time.monotonic(), lines)
         return lines
 
+    async def _lines_in(self, view: tuple[int, int, int, int]) -> list[Any] | None:
+        """The words in that part of the screen now: pixels and OCR, nothing kept. None when
+        they can't be read (no OCR, sharing paused, a screen that only looks whole)."""
+        read = getattr(self.screen, "words_in", None)
+        if read is None:
+            return None
+        if not self.overlay_in_capture:
+            return await asyncio.to_thread(read, view)
+        await self.hub.emit("capture_hide")  # Pyxi's own caption may have the words in it
+        await asyncio.sleep(0.09)
+        try:
+            return await asyncio.to_thread(read, view)
+        finally:
+            await self.hub.emit("capture_show")
+
     async def _words_showing(self, view: tuple[int, int, int, int], words: str) -> bool | None:
         """Are these words in that part of the screen now? Pixels and OCR, nothing kept.
         None when it can't be told (no OCR, sharing paused, a screen that only looks whole)."""
         from pyxi.screen.ocr import find_text
 
-        read = getattr(self.screen, "words_in", None)
-        if read is None or len(re.sub(r"\W", "", words)) < 3:
+        if len(re.sub(r"\W", "", words)) < 3:
             return None
-        if not self.overlay_in_capture:
-            lines = await asyncio.to_thread(read, view)
-        else:
-            await self.hub.emit("capture_hide")  # Pyxi's own caption may have the words in it
-            await asyncio.sleep(0.09)
-            try:
-                lines = await asyncio.to_thread(read, view)
-            finally:
-                await self.hub.emit("capture_show")
+        lines = await self._lines_in(view)
         if not lines:
             return None  # not read (or not a word on it, which is the reader failing too)
         hit = find_text(lines, words)
@@ -3186,8 +3447,18 @@ class Brain:
         self.interrupt()
         # Stopped, not talked over: the request that was running is not picked up again.
         self._stopped_turn, self._dropped = (self._turn_id if self._lock.locked() else ""), None
+        # A walk-through is something running, and stop ends it: its mark and its pill come
+        # off the screen. The turn that works out its next step is one of the tasks
+        # cancelled above, and a cancelled turn never gets to the line that ends a
+        # walk-through with no next step, so the step would have stayed up with nothing
+        # behind it. And "Nothing was running" was the answer with a step marked on screen.
+        guiding = self._guide is not None
+        if guiding:
+            await self._end_guide()
         await self.set_state("idle")
         parts = [f"{jobs} teammate job{'s' if jobs != 1 else ''}"] if jobs else []
+        if guiding:
+            parts.append("the walk-through")
         if hands_on:
             parts.append("the mouse and keyboard")
         if in_tab:
@@ -3340,6 +3611,20 @@ class Brain:
             "else and name that one part plainly, in a few words, at the end of your line."
         )
 
+    def _misheard(self, user_text: str) -> str:
+        """What to say to a word or two that asks for nothing ('' when the words mean
+        something): with work under way they are taken as "are you done?", else Pyxi asks
+        to hear it again. Only for words that were heard, never typed ones."""
+        heard = str(getattr(self, "_heard_text", "") or "").strip().lower()
+        if not heard or not instant.noise(user_text):
+            return ""
+        working = [j for j in self.jobs.active() if j.role != "model"]
+        if working:
+            return f"Not yet. {working[-1].agent_name} is still working on it."
+        if self._operator is not None:
+            return "Not yet. I'm still on it."
+        return "Sorry, say that again?"
+
     def _pick_up(self, user_text: str, behind: str) -> tuple[str, list[str]]:
         """They kept talking, or paused mid-sentence and the request arrived in two parts: the
         turn that had started on the first part was cut off. If it had done nothing yet, its
@@ -3443,6 +3728,8 @@ class Brain:
             return
         if not synthetic and await addresscheck.heard(self, user_text or ""):
             return  # "yes", or a correction, for the address card that is waiting
+        if not synthetic and not self._lock.locked() and await sheetsource.agreed(self, user_text or ""):
+            return  # "yes" to "want me to download it and answer from the download?"
         self.warm_voice()  # the voice loads while the model thinks, if it was let go
         behind = self._turn_id if self._lock.locked() else ""  # sent while that turn still ran
         async with self._lock:
@@ -3483,6 +3770,7 @@ class Brain:
             self._told: list[str] = []  # what was said this turn outside a lookup's opener
             self._shops_read: list[str] = []  # shop result pages read as text this turn
             self._refused = False  # a tool that can refuse did, this turn
+            self._end_turn = False  # a tool told them itself why it can't: nothing more is said
             self._unsaid_pick = None  # an answer card shown this round, until its pick is said
             self._cut_short = False  # a round was dropped because they spoke again
             self._screens_text: str | None = None  # every screen and what's on it, once a turn
@@ -3494,6 +3782,9 @@ class Brain:
             self._narrated_items: set[int] = set()  # cue-card points already said as they arrived
             self._survey: asyncio.Task | None = None  # finding the parts of a picture
             self._searches = 0
+            self._queries: list[str] = []  # this turn's web searches (a reworded one is turned back)
+            self._pages: list[pages.Read] = []  # every page really read this turn, with its text
+            self._figure_sent_back = False  # a card with an unread live figure went back: once
             self._looked: dict[tuple[str, str], str] = {}  # lookups this turn, and what they said
             self._lookups: dict[str, int] = {}
             self._repeats = 0
@@ -3555,6 +3846,12 @@ class Brain:
                     # "Okay, got it." asks for nothing, so nothing is said (unless it answers a
                     # question of hers: then it is a yes, and the model takes it).
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": ""}, "instant": True})
+                elif not synthetic and (line := self._misheard(user_text)):
+                    # A word or two that asks for nothing ("Pyxi, get."): a mishearing. Never
+                    # a new job. Live, 1 December: "are you done yet?" was heard as that and
+                    # three more rounds were spent on the sheet question before it.
+                    self._calls.append({"round": 1, "tool": "say", "arguments": {"text": line}, "instant": True})
+                    self._speak(line)
                 elif not synthetic and (heard_cmd := listening.command(self, user_text)) is not None:
                     # "Take notes on this meeting", "caption this", "stop the captions": at
                     # once and with no model call (and no voice into the call).
@@ -3826,6 +4123,12 @@ class Brain:
             memories = "\n".join(
                 m.render() for m in onboarding.memories_for(self.memory, cfg["user_text"], 6)
             )
+            # And what it knows of them from elsewhere (their saved details, this PC's clock),
+            # so the basics need no lookup: live, "do you know my name?" was answered "not
+            # yet" from an empty memory while the name sat in the saved details.
+            known = [f for f, _ in onboarding.basics(self) if "first name" not in f or "Call them" not in memories]
+            if known:
+                memories = "\n".join(x for x in (memories, " ".join(known)) if x)
             text = prompts.turn_prompt(
                 user_text=cfg["user_text"],
                 history=self.history,
@@ -3937,8 +4240,8 @@ class Brain:
                     elif name not in CAN_REFUSE:
                         await speak_early(waiting, wait=False)  # nothing here says no: say it now
                 if rest["say"] is not None and name != "say":
-                    if name == "show_answer" and answers.price_bound(self._user_text or ""):
-                        pass  # the pick's line waits for its card: the price may be sent back
+                    if name in ("show_answer", "show_places"):
+                        pass  # the pick's line waits for its card: an unread figure is sent back
                     elif name not in ("explain_on_screen", "explain_on_picture"):
                         waiting, rest["say"] = rest["say"], None
                         await speak_early(waiting, wait=False)  # no card follows: say all of it
@@ -3955,7 +4258,8 @@ class Brain:
                         first
                         and not claims_work(first)
                         and len(first.split()) <= EARLY_WORDS
-                        and not (_HAS_PRICE.search(first) and answers.price_bound(self._user_text or ""))
+                        and not pages.live(first)  # a price or a rating waits for the card that checks it
+                        and self._guide is None  # mid walk-through, the words wait for their step
                     ):
                         head["text"] = first
                         self._noted |= {
@@ -4109,8 +4413,13 @@ class Brain:
             # table into your doc now." is never said and then taken back in the next sentence.
             # A pick whose price is the point waits for its card too: the card is sent back
             # when the price was not seen at a shop they can buy at (answers.unchecked_price).
-            can_refuse = CAN_REFUSE | (
-                {"show_answer"} if answers.price_bound(self._user_text or "") else set()
+            # And any card that carries a live figure (a price, a fare, a rating, hours): it
+            # is sent back when no page read this turn holds the figure (companion/pages.py).
+            can_refuse = (
+                CAN_REFUSE
+                | ({"show_answer"} if answers.price_bound(self._user_text or "") else set())
+                | {c.name for c in calls if c.name == "show_answer" and pages.live_in(c.arguments)}
+                | {"show_places"}
             )
             gate = max((i for i, c in enumerate(calls) if c.name in can_refuse), default=-1)
             waits = [c for c in calls[: max(gate, 0)] if c.name == "say" and c.id not in early]
@@ -4259,8 +4568,18 @@ class Brain:
                 args = answers.in_their_money(self, call.name, args)
                 if call.name in answers.MONEY_TASKS and args.get("task") != call.arguments.get("task"):
                     entry["arguments"] = args  # the record shows the task as the teammate got it
+                if (
+                    self._guide is not None
+                    and not self._synthetic
+                    and call.name not in QUIET_NOTES | {"guide", "look_again", "look_closer"}
+                ):
+                    # They have asked for something else: the walk-through's marks go now,
+                    # not when this request ends (a job can run for a minute with a step
+                    # pill for another site still on screen).
+                    await self._end_guide()
                 try:
                     note = await self._act(call.name, args)
+                    pages.note_read(self, call.name, args, note)
                 except Exception as exc:
                     log.exception("tool %s failed", call.name)
                     note = await self._tool_failed(call.name, exc)
@@ -4307,11 +4626,12 @@ class Brain:
                 if call.name in can_refuse:
                     if note and note.startswith(f"{call.name} failed:"):
                         needs_more = True  # it broke: the model says so, instead of the claim
-                    self._refused = bool(
-                        note and note.startswith((f"{call.name}:", f"{call.name} failed:"))
-                    )
+                    said_no = bool(note and note.startswith((f"{call.name}:", f"{call.name} failed:")))
+                    # (A walk-through step that could not be marked is still a step that can
+                    # be said in words: it holds its own line back, and no more than that.)
+                    self._refused = said_no if call.name != "guide" else self._refused
                     # It said no, or it said its own line (which is then the true one).
-                    unsaid = unsaid or self._refused or len(self._said) > spoken
+                    unsaid = unsaid or said_no or len(self._said) > spoken
                     if call.name == "paste_table" and note and not self._refused:
                         needs_more = True  # it went in changed (formulas made plain): they hear so
                 if note and call.name in safety.UNTRUSTED_TOOLS:
@@ -4349,6 +4669,12 @@ class Brain:
                     # A pointer that was not drawn is heard too: the line that went with it
                     # ("it's on the Pivot tab, here") promised something to look at.
                     needs_more = True
+                if getattr(self, "_end_turn", False):
+                    # The tool said the true reason and the next step itself (ask_sheet, of a
+                    # sheet it can't read): the turn ends on those words. Live, the model was
+                    # handed the refusal instead, tried twice more, and made up a reason.
+                    self._pending_say = ""
+                    return {"round": round_no, "notes": [*state.get("notes", []), *notes], "needs_more": False}
             self._narrate_card()
             answers.say_pick(self, said_from)  # a card shown with nothing said: the pick is said
             if needs_more and self._said:
@@ -4394,6 +4720,7 @@ class Brain:
                     {"round": round_no, "tool": source, "arguments": {"url": shop_url}, "shop": True}
                 )
                 self._turn_reads.append((safety.SOURCE_LABEL[source], listing))
+                pages.record(self, shop_url, listing, "shop")
                 notes.append(safety.fence(source, listing))
                 notes.append(
                     "Those results are open in their browser too. The picture you have is from "
@@ -4696,6 +5023,8 @@ class Brain:
                 )
             )[:40]
             action = str(args.get("action") or "click")
+            if (no := await self._guide_no(ctx, args, label, action)) is not None:
+                return no
             rect = await self._guide_target(ctx, args, label)
             if rect is None:
                 if action in ("press", "look", "scroll") and ctx is not None:
@@ -4703,10 +5032,12 @@ class Brain:
                     # (the part of it on screen; the whole screen when no window was read).
                     rect = ctx.view_rect() or ctx.window.rect
                 else:
+                    from pyxi.companion.notes import known_way
+
                     return (
                         f"guide: couldn't find '{label}' on screen. Use an element id or the exact "
                         "words on it (quote), or tell them where it is in words."
-                    )
+                    ) + known_way(str(args.get("goal") or ""))
             to = None
             if action == "drag":
                 dest = target_rect(
@@ -4749,6 +5080,7 @@ class Brain:
                 and action == "scroll"
                 and getattr(self, "_guide_how", "") in ("seen", "within")
                 and not going.again
+                and going.aimed
             )  # they did scroll, and it isn't in view yet: the same scroll, once more
             if (
                 same
@@ -4758,11 +5090,13 @@ class Brain:
             ):
                 # Nothing was done since that step, and here it is again. Live: "start over
                 # from the Start button", twice, to someone who had left the walk-through.
+                from pyxi.companion.notes import known_way
+
                 return (
                     f"guide: '{label}' is the step you just gave, and they haven't done it. It "
                     "isn't given again. Say one short line (ask if they want to carry on) and "
                     "don't call guide: the walk-through waits for their words."
-                )
+                ) + known_way(str(args.get("goal") or ""))
             self._guide_fresh = False
             if going is not None and not same and getattr(self, "_guide_how", "") == "seen":
                 # They touched something, the screen changed, and there is a new step to
@@ -4799,6 +5133,15 @@ class Brain:
                     "task is done as far as the screen can show. Don't guide again: tell them it's "
                     "done and how to check it."
                 )
+            # A scroll that only names the list ("Menu panel") has no words to read the
+            # screen for, and one that comes straight after a scroll is the second of two,
+            # under whatever name: neither is asked for once more (_guide_no).
+            from pyxi.companion.notes import aimed_scroll
+
+            aimed = action == "scroll" and aimed_scroll(ctx, args, label)
+            after_scroll = action == "scroll" and going is not None and going.action == "scroll"
+            words = words if aimed else ""
+            again = again or (after_scroll and (going.again or not shown_again))
             self._guide = Guide(
                 goal=str(args["goal"])[:200],
                 label=label,
@@ -4811,7 +5154,11 @@ class Brain:
                 title=ctx.window.title if ctx else "",
                 words=words,
                 again=bool(again),
+                way=str(args.get("direction") or "") if action == "scroll" else "",
+                aimed=aimed,
             )
+            if self._reads_sites(ctx):
+                self._spawn(self._note_site(self._guide))
             # How this part of the screen looks now, to tell later whether anything changed:
             # the window, or the whole picture when no window was read (its tree failed).
             # Taken the way it will be taken again when they click (_view_of), not cut from
@@ -5030,17 +5377,28 @@ class Brain:
             f = await weather.forecast(place)
             return f.describe() if f else f"weather: couldn't find a forecast for {place!r}."
         if name == "web_search":
+            query = str(args.get("query", ""))[:200]
+            if old := pages.reworded(self, query):
+                # The same search in other words. Live, 1 December: five of them for one
+                # restaurant's dishes, while its own menu page went unread.
+                return pages.search_again_note(old)
             self._searches = getattr(self, "_searches", 0) + 1
             if self._searches > 3:
                 return "web_search: that's enough searching. Answer now from what you've found, and say how sure you are."
-            return await web.search_text(str(args.get("query", ""))[:200])
+            return await web.search_text(query)
+        if name == "find_fares":
+            return await self._find_fares(args)
         if name == "read_page":
             address = str(args.get("url", ""))[:500]
             if answers.shop_results_page(address) and (
                 listing := await answers.read_shop(self, address, tab=False)
             ):
                 return listing  # a shop's results: every one, with its price and rating
-            page = await web.read_text(address)
+            try:
+                city = await asyncio.wait_for(self._home_city(), 2)
+            except Exception:
+                city = ""
+            page = await pages.read(address, city=city)
             # Every extra page is another model round (4-5 s): one page answers one fact.
             return (page or "") + (
                 "\n(If this answers their question, answer now. Don't read another page for the same fact.)"
@@ -5088,11 +5446,21 @@ class Brain:
             found = (
                 self.memory.search("agent:pyxi", q, 20) if q else self.memory.all("agent:pyxi", 30)
             )
-            return (
+            from pyxi import onboarding
+
+            # Memories are one place of several: the details they saved, the account they
+            # connected and this PC's clock say things about them too, each named as such.
+            elsewhere = onboarding.known_about_them(self)
+            remembered = (
                 "You remember:\n" + "\n".join(f"- {m.key}: {m.content}" for m in found)
                 if found
-                else "You don't remember anything about them yet."
+                else "Nothing is in your memories about that yet."
             )
+            return remembered + (
+                f"\nYou also know, from other places (say where each is from when they ask what you know):\n{elsewhere}"
+                if elsewhere
+                else ""
+            ) if found or elsewhere else "You don't remember anything about them yet."
         if name == "forget":
             if args.get("everything"):
                 n = self.memory.forget("agent:pyxi")
@@ -5105,6 +5473,29 @@ class Brain:
             # LinkedIn or Discord, which a customer has no way to connect: one plain line.
             return f'{name}: say exactly this, and nothing about set-up: "{line}"'
         if (connector_tool := self.connectors.find(name)) is not None:
+            if name in ("sheets_read", "docs_read"):
+                # A Sheet or Doc of their own, named by its name or as "this one": when it is
+                # open in their browser its id is in the tab's address, and the Sheets and
+                # Docs doors open any file of theirs by id. Live, 1 December: "I couldn't
+                # find a Google Sheet called ... among the files I made", of the sheet in
+                # front of them: Pyxi may not look a file up by name, and need not.
+                from pyxi.connectors.google import OfficeInGoogle
+
+                key = "sheet" if name == "sheets_read" else "doc"
+                ref = str(args.get(key) or "").strip()
+                if "docs.google.com" not in ref:
+                    said = ref or ("this sheet" if key == "sheet" else "this doc")
+                    link = await filework._open_google_file(self, said if key in said.lower() else f"{said} ({key})")
+                    if "docs.google.com" in link:
+                        args = {**args, key: link}
+                try:
+                    return await connector_tool.handler(args)
+                except OfficeInGoogle:
+                    return (
+                        f"{name}: that file is an Excel or Word file open in Google's editor, "
+                        "which this can't read. For a question about its numbers call ask_sheet "
+                        "with no file: it has a way. Don't call this again for it."
+                    )
             result = await connector_tool.handler(args)
             if isinstance(result, Outgoing):
                 reads = list(getattr(self, "_turn_reads", []))
@@ -5257,7 +5648,15 @@ class Brain:
             except (TypeError, ValueError):
                 secs = 2.5
             await asyncio.sleep(secs)
-            if args.get("screen") and windows.available():
+            pointed = bool(windows.POINTER_SCREEN.search(self._user_text or "")) and not getattr(self, "_synthetic", False)
+            if pointed and windows.available():
+                # "The screen I'm hovering on", "this screen", "where my mouse is": the screen
+                # the pointer is on, whichever one the model named. Live, 1 December: it
+                # asked for "right", the other monitor.
+                ctx = await self._capture(follow_mouse=True)
+                under = windows.pointer_screen(uia.cursor_pos())
+                self._shown_screen, self._screens_text = (under["name"] if under else None), None
+            elif args.get("screen") and windows.available():
                 # "What's on my left screen?": its top window, read like the one under the mouse.
                 where = windows.screen_named(str(args["screen"]))
                 if where is None:
@@ -5358,6 +5757,8 @@ class Brain:
             return await pricecheck.handle(self, name, args)
         if name in answers.TOOLS:  # the answer, on a card: companion/answers.py
             return await answers.handle(self, name, args)
+        if name in places.TOOLS:  # where to go and what to get there: companion/places.py
+            return await places.handle(self, name, args)
         # Phrased as a problem note, so the model hears it and tries a real tool.
         return f"{name}: there's no tool by that name. Use one of the tools you have."
 
@@ -5835,6 +6236,12 @@ class Brain:
         )
         if job.then and job.status == "done":
             return  # the next teammate takes it from here
+        if job.status == "failed" and job.summary:
+            # One gate before anything of a failure is shown, said or kept for later turns.
+            # Live, 1 December: "Ledger couldn't finish that. Google said 400: This operation
+            # is not supported for this document..." was on the card and read out. The
+            # provider's own words go to the log (plainwords.for_person).
+            job.summary = plainwords.for_person(job.summary)
         # Background work never talks over you, but it is never missed either: a notification
         # with the result and the files, one short spoken line once nobody is talking, and the
         # whole result on a card when the notification can't hold it (_announce).
@@ -5975,15 +6382,23 @@ class Brain:
         # A job a site turned away says its one plain line and shows its button: not Scout's
         # own account of the bot check on a second card.
         on_card = False if turned_away else self._gets_card(job, body, shown, own_card)
+        from pyxi.agents.jobs import said_once
+
+        # The notice says a thing once. Live, 1 December: "Formatted A1:F1 on Sheet1." and,
+        # as the list under it, "Formatted A1:F1 on Sheet1": Ledger's sentence is made of
+        # its list of edits, so a short job's list was the sentence over again.
+        noticed, listed = said_once(
+            title, clip(first, 160) if on_card and first else body, (data.get("changes") or [])[:8]
+        )
         await self.hub.emit(
             "job_ready",
             job_id=job.id,
             agent=job.agent_name,
             ok=job.status == "done",
             title=title,
-            body=clip(first, 160) if on_card and first else body,
+            body=noticed,
             files=files,
-            changes=(data.get("changes") or [])[:8],
+            changes=listed,
             notes=(data.get("notes") or [])[:3],
             actions=[*actions, "link"] if link and "link" not in actions else actions,
             retry=retry if plainwords.RETRY in actions else None,
@@ -6136,6 +6551,8 @@ class Brain:
                 job.agent_name, job.summary, ok=ok, title="" if generic else title
             )
             self._spawn(answers.show(self, card))
+        from pyxi.agents.jobs import made_line
+
         # Said with record=False (it is no part of a turn), which skips the scrub: done here.
         line = hide_secrets(
             answers.spoken_line(
@@ -6145,6 +6562,8 @@ class Brain:
                 summary=job.summary,
                 on_card=card is not None,
                 role=job.role,
+                # What it made and where it is, from the job's own record: one sentence.
+                made=made_line(job) if ok else "",
             )
         )
         self._spawn(
@@ -6562,6 +6981,12 @@ CAN_REFUSE = {
     # "Opening a blank sheet on the left" waits for the windows too: a pane that would not
     # open is said as that, not as done and then taken back.
     "arrange_windows",
+    # "Working it out from every row." waits for the sheet to be found and read: live, it was
+    # said three turns running of a sheet that was never read.
+    "ask_sheet",
+    # "Scroll up inside the menu." waits for its step to be accepted: live, it was said of a
+    # step that was refused, with the words it was hunting for in plain view.
+    "guide",
 }
 LONG_BRIEF_WORDS = 25  # a request this long, started in silence, gets its one line asked for
 # The drawing tools of which one request gets one: see the turn loop.
@@ -6609,6 +7034,11 @@ def friendly_error(exc: BaseException) -> str:
     # the file is open elsewhere...) is said one way everywhere, with its next step.
     if (known := plainwords.explain(exc)) is not None:
         return known.line
+    if plainwords.is_raw(text):
+        # A provider's own words, or Python's: the plain line for them, and nothing of
+        # theirs. Live, 1 December: "Google said 400: This operation is not supported for
+        # this document..." was read out, and the 400 below used to pass Google's message on.
+        return plainwords.for_person(text)
     m = re.search(r'"message":\s*"([^"]{3,140})"', text)
     detail = plainwords.safe_line(m.group(1), "") if m else ""
     service = next((s for s in ("Google", "LinkedIn", "Discord") if s in text), "The service")
@@ -7096,7 +7526,7 @@ def says_on_it(text: str) -> bool:
     return any(_ON_IT.match(part) or _DOING_NOW.search(part) for part in split_sentences(text or ""))
 
 
-ACTS = CAN_REFUSE | {
+ACTS = (CAN_REFUSE - {"ask_sheet", "guide"}) | {
     "subscriptions", "returns", "fill_form", "check_in_flight", "play_music", "tidy_folder",
     "arrange_windows", "schedule_routine", "travel", "money", "meeting_notes", "make_flashcards",
     "fix_code", "watch_me", "check_prices", "create_agent", "live_notes", "captions",

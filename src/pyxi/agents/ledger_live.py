@@ -41,12 +41,18 @@ from typing import Any
 
 from pyxi.agents.ledger_common import (
     LedgerError,
+    Taken,
     a1_bounds,
+    asked_place,
+    cell_like,
+    cell_name,
     cell_rc,
     col_letter,
     col_number,
     hex_color,
+    not_a_tab,
     split_tab,
+    top_left,
 )
 
 log = logging.getLogger(__name__)
@@ -623,8 +629,9 @@ EXCEL_MENU = """The workbook open in Excel on their PC. You change it live, in t
 - {"op": "append_row", "sheet"?: name, "values": [..]}
 - {"op": "totals_row", "sheet"?: name, "columns"?: ["B", "Amount"], "function"?: "SUM"|"AVERAGE"|"COUNT"|"MAX"|"MIN", "label"?: "Total"}  (finds the number columns and the last row itself)
 - {"op": "add_column", "sheet"?: name, "header": "Total", "formula": "=B{r}*C{r}"}  ({r} is each data row)
-- {"op": "pivot", "sheet"?: name, "group_by": column, "value"?: column or [columns], "agg": "sum"|"count"|"average", "target"?: "Pivot"}  (a real PivotTable beside the data, where they can see it; give "target" only when they asked for a new tab)
+- {"op": "pivot", "sheet"?: name, "group_by": column, "value"?: column or [columns], "agg": "sum"|"count"|"average", "at"?: "H1", "target"?: "Pivot"}  (a real PivotTable beside the data, where they can see it; "at" is the cell it starts at when they said where; "target" is a new tab's name, only when they asked for a new tab, and never a cell)
 - {"op": "chart", "sheet"?: name, "labels": column, "values": column, "type": "bar"|"horizontal bar"|"line"|"area"|"pie", "title"?: "..", "at"?: "H2"}  (beside the data unless "at" says where)
+  A pivot or chart only ever goes on free cells: when the place asked for has anything on it (data, a pivot table, another chart) it goes in the nearest free place instead, and the result says where.
 - {"op": "format", "range": "A1:D1", "bold"?: true, "italic"?: true, "underline"?: true, "strikethrough"?: true, "size"?: 12, "font"?: "Arial", "color"?: "#1A73E8"|"red", "fill"?: "#FFF2CC"|"yellow", "number_format"?: "$#,##0.00", "align"?: "left"|"center"|"right", "valign"?: "top"|"middle"|"bottom", "wrap"?: true, "border"?: "all"|"outer"}
 - {"op": "sort", "by": column, "descending"?: true, "then_by"?: column, "range"?: "A2:D20"}  (the rows under the header unless a range is given)
 - {"op": "filter", "range"?: "A1:D20", "off"?: true}  (filter buttons on the header row)
@@ -634,7 +641,7 @@ EXCEL_MENU = """The workbook open in Excel on their PC. You change it live, in t
 - {"op": "resize", "columns"?: "A:D", "width"?: pixels, "rows"?: "1:5", "height"?: pixels}  (no width or height: fit what's in them)
 - {"op": "clear", "range": "A2:D9", "what"?: "values"|"formats"|"all"}
 - {"op": "find_replace", "find": "..", "replace": "..", "sheet"?: name, "match_case"?: true, "whole_cell"?: true}
-- {"op": "add_sheet", "name": "Summary", "rows"?: [[..], [..]]}  (only when they ask for a new tab)
+- {"op": "add_sheet", "name": "Summary", "rows"?: [[..], [..]]}  (only when they ask for a new tab. A name is never a cell: for a tab they asked to be called something that reads as one, like Q1 or H2, add "cell_like_name": true)
 - {"op": "rename_sheet", "sheet"?: name, "name": ".."}
 Anything else (saving, closing, deleting a sheet, merging cells, conditional colours, dropdowns) is not yours here: return no edits and say so, and it is done another way."""
 
@@ -917,8 +924,14 @@ class ExcelLive(Live):
         if not groups:
             raise LedgerError(f"There's nothing to group in that column on {src.Name}.")
         source = src.Range(f"{col_letter(first_col)}{head}:{col_letter(width)}{last}")
-        if op.get("target"):
-            title = str(op["target"])[:31]
+        # A cell is a place on a sheet that is there, never a new sheet's name: the target
+        # "H1" (they had asked for it beside the data, from column H) used to make a sheet
+        # called H1. And the place it goes is free: clear of the data, of other pivot tables
+        # and of every chart, or it goes in the nearest place that is and says so.
+        have = {s.lower() for s in self._sheets()}
+        wanted_tab, on, spot, was_cell = asked_place(op, lambda t: t.lower() in have)
+        if wanted_tab:
+            title = wanted_tab[:31]
             name, n = title, 2
             while name.lower() in {s.lower() for s in self._sheets()}:
                 name, n = f"{title} {n}"[:31], n + 1
@@ -927,9 +940,17 @@ class ExcelLive(Live):
             dest_ws.Name = name
             at, where = "A1", f"on a new sheet, {name}"
         else:
-            dest_ws = src
-            at = f"{col_letter(grid.width + 2)}{head}"
-            where = f"beside the data on {src.Name}, at {at}"
+            dest_ws = src if on is None else self.sheet(on)
+            beside = str(dest_ws.Name).lower() == str(src.Name).lower()
+            want = spot or ((head, grid.width + 2) if beside else (1, 1))
+            taken = self._taken(dest_ws, grid if beside else Grid(dest_ws))
+            placed = taken.place(*want, len(groups) + 2, len(vs or [g]) + 1, asked=spot is not None)
+            at = cell_name(*placed)
+            where = (f"beside the data on {src.Name}" if beside else f"on {dest_ws.Name}") + f", at {at}"
+            if spot is not None and placed != spot:
+                where += f" ({cell_name(*spot)} was asked for, but something is there already)"
+        if was_cell:
+            where += f" ({was_cell} is a cell, not a sheet's name, so no new sheet was made)"
         taken = {str(p.Name).lower() for p in dest_ws.PivotTables()}
         n = 1
         while f"pyxipivot{n}" in taken:
@@ -959,10 +980,25 @@ class ExcelLive(Live):
             raise LedgerError("chart type should be bar, horizontal bar, line, area or pie.")
         if last <= head:
             raise LedgerError(f"{ws.Name} has no rows under its header to chart.")
-        at = str(op.get("at") or f"{col_letter(grid.width + 2)}{head}").replace("$", "").upper()
-        cell_rc(at)
-        corner = ws.Range(at)
-        shape = ws.Shapes.AddChart2(-1, _CHARTS[kind], corner.Left, corner.Top, 420, 260)
+        # Two columns right of everything on the sheet, or where they asked for it, when the
+        # whole chart fits there on free cells: clear of the data, of a pivot table and of
+        # the charts already there. Otherwise the nearest free place, and the answer says so.
+        dest, asked = ws, None
+        if op.get("at"):
+            tab, raw = split_tab(str(op["at"]))
+            dest = self.sheet(tab) if tab is not None else ws
+            asked = top_left(raw)
+        beside = str(dest.Name).lower() == str(ws.Name).lower()
+        want = asked or ((head, grid.width + 2) if beside else (1, 1))
+        size = self._points_cells(dest, *want, 420, 260)
+        placed = self._taken(dest, grid if beside else Grid(dest)).place(
+            *want, *size, asked=asked is not None
+        )
+        at, moved = cell_name(*placed), ""
+        if asked is not None and placed != asked:
+            moved = f", at {at} ({cell_name(*asked)} was asked for, but something is there already)"
+        corner = dest.Range(at)
+        shape = dest.Shapes.AddChart2(-1, _CHARTS[kind], corner.Left, corner.Top, 420, 260)
         chart = shape.Chart
         L, V = col_letter(lc), col_letter(vc)
         chart.SetSourceData(
@@ -971,7 +1007,48 @@ class ExcelLive(Live):
         what = grid.value(head, vc) or "the values"
         chart.HasTitle = True
         chart.ChartTitle.Text = str(op.get("title") or what)
-        return f"Added a {kind} chart of {what} on {ws.Name}"
+        return f"Added a {kind} chart of {what} on {ws.Name}{moved}"
+
+    @staticmethod
+    def _taken(ws: Any, grid: Grid) -> Taken:
+        """Everything on a sheet that a new pivot table or chart must stay clear of: the
+        filled cells, each pivot table's whole block, and each chart from the cell under its
+        top left corner to the one under its bottom right. Only the filled cells used to
+        count, and only for a place nobody asked for: a chart given a cell went there
+        whatever was under it, and a second chart went exactly on top of the first."""
+        taken = Taken()
+        taken.add_rows(grid.typed, grid.r0, grid.c0)
+        try:
+            for pivot in ws.PivotTables():
+                try:
+                    block = pivot.TableRange2
+                    r, c = int(block.Row), int(block.Column)
+                    taken.add(r, c, r + int(block.Rows.Count) - 1, c + int(block.Columns.Count) - 1)
+                except Exception:  # one that can't be measured: its cells still count, above
+                    continue
+            for chart in ws.ChartObjects():
+                try:
+                    first, last = chart.TopLeftCell, chart.BottomRightCell
+                    taken.add(int(first.Row), int(first.Column), int(last.Row), int(last.Column))
+                except Exception:
+                    continue
+        except Exception:  # the app wouldn't list them: the cells are still known
+            log.info("ledger live: couldn't list the pivots and charts on a sheet", exc_info=True)
+        return taken
+
+    @staticmethod
+    def _points_cells(ws: Any, r: int, c: int, width: float, height: float) -> tuple[int, int]:
+        """How many (rows, columns) a chart this big (in points) covers from cell (r, c), going
+        by that cell's own width and height (Excel's usual ones when it won't say)."""
+
+        def size(what: str, usual: float) -> float:
+            try:
+                v = float(getattr(ws.Cells(r, c), what))
+            except Exception:
+                return usual
+            return v if v > 0 else usual
+
+        return -int(-height // size("Height", 15.0)), -int(-width // size("Width", 48.0))
 
     def op_format(self, op: dict[str, Any]) -> str:
         ws, a1 = self._where(op)
@@ -1206,6 +1283,9 @@ class ExcelLive(Live):
         name = str(op.get("name") or "Sheet")[:31]
         if re.search(r"[\\/?*\[\]:]", name):
             raise LedgerError("A sheet's name can't have \\ / ? * [ ] or : in it.")
+        if cell_like(name) and not op.get("cell_like_name"):
+            # "H1" is where something was meant to go, not what a sheet is called.
+            raise LedgerError(not_a_tab(name, "sheet"))
         if name.lower() in {s.lower() for s in self._sheets()}:
             raise LedgerError(f"There's already a sheet called {name!r}.")
         rows = op.get("rows") or []

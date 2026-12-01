@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -286,7 +287,8 @@ ASK_SHEET = ToolSpec(
     "use this for a total, a count, an average, a ranking or a comparison over a sheet's rows. "
     "Never add rows up yourself, never answer from the rows that happen to be on screen, and "
     "never say you can only see part of the sheet. Leave `file` out for the sheet they are "
-    "looking at or the one a teammate just saved: Pyxi finds it. If you don't know the "
+    "looking at (in any app, or a Google Sheet in their browser) or the one a teammate just "
+    "saved: Pyxi finds it. If you don't know the "
     "headings, call it once with op 'columns'. It changes nothing: to add a totals row, remove "
     "duplicates or clean a column, use edit_document.",
     {
@@ -325,6 +327,7 @@ ASK_SHEET = ToolSpec(
                 "description": "For duplicates: the columns that make two rows the same (default: all).",
             },
             "top": {"type": "integer", "description": "Only the biggest N groups ('which rep sold the most' is 1)."},
+            "lowest": {"type": "boolean", "description": "Rank from the smallest: 'which month had the lowest revenue' is sum by month with lowest true."},
             "without_duplicates": {"type": "boolean", "description": "Leave repeated rows out."},
             "sheet": {"type": "string", "description": "The tab's name, when the file has several."},
         },
@@ -549,47 +552,40 @@ async def _money(brain: Brain, args: dict[str, Any]) -> str:
 
 async def _ask_sheet(brain: Brain, args: dict[str, Any]) -> str:
     """A question about a sheet's numbers, answered in code (agents/sheet_ask.py). The figures
-    go back to the model to say, and on a card when there is a breakdown."""
-    import asyncio
+    go back to the model to say, and on a card when there is a breakdown.
 
+    When the sheet can't be read, Pyxi says why itself, once, with the one next step
+    (companion/sheetsource.py), and the turn ends there. Live, 1 December: the refusal went
+    back to the model, which asked twice more, got it twice more, and then told them
+    "Google won't let my tool read it" about a file on their own PC."""
     from pyxi.agents import sheet_ask
-    from pyxi.companion import opendoc
+    from pyxi.companion import sheetsource
 
     said = str(args.get("file") or "").strip().strip('"')
-    if said.lower().startswith(("http://", "https://")):
-        return (
-            "ask_sheet: that is a link, and ask_sheet reads files on this PC. For a Google Sheet "
-            "use sheets_read, or ask them to download it as .xlsx."
-        )
-    path = Path(said).expanduser() if said else None
-    if path is not None and not path.is_file():
-        # A name with no folder, or a path that is slightly off: the one they are looking at.
-        found = await opendoc.find(brain, opendoc.SHEETS)
-        path = found if found is not None and (not path.name or found.name.casefold() == path.name.casefold() or path.stem.casefold() in found.stem.casefold()) else None
-        if path is None:
-            return f"ask_sheet: there's no file at {said}. Leave `file` out for the sheet on screen, or find it with search_files."
-    if path is None:
-        path = await opendoc.find(brain, opendoc.SHEETS)
-    if path is None:
-        return (
-            "ask_sheet: I can't tell which spreadsheet they mean: none is named in a window on "
-            "screen and no teammate saved one lately. Ask them for the file (they can drag it "
-            "into the chat box), in one short line."
-        )
     query = {k: v for k, v in args.items() if k != "file" and v not in (None, "", [])}
+    src = await sheetsource.source(brain, said, query)
+    if src.path is None:
+        if src.say:
+            brain._sheet_offer = src.offer or None
+            brain._speak(src.say, result=True)  # the answer itself, not a line before a lookup
+            brain._end_turn = True  # they have heard the true reason: no second try, no other words
+            return src.note or f"ask_sheet: not answered, and they have been told why in these words: \"{src.say}\" Say nothing more and call no tool."
+        return src.note
+    path = src.path
     try:
-        got = await asyncio.to_thread(sheet_ask.ask, path, query)
+        text, card = await sheetsource.answer(brain, path, src.label, query)
     except sheet_ask.AskError as exc:
         return f"ask_sheet: {exc} (File: {path.name}.) Try again with the right heading, or ask them."
     except Exception as exc:
         log.exception("ask_sheet failed on %s", path.name)
-        return f"ask_sheet: I couldn't read {path.name} ({type(exc).__name__}). Tell them in one short line."
-    if got.lines:
-        await brain._notify("sheet-answer", ok=True, title=got.headline, body=" ".join([*got.notes, got.read]), changes=got.lines)
+        line = sheetsource.unreadable(path, exc)
+        brain._speak(line, result=True)
+        brain._end_turn = True
+        return f"ask_sheet: not answered, and they have been told why in these words: \"{line}\" Say nothing more and call no tool."
     return (
-        f"ask_sheet, from {path.name} (added up in code; these figures are exact):\n{got.text()}\n"
+        f"ask_sheet, from {src.label or path.name} (added up in code; these figures are exact):\n{text}\n"
         "Say the answer in one or two short sentences with these exact figures"
-        + (", and that the breakdown is on the card" if got.lines else "")
+        + (", and that the breakdown is on the card" if card else "")
         + ". If a Note changes what the figure means (repeated rows, numbers typed as text), "
         "say it in a few words. Don't offer to do the sum another way."
     )
@@ -624,7 +620,11 @@ async def _split(brain: Brain, args: dict[str, Any]) -> str:
     except (splitbill.SplitError, TypeError, ValueError) as exc:
         return f"split_bill: not done. {exc} Ask them for what's missing, in one short line."
     body = got.body() + (f" {got.note}" if got.note else "")
-    await brain._notify("split-bill", ok=True, title=got.title(), body=body, changes=got.card_lines())
+    amounts = re.findall(r"(?:[A-Z]{1,3})?[$£€]\s?\d[\d,]*(?:\.\d+)?", got.title())
+    await brain._notify(
+        "split-bill", ok=True, title=got.title(), body=body, changes=got.card_lines(),
+        notes=[got.note] if got.note else [], figure=amounts[-1] if amounts else "",
+    )  # fmt: skip
     return (
         f"split_bill: done, and the card shows each person's lines. {got.title()}. {body} Say "
         "that in one or two short sentences, with these exact amounts."

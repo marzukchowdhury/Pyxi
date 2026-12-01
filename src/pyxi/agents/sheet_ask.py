@@ -16,6 +16,7 @@ A query (all but ``op`` optional):
      "where": [{"column": "Paid", "is": "No"}, {"column": "Revenue", "over": 1000}]
      "columns": ["Order ID"]       for duplicates: what makes two rows the same (default: all)
      "top": 5                      only the biggest groups (or, for rows, the first so many)
+     "lowest": true                rank the groups from the smallest ("which month was worst?")
      "without_duplicates": true    leave repeated rows out
      "sheet": "Orders"}
 
@@ -402,6 +403,12 @@ class Answer:
     notes: list[str] = field(default_factory=list)  # what in the data changes the figure
     read: str = ""  # "242 rows of Orders in sales.xlsx"
 
+    @property
+    def figure(self) -> str:
+        """The headline's own number ("2,130"), for a card that shows it large ('' if none)."""
+        found = re.findall(r"-?\d[\d,]*(?:\.\d+)?", self.headline.split(":")[-1])
+        return found[-1] if found else ""
+
     def text(self) -> str:
         return "\n".join([self.headline, *self.lines, *(f"Note: {n}" for n in self.notes), self.read]).strip()
 
@@ -535,24 +542,38 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
     else:
         short = False
     chrono = bool(period)
-    ranked = sorted(scored, key=lambda t: (-t[1], str(t[0])) if op != "min" else (t[1], str(t[0])))
+    # "Which month had the lowest revenue?" is a sum, ranked from the smallest.
+    low = op == "min" or bool(query.get("lowest"))
+    ranked = sorted(scored, key=lambda t: (-t[1], str(t[0])) if not low else (t[1], str(t[0])))
     best = ranked[0]
     order = sorted(scored, key=lambda t: t[0]) if chrono else ranked
     top = int(query.get("top") or 0)
-    if top and not chrono:
+    # "Which region has the most?" comes as top 1. The answer names the winner; the breakdown
+    # still shows every group, ranked, with the winner marked. Live, 1 December: the card
+    # for that question held one line, the winner's, and nothing to compare it with.
+    if top > 1 and not chrono:
         order = order[:top]
-    elif top and chrono:
+    elif top > 1 and chrono:
         order = ranked[:top]
 
     def said(k: tuple) -> str:
         s = label(k)
         return s.rsplit(" ", 1)[0] if short else s
 
-    lines = [f"{said(k)}: {fmt(v)}" + (f" ({n:,} row{'s' if n != 1 else ''})" if op != "count" else "") for k, v, n in order[:MAX_LINES]]
-    if len(order) > MAX_LINES:
-        lines.append(f"and {len(order) - MAX_LINES} more")
+    extreme = "Lowest" if low else "Highest"
+    shown = order[:MAX_LINES]
+    if best not in shown:  # the winner is always on the card, however many groups there are
+        shown = [*shown[: MAX_LINES - 1], best]
+    several = len(scored) > 1
+    lines = [
+        f"{said(k)}: {fmt(v)}"
+        + (f" ({n:,} row{'s' if n != 1 else ''})" if op != "count" else "")
+        + (f", {extreme.lower()}" if several and k == best[0] else "")
+        for k, v, n in shown
+    ]
+    if len(order) > len(shown):
+        lines.append(f"and {len(order) - len(shown)} more")
     by_name = period if period else table.headings[b]
-    extreme = "Lowest" if op == "min" else "Highest"
     head = f"{what} by {by_name}{cond_said}: {extreme} is {said(best[0])} with {fmt(best[1])}."
     without = None
     if dup_in and not skip_dups:

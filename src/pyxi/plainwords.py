@@ -13,13 +13,16 @@ A line may come with an ``action``: the button a ``job_ready`` card carries that
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
 
 from pyxi import account
-from pyxi.connectors.google import GOOGLE_EXPIRED, GOOGLE_OUR_SIDE
+from pyxi.connectors.google import GOOGLE_EXPIRED, GOOGLE_OUR_SIDE, OFFICE_IN_GOOGLE
 from pyxi.logscrub import scrub
+
+log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ the lines
 GOOGLE_PERMISSION = (
@@ -580,7 +583,10 @@ _NOT_FOR_PEOPLE = re.compile(
     r"(?<![\w/.-])[A-Za-z0-9_+/=-]{32,}(?![\w/.-])|"
     # ...and the words of the plumbing.
     r"(?i:invalid_grant|oauth|\bscopes?\b|\b(?:access|refresh|bearer|id)[ _]tokens?\b|\bjson\b|"
-    r"\bhttp \d{3}\b|\bstack trace\b)"
+    r"\bhttp \d{3}\b|\bstack trace\b)|"
+    # ...and a provider's own refusal with its status ("Google said 400: ..."). Live, 1
+    # December: that one read as a sentence, so it was shown and spoken word for word.
+    r"\b[A-Z]\w* said [1-5]\d\d:|(?i:https?://\S*(?:googleapis\.com|\bapi\.|/api/)\S*)"
 )
 _PATH = re.compile(r"(?i)\b[a-z]:[\\/]|[\\/](?:users|home|appdata)[\\/]|\\\\[\w.-]+\\")
 _QUOTED_PATH = re.compile(r"(?i)['\"]((?:[a-z]:|\\\\)?[^'\"\n]*[\\/])([^'\"\\/\n]+)['\"]")
@@ -612,4 +618,98 @@ def plain_failure(
 ) -> str:
     """One line for any failure: a known one's own words, else what is safe to show."""
     known = explain(exc, job=job)
-    return known.line if known else safe_line(str(exc), fallback, limit)
+    if known:
+        return known.line
+    if _RAW.search(str(exc)):
+        return for_person(str(exc), fallback)
+    return safe_line(str(exc), fallback, limit)
+
+
+# ------------------------------------------------------------------ the one gate
+# Live, 1 December: "Ledger couldn't finish that. Google said 400: This operation is not
+# supported for this document. The document must not be an Office file. Please use the Drive
+# API to access this file." was spoken and shown. Google's 400 had no line of its own, and
+# its words read as a sentence, so the last resort let them through. Whatever a failure's
+# text is, it passes for_person() before a person reads or hears it.
+GOOGLE_REJECTED = "Google turned that request down. Ask me again, worded another way."
+# The refusal connectors/google.py raises as OfficeInGoogle, for when it arrives as text.
+_OFFICE_REFUSAL = re.compile(r"(?i)not supported for this document|must not be an Office file")
+# What only a program writes: a provider's refusal with its status, Python's names for
+# errors, a stack, an API's address, a status line, a blob.
+_RAW = re.compile(
+    r"\b[A-Z]\w* said [1-5]\d\d:|"
+    r"Traceback \(most recent|\bFile \"[^\"\n]+\", line \d+|\[Errno|\[WinError|"
+    r"\b(?:\w+\.)*[A-Z]\w*[a-z](?:Error|Exception)\b|"
+    r"\b(?:Read|Write|Pool|Connect)Timeout\b|\bTimeoutException\b|"
+    r"(?i:https?://\S*(?:googleapis\.com|\bapi\.|/api/)\S*)|"
+    r"\b(?:Client|Server) error '\d{3}|\bHTTP/\d(?:\.\d)? \d{3}\b|\bHTTP \d{3}\b|"
+    r"(?i:\bstatus[_ ]?code\b[\s:=]*\d{3})|\bError code: \d{3}|"
+    r"\{\s*['\"][\w ]+['\"]\s*:|\[\s*\{"
+)
+_STATUS = re.compile(
+    r"\bsaid (\d{3})\b|\b(?:Client|Server) error '(\d{3})|\bHTTP(?:/\d(?:\.\d)?)? (\d{3})\b|"
+    r"(?i:\bstatus[_ ]?code\b[\s:=]*(\d{3}))|\bError code: (\d{3})"
+)
+_TIMED_OUT = re.compile(r"(?i)\b\w*timeout\w*\b|\btimed out\b")
+
+
+def is_raw(text: str) -> bool:
+    """Does this text hold something only a program writes ("Google said 400:", the name of
+    a Python error, a stack, an API's address, a blob)?"""
+    return bool(_RAW.search(text or ""))
+
+
+def _from_raw(text: str) -> str:
+    """The plain line for a failure that arrived as a program's own words, or ""."""
+    low = text.lower()
+    if _OFFICE_REFUSAL.search(text):
+        return OFFICE_IN_GOOGLE
+    m = _STATUS.search(text)
+    status = int(next(g for g in m.groups() if g)) if m else 0
+    named = re.search(r"\b([A-Z]\w*) said [1-5]\d\d:", text)
+    google = "Google" in text or "googleapis.com" in low
+    if google and status and not named:
+        text = f"Google said {status}: {text}"  # the same refusal, straight from the HTTP client
+    if not google and not status and _TIMED_OUT.search(text):
+        return SLOW  # (explain's line for a page that never loaded has no next step in it)
+    known = explain(RuntimeError(text))
+    if known is not None:
+        return known.line
+    service = "Google" if google else named.group(1) if named else "That service"
+    if status in (400, 405, 409, 422):
+        return GOOGLE_REJECTED.replace("Google", service, 1)
+    if status in (401, 403):
+        return f"{service} wouldn't let me do that. Signing in to it again may fix it, then ask me once more."
+    if status in (404, 410):
+        return (
+            "I couldn't find that there. It may have been moved or deleted. Check it is still "
+            "there, then ask again."
+        )
+    if status in (408, 504):
+        return SLOW
+    if status == 429:
+        return f"{service} is asking me to slow down. Try again in a minute."
+    if status >= 500:
+        return f"{service} is having trouble right now. Try again in a minute."
+    return ""
+
+
+def for_person(failure: BaseException | str, fallback: str = UNKNOWN) -> str:
+    """The one gate between a failure's text and the person: what could not be done and what
+    to do next, in plain words. Words of Pyxi's own ("That sheet is view only.") pass as they
+    are. From the first thing only a program writes, the rest is replaced by the line for
+    that failure (or ``fallback``), and what was replaced goes to the log, never to a card
+    or the voice."""
+    if isinstance(failure, BaseException):
+        return plain_failure(failure, fallback, job=True)
+    text = str(failure or "")
+    m = _RAW.search(text)
+    if m is None:
+        return text
+    log.info("a failure's own words, kept from the person: %s", scrub(text)[:600])
+    # Their own sentences before it stay ("The pivot didn't work."), whole ones only.
+    head = text[: m.start()]
+    end = max(head.rfind(". "), head.rfind("! "), head.rfind("? "))
+    kept = " ".join(head[: end + 1].split()) if end >= 0 else ""
+    line = _from_raw(" ".join(text.split())) or fallback
+    return line if not kept or line in kept else f"{kept} {line}"

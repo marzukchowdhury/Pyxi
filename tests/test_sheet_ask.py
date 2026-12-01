@@ -115,7 +115,21 @@ def test_who_sold_most_and_how_many_of_each(tmp_path):
         by_rep[r[3] or "(blank)"] = by_rep.get(r[3] or "(blank)", 0) + rev(r)
     got = sheet_ask.ask(path, {"op": "sum", "value": "Revenue", "by": "Rep", "top": 1, "without_duplicates": True})
     top = max(by_rep, key=lambda k: by_rep[k])
-    assert got.lines == [f"{top}: {by_rep[top]:,.2f} ({sum(1 for r in good if r[3] == top)} rows)"]
+    # "Who sold the most?" names one winner, and the card still ranks everyone under it with
+    # the winner marked. (Live, 1 December: the card held the winner's line and no other.)
+    assert got.lines[0] == f"{top}: {by_rep[top]:,.2f} ({sum(1 for r in good if r[3] == top)} rows), highest"
+    assert len(got.lines) == len(by_rep) and sum(", highest" in ln for ln in got.lines) == 1
+    figures = [float(ln.split(":")[1].split("(")[0].replace(",", "")) for ln in got.lines]
+    assert figures == sorted(figures, reverse=True)
+    # By month the groups stay in the order of the year, and the lowest is marked where it is.
+    low = sheet_ask.ask(path, {"op": "sum", "value": "Revenue", "by": "Date", "period": "month", "top": 1, "lowest": True})
+    assert len(low.lines) > 1 and sum(", lowest" in ln for ln in low.lines) == 1
+    totals = {ln.split(":")[0]: float(ln.split(":")[1].split("(")[0].replace(",", "")) for ln in low.lines}
+    worst = min(totals, key=lambda k: totals[k])
+    assert f"Lowest is {worst}" in low.headline and next(ln for ln in low.lines if ", lowest" in ln).startswith(worst)
+    # "The top three" is still three.
+    three = sheet_ask.ask(path, {"op": "sum", "value": "Revenue", "by": "Rep", "top": 3, "without_duplicates": True})
+    assert len(three.lines) == 3 and three.lines[0].endswith(", highest")
     units = sheet_ask.ask(path, {"op": "sum", "value": "Units", "by": "Product", "without_duplicates": True})
     want: dict[str, int] = {}
     for r in good:
@@ -197,7 +211,7 @@ def test_a_csv_is_read_the_same_way(tmp_path):
         encoding="utf-8",
     )
     got = sheet_ask.ask(path, {"op": "sum", "value": "Amount", "by": "Shop"})
-    assert got.lines == ["Acme: 1,500.50 (2 rows)", "Bolt: -50 (1 row)"]
+    assert got.lines == ["Acme: 1,500.50 (2 rows), highest", "Bolt: -50 (1 row)"]
 
 
 def test_a_totals_row_under_the_table_is_not_a_record(tmp_path):

@@ -270,6 +270,9 @@ COMPANION_TOOLS: list[ToolSpec] = [
                             "said as its mark draws.",
                         },
                         "kind": {"type": "string", "enum": ["point", "step", "formula", "aside"]},
+                        "focus": {"type": "boolean", "description": "The point that matters most (the winner of a ranking)."},
+                        "value": {"type": "number", "description": "When the point is a figure: the number itself, with `unit` ('CA$', '%', 'stars')."},
+                        "unit": {"type": "string"},
                         "part": {
                             "type": "string",
                             "description": "on_picture: the part this tag pins to, e.g. 'right atrium'.",
@@ -352,9 +355,12 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "A control listed as '(cut off at the bottom edge: only part of it shows)' needs a scroll first: "
         "action 'scroll' with its element_id and the direction, and Pyxi marks the list it is in. Never "
         "give the step you just gave a second time: if they haven't done it, say one short line and wait "
-        "(only a scroll that hasn't brought the thing into view yet may be asked for once more). "
+        "(only a scroll that hasn't brought the thing into view yet may be asked for once more, never "
+        "back the other way; for a scroll, `quote` is the words you are scrolling to). "
         "Point at the control they act on: `element_id` is the switch, the button or the row itself, "
-        "never the words beside it, and `quote` is the words on it. "
+        "never the words beside it, `quote` is the words on it, and `label` is its own name as listed. "
+        "A settings page with an address of its own: offer to open it (quick_action open_url) "
+        "rather than hunt for it through menus. "
         "If the app isn't on screen any more (they switched away), don't guess: say one short line and "
         "stop calling guide, which ends the coaching.",
         {
@@ -593,7 +599,9 @@ COMPANION_TOOLS: list[ToolSpec] = [
     ),
     _tool(
         "read_page",
-        "Read the text of one web page (a search result, or a link on screen) when the snippet isn't enough. "
+        "Read one web page (a search result, a link on screen, a place's own site). ALWAYS for anything live "
+        "or specific: a price, stock, a menu and its dishes, opening hours, a rating: those are on the page, "
+        "never in a search snippet. If a site refuses, read the next source; don't search again. "
         "Not needed for a shop's search results: open those with quick_action open_url and every result "
         "comes back to you as a list, with its price and rating.",
         {"url": {"type": "string"}},
@@ -1328,6 +1336,32 @@ COMPANION_TOOLS.append(CHECK_PRICES)
 from pyxi.companion.answers import TOOL as SHOW_ANSWER  # noqa: E402
 
 COMPANION_TOOLS.append(SHOW_ANSWER)
+
+# Where to go and what to get there, on one card (companion/places.py).
+from pyxi.companion.places import TOOL as SHOW_PLACES  # noqa: E402
+
+COMPANION_TOOLS.append(SHOW_PLACES)
+
+# A fare or a room for a date: the dated search page is read, never a snippet (brain._find_fares).
+COMPANION_TOOLS.append(
+    _tool(
+        "find_fares",
+        "Real prices for a flight or a hotel stay on a date ('cheapest flight from YVR to Toronto "
+        "on the 25th', 'a hotel in Lisbon, 3 to 6 May'). ALWAYS this for a dated fare, never "
+        "web_search: a search shows a site's all-year 'from' price, not that day's. It opens "
+        "the search for that route and date and reads the real results. Say one short line "
+        "('Checking real fares for the 25th.') and give no price until they are read.",
+        {
+            "kind": {"type": "string", "enum": ["flight", "hotel"]},
+            "from": {"type": "string", "description": "A flight's origin: city or airport code."},
+            "to": {"type": "string", "description": "The destination, or the hotel's city."},
+            "date": {"type": "string", "description": "YYYY-MM-DD: the flight out, or check-in."},
+            "return_date": {"type": "string", "description": "YYYY-MM-DD: the flight back (leave out for one way), or check-out."},
+        },
+        ["kind", "to", "date"],
+    )
+)
+INFO_TOOLS.add("find_fares")
 
 # Specialist teammates: Atlas (travel), Penny (money), Scribe (meetings), Sage (study), Patch (code), Ditto (watch me once), Trace (memory) (companion/specialists.py).
 from pyxi.companion.specialists import INFO as SPECIALIST_INFO  # noqa: E402

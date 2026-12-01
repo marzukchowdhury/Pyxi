@@ -418,7 +418,7 @@ def test_the_add_on_check_comes_before_the_build_and_only_tells_a_build_only_run
     body = (ROOT / "scripts" / "release.py").read_text(encoding="utf-8")
     main = body[body.index("def main()") :]
     assert main.count("firefox_assets(") == 1
-    assert main.index('firefox_assets(build_only="--build-only" in sys.argv)') < main.index("set_version(v)") < main.index("build_installer.py")
+    assert main.index("firefox_assets(build_only=build_only)") < main.index("set_version(v)") < main.index("build_installer.py")
 
 
 def test_the_update_file_must_be_what_the_app_looks_for(tmp_path, monkeypatch):
@@ -499,6 +499,7 @@ def test_publishing_uploads_them_with_the_release_as_what_they_are(tmp_path, mon
     dist.mkdir()
     for name in [*release.ASSETS, "pyxi-voice-pack-abc.zip"]:
         (dist / name).write_bytes(b"x" * 10)
+    (dist / "latest.yml").write_bytes(b"version: 9.9.9\n")  # the update file names its version
     folder = _signed_folder(tmp_path)
     monkeypatch.setattr(release, "DIST", dist)
     monkeypatch.setattr(release, "SIGNED", folder)
@@ -1684,6 +1685,9 @@ def _in(brain: Any, app: str, said: str, monkeypatch: Any, front: Any = CHROME) 
     brain._user_text = said
     monkeypatch.setattr(browsersetup, "front", lambda key="", open_windows=None: front)
     monkeypatch.setattr(browsersetup, "AFTER_S", 0.0)
+    # These cards are answered the instant they go up. For a person that is a click that was
+    # already on its way, and no longer counts (tests/test_guide_live_1201.py).
+    monkeypatch.setattr(browsersetup, "READ_S", 0.0)
 
 
 async def _offered(brain: Any) -> None:

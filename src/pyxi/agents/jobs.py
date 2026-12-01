@@ -31,8 +31,9 @@ from otto.core.controls import RunControls
 from otto.llm.base import LLMProvider, Message
 from otto.storage import MemoryStore
 from otto.types import AgentEvent
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
+from pyxi import plainwords
 from pyxi.agents.registry import AgentProfile, AgentRegistry
 from pyxi.booking import CHECKIN_PATTERNS, CHECKIN_SAFE, CONFIRM_PATTERNS, HANDOVER
 from pyxi.config import PyxiSettings
@@ -65,12 +66,95 @@ class Handoff(BaseModel):
     task: str
 
 
+# ------------------------------------------------------------------ a job's own title
+# Live, 1 December: the task tray showed the instruction Pyxi wrote for Ledger, word for
+# word ("Do not change anything. Read-only answer needed...", "(The user is in Canada:
+# prices are in Canadian dollars...)"). A job has a short title of its own, made here from
+# the instruction with no model call; the instruction is the teammate's and the log's.
+_BRACKETS = re.compile(r"\s*\([^()]*(?:\([^()]*\)[^()]*)*\)")
+_OPEN_NOTE = re.compile(r"\s*\((?:The user is in|Note\b|For the teammate)[^)]*$")
+# What Pyxi tells a teammate before saying what it wants: never what the job is called.
+_ORDERS = re.compile(
+    r"(?i)^\W*(?:(?:please\s+)?(?:do not|don't|never)\b[^.!?:;]*|read[- ]only\b[^.!?:;,]*|"
+    r"no changes?\b[^.!?:;,]*|(?:just |only )?answer(?: only| needed)?|important|note)"
+    r"\s*[.!?:;,]+\s*(?=\S)"
+)
+_SOMEWHERE = re.compile(r"(?i)^(?:on|in|at|from|using|with|for)\b[^,:;]{1,60},\s*(?=\S+\s+\S)")
+def _words(words: str) -> frozenset[str]:
+    return frozenset(words.split())
+
+
+_DOES = _words(
+    "add answer apply bold book build calculate change chart check clean color colour compare "
+    "compress compute convert copy count create delete design determine draft draw email "
+    "explain export fill filter find fix format freeze get group highlight insert list look "
+    "make merge move open pivot plan plot put read remove rename replace reply report "
+    "research resize rewrite save search send set sort split sum summarise summarize tell "
+    "tidy total translate turn update work write"
+)
+_SMALL = _words("a an the this that these those")
+_DANGLES = _words(
+    "a an the this that these those of on in at to for with by from as and or but so then "
+    "under over beside into is are it its"
+)
+_TURNS = _words("placed using so where when which then starting based")
+_OWN_LINE = re.compile(r"^(?:Book|Fill|Check in): ")
+TITLE_WORDS = 7
+
+
+def job_title(task: str) -> str:
+    """A job's title for the tray, from the instruction it was started with: "Add bar chart
+    of sample sales data". Bracketed notes and orders for the teammate ("Do not change
+    anything.") are dropped, then the first sentence that says what is being made is cut to
+    about seven words. Words that are already a title ("Explaining your Maplewave bill",
+    "Check in: Skyward Air SK 482") stay as they are."""
+    lines = [ln.strip() for ln in str(task or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    if own := next((ln for ln in lines if _OWN_LINE.match(ln)), ""):
+        return own[:80]  # the tray words these itself ("Booking ...", "Checking in ...")
+    first = lines[0]
+    short = len(first.split()) <= TITLE_WORDS + 1 and len(first) <= 60 and "(" not in first
+    if short and not _ORDERS.match(first):
+        return first.rstrip(".")
+    text = _OPEN_NOTE.sub("", " ".join(lines))
+    for _ in range(3):  # a bracket inside a bracket inside a bracket
+        text = _BRACKETS.sub("", text)
+    text = " ".join(text.split())
+    for _ in range(4):
+        text = _ORDERS.sub("", text, count=1)
+    picked = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        clause = _SOMEWHERE.sub("", sentence.strip(), count=1)
+        if not picked:
+            picked = clause
+        if clause.split() and clause.split()[0].lower().strip(",:;") in _DOES:
+            picked = clause
+            break
+    picked = re.split(r"[:;]\s|\s[-–]\s", picked, maxsplit=1)[0]
+    words = [w for w in picked.split() if w.lower() not in _SMALL]
+    for i, w in enumerate(words):
+        if i >= 4 and w.lower() in _TURNS:
+            words = words[:i]
+            break
+    words = words[:TITLE_WORDS]
+    while len(words) > 1 and words[-1].lower().strip(",.") in _DANGLES:
+        words.pop()
+    title = " ".join(words).strip(" ,.;:!?")
+    if len(title) > 60:
+        title = title[:60].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return title[:1].upper() + title[1:]
+
+
 class Job(BaseModel):
     id: str = Field(default_factory=lambda: "job_" + secrets.token_hex(3))
     agent_id: str
     agent_name: str
     role: str
     task: str
+    # What the tray, the notch and the panel show for this job (job_title). ``task`` stays
+    # the instruction the teammate works from.
+    title: str = ""
     context: str = ""
     start_url: str | None = None
     files: list[str] = Field(default_factory=list)  # documents to work on (writers fix them)
@@ -91,6 +175,21 @@ class Job(BaseModel):
     last_url: str = ""
     created_at: float = Field(default_factory=time.time)
     ended_at: float | None = None
+
+    def shown(self) -> str:
+        """The job's title as a person sees it."""
+        return self.title or job_title(self.task)
+
+    @model_serializer(mode="wrap")
+    def _public(self, handler: Any) -> dict[str, Any]:
+        """The record the app is sent (the ``job`` event, and the list a window gets when it
+        opens). The tray, the notch and the panel all show its ``task``, so that carries the
+        title; the instruction travels as ``instruction``, which nothing on screen shows."""
+        out = handler(self)
+        if "task" in out:
+            out["instruction"] = out["task"]
+            out["task"] = out["title"] = self.shown()
+        return out
 
     def brief(self) -> str:
         extra = f" -> then {self.then.agent}" if self.then else ""
@@ -121,6 +220,108 @@ def _tally(changes: list[str]) -> list[str]:
         else:
             out.append(f"{c} (x{n})")
     return out
+
+
+# ------------------------------------------------------------------ what was made, and where
+# Live, 1 December: a pivot table, a totals row and a chart each ended on "Ledger's done.",
+# and the founder had to go looking for them. The line said aloud is one short sentence from
+# what the job itself recorded: the thing it made and the tab, cell or file it is in. Only
+# that one thing: on 13 November every edit was read back, and "just tell that you're done"
+# was the answer to that, so the list of edits stays on the card.
+# Ledger's own sentences for its edits (agents/ledger*.py), read loosely: a pivot or a chart
+# may also say the cell it is at, and that another cell was asked for.
+_PIVOT = re.compile(
+    r"^(?:Made|Updated) (?:a |the )?pivot(?: table)? (?:beside the data )?on "
+    r"(?:(?P<kind>tab|sheet) )?(?P<tab>.+?)(?:, (?:from|at) (?P<cell>[A-Z]{1,3}\d+))?(?: \(.*?\))?:"
+)
+_CHART = re.compile(
+    r"^Added an? (?P<kind>[\w-]+) chart of .+ on (?P<tab>[^,;:.(]+?)"
+    r"(?:, at (?P<cell>[A-Z]{1,3}\d+))?(?:\s*[,;:(].*)?$"
+)
+_TOTAL = re.compile(r"^Added an? (?P<label>[\w ]+?) row \(row (?P<row>\d+)\) on (?P<tab>[^,;:]+)")
+_NEW_TAB = re.compile(r"^Added (?P<kind>sheet|tab) (?P<name>.+)$")
+_COLUMN = re.compile(r"^Added column (?P<name>.+?) with a formula\b")
+_NOT_SAID = re.compile(r"https?://|www\.|[A-Za-z]:\\|[{}\[\]<>|=]")
+MADE_LINE = 110  # characters: past this it is not one short sentence
+
+
+def _made_thing(changes: list[str]) -> str:
+    """The one thing among a job's edits that was made, with where it is, or ""."""
+    finds = (
+        (_PIVOT, lambda m: (
+            f"The pivot is on {m['tab']}, starting at {m['cell']}"
+            if m["cell"]
+            else f"The pivot is on the {m['tab']} {m['kind']}"
+            if m["kind"]
+            else f"The pivot is on {m['tab']}"
+        )),
+        (_CHART, lambda m: (
+            f"The {m['kind']} chart is on {m['tab'].strip()}" + (f", at {m['cell']}" if m["cell"] else "")
+        )),
+        (_TOTAL, lambda m: f"The {m['label'].lower()} row is row {m['row']} on {m['tab'].strip()}"),
+        (_NEW_TAB, lambda m: f"The new {m['kind']} is {m['name'].strip()}"),
+        (_COLUMN, lambda m: f"The {m['name']} column is in"),
+    )  # fmt: skip
+    firsts = [re.split(r"\.\s+(?=[A-Z])", c.strip(), maxsplit=1)[0] for c in changes]
+    for pattern, say in finds:
+        for change in firsts:
+            if m := pattern.match(change):
+                return say(m)
+    return ""
+
+
+def _folder(path: Path) -> str:
+    name = path.parent.name
+    return f"your {name} folder" if name else "the same folder"
+
+
+def made_line(job: Job) -> str:
+    """One short sentence for the voice when a teammate that makes things has finished: what
+    was made and where it is ("The pivot is on Sheet1, starting at H1.", "Plan.pdf is in
+    your Downloads folder."). "" when the job recorded nothing that says so."""
+    if job.status != "done" or job.role not in ("documents", "files"):
+        return ""
+    data = job.data if isinstance(job.data, dict) else {}
+    made = [Path(str(o)) for o in job.outputs or []]
+    line = ""
+    if job.role == "documents":
+        changes = [str(c) for c in data.get("changes") or [] if str(c).strip()]
+        line = _made_thing(changes)
+        if line and made:
+            line += f", in {made[0].name}"
+        elif not line and not made and changes:
+            # Nothing new to find: the change itself, and how many more there were.
+            more = len(changes) - 1
+            line = changes[0].rstrip(".") + (
+                f", and {more} more change{'s' if more != 1 else ''}" if more else ""
+            )
+    if not line and len(made) == 1:
+        line = f"{made[0].name} is in {_folder(made[0])}"
+    elif not line and made:
+        line = f"{len(made)} files are in {_folder(made[0])}"
+    if not line or len(line) > MADE_LINE or _NOT_SAID.search(line):
+        return ""
+    return line + "."
+
+
+# ------------------------------------------------------------------ said once on a notice
+def _bare(text: str) -> str:
+    """Words only: no capitals, no punctuation, no full stop at the end."""
+    return " ".join(re.sub(r"[^\w\s]", " ", str(text or "").casefold()).split())
+
+
+def said_once(title: str, body: str, changes: list[str]) -> tuple[str, list[str]]:
+    """A notice's detail and its list of changes, without what only repeats the line above.
+    Live, 1 December: "Formatted A1:F1 on Sheet1." and under it "Formatted A1:F1 on Sheet1".
+    The detail goes when it is the title again; the list goes when every line of it is
+    already in the title and the detail."""
+    if _bare(body) == _bare(title):
+        body = ""
+    above = _bare(f"{title} {body}")
+    lines = [str(c) for c in changes or []]
+    if lines and all(_bare(c) and _bare(c) in above for c in lines):
+        lines = []
+    return body, lines
 
 
 def plain_markdown(text: str) -> str:
@@ -166,8 +367,9 @@ def describe_failure(exc: BaseException) -> str:
     text = str(exc)
     if type(exc).__name__ in ("PixelError", "LedgerError"):
         # Already said plainly, and it may name a file ("Budget 2026.xlsx is locked"), which
-        # mustn't be mistaken for the spending limit.
-        return text.strip()[:300] or "That didn't work."
+        # mustn't be mistaken for the spending limit. (Unless it carries a provider's own
+        # words on from underneath: those never pass, see plainwords.for_person.)
+        return plainwords.for_person(text.strip()[:300]) or "That didn't work."
     # Every failure Pyxi knows is said one way everywhere, with its next step; anything else
     # is shown only if it reads as a sentence, never as Python's own words (pyxi/plainwords.py).
     # On 26 November a sheet job showed the raw "('invalid_grant: Token has been expired..." line.
@@ -285,7 +487,10 @@ class JobManager:
         files: list[str] | None = None,
         kind: str = "task",
         params: dict[str, Any] | None = None,
+        title: str = "",
     ) -> Job:
+        """``title``: what the tray calls the job, when the caller has better words for it
+        than job_title() makes from the instruction."""
         agent = self.registry.get(agent_ref)
         if agent is None:
             raise ValueError(f"No agent called {agent_ref!r}.")
@@ -296,6 +501,7 @@ class JobManager:
             agent_name=agent.name,
             role=agent.role,
             task=task,
+            title=title.strip() or job_title(task),
             context=context,
             start_url=start_url,
             then=then,
@@ -316,6 +522,7 @@ class JobManager:
             agent_name=agent_name,
             role=role,
             task=task,
+            title=job_title(task),
             status="running",
         )
         self.jobs[job.id] = job
@@ -388,6 +595,10 @@ class JobManager:
             from pyxi.logscrub import hide_secrets
 
             job.summary = hide_secrets(job.summary)  # a key read off the screen is never repeated
+        if job.status == "failed" and job.summary:
+            # Why it failed is shown in the tray and the panel, and read out: never a
+            # provider's own words ("Google said 400: ..."), whichever teammate wrote them.
+            job.summary = plainwords.for_person(job.summary)
         await self.hub.emit("job", job=job.model_dump(mode="json"))
         if job.status in ("done", "failed", "stopped"):
             self._log_finished(job)
@@ -402,6 +613,7 @@ class JobManager:
                 "agent": job.agent_name,
                 "status": job.status,
                 "secs": round(time.time() - job.created_at, 1),
+                "title": job.shown(),
                 "task": job.task[:160],
                 "summary": (job.summary or "")[:300],
                 "cost": round(job.cost_usd or 0, 4),
@@ -455,8 +667,14 @@ class JobManager:
                     context += f"\n\nFile {path}:\n" + Path(path).read_text(encoding="utf-8")[:4000]
                 except (OSError, ValueError):  # a PDF or a spreadsheet: the summary says enough
                     pass
+            # The panel writes this event's ``task`` into the chat: the title, not the
+            # instruction for the next teammate.
             await self.hub.emit(
-                "handoff", source=job.agent_name, target=job.then.agent, task=job.then.task
+                "handoff",
+                source=job.agent_name,
+                target=job.then.agent,
+                task=job_title(job.then.task),
+                instruction=job.then.task,
             )
             files, params = self._handed_on(job)
             try:

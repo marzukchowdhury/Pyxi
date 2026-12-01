@@ -517,7 +517,7 @@ async def test_the_same_scroll_is_asked_once_more_and_not_a_third_time(settings)
     assert brain._guide is not None and brain._guide.again and brain._guide.step == 1
     assert [g["step"] for g in rec.of("guide") if g["active"]] == [1, 1]
     await brain.guide_clicked("seen")
-    assert "'Recovery' is the step you just gave" in llm.prompts[3]
+    assert "they scrolled down already and it did not come into view" in llm.prompts[3]
     assert [g["step"] for g in rec.of("guide") if g["active"]] == [1, 1]
     assert brain._guide is None and rec.of("guide")[-1]["active"] is False
 

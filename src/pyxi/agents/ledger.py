@@ -23,7 +23,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pyxi.agents.ledger_common import LedgerError, a1_tab, cell_rc, col_letter, split_tab
+from pyxi.agents.ledger_common import (
+    CHART_PX,
+    LedgerError,
+    a1_tab,
+    asked_place,
+    cell_like,
+    cell_name,
+    col_letter,
+    not_a_tab,
+    px_cells,
+    split_tab,
+    top_left,
+)
 from pyxi.agents.ledger_common import rgb as _rgb
 from pyxi.agents.ledger_google import DocExtras, GoogleSlides, SheetExtras
 from pyxi.agents.ledger_live import Unreachable
@@ -480,8 +492,13 @@ class Workbook(WorkbookExtras):
             raise LedgerError("pivot agg should be sum, count or average.")
         if agg != "count" and not vs:
             raise LedgerError(f"pivot with {agg} needs value: the column to {agg}.")
+        # In a file a pivot is a sheet of its own, and a cell is never that sheet's name: with
+        # the target "H1" (they had asked for it beside the data, from column H) a sheet
+        # called H1 was made. Now such a pivot goes on a sheet called Pivot, and says why.
+        have = {n.lower() for n in self.wb.sheetnames}
+        wanted_tab, _, spot, was_cell = asked_place(op, lambda t: t.lower() in have)
         ws, keys, groups, counts, known = self._summary(
-            src, head, last, g, vs, agg, str(op.get("target") or "Pivot")
+            src, head, last, g, vs, agg, wanted_tab or "Pivot"
         )
         name = ws.title
         g_name = src.cell(head, g).value or get_column_letter(g)
@@ -502,6 +519,11 @@ class Workbook(WorkbookExtras):
             # to count as nothing, and the summary read "top: Gadget 0, Widget 0".
             top = sorted(keys, key=result, reverse=True)[:3]
             said += f" (top: {', '.join(f'{k} {_shown(result(k))}' for k in top)})"
+        if spot is not None:
+            said += (
+                f". {was_cell or cell_name(*spot)} is a cell, not a sheet's name: in an Excel "
+                f"file a pivot goes on a sheet of its own, so it is on {name}, not beside the data"
+            )
         return said
 
     def _summary(
@@ -621,8 +643,22 @@ class Workbook(WorkbookExtras):
         chart = {"line": LineChart, "pie": PieChart, "area": AreaChart}.get(kind, BarChart)()
         if kind == "horizontal bar":
             chart.type = "bar"
-        at = str(op.get("at") or f"{get_column_letter(ws.max_column + 2)}{head}").upper()
-        cell_rc(at)
+        # Two columns right of the data, or where they asked for it, when the whole chart fits
+        # there on free cells. A place with anything on it (filled cells, another chart at
+        # the size it really is) is left alone: the chart goes in the nearest free one, and
+        # the answer says so. A second chart used to land exactly on top of the first.
+        dest, asked = ws, None
+        if op.get("at"):
+            tab, raw = split_tab(op["at"])
+            dest = self.sheet(tab) if tab is not None else ws
+            asked = top_left(raw)
+        want = asked or ((head, ws.max_column + 2) if dest is ws else (1, 1))
+        spot = self._taken(dest).place(
+            *want, *self._cm_cells(dest, *want, chart.width, chart.height), asked=asked is not None
+        )
+        at, moved = cell_name(*spot), ""
+        if asked is not None and spot != asked:
+            moved = f", at {at} ({cell_name(*asked)} was asked for, but something is there already)"
         value = ws.cell(head, vc).value or "the values"
         # A label on several rows (North, North, South...): a chart of the rows as they are
         # drew a bar per row with the same names along the axis. Live, "a pivot table and a
@@ -636,8 +672,8 @@ class Workbook(WorkbookExtras):
                 Reference(ws, min_col=vc, min_row=head, max_row=last), titles_from_data=True
             )
             chart.set_categories(Reference(ws, min_col=lc, min_row=head + 1, max_row=last))
-            ws.add_chart(chart, at)
-            return f"Added a {kind} chart of {value} on {ws.title}"
+            dest.add_chart(chart, at)
+            return f"Added a {kind} chart of {value} on {ws.title}{moved}"
         label = ws.cell(head, lc).value or get_column_letter(lc)
         found = self._totals_of(ws, head, last, lc, vc, set(folded))
         if found:
@@ -655,9 +691,9 @@ class Workbook(WorkbookExtras):
             titles_from_data=named,
         )
         chart.set_categories(Reference(sums, min_col=label_col, min_row=top, max_row=bottom))
-        ws.add_chart(chart, at)
+        dest.add_chart(chart, at)
         return (
-            f"Added a {kind} chart of {value} by {label} on {ws.title}. {label} repeats down "
+            f"Added a {kind} chart of {value} by {label} on {ws.title}{moved}. {label} repeats down "
             f"the rows, so the chart shows one total for each of the {bottom - top + 1}, drawn "
             f"from {where}"
         )
@@ -703,7 +739,11 @@ class Workbook(WorkbookExtras):
         return None
 
     def op_add_sheet(self, op: dict[str, Any]) -> str:
-        ws = self.wb.create_sheet(str(op.get("name") or "Sheet")[:31])
+        name = str(op.get("name") or "Sheet")[:31]
+        if cell_like(name) and not op.get("cell_like_name"):
+            # "H1" is where something was meant to go, not what a sheet is called.
+            raise LedgerError(not_a_tab(name, "sheet"))
+        ws = self.wb.create_sheet(name)
         for row in op.get("rows") or []:
             ws.append(list(row))
         return f"Added sheet {ws.title}"
@@ -1449,6 +1489,10 @@ class GoogleSheet(SheetExtras):
         self.stale = False  # an edit has run since the last full read
         # The pivots this job has written, by the tab they are on: where, and of which columns.
         self.placed: dict[str, list[dict[str, Any]]] = {}
+        # The charts this job has drawn since the list of tabs was last read, by tab: the
+        # cells each covers and its title. And whether one was moved or removed since.
+        self.drawn: dict[str, list[tuple[tuple[int, int, int, int], str]]] = {}
+        self.charts_moved = False
 
     async def load(self) -> None:
         """The tabs, their charts, and the top of the first six tabs (plus the open one and any
@@ -1465,6 +1509,7 @@ class GoogleSheet(SheetExtras):
         ]
         self.grids, self.shown, self.cut, self.whole, self.dirty = {}, {}, set(), set(), set()
         self.reshown = set()
+        self.drawn, self.charts_moved = {}, False
         await self._read(titles, _OUTLINE_ROWS)
         self.tabs_stale = self.sizes_stale = self.reread = self.stale = False
 
@@ -1480,6 +1525,7 @@ class GoogleSheet(SheetExtras):
         self.dirty &= have
         self.reshown &= have
         self.cut &= have
+        self.drawn, self.charts_moved = {}, False  # the list just read has every chart
         self.tabs_stale = self.sizes_stale = self.reread = False
 
     def _size(self, title: str) -> dict[str, Any]:
@@ -1708,8 +1754,16 @@ class GoogleSheet(SheetExtras):
 
     def _named(self, op: dict[str, Any]) -> list[str]:
         """The tabs an edit names: in "sheet", "target", or in front of a range ('Q2'!A1:B4)."""
-        found = [op.get("sheet"), op.get("target") if op.get("op") == "pivot" else None]
-        for key in ("range", "from", "to", "cell"):
+        found = [op.get("sheet")]
+        if op.get("op") == "pivot" and op.get("target"):
+            # A pivot's "target" is a tab, or a cell on one ("H1", 'Summary'!H1): never the
+            # name of a tab to look for when it reads as a cell and no tab is called that.
+            target = str(op["target"])
+            if self._title(target[:90]) is not None or not cell_like(target):
+                found.append(target)
+            else:
+                found.append(split_tab(target)[0])
+        for key in ("range", "from", "to", "cell", "at"):
             if isinstance(op.get(key), str):
                 found.append(split_tab(op[key])[0])
         return [str(n) for n in found if n not in (None, "")]
@@ -1762,6 +1816,8 @@ class GoogleSheet(SheetExtras):
             return
         if name in ("chart", "move_chart", "delete_chart", "edit_chart", "hide_sheet", "rename"):
             self.tabs_stale = True
+        if name in ("move_chart", "delete_chart"):
+            self.charts_moved = True
         if name in _GROWS:
             self.sizes_stale = True
         if name in _NO_CELLS or name in ("pivot", "add_sheet"):
@@ -1789,6 +1845,15 @@ class GoogleSheet(SheetExtras):
         if name == "set_cells":
             title, _, _ = self._tab(op.get("sheet"))
             cells = op.get("cells") or {}
+            # A summary table typed in by hand goes on free cells too: never under a chart,
+            # never over a pivot's own cells.
+            new = []
+            for ref in cells:
+                try:
+                    new.append(top_left(ref))
+                except LedgerError:
+                    pass  # not a plain cell: Google says so itself, below
+            await self._free_for(title, new)
             data = [{"range": f"{a1_tab(title)}!{ref}", "values": [[v]]} for ref, v in cells.items()]
             await self.google.sheets_write(self.id, data)
             return f"Set {len(data)} cells on {title}"
@@ -1909,15 +1974,23 @@ class GoogleSheet(SheetExtras):
             def anything_on(tab: str) -> bool:
                 return any(x not in (None, "") for r in self._seen(tab) for x in r)
 
+            # A cell is a place on a tab that is there, never a new tab's name. Live, a pivot
+            # "beside the data, for example starting at column H" came with the target "H1":
+            # a tab called H1 was made for it and left in the workbook, and a later job was
+            # told to mind "the pivot table on tab H1".
+            wanted_tab, on, spot, was_cell = asked_place(
+                op, lambda t: self._title(t[:90]) is not None
+            )
+            moved = ""
             # On its own tab, if they asked for one (the data's own tab is "beside the data").
-            if op.get("target") and self._title(str(op["target"])[:90]) != title:
+            if wanted_tab and self._title(wanted_tab[:90]) != title:
                 # Live: "chart the pivot on the Pivot tab" made the pivot again on "Pivot 2",
                 # then "Pivot 3". Now a tab of that name is used if it's empty. If it holds
                 # this very pivot, the pivot is written again in its place, with the rows
                 # the data has now (so a row added a moment ago is in it, and Q2's pivot is
                 # not mistaken for Q1's). A different pivot on it is left alone: the new one
                 # gets a tab named for what it is.
-                target = str(op["target"])[:90]
+                target = wanted_tab[:90]
                 there = self._title(target)
                 if there is not None and anything_on(there) and not holds_it(there):
                     if any(x not in (None, "") for r in self.grids.get(there, []) for x in r):
@@ -1948,6 +2021,9 @@ class GoogleSheet(SheetExtras):
                         verb = "Updated the pivot"
                 at_row, at_col, where, dest = 0, 0, f"on tab {there}", there
             else:  # beside the data, where they're already looking (a new tab goes unseen)
+                new_id, dest = sheet_id, title
+                if on is not None:  # a cell on a tab they named ('Summary'!H1): that tab, as it is
+                    dest, new_id, _ = self._tab(on)
                 shown = self.shown.get(title, [])
                 same = next(
                     (
@@ -1957,15 +2033,33 @@ class GoogleSheet(SheetExtras):
                     ),
                     None,
                 )
-                if same is not None:  # the same pivot again: written where it is, never beside it
+                if same is not None and dest == title:
+                    # the same pivot again: written where it is, never beside it
                     at_row, at_col = same[0], same[2]
                     verb = "Updated the pivot"
                 else:
                     # Right of everything that shows there: a pivot already beside the data
-                    # has no typed cells, and a second one must not land on top of it.
-                    at_row, at_col = head, max([width] + [len(r) for r in shown]) + 1
-                new_id, dest = sheet_id, title
-                where = f"beside the data on {title}, from {get_column_letter(at_col + 1)}{at_row + 1}"
+                    # has no typed cells, and a second one must not land on top of it. Or
+                    # at the cell they asked for, when the whole pivot fits there clear of
+                    # the data, of other pivots and of every chart; when it doesn't, in the
+                    # nearest free place, and the answer says which.
+                    groups = {
+                        str(r[g]).strip()
+                        for r in rows[head + 1 : last]
+                        if len(r) > g and r[g] not in (None, "")
+                    }
+                    tall, wide = len(groups) + 2, len(cols or [g]) + 1  # its header and total
+                    beside = (head + 1, max([width] + [len(r) for r in shown]) + 2)
+                    want = spot or (beside if dest == title else (1, 1))
+                    r1, c1 = (await self._taken(dest)).place(
+                        *want, tall, wide, asked=spot is not None
+                    )
+                    at_row, at_col = r1 - 1, c1 - 1
+                    if spot is not None and (r1, c1) != spot:
+                        moved = f" ({cell_name(*spot)} was asked for, but something is there already)"
+                where = (
+                    f"beside the data on {title}" if dest == title else f"on {dest}"
+                ) + f", from {get_column_letter(at_col + 1)}{at_row + 1}{moved}"
             pivot = {
                 "source": {
                     "sheetId": sheet_id,
@@ -1989,21 +2083,20 @@ class GoogleSheet(SheetExtras):
                     }
                 }
             ]
-            size = self._size(dest)
-            short = at_col + len(pivot["values"]) + 1 - int(size.get("columnCount") or 10**6)
-            if short > 0:  # the tab ends before the pivot would: Google refuses a write past it
-                requests.insert(
-                    0,
-                    {"appendDimension": {"sheetId": new_id, "dimension": "COLUMNS", "length": short}},
-                )
-                size["columnCount"] = int(size["columnCount"]) + short
+            # The tab ends before the pivot would: Google refuses a write past it. (Its rows are
+            # counted from the data as it was read: a row or two short is no harm.)
+            deep = at_row + len({str(r[g]) for r in rows[head + 1 : last] if len(r) > g}) + 2
+            requests[:0] = self._room(dest, new_id, deep, at_col + len(pivot["values"]) + 1)
             # A pivot beside the data changes what shows there and nothing that was typed.
             (self.reshown if dest == title else self.dirty).add(dest)
             await self.google.sheets_batch(self.id, requests)
             self.placed.setdefault(dest, []).append(
                 {"row": at_row, "col": at_col, "source": title, "group": g, "values": cols or [g]}
             )
-            return f"{verb} {where}: {what}"
+            said = f"{verb} {where}: {what}"
+            if was_cell:
+                said += f". {was_cell} is a cell, not a tab's name, so no new tab was made"
+            return said
         if name == "chart":
             title, sheet_id, _ = self._tab(op.get("sheet"))
             self._whole(title)
@@ -2123,14 +2216,27 @@ class GoogleSheet(SheetExtras):
                     },
                 }
             # Right of everything shown there (the data and a pivot's cells), so nothing is covered.
-            free = max(len(r) for r in rows) + 1
-            anchor = {"sheetId": sheet_id, "rowIndex": head, "columnIndex": free}
-            if op.get("at"):  # where they asked for it
-                at_row, at_col = cell_rc(op["at"])
-                anchor = {"sheetId": sheet_id, "rowIndex": at_row - 1, "columnIndex": at_col - 1}
+            # Or where they asked for it, when the whole chart fits there on free cells. Live,
+            # the chart was asked for at H1, where the pivot made a minute before began, and
+            # was drawn on top of it: the place asked for was used as it came. Now a place
+            # with anything on it (data, a pivot's cells, another chart at the size it really
+            # is) is left alone, the chart goes in the nearest free one, and the answer says so.
+            dest, dest_id, asked = title, sheet_id, None
+            if op.get("at"):
+                tab, raw = split_tab(op["at"])
+                if tab is not None:
+                    dest, dest_id, _ = self._tab(tab)
+                asked = top_left(raw)
+            want = (head + 1, max(len(r) for r in rows) + 2) if dest == title else (1, 1)
+            tall, wide = px_cells(*CHART_PX)
+            r1, c1 = (await self._taken(dest)).place(
+                *(asked or want), tall, wide, asked=asked is not None
+            )
+            anchor = {"sheetId": dest_id, "rowIndex": r1 - 1, "columnIndex": c1 - 1}
             await self.google.sheets_batch(
                 self.id,
                 [
+                    *self._room(dest, dest_id, r1 + tall - 1, c1 + wide - 1),
                     {
                         "addChart": {
                             "chart": {
@@ -2138,10 +2244,20 @@ class GoogleSheet(SheetExtras):
                                 "position": {"overlayPosition": {"anchorCell": anchor}},
                             }
                         }
-                    }
+                    },
                 ],
             )
-            return f"Added a {kind} chart of {value_name} by {label_name} on {title}"
+            self.drawn.setdefault(dest, []).append(
+                ((r1, c1, r1 + tall - 1, c1 + wide - 1), chart_title)
+            )
+            said = f"Added a {kind} chart of {value_name} by {label_name} on {title}"
+            if asked is not None and (r1, c1) != asked:
+                said += (
+                    f", at {cell_name(r1, c1)}"
+                    + (f" on {dest}" if dest != title else "")
+                    + f" ({cell_name(*asked)} was asked for, but something is there already)"
+                )
+            return said
         if name == "add_sheet":
             title = str(op.get("name") or "Sheet")
             sheets = self.meta.get("sheets", [])
@@ -2156,6 +2272,10 @@ class GoogleSheet(SheetExtras):
                 self.shown[only] = [["" if c is None else str(c) for c in r] for r in op["rows"]]
                 self.aliases[title.lower()] = only  # a later edit "on Sample Sales" means here
                 return f"Put the data on {only}, from A1"
+            if cell_like(title) and not op.get("cell_like_name"):
+                # "H1" is where something was meant to go, not what a tab is called. A tab
+                # they did ask for by such a name (Q1, H2, FY24) is made when the edit says so.
+                raise LedgerError(not_a_tab(title))
             self.tabs_stale = True
             added = await self.google.sheets_batch(
                 self.id, [{"addSheet": {"properties": {"title": title}}}]
@@ -2596,8 +2716,9 @@ _SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a 
 - {"op": "set_cells", "sheet"?: name, "cells": {"B5": 120, "C5": "=B5*1.13"}}
 - {"op": "append_row", "sheet"?: name, "values": [..]}
 - {"op": "totals_row", "sheet"?: name, "columns"?: ["B", "Amount"], "function"?: "SUM"|"AVERAGE"|"COUNT"|"MAX"|"MIN", "label"?: "Total"}  (finds the number columns and the last row itself)
-- {"op": "pivot", "sheet"?: name, "group_by": column, "value"?: column or [columns], "agg": "sum"|"count"|"average", "target"?: "Pivot"}  (Google Sheets: beside the data, where they can see it; give "target" only when they asked for a new tab; several value columns go in one pivot as a list, never as raw requests. Excel: on a new sheet)
+- {"op": "pivot", "sheet"?: name, "group_by": column, "value"?: column or [columns], "agg": "sum"|"count"|"average", "at"?: "H1", "target"?: "Pivot"}  (Google Sheets: beside the data, where they can see it; "at" is the cell it starts at when they said where; "target" is a new tab's name, only when they asked for a new tab, and never a cell; several value columns go in one pivot as a list, never as raw requests. Excel: on a new sheet)
 - {"op": "chart", "sheet"?: name, "labels": column, "values": column, "type": "bar"|"horizontal bar"|"line"|"area"|"pie", "title"?: "..", "at"?: "H2"}  (beside the data unless "at" says where)
+  A pivot or chart only ever goes on free cells: when the place asked for has anything on it (data, a pivot, another chart) it goes in the nearest free place instead, and the result says where.
   A chart of a column whose labels repeat (Region on many rows) is drawn from the totals, one bar per label: from the pivot of those two columns when there is one, else from a small summary the edit writes itself. Name the data's own columns; don't write that summary by hand.
 - {"op": "move_chart", "chart"?: its id or title from the outline, "to": "H2", "width"?: pixels, "height"?: pixels}  (no "chart": the newest one. A chart that's already there is moved, never added again)
 - {"op": "delete_chart", "chart"?: ..}
@@ -2617,7 +2738,7 @@ _SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a 
 - {"op": "copy", "from": "A1:C5", "to": "E1", "cut"?: true, "values_only"?: true, "format_only"?: true}  ("cut" moves it; "format_only" copies how the cells look and nothing in them, repeated over the whole "to" range: "give B2:D2 the same background, font and colour as A2" is {"op": "copy", "from": "A2", "to": "B2:D2", "format_only": true}. You never need to know a cell's colour to match it)
 - {"op": "note", "cell": "B2", "text": ".."}
 - {"op": "remove_duplicates", "columns"?: [..]}  and  {"op": "trim"}  (strips stray spaces)
-- {"op": "add_sheet", "name": "Summary", "rows"?: [[..], [..]]}  (only when they ask for a new tab; sample or new data for an empty sheet is set_cells on it from A1)
+- {"op": "add_sheet", "name": "Summary", "rows"?: [[..], [..]]}  (only when they ask for a new tab; sample or new data for an empty sheet is set_cells on it from A1. A name is never a cell: for a tab they asked to be called something that reads as one, like Q1 or H2, add "cell_like_name": true)
 - {"op": "rename_sheet", "sheet": name, "name": ".."}, {"op": "delete_sheet", "sheet": name}, {"op": "duplicate_sheet", "sheet": name, "name"?: ".."}, {"op": "hide_sheet", "sheet": name, "show"?: true}"""
 
 _EXCEL_ONLY = """Excel only:

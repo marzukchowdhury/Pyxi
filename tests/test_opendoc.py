@@ -100,7 +100,7 @@ async def test_a_question_about_the_sheet_on_screen_is_answered_in_code(settings
     assert out.startswith("ask_sheet, from orders (edited by Pyxi).xlsx")
     assert "Highest is Alex with 50" in out and "Sam: 30 (2 rows)" in out and "Counted as one" in out
     [card] = await until(rec, "job_ready")
-    assert card["changes"] == ["Alex: 50 (1 row)", "Sam: 30 (2 rows)"]
+    assert card["changes"] == ["Alex: 50 (1 row), highest", "Sam: 30 (2 rows)"]
     # A heading that isn't there comes back with the headings that are, for another try.
     out = await specialists.handle(brain, "ask_sheet", {"op": "sum", "value": "Profit", "file": str(path)})
     assert "no column called 'Profit'" in out and "Revenue (D)" in out

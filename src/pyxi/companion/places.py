@@ -1,0 +1,334 @@
+"""Where to go and what to get there: the places card.
+
+"Good places for breakfast near me, and what to order", "Korean or Japanese for dinner under
+$30". Live, 1 December, that got a small card with one line, a second card with the same
+place, and after three askings no dish at all. The answer is a card of up to five places, best
+first, each with what a page said of it and up to three things to get there.
+
+Everything on it is checked here against what was really read this turn (companion/pages.py),
+and a card that would be cramped or half true is sent back with a note the model can act on:
+
+* a rating, a count of reviews, a price range, hours, a distance or a dish's price goes on the
+  card only when a page read this turn says it;
+* a pick is "menu" only when the menu that was read lists it, and "reviews" only when a page
+  that was read, other than that place's own menu, names it; otherwise the pick is refused;
+* the budget is what the person said, never a guess;
+* one place at most is the top pick.
+
+Pictures are fetched by the brain the way the answer card's is (companion/answers.py: public
+addresses only, size checked, sent as a small data: address) and are simply left out when
+that fails. Nothing is ever loaded by the app from the web.
+
+The card is emitted once, complete (event ``places``): never a title with nothing under it
+while pages load. The one-line spoken start covers the wait.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import secrets
+from typing import TYPE_CHECKING, Any
+
+from otto.llm.base import ToolSpec
+
+from pyxi.companion import answers, pages
+
+if TYPE_CHECKING:
+    from pyxi.companion.brain import Brain
+
+log = logging.getLogger(__name__)
+
+MAX_PLACES, MAX_PICKS = 5, 3
+PICTURES_S = 8.0
+TOOLS = {"show_places"}
+
+TOOL = ToolSpec(
+    "show_places",
+    "The answer to 'where should I go' and 'what should I get there' (restaurants, cafes, "
+    "shops, hotels), on one card: up to 5 places, best first, each with up to 3 things to get. "
+    "Call it ONCE, when you have read the pages: the list of places (the map results on "
+    "screen or in their tab), and for 'what to order' each top place's own menu page "
+    "(read_page its site's menu address). Send only what a page you read this turn says: a "
+    "rating, hours, distance or price you did not read is refused. A pick is from 'menu' "
+    "(it is on the menu you read) or 'reviews' (a review you read names it): never a dish "
+    "from memory. If the menus could not be read, send the places without picks and say so "
+    "in one sentence. Say two or three short sentences that name the places in order.",
+    {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "'Breakfast near you'."},
+            "subtitle": {"type": "string"},
+            "budget": {
+                "type": "object",
+                "description": "Only when they said one.",
+                "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}, "per": {"type": "string", "enum": ["person", "total"]}},
+            },
+            "places": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "kind": {"type": "string", "description": "'Diner', 'Korean BBQ'."},
+                        "rating": {"type": "number"},
+                        "reviews": {"type": "integer"},
+                        "price": {"type": "string", "description": "'$$', 'CA$15 to 25'."},
+                        "open": {"type": "object", "properties": {"now": {"type": "boolean"}, "until": {"type": "string"}, "opens": {"type": "string"}}},
+                        "distance": {"type": "string"},
+                        "address": {"type": "string"},
+                        "phone": {"type": "string"},
+                        "photo_page": {"type": "string", "description": "A page you read that is about this place (its own site), for its picture."},
+                        "maps_url": {"type": "string"},
+                        "menu_url": {"type": "string", "description": "The menu page you read."},
+                        "site_url": {"type": "string"},
+                        "focus": {"type": "boolean", "description": "Your top pick: one place at most."},
+                        "quote": {"type": "string", "description": "Its name exactly as it shows in the open map's list."},
+                        "picks": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "price": {"type": "string"},
+                                    "why": {"type": "string", "description": "Under 10 words."},
+                                    "from": {"type": "string", "enum": ["menu", "reviews"]},
+                                },
+                                "required": ["name", "from"],
+                            },
+                        },
+                        "step": {"type": "integer", "description": "Which of your spoken sentences names it (0 is the first)."},
+                    },
+                    "required": ["name"],
+                },
+            },
+            "sources": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "url": {"type": "string"}}}},
+        },
+        "required": ["title", "places"],
+    },
+)
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 2]
+
+
+def _names(text: str, name: str) -> bool:
+    """Does this text name the thing: most of its words, in a row or near each other?"""
+    want = _words(name)
+    if not want:
+        return False
+    low = text.casefold()
+    if " ".join(name.casefold().split()) in " ".join(low.split()):
+        return True
+    return len(want) >= 2 and all(w in low for w in want)
+
+
+def _read_says(brain: Any, figure: str) -> bool:
+    return pages.held_by(brain, figure) is not None
+
+
+def _line(value: Any, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _web(value: Any) -> str:
+    url = str(value or "").strip()
+    return url if re.match(r"https?://[^\s]+$", url) else ""
+
+
+def build(brain: Any, args: dict[str, Any], said: str = "") -> tuple[dict[str, Any] | None, str]:
+    """(the card, '') when it is true and fits, else (None, the note that sends it back)."""
+    title = _line(args.get("title"), 60)
+    raw = args.get("places")
+    raw = [p for p in raw if isinstance(p, dict) and _line(p.get("name"), 60)] if isinstance(raw, list) else []
+    if not title or not raw:
+        return None, "show_places: give a title and at least one place with its name."
+    if len(raw) > MAX_PLACES:
+        return None, f"show_places: {len(raw)} places won't fit: send your best {MAX_PLACES}, best first."
+    if sum(1 for p in raw if p.get("focus")) > 1:
+        return None, "show_places: one top pick (focus) at most. Mark only the best one."
+    read = pages.reads(brain)
+    faults: list[str] = []
+    places: list[dict[str, Any]] = []
+    for i, p in enumerate(raw):
+        name = _line(p.get("name"), 60)
+        place: dict[str, Any] = {"id": f"p{i + 1}", "name": name}
+        menu_url, site_url = _web(p.get("menu_url")), _web(p.get("site_url"))
+        # Each figure, only as a page read this turn (or the screen in front of them) says it.
+        figures = {
+            "rating": str(p.get("rating") or ""),
+            "reviews": str(p.get("reviews") or ""),
+            "price": str(p.get("price") or ""),
+            "distance": str(p.get("distance") or ""),
+        }
+        opening = p.get("open") if isinstance(p.get("open"), dict) else {}
+        for key in ("until", "opens"):
+            figures[f"open.{key}"] = str(opening.get(key) or "")
+        for key, value in figures.items():
+            if value and re.search(r"\d", value) and not _read_says(brain, value):
+                faults.append(f"{name}: {key.split('.')[-1]} {value!r} is in no page you read this turn")
+        picks_raw = p.get("picks") if isinstance(p.get("picks"), list) else []
+        if len(picks_raw) > MAX_PICKS:
+            faults.append(f"{name}: {len(picks_raw)} picks; {MAX_PICKS} at most")
+        menu = [r for r in read if menu_url and pages._same_page(r.url, menu_url)]
+        own = [r for r in read if r.url and site_url and pages._site(r.url) == pages._site(site_url)] + menu
+        picks: list[dict[str, Any]] = []
+        for k in picks_raw[:MAX_PICKS]:
+            if not isinstance(k, dict) or not _line(k.get("name"), 50):
+                continue
+            dish, source = _line(k.get("name"), 50), str(k.get("from") or "menu")
+            on_menu = any(_names(r.text, dish) for r in (menu or own))
+            in_review = any(_names(r.text, dish) for r in read if r not in menu and r not in own)
+            if source == "reviews" and not in_review:
+                faults.append(f"{name}: no review you read names {dish!r} (say 'menu' if it is on the menu you read, else drop it)")
+                continue
+            if source != "reviews" and not on_menu:
+                faults.append(f"{name}: {dish!r} is not on a menu you read for it (read_page its menu, or drop the pick)")
+                continue
+            pick: dict[str, Any] = {"name": dish, "from": "reviews" if source == "reviews" else "menu"}
+            price = _line(k.get("price"), 16)
+            if price and not _read_says(brain, price):
+                faults.append(f"{name}: the price {price!r} for {dish} is in no page you read")
+                continue
+            if price:
+                pick["price"] = price
+                number = re.search(r"\d[\d,]*(?:\.\d+)?", price)
+                if number:
+                    pick["amount"] = float(number.group(0).replace(",", ""))
+            if why := _line(k.get("why"), 70):
+                pick["why"] = why
+            picks.append(pick)
+        if kind := _line(p.get("kind"), 30):
+            place["kind"] = kind
+        try:
+            if p.get("rating") not in (None, ""):
+                place["rating"] = round(float(p["rating"]), 1)
+            if p.get("reviews") not in (None, ""):
+                place["reviews"] = int(p["reviews"])
+        except (TypeError, ValueError):
+            faults.append(f"{name}: rating and reviews are numbers")
+        for key, limit in (("price", 20), ("distance", 20), ("address", 80), ("phone", 24), ("quote", 60)):
+            if value := _line(p.get(key), limit):
+                place[key] = value
+        if opening and isinstance(opening.get("now"), bool):
+            place["open"] = {"now": opening["now"], **{k: _line(opening[k], 16) for k in ("until", "opens") if opening.get(k)}}
+        for key in ("maps_url", "menu_url", "site_url"):
+            if url := _web(p.get(key)):
+                place[key] = url
+        if p.get("focus"):
+            place["focus"] = True
+        if picks:
+            place["picks"] = picks
+        if isinstance(p.get("step"), int) and p["step"] >= 0:
+            place["step"] = p["step"]
+        places.append(place)
+    if faults:
+        return None, (
+            "show_places: not shown, and your line with it was not said. "
+            + "; ".join(faults[:6])
+            + ". Send only what a page you read this turn says (read_page the place's own menu "
+            "for dishes and prices), leave out what you could not read, and call show_places "
+            "once more. If the menus can't be read, send the places without picks and say so."
+        )
+    card: dict[str, Any] = {"id": "places_" + secrets.token_hex(3), "title": title, "places": places}
+    if subtitle := _line(args.get("subtitle"), 80):
+        card["subtitle"] = subtitle
+    budget = args.get("budget") if isinstance(args.get("budget"), dict) else None
+    spoken = answers.budget_in(said)
+    if budget and spoken is not None:  # only the one they said, at the figure they said
+        cc = answers.country()
+        card["budget"] = {
+            "amount": spoken,
+            "currency": _line(budget.get("currency"), 6) or (answers.MONEY[cc][1] if cc in answers.MONEY else "$"),
+            **({"per": budget["per"]} if budget.get("per") in ("person", "total") else {}),
+        }
+    sources = [{"name": _line(s.get("name"), 28) or pages._site(_web(s.get("url"))), "url": _web(s.get("url"))} for s in args.get("sources") or [] if isinstance(s, dict) and _web(s.get("url"))]
+    if sources:
+        card["sources"] = sources[:4]
+    return card, ""
+
+
+async def _picture(url: str, name: str) -> str | None:
+    try:
+        return await answers.find_picture(name, [url], search=_no_search)
+    except Exception:
+        return None
+
+
+async def _no_search(query: str, n: int) -> list[Any]:
+    return []  # a place's picture comes from its own page or not at all
+
+
+async def add_pictures(brain: Brain, card: dict[str, Any], pages_for: dict[str, str]) -> None:
+    """After the card is up: each place's picture from its own page, and the card once more
+    if any turned up and it is still the one showing."""
+    try:
+        got = await asyncio.wait_for(
+            asyncio.gather(*(_picture(url, next(p["name"] for p in card["places"] if p["id"] == pid)) for pid, url in pages_for.items())),
+            PICTURES_S,
+        )
+    except Exception:
+        return
+    changed = False
+    for (pid, _), photo in zip(pages_for.items(), got, strict=True):
+        if photo:
+            next(p for p in card["places"] if p["id"] == pid)["photo"] = photo
+            changed = True
+    if changed and getattr(brain, "_places_card", None) is card:
+        await brain.hub.emit("places", card=card)
+
+
+async def locate(brain: Any, card: dict[str, Any]) -> None:
+    """Where each place's ``quote`` is on screen (``rect``, physical pixels, as a mark's is),
+    found the way marks find their words and read once more to see it is still there; and
+    the emptiest spot beside them for the card (``place``). Only what is found is sent."""
+    from pyxi.companion import notes
+
+    ctx = getattr(brain, "_ctx", None)
+    if ctx is None:
+        return
+    rects: list[tuple[int, int, int, int]] = []
+    for place in card["places"]:
+        quote = place.get("quote")
+        rect = notes.target_rect(ctx, {"quote": quote}) if quote else None
+        if rect is None:
+            continue
+        try:
+            there, now = await brain._as_it_is_now(ctx, {"quote": quote}, rect)
+        except Exception:
+            there, now = True, None
+        if not there:
+            continue  # it was there at the look and has gone: no rect is better than a stale one
+        rect = now or rect
+        place["rect"] = [int(v) for v in rect]
+        rects.append(tuple(rect))  # type: ignore[arg-type]
+    if not rects:
+        return
+    try:
+        others = brain._placed.others("card")
+    except Exception:
+        others = []
+    spot = notes.place_card(ctx, notes._union(rects), [p["name"] for p in card["places"]], card["title"], others, marks=rects)
+    if spot:
+        card["place"] = [int(spot[0]), int(spot[1])]
+
+
+async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
+    if name != "show_places":
+        return None
+    card, no = build(brain, args, getattr(brain, "_user_text", "") or "")
+    if card is None:
+        return no
+    await locate(brain, card)
+    brain._places_card = card  # type: ignore[attr-defined]
+    await brain.hub.emit("places", card=card)
+    wanted = {
+        p["id"]: url
+        for p, raw in zip(card["places"], [r for r in args["places"] if isinstance(r, dict) and _line(r.get("name"), 60)], strict=True)
+        if (url := _web(raw.get("photo_page")) or p.get("site_url") or "") and pages.known_link(brain, url)
+    }
+    if wanted:
+        brain._spawn(add_pictures(brain, card, wanted))
+    return None

@@ -253,6 +253,19 @@ _NOT_A_SONG = re.compile(
 )
 
 
+# Words that ask for nothing on their own: what a mishearing of a short sentence leaves.
+_EMPTY_WORDS = {
+    "get", "got", "the", "a", "an", "to", "and", "of", "in", "at", "uh", "um", "er", "hmm", "so",
+    "well", "but", "or", "is", "are", "was", "be", "if", "as", "for", "with", "by",
+}  # fmt: skip
+
+
+def noise(text: str) -> bool:
+    """Is this one or two words that ask for nothing ("Pyxi, get.", "The.", "And to")?"""
+    words = re.findall(r"[a-z']+", re.sub(r"(?i)^\W*(?:hey\s+|ok(?:ay)?\s+)?pyxi\b\W*", "", text or "").lower())
+    return 0 < len(words) <= 2 and all(w in _EMPTY_WORDS for w in words)
+
+
 def play_request(text: str) -> tuple[str, str] | None:
     """(what to play, app) for a plain "play X", else None."""
     m = _PLAY.match(" ".join(text.split()))

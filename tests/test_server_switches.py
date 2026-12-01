@@ -34,7 +34,7 @@ def server_said(status: int, code: str, message: str) -> Exception:
 # ------------------------------------------------------------------ the version on every call
 def test_every_model_call_says_which_version_is_asking(monkeypatch, tmp_path):
     assert cloud.headers() == {"X-Pyxi-Version": __version__}
-    assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)
+    assert re.fullmatch(r"\d+\.\d+\.\d+(-beta\.\d+)?", __version__)  # an early build is 0.1.25-beta.1
     from pyxi import secretstore
 
     secretstore.write_json(tmp_path / cloud.FILE, {"url": "https://server.example.com", "token": "pyxi_abc", "account": True})

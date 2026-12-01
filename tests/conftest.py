@@ -177,6 +177,19 @@ def _addresses_are_right(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_files_of_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test finds "the open document" among this PC's own files (companion/opendoc.py): no
+    office app's own list of what it has open is read, the Desktop, Documents and Downloads
+    folders are not looked in, and Windows Search is not asked. A test of those gives its own."""
+    from pyxi.companion import opendoc, sheetsource
+
+    monkeypatch.setattr(opendoc, "app_records", lambda process: [])
+    monkeypatch.setattr(opendoc, "usual_folders", lambda: [])
+    monkeypatch.setattr(opendoc, "search_by_name", lambda name, limit=5: None)
+    monkeypatch.setattr(sheetsource, "downloads_folder", lambda: Path("no-such-folder-in-tests"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_libreoffice_on_save(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts the real LibreOffice to work a workbook's formulas out as Ledger saves
     it (agents/ledger.py, Workbook._keep_results): that is seconds a save, on a PC that has

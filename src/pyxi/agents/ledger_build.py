@@ -931,7 +931,8 @@ class Builder:
                 why = await self.put({"op": "rename_sheet", "sheet": blank, "name": s.name})
                 blank = None
             else:
-                why = await self.put({"op": "add_sheet", "name": s.name})
+                # (a planned sheet may be called Q1 or H2: its name, though it reads as a cell)
+                why = await self.put({"op": "add_sheet", "name": s.name, "cell_like_name": True})
             if why:
                 s.state, s.why = "missing", why
         for s in old:

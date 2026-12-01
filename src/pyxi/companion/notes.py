@@ -45,6 +45,11 @@ class NoteItem(BaseModel):
     mark: Mark = "frame"
     rect: tuple[int, int, int, int] | None = None  # physical screen px of what it's about
     say: str | None = None  # the sentence Pyxi speaks as this point appears
+    # A point that is a figure in a ranking: the one that matters, and its number with its
+    # unit, so the card's bars are drawn from the number and not from parsing the words.
+    focus: bool = False
+    value: float | None = None
+    unit: str | None = None
     # On a picture: the exact spot on the part (screen px), where its tag sits, and the route
     # traced along the picture as it's said (blood flowing, a signal's path).
     at: tuple[int, int] | None = None
@@ -188,10 +193,37 @@ def target_rect(
     if ctx is None:
         return None
     elem = resolve_rect(ctx, raw.get("element_id"), None)
-    quote = str(raw.get("quote") or "").strip()
+    quote = real_words(raw.get("quote"))
     if quote and (hit := ctx.find_text(quote, elem, near or near_point(ctx, raw))):
         return hit
     return elem or resolve_rect(ctx, None, raw.get("box"))
+
+
+def real_words(quote: Any) -> str:
+    """A quote as words to look for on screen: "" when it is none, or is garbled (letters a
+    reader of pixels got wrong, ocr.garbled). Live, a menu board read as "FARM
+    FRESHE66S&COMBOS" was given as the quote, and the closest misread line got the mark."""
+    from pyxi.screen import ocr
+
+    words = str(quote or "").strip()
+    return "" if ocr.garbled(words) else words
+
+
+GARBLED = (
+    "{tool}: {what} not words anyone wrote: the screen's text was misread there. Nothing was "
+    "marked. Use the real words as you read them in the screenshot, or the element_id."
+)
+
+
+def garbled_in(raw: dict[str, Any], tool: str = "guide") -> str | None:
+    """The note back to the model when a call's quote or label is garbled, else None."""
+    from pyxi.screen import ocr
+
+    bad = [str(raw.get(k)).strip()[:40] for k in ("quote", "label", "to_quote") if ocr.garbled(str(raw.get(k) or ""))]
+    if not bad:
+        return None
+    what = " and ".join(f"'{b}'" for b in dict.fromkeys(bad)) + (" is" if len(set(bad)) == 1 else " are")
+    return GARBLED.format(tool=tool, what=what)
 
 
 def _mid(r: tuple[int, int, int, int]) -> tuple[float, float]:
@@ -223,7 +255,7 @@ def step_rect(
     if ctx is None:
         return None
     elem = resolve_rect(ctx, raw.get("element_id"), None)
-    quote = str(raw.get("quote") or "").strip()
+    quote = real_words(raw.get("quote"))
     where = near or near_point(ctx, raw)
     hit = ctx.find_text(quote, elem, where) if quote else None
     if elem and hit:
@@ -248,6 +280,12 @@ def step_rect(
 _HOLDS_ROWS ={"List", "Pane", "Group", "Document", "Table", "Tree", "DataGrid", "Tab"}
 
 
+def holds_rows(e: Any) -> bool:
+    """Is this element a thing that scrolls (a list, a pane, a menu's panel), not a row in
+    one? By what it is, or by its size: no row is 160 px tall."""
+    return e is not None and (e.role in _HOLDS_ROWS or (e.rect[2] >= 160 and e.rect[3] >= 160))
+
+
 def scroll_area(
     ctx: ScreenContext, element_id: Any, rect: tuple[int, int, int, int]
 ) -> tuple[int, int, int, int]:
@@ -257,6 +295,15 @@ def scroll_area(
     it stays there, on nothing, once they have scrolled."""
     view = ctx.view_rect() or ctx.window.rect
     e = ctx.element(int(element_id)) if str(element_id or "").lstrip("-").isdigit() else None
+    # The thing given is itself what scrolls (a menu's panel, a side bar), by its id or as a
+    # box of that size. Live, "scroll down in the menu panel" was framed on the whole
+    # window, and what they scrolled was the page behind the menu.
+    x, y, w, h = rect
+    if (e is None or holds_rows(e)) and w >= 160 and h >= 160 and view[2] > 0 and view[3] > 0:
+        x0, y0 = max(x, view[0]), max(y, view[1])
+        x1, y1 = min(x + w, view[0] + view[2]), min(y + h, view[1] + view[3])
+        if x1 - x0 >= 160 and y1 - y0 >= 160 and (x1 - x0) * (y1 - y0) <= 0.8 * view[2] * view[3]:
+            return x0, y0, x1 - x0, y1 - y0
     seen = 0
     while e is not None and e.parent is not None and seen < 12:
         e = ctx.element(e.parent)
@@ -293,6 +340,20 @@ def _point(ctx: ScreenContext | None, xy: Any) -> tuple[int, int] | None:
         return None
 
 
+def figure_of(raw: dict[str, Any]) -> dict[str, Any]:
+    """A point's ranking fields as the model gave them: only what is really there."""
+    out: dict[str, Any] = {}
+    if raw.get("focus") is True:
+        out["focus"] = True
+    value = raw.get("value")
+    if isinstance(value, int | float) and not isinstance(value, bool) and abs(value) < 1e15:
+        out["value"] = float(value)
+        unit = " ".join(str(raw.get("unit") or "").split())[:12]
+        if unit:
+            out["unit"] = unit
+    return out
+
+
 def build_card(
     ctx: ScreenContext | None,
     args: dict[str, Any],
@@ -326,10 +387,11 @@ def build_card(
             NoteItem(
                 n=i,
                 text=str(raw["text"]).strip()[:120],
-                say=(str(raw.get("say") or "").strip()[:240] or None),
+                say=(real_words(raw.get("say"))[:240] or None),
                 kind=kind,
                 mark=mark if rect else "none",
                 rect=rect,
+                **figure_of(raw),
             )
         )
     sketches: list[Sketch] = []
@@ -370,8 +432,15 @@ def build_card(
 
 
 def _raw_items(args: dict[str, Any]) -> list[Any]:
+    """A card's points as the model gave them. A point whose own text is garbled (the
+    screen's misread letters copied out, ocr.garbled) is left out here, once, for the card,
+    its marks and what is said: live, "FARM FRESHE66S&COMBOS" was a point on a card."""
+    from pyxi.screen import ocr
+
     items = args.get("items")
-    return items if isinstance(items, list) else []
+    if not isinstance(items, list):
+        return []
+    return [r for r in items if not (isinstance(r, dict) and ocr.garbled(str(r.get("text") or "")))]
 
 
 def has_points(args: dict[str, Any]) -> bool:
@@ -610,7 +679,7 @@ def _picture_card(
         return found or _point(ctx, rough)
 
     items: list[NoteItem] = []
-    for i, raw in enumerate(args.get("items", [])[:8], start=1):
+    for i, raw in enumerate(_raw_items(args)[:8], start=1):
         if not isinstance(raw, dict) or not str(raw.get("text", "")).strip():
             continue
         at = None
@@ -632,7 +701,7 @@ def _picture_card(
             NoteItem(
                 n=i,
                 text=str(raw["text"]).strip()[:40],
-                say=(str(raw.get("say") or "").strip()[:240] or None),
+                say=(real_words(raw.get("say"))[:240] or None),
                 kind="point",
                 mark="none",
                 at=at,
@@ -876,6 +945,11 @@ class Guide(BaseModel):
     # screen; and whether this is the same scroll asked a second time (it is, once at most).
     words: str = ""
     again: bool = False
+    way: str = ""  # a scroll's direction: it is never asked back the other way
+    # A scroll that names what it is scrolling to (a row, some words), not only the list
+    # that scrolls: only that one can be read off the screen, and asked for once more.
+    aimed: bool = False
+    site: str = ""  # a browser's site when the step was drawn (its address bar), if read
 
 
 def guide_left(
@@ -914,6 +988,244 @@ def where_they_were(title: str) -> str:
     dashes = "-|" + chr(0x2013) + chr(0x2014)  # a hyphen, a bar, and the two long dashes
     name = re.split(rf"\s+[{dashes}]\s+", title.strip())[-1].strip()
     return name if 0 < len(name) <= 28 else "that window"
+
+
+# ---------------------------------------------------------------------------- a guide that stays honest
+# From one walk-through, on 1 December: asked for a site's privacy settings, step 1 was
+# "Account menu" with the id of the button beside the account picture (named "Menu"), so
+# the wrong menu opened. Then "scroll down" in that menu, "scroll down again", "scroll up",
+# while what they wanted was never in that list; and "scroll up" was still being said when
+# they had opened the right menu themselves and its words were on screen.
+
+# Words in a label that say what kind of thing it is, not which one.
+_KIND_WORDS = frozenset({
+    "button", "menu", "icon", "tab", "link", "switch", "toggle", "box", "field", "bar", "panel",
+    "row", "option", "item", "list", "checkbox", "dropdown", "arrow", "picture", "image", "the",
+    "a", "an", "to", "of", "in", "on", "for", "and", "your", "my", "this", "that",
+})  # fmt: skip
+# Words in a scroll step's label that name what scrolls, not what is scrolled to.
+_SCROLLS = frozenset({
+    "panel", "list", "page", "pane", "sidebar", "window", "area", "menu", "screen", "feed",
+    "column", "section",
+})  # fmt: skip
+OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
+
+
+def _stems(text: Any) -> set[str]:
+    """The words of a name, small letters, a plural's s dropped."""
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z0-9]+", str(text or "").lower())}
+
+
+def misnamed(ctx: ScreenContext | None, raw: dict[str, Any], label: str) -> str | None:
+    """The note back when a step's element is not what its label calls it, and there are
+    other controls beside it to take it for: else None.
+
+    A label is the model's own name for the thing ("Account menu"), and the id is what gets
+    marked. When not one telling word of the label (or the quote) is in the control's real
+    name, and it has neighbours, the id is as likely the neighbour's: the step is not marked
+    on that guess. The note gives the real names, so the model can pick."""
+    if ctx is None or not label or not str(raw.get("element_id") or "").isdigit():
+        return None
+    e = ctx.element(int(raw["element_id"]))
+    if e is None or e.role == "ScreenText" or not e.name.strip():
+        return None
+    said = (_stems(label) | _stems(raw.get("quote"))) - _KIND_WORDS
+    if not said or said & _stems(e.name):
+        return None
+    x, y, w, h = e.rect
+    if w > 400 or h > 120:
+        return None  # a pane or a list, not one of a row of controls
+    beside = []
+    for n in ctx.elements:
+        nx, ny, nw, nh = n.rect
+        if n.id == e.id or not n.name.strip() or n.name == e.name or _overlap(n.rect, e.rect):
+            continue  # itself, a thing with no name, or what it is in (or what is in it)
+        if not (w / 3 <= nw <= 3 * w and h / 3 <= nh <= 3 * h):
+            continue  # not a control of its kind
+        dx, dy = abs(nx + nw / 2 - (x + w / 2)), abs(ny + nh / 2 - (y + h / 2))
+        gap_x = max(nx - (x + w), x - (nx + nw), 0)
+        gap_y = max(ny - (y + h), y - (ny + nh), 0)
+        in_its_row = dy <= max(h, nh) * 0.75 and gap_x <= 2 * max(w, nw)
+        in_its_column = dx <= max(w, nw) * 0.75 and gap_y <= 1.5 * max(h, nh)
+        if in_its_row or in_its_column:
+            beside.append((dx + dy, n))
+    if not beside:
+        return None
+    names = ", ".join(f"'{n.name[:30]}' [{n.id}]" for _, n in sorted(beside, key=lambda b: b[0])[:4])
+    return (
+        f"guide: element {e.id} is named '{e.name[:40]}', not '{label}'. Nothing was marked: a "
+        f"mark on the wrong one of two neighbours sends them the wrong way. Beside it: {names}. "
+        "Call guide again with the element_id of the one you mean and its own name as the "
+        "label (this one again, if it is the one)."
+    )
+
+
+def two_places(ctx: ScreenContext | None, raw: dict[str, Any]) -> str | None:
+    """The note back when a step is given by its words alone and they are on screen in more
+    than one place, equally well: else None."""
+    quote = real_words(raw.get("quote"))
+    if ctx is None or not quote or raw.get("element_id") is not None or near_point(ctx, raw):
+        return None
+    places = ctx.find_places(quote)
+    if len(places) < 2:
+        return None
+    return (
+        f"guide: '{quote[:40]}' is on screen in {len(places)} places, and the words alone don't "
+        "say which you mean. Nothing was marked. Call guide again with the element_id of the "
+        "one you mean, or a box around it."
+    )
+
+
+def aimed_scroll(ctx: ScreenContext | None, raw: dict[str, Any], label: str) -> bool:
+    """Does a scroll step say what it is scrolling to (a row, some words), or only what to
+    scroll in ("Menu panel", "the page")? Only the first can be read off the screen."""
+    if real_words(raw.get("quote")):
+        return True
+    if ctx is not None and str(raw.get("element_id") or "").isdigit():
+        return not holds_rows(ctx.element(int(raw["element_id"])))
+    return bool(_stems(label) - _KIND_WORDS) and not _stems(label) & _SCROLLS
+
+
+def scroll_stop(going: Guide | None, way: str, *, shown_again: bool, found: bool) -> str:
+    """Why a scroll step that follows a scroll step is not given ("back", "more"), or "".
+
+    Never back the way they came. The same way once more only when the first scroll said
+    what it was for (so the screen could be read for it) and has not been asked twice
+    already. ``shown_again``: the same step shown again because they asked where it was.
+    ``found``: what the last scroll was for is on screen now, so this is a new scroll."""
+    if going is None or going.action != "scroll":
+        return ""
+    if way and going.way and OPPOSITE.get(going.way) == way:
+        return "back"
+    if shown_again or found:
+        return ""
+    return "more" if going.again or not going.aimed else ""
+
+
+def goal_line(
+    goal: str,
+    lines: list[Any],
+    view: tuple[int, int, int, int] | None = None,
+    skip: list[str] | None = None,
+) -> str:
+    """A short line on screen that is made of the goal's own words ("Settings & privacy" for
+    "open Facebook privacy settings"), or "". Two words of it at least: "Privacy" alone is
+    in every page's footer. ``skip``: the steps given so far, by label: what they have
+    clicked already (a menu's own heading, still showing) is not where to send them."""
+    want = _stems(goal)
+    done = [_stems(s) for s in skip or []]
+    for ln in lines or []:
+        said = _stems(ln.text) - {"and", "the", "of", "your", "my"}
+        if not 2 <= len(said) <= 4 or not said <= want or said in done:
+            continue
+        if view is not None and not (
+            view[1] <= ln.rect[1] and ln.rect[1] + ln.rect[3] <= view[1] + view[3] - 4
+        ):
+            continue  # half under the edge is not in view
+        return " ".join(str(ln.text).split())[:60]
+    return ""
+
+
+# Pages with an address of their own, by site and by what they are for ("" is the site's
+# settings as a whole). Opening one beats hunting for it through menus: live, three steps
+# were spent in the wrong menu looking for a page that has an address. Add a site as
+# {its name as a goal says it: {a word of the goal: address}}.
+SETTINGS_PAGES: dict[str, dict[str, str]] = {
+    "facebook": {
+        "privacy": "https://www.facebook.com/settings/?tab=privacy",
+        "": "https://www.facebook.com/settings",
+    },
+    "youtube": {
+        "privacy": "https://www.youtube.com/account_privacy",
+        "notification": "https://www.youtube.com/account_notifications",
+        "": "https://www.youtube.com/account",
+    },
+    "google account": {
+        "privacy": "https://myaccount.google.com/data-and-privacy",
+        "security": "https://myaccount.google.com/security",
+        "password": "https://myaccount.google.com/security",
+        "": "https://myaccount.google.com/",
+    },
+    "github": {
+        "security": "https://github.com/settings/security",
+        "password": "https://github.com/settings/security",
+        "notification": "https://github.com/settings/notifications",
+        "": "https://github.com/settings/profile",
+    },
+    "reddit": {
+        "privacy": "https://www.reddit.com/settings/privacy",
+        "": "https://www.reddit.com/settings",
+    },
+    "linkedin": {
+        "privacy": "https://www.linkedin.com/mypreferences/d/categories/privacy",
+        "": "https://www.linkedin.com/mypreferences/d/categories/account",
+    },
+    "microsoft account": {
+        "privacy": "https://account.microsoft.com/privacy",
+        "security": "https://account.microsoft.com/security",
+        "": "https://account.microsoft.com/",
+    },
+}
+
+
+def settings_page(goal: str) -> str:
+    """The address of the page a walk-through is heading for, when it is a well-known
+    settings page of a site the goal names: else "". (Not the site in the window's title:
+    "privacy settings" in a Google Sheet is not the Google account's.) The site's settings
+    as a whole only when the goal says just that ("open Reddit settings")."""
+    said = str(goal or "").lower()
+    for site, pages in SETTINGS_PAGES.items():
+        name = re.escape(site)
+        if not re.search(rf"\b{name}\b", said):
+            continue
+        for word, address in pages.items():
+            if word and word in said:
+                return address
+        whole = rf"\b{name}(?:'s)?\s+(?:account\s+)?settings\b|\bsettings\s+(?:on|in|of|for)\s+{name}\b"
+        return pages.get("", "") if re.search(whole, said) or site.endswith(" account") else ""
+    return ""
+
+
+def another_way(goal: str) -> str:
+    """What a note says after a step that failed or went astray: offer the page itself. In
+    the same sentence as the rest: a walk-through's turn has room for one or two, and live
+    an offer in a sentence of its own was the part that went unsaid."""
+    page = settings_page(goal)
+    if page:
+        return (
+            " In that same sentence, ask whether to open the page itself for them: it has an "
+            f"address of its own ({page}; quick_action open_url if they say yes)."
+        )
+    return (
+        " In that same sentence, ask whether to open the page itself for them if it has an "
+        "address of its own (quick_action open_url if they say yes), or else what they see."
+    )
+
+
+def known_way(goal: str) -> str:
+    """The same offer, for a note about a step that could not be marked: only when the page
+    is one whose address is known here."""
+    return another_way(goal) if settings_page(goal) else ""
+
+
+def scroll_note(why: str, going: Guide, goal: str) -> str:
+    """The note back for a scroll that is not given (scroll_stop)."""
+    back = " and never back the other way" if why == "back" else ""
+    return (
+        f"guide: they scrolled {going.way or 'there'} already and it did not come into view, so "
+        f"no more scrolling is asked for{back}. Nothing was marked, and the walk-through stops "
+        "here. Don't call guide and don't tell them to scroll. Say one sentence only: that you "
+        "can't see it there." + another_way(goal)
+    )
+
+
+def same_site(a: str, b: str) -> bool:
+    """Are two hosts the same site ("www.example.com", "accounts.example.com")?"""
+
+    def site(host: str) -> str:
+        return ".".join(host.lower().strip(".").split(".")[-2:])
+
+    return site(a) == site(b)
 
 
 # ---------------------------------------------------------------------------- answer cards

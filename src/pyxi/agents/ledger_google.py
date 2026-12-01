@@ -14,15 +14,21 @@ import uuid
 from typing import Any
 
 from pyxi.agents.ledger_common import (
+    CHART_PX,
     LedgerError,
+    Taken,
     a1_bounds,
     a1_grid,
-    cell_rc,
+    cell_like,
+    cell_name,
     col_letter,
     col_number,
+    not_a_tab,
+    px_cells,
     rgb_json,
     split_tab,
     table_cells,
+    top_left,
 )
 
 _ALIGN = {
@@ -193,24 +199,134 @@ class SheetExtras:
         out = []
         for s in self.meta.get("sheets", []):
             for c in s.get("charts") or []:
-                anchor = c.get("position", {}).get("overlayPosition", {}).get("anchorCell", {})
+                pos = c.get("position", {}).get("overlayPosition", {})
+                anchor = pos.get("anchorCell", {})
                 out.append(
                     {
                         "id": c.get("chartId"),
                         "title": c.get("spec", {}).get("title", ""),
                         "tab": s["properties"]["title"],
                         "at": f"{col_letter(int(anchor.get('columnIndex', 0)) + 1)}{int(anchor.get('rowIndex', 0)) + 1}",
+                        "px": (
+                            pos.get("widthPixels") or CHART_PX[0],
+                            pos.get("heightPixels") or CHART_PX[1],
+                        ),
                     }
                 )
         return out
 
+    # ---------------------------------------------------------------- free space
+    def _chart_boxes(
+        self, title: str, skip: Any = None
+    ) -> list[tuple[tuple[int, int, int, int], str]]:
+        """The cells each chart on a tab covers, at the size it really is, with its title: the
+        charts the list of tabs knows, and the ones this job has drawn since that was read."""
+        out = []
+        for s in self.meta.get("sheets", []):
+            if s["properties"]["title"] != title:
+                continue
+            for c in s.get("charts") or []:
+                pos = c.get("position", {}).get("overlayPosition")
+                if pos is None or (skip is not None and c.get("chartId") == skip):
+                    continue  # (a chart on a tab of its own covers no cells)
+                anchor = pos.get("anchorCell", {})
+                r, col = int(anchor.get("rowIndex", 0)) + 1, int(anchor.get("columnIndex", 0)) + 1
+                tall, wide = px_cells(
+                    pos.get("widthPixels") or CHART_PX[0],
+                    pos.get("heightPixels") or CHART_PX[1],
+                    pos.get("offsetXPixels") or 0,
+                    pos.get("offsetYPixels") or 0,
+                )
+                name = str(c.get("spec", {}).get("title", ""))
+                out.append(((r, col, r + tall - 1, col + wide - 1), name))
+        return out + list(self.drawn.get(title, []))
+
+    async def _taken(self, title: str, skip: Any = None) -> Taken:
+        """Everything on a tab that a new pivot, chart or block of cells must stay clear of:
+        the cells as a person sees them (what was typed, and a pivot's cells, which nobody
+        typed) and every chart. Live, a chart asked for at H1 went on top of the pivot that had
+        gone in at H1 a minute before: only the typed cells and the place asked for were
+        looked at, and a chart is in neither."""
+        if self.tabs_stale and self.charts_moved:
+            await self._tabs()  # a chart was moved or removed in this job: where they are now
+        if title not in self.grids or title in self.dirty or title in self.reshown:
+            await self._fresh([title])
+        taken = Taken()
+        taken.add_rows(self._seen(title))
+        for box, _ in self._chart_boxes(title, skip):
+            taken.add(*box)
+        return taken
+
+    def _room(self, title: str, sid: int, r2: int, c2: int) -> list[dict[str, Any]]:
+        """The requests that make a tab big enough to hold cell (r2, c2), if it isn't: Google
+        refuses a write past a tab's last column or row."""
+        size = self._size(title)
+        out = []
+        for key, dimension, need in (("columnCount", "COLUMNS", c2), ("rowCount", "ROWS", r2)):
+            have = int(size.get(key) or 0)
+            if have and need > have:
+                out.append(
+                    {"appendDimension": {"sheetId": sid, "dimension": dimension, "length": need - have}}
+                )
+                size[key] = need
+        return out
+
+    async def _free_for(self, title: str, cells: list[tuple[int, int]]) -> None:
+        """Refuse cells that would be written under a chart, or onto cells a pivot table fills
+        (typing into one breaks the whole table). A cell someone typed is theirs to change,
+        wherever it is. The refusal says where the free space is, so the edit can be sent
+        again there: moving a block by itself would leave the edits after it in the same reply
+        (make that heading bold, chart those two columns) pointing at the old cells."""
+
+        def blocked() -> str:
+            charts = self._chart_boxes(title)
+            shown = self.shown.get(title, [])
+            for r, c in cells:
+                if self._typed(title, r - 1, c - 1):
+                    continue
+                if r <= len(shown) and c <= len(shown[r - 1]) and shown[r - 1][c - 1] not in (None, ""):
+                    return (
+                        f"{cell_name(r, c)} on {title} shows a value nobody typed (a pivot "
+                        "table's, most likely), and typing over it would break that table"
+                    )
+                for (r1, c1, r2, c2), name in charts:
+                    if r1 <= r <= r2 and c1 <= c <= c2:
+                        return (
+                            f"{cell_name(r, c)} on {title} is under the chart {name!r}, which "
+                            f"covers {cell_name(r1, c1)} to {cell_name(r2, c2)}"
+                        )
+            return ""
+
+        why = blocked()
+        if why and (self.tabs_stale or title in self.dirty or title in self.reshown):
+            # What is known may be old (a chart deleted, cells cleared a moment ago in this
+            # job): it is read again before anything is refused on the strength of it.
+            await self._tabs()
+            await self._fresh([title])
+            why = blocked()
+        if why:
+            taken = await self._taken(title)
+            right = max(b[3] for b in taken.boxes) + 2
+            below = max(b[2] for b in taken.boxes) + 2
+            raise LedgerError(
+                f"{why}. Nothing was written. The free space on {title} starts at column "
+                f"{col_letter(right)}, or at row {below}: put it there."
+            )
+
     def chart_lines(self, tab: str) -> list[str]:
-        """For the outline: the charts on a tab, so "move the chart" has something to name."""
-        return [
-            f"  Chart id {c['id']} {c['title']!r}, its top left corner at {c['at']}"
-            for c in self._charts()
-            if c["tab"] == tab
-        ]
+        """For the outline: the charts on a tab, so "move the chart" has something to name, and
+        the cells each one covers, so nothing else is asked for there."""
+        out = []
+        for c in self._charts():
+            if c["tab"] != tab:
+                continue
+            r, col = top_left(c["at"])
+            tall, wide = px_cells(*c["px"])
+            out.append(
+                f"  Chart id {c['id']} {c['title']!r}, its top left corner at {c['at']}, "
+                f"over the cells to {cell_name(r + tall - 1, col + wide - 1)}"
+            )
+        return out
 
     def _chart(self, op: dict[str, Any]) -> dict[str, Any]:
         charts = self._charts()
@@ -276,23 +392,34 @@ class SheetExtras:
         pos: dict[str, Any] = {}
         fields = []
         said = []
+        room: list[dict[str, Any]] = []
+        for key, api in (("width", "widthPixels"), ("height", "heightPixels")):
+            if op.get(key):
+                pos[api] = int(_n(op[key], key))
         if op.get("to"):
             tab, raw = split_tab(op["to"])
             sheet = tab if tab is not None else (op.get("sheet") or chart["tab"])
             title, sid, _ = self._tab(sheet)
-            r, c = cell_rc(raw)
-            pos["anchorCell"] = {"sheetId": sid, "rowIndex": r - 1, "columnIndex": c - 1}
+            asked = top_left(raw)
+            # Moved onto free cells, like a new chart: clear of the data, a pivot's cells and
+            # the other charts (not of itself, so a nudge of a few cells still works).
+            tall, wide = px_cells(
+                pos.get("widthPixels") or chart["px"][0], pos.get("heightPixels") or chart["px"][1]
+            )
+            r, c = (await self._taken(title, skip=chart["id"])).place(*asked, tall, wide)
+            room = self._room(title, sid, r + tall - 1, c + wide - 1)
+            pos = {"anchorCell": {"sheetId": sid, "rowIndex": r - 1, "columnIndex": c - 1}, **pos}
             fields.append("anchorCell")
-            said.append(f"to {raw.upper()} on {title}")
-        for key, api in (("width", "widthPixels"), ("height", "heightPixels")):
-            if op.get(key):
-                pos[api] = int(_n(op[key], key))
-                fields.append(api)
+            said.append(f"to {cell_name(r, c)} on {title}")
+            if (r, c) != asked:
+                said.append(f"({cell_name(*asked)} was asked for, but something is there already)")
+        fields += [api for api in ("widthPixels", "heightPixels") if api in pos]
         if "widthPixels" in pos or "heightPixels" in pos:
             said.append("and resized it" if said else "to a new size")
         if not fields:
             raise LedgerError('move_chart needs "to" (a cell like H2) or a width and height.')
         await self._batch(
+            *room,
             {
                 "updateEmbeddedObjectPosition": {
                     "objectId": chart["id"],
@@ -645,8 +772,10 @@ class SheetExtras:
 
     async def x_copy(self, op: dict[str, Any]) -> str:
         _, _, source, _ = self._grid(op, "from")
-        _, dest_id, dest, _ = self._grid(op, "to")
+        dest_title, dest_id, dest, _ = self._grid(op, "to")
         paste = "PASTE_VALUES" if op.get("values_only") else "PASTE_NORMAL"
+        if not op.get("format_only"):  # a pasted block lands on free cells, or on typed ones
+            await self._free_for(dest_title, _pasted(source, dest))
         if op.get("format_only"):
             # "Make B2 to D2 the same background as A2": how the cell looks, onto each cell of
             # the range, and nothing of what is in it. Live, Ledger answered that it couldn't
@@ -802,9 +931,69 @@ class SheetExtras:
         requests = [r for r in op.get("requests") or [] if isinstance(r, dict) and r]
         if not requests:
             raise LedgerError("raw needs requests: Google Sheets batchUpdate requests.")
-        await self.google.sheets_batch(self.id, [self._raw_fix(r) for r in requests])
+        fixed = [self._raw_fix(r) for r in requests]
+        room: list[dict[str, Any]] = []
+        notes = []
+        for r in fixed:
+            # The same two rules as the named edits, for a request written out by hand: a
+            # cell is never a new tab's name, and a chart goes on free cells.
+            new_tab = r.get("addSheet") if isinstance(r.get("addSheet"), dict) else {}
+            name = (new_tab.get("properties") or {}).get("title")
+            if name and cell_like(name) and not op.get("cell_like_name"):
+                raise LedgerError(not_a_tab(name))
+            try:
+                pos = r["addChart"]["chart"]["position"]["overlayPosition"]
+                anchor = pos["anchorCell"]
+                sid = int(anchor.get("sheetId", 0))
+            except (KeyError, TypeError, AttributeError, ValueError):
+                continue
+            title = next(
+                (
+                    s["properties"]["title"]
+                    for s in self.meta.get("sheets", [])
+                    if s["properties"].get("sheetId") == sid
+                ),
+                None,
+            )
+            if title is None:
+                continue
+            asked = (int(anchor.get("rowIndex", 0)) + 1, int(anchor.get("columnIndex", 0)) + 1)
+            tall, wide = px_cells(
+                pos.get("widthPixels") or CHART_PX[0], pos.get("heightPixels") or CHART_PX[1]
+            )
+            at = (await self._taken(title)).place(*asked, tall, wide)
+            anchor["rowIndex"], anchor["columnIndex"] = at[0] - 1, at[1] - 1
+            room += self._room(title, sid, at[0] + tall - 1, at[1] + wide - 1)
+            box = (at[0], at[1], at[0] + tall - 1, at[1] + wide - 1)
+            spec = r["addChart"]["chart"].get("spec") or {}
+            self.drawn.setdefault(title, []).append((box, str(spec.get("title", ""))))
+            if at != asked:
+                notes.append(
+                    f". The chart went at {cell_name(*at)} on {title}: "
+                    f"{cell_name(*asked)} has something on it already"
+                )
+        await self.google.sheets_batch(self.id, [*room, *fixed])
         names = ", ".join(sorted({next(iter(r)) for r in requests}))
-        return str(op.get("did") or f"Applied {names}")
+        return str(op.get("did") or f"Applied {names}") + "".join(notes)
+
+
+def _pasted(source: dict[str, Any], dest: dict[str, Any]) -> list[tuple[int, int]]:
+    """The cells a copy fills, as (row, column), 1-based: the "to" range, or from its first
+    cell a block the size of what was copied. Nothing for a whole row or column, or a block
+    too big to look at cell by cell."""
+
+    def span(grid: dict[str, Any], a: str, b: str) -> int:
+        return int(grid[b]) - int(grid[a]) if a in grid and b in grid else 0
+
+    rows = max(span(dest, "startRowIndex", "endRowIndex"), span(source, "startRowIndex", "endRowIndex"))
+    cols = max(
+        span(dest, "startColumnIndex", "endColumnIndex"),
+        span(source, "startColumnIndex", "endColumnIndex"),
+    )
+    if rows < 1 or cols < 1 or rows * cols > 5000:
+        return []
+    r1, c1 = int(dest.get("startRowIndex", 0)) + 1, int(dest.get("startColumnIndex", 0)) + 1
+    return [(r1 + i, c1 + j) for i in range(rows) for j in range(cols)]
 
 
 # ============================================================================ Docs

@@ -217,7 +217,8 @@ async def test_lookups_dont_chatter_and_errors_are_human(settings):
     said = " ".join(s["text"] for s in rec.of("say"))
     assert "Still checking" not in said and "Nothing on Saturday yet." in said
     raw = 'Google said 400: { "error": { "message": "Bad Request" } }'
-    assert friendly_error(Exception(raw)) == "Google rejected the request: Bad Request."
+    # Not Google's own message after a colon any more (1 December: a 400's message was read out).
+    assert friendly_error(Exception(raw)) == "Google turned that request down. Ask me again, worded another way."
     assert strip_filler("There you go, I have done this. It's saved.") == "It's saved."
 
 

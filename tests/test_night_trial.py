@@ -52,7 +52,8 @@ async def test_ledgers_link_is_a_button_and_its_result_is_shown_once(settings):
     assert "http" not in ready["body"] and "Version history" not in ready["body"]
     assert ready["body"].startswith("Set 21 cells on Sheet1")
     assert rec.of("answer") == []  # no second copy of the same words on a card
-    assert [s["text"] for s in rec.of("say")] == ["Ledger's done."]
+    # One short sentence from what the job recorded (1 December: "Ledger's done." said nothing).
+    assert [s["text"] for s in rec.of("say")] == ["Added a column chart."]
     # The model still has the address, for "this sheet" a minute later.
     assert LINK in brain.history[-1][0]
 

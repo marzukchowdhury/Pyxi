@@ -122,6 +122,54 @@ def memories_for(store: Any, query: str, k: int = 6) -> list[Any]:
     return basics + [m for m in store.search(SCOPE, query, k) if m.key not in have]
 
 
+def basics(brain: Any) -> list[tuple[str, str]]:
+    """What Pyxi already knows about the person outside its memories, each with where it
+    came from: (the fact, the place). Their first name from the details they saved (the tour
+    writes it there too), and where they are and what money they use from this PC's clock.
+
+    Live, 1 December: "do you know my name?" got "Not yet. I don't have your name saved",
+    after a lookup of the memories alone, which were empty. The name was in the saved
+    details all along. Never the email address or the date of birth: those are said to be
+    saved, and are given to a model only by the task that needs them."""
+    from pyxi import booking, localzone, weather
+
+    out: list[tuple[str, str]] = []
+    try:
+        profile = booking.load(brain.settings.data_dir)
+    except Exception:
+        profile = {}
+    if first := str(profile.get("first_name") or "").strip():
+        out.append((f"Their first name is {first}.", "their saved details"))
+    try:
+        city = weather.city_of(localzone.local_zone())
+    except Exception:
+        city = ""
+    if city:
+        out.append((f"They are in or near {city}.", "this PC's clock"))
+    return out
+
+
+def known_about_them(brain: Any) -> str:
+    """Everything Pyxi keeps about the person, by where it is kept, for "what do you know
+    about me?". The email address and date of birth are named as saved, never shown."""
+    from pyxi import booking
+
+    lines = [f"- {fact} (from {where})" for fact, where in basics(brain)]
+    try:
+        profile = booking.load(brain.settings.data_dir)
+    except Exception:
+        profile = {}
+    kept = [booking.FIELDS[k].lower() for k in profile if k != "first_name" and k in booking.FIELDS]
+    if kept:
+        lines.append(f"- Saved details for bookings and forms: {join_words(kept)} (kept on this PC; you are not shown them here).")
+    try:
+        if brain.connectors.google.connected():
+            lines.append("- Their Google account is connected (calendar, docs and sheets).")
+    except Exception:
+        pass
+    return "\n".join(lines)
+
+
 # ------------------------------------------------------------------ the marker
 def load(data_dir: Path) -> dict[str, Any]:
     try:

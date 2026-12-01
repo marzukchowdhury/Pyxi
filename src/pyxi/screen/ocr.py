@@ -91,7 +91,7 @@ def read_lines(img: Image.Image, origin: tuple[int, int] = (0, 0)) -> list[TextL
     for line in result.lines:
         words = [(w.text, box(w.bounding_rect)) for w in line.words]
         text = line.text.strip()
-        if not words or not _worth_keeping(text):
+        if not words or not _worth_keeping(text) or misread_line(text):
             continue
         lines.append(TextLine(text, _union([r for _, r in words]), words))
     lines.sort(key=lambda ln: (ln.rect[1] // 12, ln.rect[0]))
@@ -102,6 +102,66 @@ def _worth_keeping(text: str) -> bool:
     """Drop OCR crumbs: single glyphs, icon noise, lone numbers on toolbars."""
     letters = sum(ch.isalnum() for ch in text)
     return letters >= 3 or (letters >= 1 and len(text) >= 2 and text[0].isdigit())
+
+
+# A word that is an address, a path, a file name, a handle or a tag: letters, digits and
+# symbols run together in those because that is how they are written.
+# (Or a piece of code: checked against a million words of this project's own prose and code,
+# every colour, call and attribute it called misread had one of these in it.)
+_WRITTEN_SO = re.compile(r"[\\/_.@#=(){}<>\"`]|^~")
+# A digit or two with letters on both sides of it, in one word: "FRESHE66S", "Sett1ngs".
+# (The letter before the digits, the digits, the letter after them, and the one after that.)
+_DIGITS_IN_A_WORD = re.compile(r"[A-Za-z]([A-Za-z])(\d{1,2})([A-Za-z])([A-Za-z]?)")
+# A symbol with a word on each side of it and no space: "FRESHEGGS&COMBOS", "WINGS$SIDES".
+_SYMBOL_IN_A_WORD = re.compile(r"[A-Za-z]{4,}[&$%^*~+|][A-Za-z]{4,}")
+LONG_RUN = 30  # letters in a row with no space: longer than any word people write
+
+
+def _misread(word: str) -> bool:
+    """One word (no spaces in it) that a reader of pixels got wrong, not one written so."""
+    core = word.strip(".,;:!?\"'()[]{}<>" + "‘’“”")
+    if len(core) < 6 or not core.isascii() or _WRITTEN_SO.search(core):
+        return False
+    for part in re.split(r"[-&+]", core):  # "WH-1000XM5" is two parts, and neither is a word
+        letters = sum(ch.isalpha() for ch in part)
+        runs = re.findall(r"\d+", part)
+        hexed = re.fullmatch(r"[0-9a-fA-F]+", part)  # a colour, a commit, an id
+        if letters >= 6 and len(runs) == 1 and not hexed and (hit := _DIGITS_IN_A_WORD.search(part)):
+            # One short run of digits, and the letters on both sides of it are in the same
+            # case: a model name changes case there ("iPhone15Pro"), a misread "EGGS" does
+            # not. In small letters a 2 or a 4 is a word ("word2vec", "text4speech").
+            a, digits, b, after = hit.groups()
+            named = a.islower() and b.islower() and digits in ("2", "4")
+            if a.isupper() == b.isupper() and not (b.isupper() and after.islower()) and not named:
+                return True
+        if part.isalpha() and len(part) >= LONG_RUN and (part.isupper() or part[1:].islower()):
+            return True
+    # A symbol jammed between two words, all in capitals (a sign or a menu board read
+    # without its spaces). In small letters it is as likely code or a name written that way.
+    jam = _SYMBOL_IN_A_WORD.search(core)
+    return bool(jam) and jam.group().upper() == jam.group()
+
+
+def garbled(text: str) -> bool:
+    """Has a reader of pixels got these words wrong? Digits inside a word of letters
+    ("FRESHE66S" for "FRESH EGGS"), a symbol jammed between two words in capitals
+    ("EGGS&COMBOS"), or a run of letters longer than any word.
+
+    Live, a menu board's section names were read as "FARM FRESHE66S&COMBOS", and those
+    letters were then the words a mark was tied to and a card's point. Words like that are
+    never the words to find, show or say. What is written with digits and symbols on
+    purpose is left alone: model numbers ("A40", "WH-1000XM5", "iPhone15Pro"), prices,
+    dates, file names, addresses, "AT&T", "R&D", and every script that is not Latin
+    letters."""
+    return any(_misread(word) for word in str(text or "").split())
+
+
+def misread_line(text: str) -> bool:
+    """A line of the screen's text that is not offered as words to quote: garbled, and not
+    mostly real words (one misread word in a long line hides nothing by staying)."""
+    words = str(text or "").split()
+    bad = sum(_misread(word) for word in words)
+    return bad > 0 and bad * 3 >= len(words)
 
 
 def _union(rects: list[Rect]) -> Rect:
