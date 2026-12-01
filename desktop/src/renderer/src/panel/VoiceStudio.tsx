@@ -151,6 +151,9 @@ export function VoiceStudio() {
         </div>
       )}
       {ready && engine === "kokoro" && <VoicePackBox installed />}
+      {ready && engine !== "kokoro" && live.included?.[engine] && (
+        <p className="studio-blurb">Included with Pyxi: no key needed. Each line you hear counts a little toward your allowance, and its words are sent to Google to be spoken. Teammates keep their own voices, and if the cloud voice can't be reached, the voice on this PC speaks instead.</p>
+      )}
       {ready && engine !== "kokoro" && live.own_keys?.[engine] && (
         <div className="studio-repair">
           <button className="ghost" onClick={() => brain.send({ type: "voice_key", engine, forget: true })}>Remove my {info.name} key from this PC</button>

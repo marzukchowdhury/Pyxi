@@ -8,6 +8,7 @@ import { alert, alertUrl, crossed } from "../lib/alert.js";
 import { adminSwitch, chat, configFromEnv, me, PAUSED_WORDS, switches, UPDATE_WORDS } from "../lib/beta.js";
 import { checkout, webhook } from "../lib/billing.js";
 import { health } from "../lib/health.js";
+import { MAX_INPUT, speak, wantsSpeak, wavSeconds } from "../lib/speak.js";
 import { MemoryStore } from "../lib/store.js";
 import { stripeFromKey } from "../lib/stripe.js";
 import { as, errorOf, FakeStripe, post, type Signer, signer, STRIPE_ENV, stripeEvent } from "./helpers.js";
@@ -444,7 +445,11 @@ describe("two routes share a function with another (Vercel's free plan allows tw
     expect(rewrites).toEqual([
       { source: "/api/health", destination: "/api/config?health=1" },
       { source: "/api/admin/switch", destination: "/api/admin/revoke?switch=1" },
+      { source: "/api/v1/audio/speech", destination: "/api/v1/chat/completions?speak=1" },
     ]);
+    expect(wantsSpeak(post("/api/v1/audio/speech", {}))).toBe(true);
+    expect(wantsSpeak(post("/api/v1/chat/completions?speak=1", {}))).toBe(true);
+    expect(wantsSpeak(post("/api/v1/chat/completions", {}))).toBe(false);
   });
 });
 
@@ -474,5 +479,117 @@ describe("who has signed up", () => {
     await signedIn(store, alertCfg, { sub: "108000000000000000021", email: "new@example.com" }); // signing in again
     vi.unstubAllGlobals();
     expect(sent).toEqual(["Pyxi: someone new signed up."]);
+  });
+});
+
+describe("the cloud voice", () => {
+  /** Two seconds of silence as a WAV (24 kHz, 16 bit, mono), the shape the speech model sends. */
+  function wav(seconds = 2): Uint8Array {
+    const rate = 24000;
+    const data = new Uint8Array(44 + Math.round(seconds * rate * 2));
+    const view = new DataView(data.buffer);
+    data.set([82, 73, 70, 70], 0); // RIFF
+    view.setUint32(4, data.length - 8, true);
+    data.set([87, 65, 86, 69, 102, 109, 116, 32], 8); // WAVEfmt
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    data.set([100, 97, 116, 97], 36); // data
+    view.setUint32(40, data.length - 44, true);
+    return data;
+  }
+  /** A fetch that plays OpenRouter's speech endpoint and keeps what it was asked. */
+  function voiceNet(status = 200) {
+    const asked: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+      asked.push({ url: String(url), headers: (init?.headers ?? {}) as Record<string, string>, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+      return status === 200 ? new Response(wav(2).buffer as ArrayBuffer, { headers: { "Content-Type": "audio/wav" } }) : new Response(JSON.stringify({ error: { message: "no" } }), { status });
+    }) as unknown as typeof fetch;
+    return { fetchImpl, asked };
+  }
+  const say = (store: MemoryStore, token: string, body: unknown, fetchImpl: typeof fetch, cfg = paidCfg) =>
+    speak(store, cfg, post("/api/v1/audio/speech", body, as(token)), fetchImpl);
+  const LINE = { input: "July had the lowest revenue.", voice: "Achird" };
+
+  it("measures a WAV by its own header", () => {
+    expect(wavSeconds(wav(2))).toBeCloseTo(2, 5);
+    expect(wavSeconds(new Uint8Array(10))).toBe(0);
+    expect(wavSeconds(new TextEncoder().encode("{\"error\": \"this is not audio, it is forty-four bytes of JSON\"}"))).toBe(0);
+  });
+
+  it("speaks a line for someone signed in, with the server's key, and counts what it cost", async () => {
+    const store = new MemoryStore();
+    const token = await signedIn(store);
+    const { fetchImpl, asked } = voiceNet();
+    const res = await say(store, token, { ...LINE, instructions: "Say it warmly." }, fetchImpl);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("audio/wav");
+    expect(wavSeconds(new Uint8Array(await res.arrayBuffer()))).toBeCloseTo(2, 5);
+    expect(asked).toHaveLength(1);
+    expect(asked[0].url).toBe("https://openrouter.ai/api/v1/audio/speech");
+    expect(asked[0].headers.Authorization).toBe("Bearer sk-or-test"); // the founder's key, never the device's token
+    expect(asked[0].body).toEqual({ model: "google/gemini-3.8-flash-lite-tts", input: LINE.input, voice: "Achird", response_format: "wav", instructions: "Say it warmly." });
+    // two seconds of audio and 28 characters, at the configured rates, off the allowance
+    const used = ((await account(store, token)).allowance as { used_usd: number }).used_usd;
+    expect(used).toBeCloseTo(2 * paidCfg.voiceUsdPerSecond + (28 / 1000) * paidCfg.voiceUsdPer1kChars, 8);
+  });
+
+  it("is for people who are signed in, and stops with everything else", async () => {
+    const store = new MemoryStore();
+    const { fetchImpl, asked } = voiceNet();
+    expect((await say(store, "pyxi_nobody", LINE, fetchImpl)).status).toBe(401);
+    const token = await signedIn(store);
+    await adminSwitch(store, paidCfg, post("/api/admin/switch", { pause: true }, as(ADMIN)));
+    const paused = await say(store, token, LINE, fetchImpl);
+    expect(paused.status).toBe(503);
+    expect(await errorOf(paused)).toMatchObject({ code: "paused" });
+    expect(asked).toHaveLength(0); // nothing reached the speech model
+  });
+
+  it("refuses what isn't one line in one of its own voices", async () => {
+    const store = new MemoryStore();
+    const token = await signedIn(store);
+    const { fetchImpl, asked } = voiceNet();
+    for (const bad of [{ voice: "Achird" }, { input: "   ", voice: "Achird" }, { input: "x".repeat(MAX_INPUT + 1), voice: "Achird" }, { input: "Hello.", voice: "alloy" }, { input: "Hello." }, "not json"]) {
+      const res = await say(store, token, bad, fetchImpl);
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toMatchObject({ code: "bad_voice_request" });
+    }
+    expect(asked).toHaveLength(0);
+  });
+
+  it("says so when the speech model fails, and counts nothing", async () => {
+    const store = new MemoryStore();
+    const token = await signedIn(store);
+    const res = await say(store, token, LINE, voiceNet(500).fetchImpl);
+    expect(res.status).toBe(502);
+    expect(await errorOf(res)).toMatchObject({ code: "voice_failed" });
+    expect(((await account(store, token)).allowance as { used_usd: number }).used_usd).toBe(0);
+  });
+
+  it("can be switched off, and holds one device to a number of lines a minute", async () => {
+    const off = configFromEnv({ ...STRIPE_ENV, VOICE_MODEL: "" });
+    const store = new MemoryStore();
+    const token = await signedIn(store, off);
+    const res = await say(store, token, LINE, voiceNet().fetchImpl, off);
+    expect(res.status).toBe(503);
+    expect(await errorOf(res)).toMatchObject({ code: "voice_off" });
+    expect(((await config(off).json()) as { cloud_voice: boolean }).cloud_voice).toBe(false);
+    expect(((await config(paidCfg).json()) as { cloud_voice: boolean }).cloud_voice).toBe(true);
+
+    const few = configFromEnv({ ...STRIPE_ENV, SPEAK_PER_MINUTE: "2" });
+    const store2 = new MemoryStore();
+    const token2 = await signedIn(store2, few);
+    const { fetchImpl } = voiceNet();
+    expect((await say(store2, token2, LINE, fetchImpl, few)).status).toBe(200);
+    expect((await say(store2, token2, LINE, fetchImpl, few)).status).toBe(200);
+    const third = await say(store2, token2, LINE, fetchImpl, few);
+    expect(third.status).toBe(429);
+    // spoken lines have their own count: a chat call still goes through
+    expect((await ask(store2, token2, few)).status).toBe(200);
   });
 });

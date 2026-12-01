@@ -187,6 +187,8 @@ export function config(cfg: Config, sw: { paused: string; blocked: string[] } = 
     // version on the list updates itself at once.
     paused: sw.paused || null,
     blocked_versions: sw.blocked,
+    // Whether this server can speak (lib/speak.ts): the app offers the cloud voice only then.
+    cloud_voice: Boolean(cfg.voiceModel && cfg.openrouterKey),
   });
 }
 

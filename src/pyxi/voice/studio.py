@@ -5,8 +5,10 @@ Engines:
 * **kokoro** (default, free): Kokoro-82M on this PC. No account, works offline.
 * **elevenlabs**: the most human-sounding option, with your own ElevenLabs key
   (``ELEVENLABS_API_KEY``). Uses ``eleven_v4_turbo``, ElevenLabs' expressive real-time model.
-* **gemini**: Google's Gemini TTS voices (``GEMINI_API_KEY``), with a delivery style ("warm,
-  quick, lightly amused") and inline sounds like ``<laugh>``.
+* **gemini**: Google's Gemini TTS voices, with a delivery style ("warm, quick, lightly
+  amused"). Signed in to Pyxi, they need no key: the line goes to Pyxi's server, which has it
+  spoken and counts it toward the allowance (cloud/lib/speak.ts). With a key of your own
+  (``GEMINI_API_KEY``) it goes straight to Google instead, with inline sounds like ``<laugh>``.
 
 Pyxi's own lines use the chosen voice; teammates keep their own Kokoro voices so you can always
 tell who's talking. If a cloud voice fails (no credit left, offline), that line falls back to
@@ -280,6 +282,22 @@ class VoicePrefs(BaseModel):
     listen_here: bool = False  # True: speech is turned into text on this PC only (less accurate)
 
 
+def pyxi_voice() -> tuple[str, str] | None:
+    """Where Pyxi's own server speaks, and the token that says who is asking: (url, token),
+    or None when this PC isn't signed in to it (pyxi/cloud.py sets these when it is)."""
+    if os.environ.get("PYXI_BETA") != "1":
+        return None
+    base = (os.environ.get("PYXI_OPENROUTER_URL") or "").rstrip("/")
+    token = os.environ.get("OPENROUTER_API_KEY") or ""
+    if not base.startswith("https://") or not token.startswith("pyxi_"):
+        return None
+    return base + "/audio/speech", token
+
+
+# How long a line may take to come back before the voice on this PC says it instead.
+PYXI_VOICE_TIMEOUT_S = 12.0
+
+
 def _key(*names: str) -> str | None:
     for n in names:
         if v := os.environ.get(n):
@@ -359,6 +377,7 @@ class VoiceStudio:
     """A TTS that speaks Pyxi's lines with the chosen engine and voice."""
 
     def __init__(self, config: VoiceConfig, models_dir: Path, prefs_path: Path) -> None:
+        self._server_voice_off = False  # Pyxi's server said it has no voice (voice_off)
         self.config = config
         self.kokoro = KokoroTTS(config, models_dir)
         self.prefs_path = prefs_path
@@ -460,9 +479,14 @@ class VoiceStudio:
         return {
             "kokoro": self.kokoro.installed(),
             "elevenlabs": bool(self.keys.get("elevenlabs")),
-            "gemini": bool(self.keys.get("gemini")),
+            "gemini": bool(self.keys.get("gemini")) or self.included("gemini"),
             "bengali": self.bengali.installed(),
         }
+
+    def included(self, engine: str) -> bool:
+        """Does this voice come with Pyxi here, with no key of their own? Gemini does for
+        anyone signed in, unless the server has said it has no voice."""
+        return engine == "gemini" and not self._server_voice_off and pyxi_voice() is not None
 
     async def save_key(self, engine: str, key: str) -> tuple[bool, str]:
         """A key pasted into the Voice tab: kept in the protected store, then tried once
@@ -579,7 +603,9 @@ class VoiceStudio:
             # (it used to read "elevenlabs voice failed (HTTP 401: {"detail": ...").
             name = {"elevenlabs": "ElevenLabs", "gemini": "Gemini"}.get(engine, engine)
             msg = (
-                f"The {name} voice failed ({_why(exc)}), so Pyxi's own voice is speaking for "
+                exc.said()
+                if isinstance(exc, PyxiVoiceError)
+                else f"The {name} voice failed ({_why(exc)}), so Pyxi's own voice is speaking for "
                 f"now. {_next(name, exc)}"
             )
             if msg != self.last_error:
@@ -637,7 +663,7 @@ class VoiceStudio:
 
         key = self.keys.get("gemini")
         if not key:
-            raise RuntimeError("no Gemini key")
+            return await self._gemini_from_pyxi(voice, text, tone, speed)
         clean = strip_tags(text)
         spoken = TAG.sub(
             lambda m: f"<{m.group(1).lower()}>", text
@@ -682,6 +708,43 @@ class VoiceStudio:
             raise RuntimeError("no audio in the response")
         return Speech(text=clean, wav=audio, duration_s=_wav_duration(audio))
 
+    async def _gemini_from_pyxi(self, voice: str, text: str, tone: Tone, speed: float) -> Speech:
+        """A Gemini voice with no key on this PC: Pyxi's server has the line spoken. The words
+        of the line and the voice's name are all that is sent."""
+        import httpx
+
+        from pyxi import cloud
+
+        where = pyxi_voice()
+        if where is None or self._server_voice_off:
+            raise RuntimeError("no Gemini key")
+        url, token = where
+        clean = strip_tags(text)
+        if not clean:
+            return Speech(text="", wav=None)
+        style = "Say it " + STYLE[tone] + (
+            ", a little faster than usual" if speed > 1.08 else ", a little slower than usual" if speed < 0.92 else ""
+        ) + "."
+        async with httpx.AsyncClient(timeout=PYXI_VOICE_TIMEOUT_S) as client:
+            r = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {token}", **cloud.headers()},
+                json={"input": clean[:600], "voice": voice or "Puck", "instructions": style},
+            )
+        if r.status_code >= 400:
+            try:
+                error = r.json().get("error") or {}
+            except ValueError:
+                error = {}
+            if error.get("code") == "voice_off":
+                self._server_voice_off = True  # this server has no voice: stop offering it
+            raise PyxiVoiceError(r.status_code, str(error.get("code") or ""), str(error.get("message") or ""))
+        audio = r.content
+        seconds = _wav_duration(audio)
+        if not seconds:
+            raise RuntimeError("no audio in the response")
+        return Speech(text=clean, wav=audio, duration_s=seconds)
+
     async def preview(self, engine: str, voice: str, speed: float | None = None) -> Speech:
         sample = next(
             (v.sample for v in [*KOKORO_CATALOG, *GEMINI_CATALOG] if v.id == voice and v.sample), ""
@@ -695,9 +758,30 @@ class VoiceStudio:
             "available": self.available(),
             # Whether a key of theirs is kept for each cloud voice. Never the key itself.
             "own_keys": self.keys.saved(),
+            # A cloud voice that comes with Pyxi here, needing no key of theirs.
+            "included": {"gemini": self.included("gemini") and not self.keys.get("gemini")},
             "languages": LANGUAGES,
             "error": self.last_error,
         }
+
+
+class PyxiVoiceError(RuntimeError):
+    """Pyxi's server didn't speak a line. It says why in its own words (the allowance is
+    used up, Pyxi is paused), which are for the person; anything else gets a plain line."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(f"HTTP {status}: {code or message}"[:160])
+        self.status, self.code, self.message = status, code, message
+
+    def said(self) -> str:
+        tail = "Pyxi's own voice is speaking for now."
+        if self.status in (401, 403):
+            return f"The cloud voice needs you signed in to Pyxi. {tail}"
+        if self.status in (402, 426, 429, 503) and self.message and self.code not in ("voice_off", "too_fast"):
+            return f"{self.message} {tail}"  # the server's own sentence: allowance, paused, update
+        if self.code == "voice_off":
+            return f"The cloud voice isn't available right now. {tail}"
+        return f"The cloud voice didn't answer, so {tail} Try again in a minute."
 
 
 def _kind(exc: Exception) -> str:

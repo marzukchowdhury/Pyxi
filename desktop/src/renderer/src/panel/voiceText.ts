@@ -7,7 +7,7 @@ export type Engine = VoicePublic["engine"];
 export const ENGINES: { id: Engine; name: string; blurb: string; site?: string }[] = [
   { id: "kokoro", name: "On this PC", blurb: "Free and private. Works offline." },
   { id: "elevenlabs", name: "ElevenLabs", blurb: "The most human-sounding. Uses your own ElevenLabs account and its credits.", site: "https://elevenlabs.io/app/settings/api-keys" },
-  { id: "gemini", name: "Google Gemini", blurb: "Expressive, acts out the tone of each line. Uses your own Google AI account.", site: "https://aistudio.google.com/apikey" },
+  { id: "gemini", name: "Google Gemini", blurb: "Expressive, acts out the tone of each line. Comes with Pyxi when you're signed in, or uses your own Google AI key.", site: "https://aistudio.google.com/apikey" },
 ];
 
 export const PACK_SIZE = "about 350 MB";

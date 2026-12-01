@@ -113,7 +113,7 @@ Pyxi never sends an email, posts, messages, invites someone or cancels anything 
 | Pages a teammate opens | Those websites, in a browser on your computer | To do the research, booking or form you asked for |
 | Emails, calendar events, documents and posts you ask Pyxi to send or change | Google, Discord or LinkedIn, only for accounts you connected | To do the errand, after an approval card |
 | Bookings and forms | The website you're booking with or filling in, with the details you saved | To make the booking. You approve the final step; you pay yourself |
-| Optional premium voices | ElevenLabs or Google, only if you add your own key | To speak with that voice |
+| Optional premium voices | ElevenLabs or Google with your own key; or, if you choose the Google voice while signed in to Pyxi, Google's Gemini speech model through Pyxi's server and OpenRouter | To speak with that voice: the words of each line Pyxi says aloud are sent, and nothing else. Pyxi's own voice on your PC sends nothing |
 | Update checks | GitHub | Pyxi checks for a new version when it starts and every four hours, and downloads updates from GitHub |
 | Voice and speech models | GitHub and Hugging Face | Downloaded once, the first time they're needed |
 

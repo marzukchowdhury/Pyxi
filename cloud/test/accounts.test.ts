@@ -126,11 +126,11 @@ describe("checking a Google ID token", () => {
 
 describe("GET /api/config", () => {
   it("says whether sign-in and invite codes are on, and nothing secret", async () => {
-    expect(await config(cfg).json()).toEqual({ sign_in: true, google_client_id: CLIENT_ID, google_web_client_id: null, invite_codes: true, paused: null, blocked_versions: [] });
+    expect(await config(cfg).json()).toEqual({ sign_in: true, google_client_id: CLIENT_ID, google_web_client_id: null, invite_codes: true, paused: null, blocked_versions: [], cloud_voice: true });
     expect(((await config({ ...cfg, googleWebClientId: "web-test.apps.googleusercontent.com" }).json()) as { google_web_client_id: string }).google_web_client_id).toBe("web-test.apps.googleusercontent.com");
     const off = configFromEnv({ OPENROUTER_API_KEY: "sk-or-test", STRIPE_SECRET_KEY: "sk_test_only" });
     const body = await config(off).json();
-    expect(body).toEqual({ sign_in: false, google_client_id: null, google_web_client_id: null, invite_codes: false, paused: null, blocked_versions: [] });
+    expect(body).toEqual({ sign_in: false, google_client_id: null, google_web_client_id: null, invite_codes: false, paused: null, blocked_versions: [], cloud_voice: true });
     expect(JSON.stringify(body)).not.toContain("sk_");
   });
 });

@@ -63,6 +63,14 @@ export interface Config {
   trialsPerDevice: number;
   /** Days a device stays signed in without being used. */
   idleDays: number;
+  /** The speech model behind the cloud voice (lib/speak.ts); "" means there is no cloud voice. */
+  voiceModel: string;
+  /** What a spoken line is counted as: by the second of audio and by the thousand characters
+   * read. The speech endpoint reports no cost, so these are set from the model's price. */
+  voiceUsdPerSecond: number;
+  voiceUsdPer1kChars: number;
+  /** The most lines one device or account may have spoken in a minute. */
+  speakPerMinute: number;
 }
 
 const DEFAULT_MODELS = [
@@ -71,6 +79,8 @@ const DEFAULT_MODELS = [
 ];
 // Hears Bengali far better than any Whisper model on the PC, for about $0.001 a minute.
 const DEFAULT_EARS_MODELS = ["google/gemini-3.1-flash-lite"];
+// The voice people can choose instead of the one on their PC: Google's fast speech model.
+const DEFAULT_VOICE_MODEL = "google/gemini-3.8-flash-lite-tts";
 const EARS_MAX_TOKENS = 600; // a transcript of a spoken question, never an essay
 
 export function configFromEnv(env: Record<string, string | undefined> = process.env): Config {
@@ -120,6 +130,12 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     alertUrl: alertUrl(env.ALERT_WEBHOOK_URL),
     trialsPerDevice: amount(env.TRIALS_PER_DEVICE, 2),
     idleDays: amount(env.IDLE_DAYS, 90),
+    voiceModel: (env.VOICE_MODEL ?? DEFAULT_VOICE_MODEL).trim(),
+    // Gemini speech is about 32 audio tokens a second at $6 a million: $0.0002 a second,
+    // with a little over for safety. The words read cost about $0.0001 a thousand characters.
+    voiceUsdPerSecond: amount(env.VOICE_USD_PER_SECOND, 0.00025),
+    voiceUsdPer1kChars: amount(env.VOICE_USD_PER_1K_CHARS, 0.00015),
+    speakPerMinute: amount(env.SPEAK_PER_MINUTE, 120),
   };
 }
 
@@ -355,7 +371,7 @@ export function roughCost(model: string, askedChars: number, writtenBytes: numbe
   return read * rate + (writtenBytes / 4) * rate * 5;
 }
 
-async function record(store: Store, cfg: Config, who: Who, cost: number, fetchImpl: typeof fetch = fetch): Promise<void> {
+export async function record(store: Store, cfg: Config, who: Who, cost: number, fetchImpl: typeof fetch = fetch): Promise<void> {
   if (!(cost > 0)) return;
   await store.incr(`spend:${who.id}:${day()}`, cost, DAY_TTL);
   if (who.account) {
@@ -408,14 +424,17 @@ export function notSignedIn(cfg: Config): string {
   return cfg.googleClientId ? "Sign in to Pyxi to carry on." : "Sign in to the Pyxi beta first (Settings, invite code).";
 }
 
-/** OpenAI-style chat completions, passed through to OpenRouter with the beta's limits. */
-export async function chat(
+/** Who is asking, once they may reach a model: signed in, not paused, on a version that
+ * isn't withdrawn, inside their allowance and the month's caps, and not asking faster than a
+ * person does. Otherwise the answer to send them. Chat and the voice share these rules; each
+ * has its own count of asks a minute (a reply is one chat call and a handful of spoken lines). */
+export async function admit(
   store: Store,
   cfg: Config,
   req: Request,
-  fetchImpl: typeof fetch = fetch,
   stripe: Stripe | null = null,
-): Promise<Response> {
+  kind: "chat" | "speak" = "chat",
+): Promise<Who | Response> {
   const who = await identify(store, req, cfg);
   // A website sign-in is for the plan pages only: to a model it is nobody.
   if (!who || who.web) return json({ error: { code: "not_signed_in", message: notSignedIn(cfg) } }, 401);
@@ -438,7 +457,7 @@ export async function chat(
   }
   // One device asking faster than any person or teammate does is a loop or a script.
   const minute = Math.floor(Date.now() / 60_000);
-  if ((await store.incr(`rl:chat:${who.id}:${minute}`, 1, 120)) > cfg.chatPerMinute)
+  if ((await store.incr(`rl:${kind}:${who.id}:${minute}`, 1, 120)) > (kind === "speak" ? cfg.speakPerMinute : cfg.chatPerMinute))
     return json({ error: { code: "too_fast", message: "Pyxi is being asked too fast. Give it a minute, then try again." } }, 429);
   const all = Number((await store.get(`spend:all:${month()}`)) ?? 0);
   // The monthly cap is for free use. Someone who pays is held to their own plan's allowance
@@ -457,6 +476,19 @@ export async function chat(
       },
       429,
     );
+  return who;
+}
+
+/** OpenAI-style chat completions, passed through to OpenRouter with the beta's limits. */
+export async function chat(
+  store: Store,
+  cfg: Config,
+  req: Request,
+  fetchImpl: typeof fetch = fetch,
+  stripe: Stripe | null = null,
+): Promise<Response> {
+  const who = await admit(store, cfg, req, stripe);
+  if (who instanceof Response) return who;
 
   let body: Record<string, unknown>;
   try {
