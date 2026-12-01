@@ -23,7 +23,9 @@ export function isWithdrawn(body: unknown, version: string): boolean {
   const list = (body as { blocked_versions?: unknown }).blocked_versions;
   if (!Array.isArray(list) || list.length > 100) return false;
   const mine = version.trim().replace(/^v/i, "");
-  if (!/^\d+\.\d+\.\d+$/.test(mine)) return false;
+  // A public version, or an early build (0.1.25-beta.1). The whole string must be on the list:
+  // withdrawing 0.1.25 does not withdraw its early builds, nor the other way round.
+  if (!/^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(mine)) return false;
   return list.some((v) => typeof v === "string" && v.trim().replace(/^v/i, "") === mine);
 }
 

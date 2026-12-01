@@ -10,6 +10,13 @@ describe("a withdrawn release", () => {
     expect(isWithdrawn({ blocked_versions: [] }, "0.1.23")).toBe(false);
   });
 
+  it("is matched whole for an early build: it and its public release are withdrawn apart", () => {
+    expect(isWithdrawn({ blocked_versions: ["0.1.25"] }, "0.1.25-beta.1")).toBe(false);
+    expect(isWithdrawn({ blocked_versions: ["0.1.25-beta.1"] }, "0.1.25")).toBe(false);
+    expect(isWithdrawn({ blocked_versions: ["0.1.25-beta.1"] }, "0.1.25-beta.2")).toBe(false);
+    expect(isWithdrawn({ blocked_versions: ["0.1.25-beta.1"] }, "0.1.25-beta.1")).toBe(true);
+  });
+
   it("is never guessed from a broken or odd answer", () => {
     for (const body of [null, undefined, "0.1.23", 5, [], {}, { blocked_versions: "0.1.23" }, { blocked_versions: [null, 1, {}] }, { blocked: ["0.1.23"] }])
       expect(isWithdrawn(body, "0.1.23")).toBe(false);

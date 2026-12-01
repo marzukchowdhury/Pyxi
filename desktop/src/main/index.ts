@@ -13,11 +13,12 @@ import { existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync 
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dictationAccelerator, dictationPrefs, type DictationPrefs } from "./dictationPrefs";
+import { earlyBuildsPref } from "./earlyBuilds";
 import { dictationState, pasteText, startHoldToTalk, stopHoldToTalk } from "./holdToTalk";
 import { tableClip } from "./tableClip";
 import { TRAY_PNG_16, TRAY_PNG_32, TRAY_PNG_64 } from "./trayImage";
 import { trayTemplate } from "./trayMenu";
-import { checkNow, startUpdates } from "./updates";
+import { checkNow, setEarlyBuilds, startUpdates } from "./updates";
 import { windowsPageUrl } from "./windowsSettings";
 import {
   app,
@@ -134,11 +135,22 @@ function loadMood(): MoodChoice {
 }
 let mood = loadMood();
 
+// "Get early builds" (Settings): off unless it was turned on. With it on, updates also take
+// builds that are still being tested (updates.ts, earlyBuilds.ts). Kept in the same file.
+function loadEarlyBuilds(): boolean {
+  try {
+    return earlyBuildsPref(JSON.parse(readFileSync(UI_PREFS, "utf-8")).earlyBuilds);
+  } catch {
+    return false;
+  }
+}
+let earlyBuilds = loadEarlyBuilds();
+
 /** Every setting in ui.json, written together so none wipes another. */
 function saveUiPrefs(): void {
   try {
     mkdirSync(join(HOME, ".pyxi"), { recursive: true });
-    writeFileSync(UI_PREFS, JSON.stringify({ shareVisible, dictation, mood }));
+    writeFileSync(UI_PREFS, JSON.stringify({ shareVisible, dictation, mood, earlyBuilds }));
   } catch (err) {
     console.warn("[pyxi] couldn't save the interface settings:", err);
   }
@@ -603,7 +615,7 @@ if (!app.requestSingleInstanceLock()) {
 
 app.whenReady().then(async () => {
   if (!app.hasSingleInstanceLock()) return;
-  startUpdates(broadcast, brainBusy);
+  startUpdates(broadcast, brainBusy, earlyBuilds);
   // The microphone, for Pyxi's own pages only; nothing else (camera, location, notifications...).
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
     cb(permission === "media" && ownPage(details.requestingUrl ?? "")),
@@ -917,6 +929,15 @@ ipcMain.on("set-mood", (e, value: unknown) => {
   mood = moodChoice(value);
   saveUiPrefs();
   broadcast("mood", mood);
+});
+// "Get early builds": Settings reads and changes it; the updater follows at once.
+ipcMain.handle("early-builds", () => earlyBuilds);
+ipcMain.on("set-early-builds", (e, value: unknown) => {
+  if (!ownPage(e.senderFrame?.url ?? "")) return;
+  earlyBuilds = earlyBuildsPref(value);
+  saveUiPrefs();
+  setEarlyBuilds(earlyBuilds);
+  broadcast("early-builds", earlyBuilds);
 });
 // Dictation: Settings reads and changes it; the keyboard hook reads it at every key press.
 ipcMain.handle("dictation-prefs", () => dictation);

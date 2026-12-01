@@ -72,8 +72,12 @@ export interface Bridge {
   dictationState(state: "idle" | "recording" | "working"): void;
   onQuickType(fn: () => void): () => void;
   /** A new version finished downloading in the background (installed app only). */
-  onUpdateReady(fn: (info: { version: string }) => void): () => void;
+  onUpdateReady(fn: (info: { version: string; early?: boolean }) => void): () => void;
   installUpdate(): void;
+  /** "Get early builds": updates also take builds still being tested (kept in ui.json). */
+  earlyBuilds(): Promise<boolean>;
+  setEarlyBuilds(value: boolean): void;
+  onEarlyBuilds(fn: (value: boolean) => void): () => void;
   /** Mouse clicks anywhere on the desktop, in physical screen px (only used for guides). */
   onGlobalClick(fn: (p: { x: number; y: number }) => void): () => void;
   /** Quick actions from the brain: open a URL, copy text, or paste a draft into the focused field. */
@@ -258,6 +262,11 @@ function mockBridge(): Bridge {
     // Browser preview: double-tap Ctrl while the page has focus.
     onUpdateReady: () => () => {},
     installUpdate: () => {},
+    async earlyBuilds() {
+      return false;
+    },
+    setEarlyBuilds() {},
+    onEarlyBuilds: noop,
     onQuickType(fn) {
       let last = 0;
       const h = (e: KeyboardEvent) => {

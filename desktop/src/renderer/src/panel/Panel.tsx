@@ -539,6 +539,23 @@ function ShareToggle() {
   );
 }
 
+/** Updates also take builds that are still being tested, or only public releases (the usual). */
+function EarlyBuildsToggle() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    void bridge.earlyBuilds().then(setOn);
+    return bridge.onEarlyBuilds(setOn);
+  }, []);
+  return (
+    <>
+      <label>
+        <input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); bridge.setEarlyBuilds(e.target.checked); }} /> Get early builds
+      </label>
+      <p className="muted">Early builds are still being tested and may have faults. Turn this off to go back to the public version at its next release.</p>
+    </>
+  );
+}
+
 /** The opened panel's mood: light, lights off, or whatever Windows is set to. Kept by the app
  * with its other interface settings. */
 function MoodSetting() {
@@ -700,6 +717,8 @@ export function Settings() {
       <DictationSettings available={!!keys.hold} />
       <h4>Privacy</h4>
       <p className="muted">Pyxi only looks at your screen when you talk to it, plus lightweight UI metadata for the Memory Palace. Password managers, banking and password fields are never captured. Everything is stored locally in <code>.pyxi/</code>. Pyxi v{hello.version}.</p>
+      <h4>Updates</h4>
+      <EarlyBuildsToggle />
       <h4>Help</h4>
       <p className="muted">Stuck, want a refund, or want your account deleted? Email <b className="selectable">support@heypyxi.com</b> from the address you signed in with.</p>
       <div className="beta-row">
