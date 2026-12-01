@@ -437,6 +437,11 @@ details.reads p { margin-top: 8px; line-height: 1.5; }
 .plan .for { margin-top: 8px; font-size: 16.5px; min-height: 3.1em; }
 .plan .price { margin-top: 18px; font-size: clamp(60px, 6.4vw, 88px); font-weight: 780; letter-spacing: -0.065em; line-height: 0.9; display: flex; align-items: baseline; gap: 10px; }
 .plan .price small { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+/* what paying by the year saves, beside the price it belongs to */
+.plan .price { flex-wrap: wrap; row-gap: 10px; }
+.plan .price .save { font: 700 13.5px/1 "Inter Variable", system-ui, sans-serif; letter-spacing: 0; font-style: normal; white-space: nowrap; align-self: center; padding: 7px 11px; border-radius: 999px; border: 2px solid var(--edge); background: var(--butter); color: var(--on-butter, #111); }
+.plan .price .save:empty { display: none; }
+.plan.butter .price .save { background: var(--paper); color: var(--ink); }
 .plan .alt { margin-top: 12px; font-size: 15px; color: var(--tile-ink); }
 .plan .ticks { margin: 26px 0 30px; padding-top: 24px; border-top: 2px solid var(--edge); width: 100%; }
 .plan .ticks li { color: var(--tile-ink); font-size: 16px; }

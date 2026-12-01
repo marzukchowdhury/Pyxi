@@ -391,7 +391,7 @@ async def pick(browser) -> None:
     print(f"   no plan pressed: /signed-in goes to {none}\n   yearly prices {prices}; pressing Max lands on {landed} and keeps {kept}\n   then /signed-in goes to {went}\n   opened without the app's address it stays: {stays!r}")
     if not (len(none) == 1 and "plan=none&yearly=0" in none[0] and len(went) == 1 and "plan=max&yearly=1" in went[0] and went[0].startswith("http://127.0.0.1:49152/pick?") and landed.endswith("/download") and stays == "You're signed in."):
         fail("the plan pressed on the pricing page did not reach /signed-in")
-    if prices != ["$90 a year", "$180 a year", "$468 a year"]:
+    if prices != ["$7.50 a month save $1.50 a month", "$15 a month save $4 a month", "$39 a month save $10 a month"]:
         fail(f"yearly prices are {prices}")
     await ctx.close()
 

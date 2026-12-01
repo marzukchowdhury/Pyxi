@@ -94,10 +94,12 @@ function init() {
       text.append(name, what);
       const price = document.createElement("span");
       price.className = "acct-price";
-      price.textContent = yearly ? `$${p.year} a year` : `$${p.month} a month`;
+      // By the year, the price reads as what a month comes to, with the year's saving beside it.
+      const each = p.year / 12;
+      price.textContent = yearly ? `$${Number.isInteger(each) ? each : each.toFixed(2)} a month, billed yearly` : `$${p.month} a month`;
       if (yearly) {
         const save = document.createElement("i");
-        save.textContent = `save $${p.month * 12 - p.year}`;
+        save.textContent = `$${p.year} a year, save $${p.month * 12 - p.year}`;
         price.append(save);
       }
       const go = document.createElement("button");
