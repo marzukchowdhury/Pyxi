@@ -1350,7 +1350,9 @@ COMPANION_TOOLS.append(
         "Real prices for a flight or a hotel stay on a date ('cheapest flight from YVR to Toronto "
         "on the 25th', 'a hotel in Lisbon, 3 to 6 May'). ALWAYS this for a dated fare, never "
         "web_search: a search shows a site's all-year 'from' price, not that day's. It opens "
-        "the search for that route and date and reads the real results. Say one short line "
+        "the search for that route and date and reads the real results. Not when they name "
+        "the site to do it on ('go through Expedia', 'on Kayak'): that is their site, worked "
+        "in their tab. Say one short line "
         "('Checking real fares for the 25th.') and give no price until they are read.",
         {
             "kind": {"type": "string", "enum": ["flight", "hotel"]},

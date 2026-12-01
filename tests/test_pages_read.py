@@ -252,6 +252,29 @@ async def test_a_flight_for_a_date_is_read_in_the_background_never_quoted_from_a
     assert "find_fares" in await answers.handle(brain, "show_answer", card)
 
 
+def test_a_site_they_name_is_told_from_one_they_do_not():
+    flights = pages.fare_page("flight", "YVR", "Dhaka", "2026-12-24", "2027-01-10")
+    assert pages.named_site("Go through Expedia on Mozilla Firefox and find me round-trip flights", flights) == "Expedia"
+    assert pages.named_site("check on kayak.com for a flight to Toronto on the 25th", flights) == "kayak.com"
+    assert pages.named_site("the cheapest flight on the 25th from YVR to Toronto", flights) == ""
+    assert pages.named_site("help me with booking a flight from Vancouver to Toronto", flights) == ""
+    assert pages.named_site("find it on Google Flights", flights) == ""  # the page the search is on
+
+
+async def test_a_fare_search_stands_aside_when_they_name_the_site(settings, monkeypatch):
+    brain, _rec = make_brain(settings)
+    started: list[str] = []
+
+    async def start(agent, task, **kw):
+        started.append(task)
+
+    monkeypatch.setattr(brain.jobs, "start", start)
+    brain._user_text = "Go through Expedia on Mozilla Firefox and find me round-trip flights from Vancouver to Dhaka"
+    args = {"kind": "flight", "from": "Vancouver", "to": "Dhaka", "date": "2026-12-24", "return_date": "2027-01-10"}
+    out = await brain._act("find_fares", args)
+    assert out.startswith("find_fares:") and "Expedia" in out and "use_tab" in out and not started
+
+
 # ------------------------------------------------------------------ the card's picture
 def jpeg() -> bytes:
     buf = io.BytesIO()

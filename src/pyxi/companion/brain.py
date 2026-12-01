@@ -1277,6 +1277,13 @@ class Brain:
                 "route and the date in the task. Never answer a dated fare from a search."
             )
         what = "fares" if kind == "flight" else "rooms"
+        if site := pages.named_site(self._user_text or "", url):
+            return (
+                f"find_fares: they said to do it on {site}, so this search is not it. Do it on "
+                f"{site} itself: in their linked browser with use_tab (the route, the dates and "
+                "who is travelling in the task), or delegate to the browser teammate with the "
+                "site named when no browser is linked. Give no price until it is read there."
+            )
         link = getattr(self, "browser", None)
         linked = link is not None and getattr(link, "connected", False)
         if linked and await self._quick_action("open_url", url) is None:

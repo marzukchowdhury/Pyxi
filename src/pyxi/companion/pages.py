@@ -345,3 +345,29 @@ def fare_page(kind: str, origin: str, to: str, date: str, back: str = "", money:
             + (f"&selected_currency={money}" if money else "")
         )
     return ""
+
+
+# Travel sites people name out loud. When they say which one to do it on, that is their site.
+_TRAVEL_SITES = (
+    r"[a-z0-9-]+\.(?:com|ca|co\.uk|net|org)|"
+    r"expedia|kayak|skyscanner|momondo|priceline|orbitz|travelocity|cheapflights|flighthub|"
+    r"flight ?centre|tripadvisor|trivago|agoda|airbnb|vrbo|google flights"
+)
+_NAMED_SITE = re.compile(rf"\b(?:through|on|in|at|via|using|use|with|from|open)\s+(?:the\s+)?({_TRAVEL_SITES})\b", re.I)
+
+
+def named_site(words: str, url: str = "") -> str:
+    """The travel site their own words say to do it on ("go through Expedia", "on Kayak"), ''
+    when they name none or name the one `url` is already on.
+
+    Live, 1 December: "Go through Expedia on Mozilla Firefox and find me round-trip flights"
+    ran a fare search on another site in the background, instead of Expedia in their tab."""
+    found = _NAMED_SITE.search(words or "")
+    if not found:
+        return ""
+    site = " ".join(found.group(1).split())
+    key = re.sub(r"\.(com|ca|co\.uk|net|org)$", "", site.lower()).replace(" ", "")
+    host = _site(url).replace(".", "") if url else ""
+    if host and (key in host or (key == "googleflights" and "google" in host and "flights" in url)):
+        return ""
+    return site
