@@ -325,12 +325,7 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
 .notch-marks i { width: 5px; height: 5px; border-radius: 50%; background: var(--c); box-shadow: 0 0 7px var(--c); animation: breathe 1.4s ease-in-out infinite; }
 
 .notch-open { padding: 12px 0 12px; }
-/* The full notch hosts the panel's sections (chat, team, memory, 3D, voice, settings). */
-.notch.mode-full { --nb: rgb(10, 11, 15); border-radius: 0 0 26px 26px; }
-.notch-full { padding: 12px 0 14px; }
-.notch-tabs { margin: 12px 0 8px !important; }
-.notch-body { height: min(600px, calc(100vh - 170px)); overflow-y: auto; margin: 0 -16px; padding: 4px 16px 2px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.14) transparent; user-select: text; }
-.notch-body .chat { height: 100%; }
+/* The full notch is the dial: it hosts the panel's areas and has its own sheet (dial.css). */
 .notch-head { display: flex; align-items: center; gap: 9px; font-size: 13px; }
 .notch-head b { font-weight: 600; }
 .notch-head span { flex: 1; color: var(--ink-3); font-size: 12px; }

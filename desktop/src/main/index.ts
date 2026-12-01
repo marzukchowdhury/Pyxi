@@ -121,11 +121,24 @@ function loadDictation(): DictationPrefs {
 }
 let dictation = loadDictation();
 
-/** Both settings in ui.json, written together so neither wipes the other. */
+// The opened panel's mood: "system" follows Windows' light or dark setting, or Settings picks
+// light or lights off. Kept in the same file.
+type MoodChoice = "system" | "light" | "dark";
+const moodChoice = (raw: unknown): MoodChoice => (raw === "light" || raw === "dark" ? raw : "system");
+function loadMood(): MoodChoice {
+  try {
+    return moodChoice(JSON.parse(readFileSync(UI_PREFS, "utf-8")).mood);
+  } catch {
+    return "system";
+  }
+}
+let mood = loadMood();
+
+/** Every setting in ui.json, written together so none wipes another. */
 function saveUiPrefs(): void {
   try {
     mkdirSync(join(HOME, ".pyxi"), { recursive: true });
-    writeFileSync(UI_PREFS, JSON.stringify({ shareVisible, dictation }));
+    writeFileSync(UI_PREFS, JSON.stringify({ shareVisible, dictation, mood }));
   } catch (err) {
     console.warn("[pyxi] couldn't save the interface settings:", err);
   }
@@ -896,6 +909,14 @@ ipcMain.on("set-share-visible", (_e, value: boolean) => {
   liveFirefly()?.setContentProtection(!shareVisible);
   saveUiPrefs();
   broadcast("share-visible", shareVisible);
+});
+// The opened panel's mood (light, lights off, or whatever Windows is set to).
+ipcMain.handle("mood", () => mood);
+ipcMain.on("set-mood", (e, value: unknown) => {
+  if (!ownPage(e.senderFrame?.url ?? "")) return;
+  mood = moodChoice(value);
+  saveUiPrefs();
+  broadcast("mood", mood);
 });
 // Dictation: Settings reads and changes it; the keyboard hook reads it at every key press.
 ipcMain.handle("dictation-prefs", () => dictation);

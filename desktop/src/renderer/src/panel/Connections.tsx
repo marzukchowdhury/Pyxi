@@ -1,78 +1,11 @@
 /**
- * Connected accounts. Each one shows whether it's live and, if not, the exact steps to connect
- * it. Google and LinkedIn sign in through their own pages in your browser; Pyxi never sees a
- * password. Nothing is ever sent or posted without an approval card.
+ * Routines: what Pyxi does on a schedule. (The connected accounts that used to share this file
+ * are in Integrations.tsx now.)
  */
 import { useEffect, useState } from "react";
-import { BrandLogo } from "../shared/brands";
 import { Clock } from "../shared/icons";
-import { STUCK_MS, STUCK_WORDS } from "../shared/connectWait";
 import { brain } from "../shared/socket";
 import { usePanel } from "./store";
-
-const SIGN_IN = new Set(["google", "linkedin"]);
-
-export function Connections() {
-  const list = usePanel((s) => s.connectors);
-  const message = usePanel((s) => s.connectorMessage);
-  const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => brain.send({ type: "connectors" }), []);
-  const [stuck, setStuck] = useState(false);
-  useEffect(() => {
-    setBusy(null);
-    setStuck(false);
-  }, [list]);
-  // The browser never came back: say so, and give the button back.
-  useEffect(() => {
-    if (!busy) return undefined;
-    const id = window.setTimeout(() => {
-      setStuck(true);
-      setBusy(null);
-    }, STUCK_MS);
-    return () => window.clearTimeout(id);
-  }, [busy]);
-  const connect = (id: string) => {
-    setStuck(false);
-    setBusy(id);
-    brain.send({ type: "connect", id });
-  };
-  if (!list) return null;
-  return (
-    <div className="connections">
-      {list.map((c) => (
-        <div key={c.id} className={`conn ${c.connected ? "on" : ""}`}>
-          <div className="conn-row">
-            <BrandLogo id={c.id} />
-            <div className="conn-text">
-              <b>{c.name}</b>
-              <span>{c.detail}</span>
-            </div>
-            {c.connected && c.needs && SIGN_IN.has(c.id) ? (
-              <button className="primary" disabled={busy === c.id} onClick={() => connect(c.id)}>
-                {busy === c.id ? "Check your browser" : c.needs}
-              </button>
-            ) : c.connected ? (
-              SIGN_IN.has(c.id) && <button className="ghost" onClick={() => brain.send({ type: "disconnect", id: c.id })}>Disconnect</button>
-            ) : SIGN_IN.has(c.id) && c.detail.startsWith("Ready") ? (
-              <button className="primary" disabled={busy === c.id} onClick={() => connect(c.id)}>
-                {busy === c.id ? "Check your browser" : stuck ? "Try again" : "Connect"}
-              </button>
-            ) : (
-              <button className="ghost" onClick={() => setOpen(open === c.id ? null : c.id)}>{open === c.id ? "Hide" : "Set up"}</button>
-            )}
-          </div>
-          {!c.connected && open === c.id && (
-            <ol className="conn-steps">{c.setup.map((s) => <li key={s}>{s}</li>)}</ol>
-          )}
-        </div>
-      ))}
-      {message && <p className="muted">{message}</p>}
-      {stuck && <p className="muted" role="status">{STUCK_WORDS}</p>}
-      <p className="muted">Reading is instant. Sending, posting and invites always show you an approval card first.</p>
-    </div>
-  );
-}
 
 /** Routines Pyxi runs on a schedule while it's open. Ask for one in plain words. */
 const DAY_CHOICES: [string, string][] = [["every day", "Every day"], ["weekdays", "Weekdays"], ["weekends", "Weekends"]];

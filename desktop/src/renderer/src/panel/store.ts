@@ -39,6 +39,8 @@ interface PanelState {
   voiceKey: { engine: string; ok: boolean; message: string } | null;
   /** The part of Settings to bring into view next ("Open Settings" on a card): files, accounts, budget. */
   settingsSection: string | null;
+  /** An area to turn to next, asked for from inside another one (Settings' "Open Integrations"). */
+  goTo: string | null;
   connectors: ConnectorStatus[] | null;
   connectorMessage: string | null;
   routines: RoutineInfo[] | null;
@@ -62,6 +64,7 @@ export const usePanel = create<PanelState>(() => ({
   voicePack: null,
   voiceKey: null,
   settingsSection: null,
+  goTo: null,
   connectors: null,
   connectorMessage: null,
   routines: null,

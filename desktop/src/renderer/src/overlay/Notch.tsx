@@ -8,7 +8,9 @@
  *                     used to unfold the chat, which got in the way of the browser tabs
  *                     that sit right under it; now only a click opens anything
  *   click it          it unfolds into everything: chat, team, memory, 3D, voice, settings
- *                     (also Ctrl+Alt+W or the tray icon); Escape or the close button folds it
+ *                     (also Ctrl+Alt+W or the tray icon); Escape or the close button folds it.
+ *                     Unfolded it is the dial (Dial.tsx): the notch widens into an arc and the
+ *                     areas are words on a wheel. Folded, nothing about the notch changed
  *   double-tap Ctrl   it opens with the text box ready to type
  *
  * Teammates at work show as small marks on the pill; errors (mic blocked, no key) surface here
@@ -17,11 +19,10 @@
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bridge, keysOf } from "../shared/bridge";
 import { installPanelStyles } from "./panelStyles";
-import { Routines } from "../panel/Connections";
-import { Chat, Gallery, Palace, Settings, type Tab, TABS, Team } from "../panel/Panel";
-import { Activity } from "../panel/Activity";
-import { VoiceStudio } from "../panel/VoiceStudio";
+import type { Tab } from "../panel/Panel";
 import { usePanel } from "../panel/store";
+import { Dial } from "./Dial";
+import { dialSize } from "./dialWheel";
 import { cardButton, showPlans } from "../shared/account";
 import { type CardButtonKind, cardButtons, retryLine, settingsTarget } from "./cardButtons";
 import { Close, Expand, Mic, Send } from "../shared/icons";
@@ -62,6 +63,7 @@ installPanelStyles();
 
 const NOTICE_MS = 7000;
 const HINT_MS = 6500;
+const FOLD_MS = 230; // the dial closing back into the notch (dial.css, dial-fold)
 
 function useHoldKeys(): { verb: string; keys: string[] } {
   const [k, setK] = useState({ verb: "Hold", keys: ["Ctrl", "Alt"] });
@@ -98,6 +100,18 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
 
   const [hover, setHover] = useState(false);
   const [full, setFull] = useState(false);
+  // The dial closing back into the notch: still drawn, for FOLD_MS, then gone.
+  const [folding, setFolding] = useState(false);
+  const foldTimer = useRef<number>(0);
+  const isFull = useRef(false);
+  isFull.current = full;
+  // The dial's measurements for this screen (a short one gets a shallower arc).
+  const [size, setSize] = useState(() => dialSize(window.innerHeight, WIDTH.full));
+  useEffect(() => {
+    const fit = () => setSize(dialSize(window.innerHeight, WIDTH.full));
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
   const [tab, setTab] = useState<Tab>("chat");
   const [pinned, setPinned] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -162,13 +176,13 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
-    // +1 for the bottom hairline, which sits inside the box.
-    const measure = () => setHeight(mode === "idle" ? 10 : Math.ceil(el.scrollHeight) + 1);
+    // +1 for the bottom hairline, which sits inside the box. (The dial has its own height.)
+    const measure = () => setHeight(mode === "idle" ? 10 : mode === "full" ? size.height : Math.ceil(el.scrollHeight) + 1);
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     measure();
     return () => ro.disconnect();
-  }, [mode]);
+  }, [mode, size.height]);
 
   useEffect(() => {
     if (mode === "open") lines.current?.scrollTo({ top: lines.current.scrollHeight });
@@ -194,11 +208,29 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
   // The full notch: Ctrl+Alt+W / the tray icon toggle it; Escape folds it away.
   const openFull = (t?: Tab) => {
     if (t) setTab(t);
+    window.clearTimeout(foldTimer.current);
+    setFolding(false);
     setFull(true);
     setPinned(false);
     bridge.focusOverlay(); // so its text boxes take typing
   };
-  useEffect(() => bridge.onNotchToggle(() => (full ? setFull(false) : openFull())), [full]);
+  // Folding the dial: it closes back into the notch first, then the notch is itself again.
+  // With animations turned off in Windows it is simply gone.
+  const fold = () => {
+    window.clearTimeout(foldTimer.current);
+    if (!isFull.current || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setFolding(false);
+      setFull(false);
+      return;
+    }
+    setFolding(true);
+    foldTimer.current = window.setTimeout(() => {
+      setFolding(false);
+      setFull(false);
+    }, FOLD_MS);
+  };
+  useEffect(() => () => window.clearTimeout(foldTimer.current), []);
+  useEffect(() => bridge.onNotchToggle(() => (full ? fold() : openFull())), [full]);
   useEffect(() => bridge.onNotchOpen((t) => openFull(t as Tab)), []);
   useEffect(() => {
     if (!full) return;
@@ -242,7 +274,7 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
   const close = () => {
     setPinned(false);
     setHover(false);
-    setFull(false);
+    fold();
     suppress.current = true; // fold all the way, even with the pointer still on it
     input.current?.blur();
     bridge.releaseFocus(); // hand the keyboard back to the app you were in
@@ -314,6 +346,13 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
   const level = mode === "listening" ? micLevel : () => voice.level();
   // Say exactly what Pyxi is reading, so you're never unsure what it sees.
   const status = state === "looking" ? `Looking at ${seeing || "your screen"}` : state === "transcribing" ? "Got it" : "Thinking";
+  // The same card, for the dial: unfolded, it sits in Chat with the buttons it has here.
+  const sendBack = () => {
+    if (!result) return;
+    brain.send({ type: "text", text: "Send the fixed file back to the person who emailed me the original, as a reply." });
+    dismissToast(result.job_id);
+  };
+  const dialCard = result ? { result, file: fileResult, buttons, left, press, dismiss: () => dismissToast(result.job_id), sendBack } : null;
 
   return (
     <div className={`notch-zone ${open ? "is-open" : ""}`}>
@@ -335,7 +374,9 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
       <div
         // The tour's firefly lands here at its end: the notch glows once.
         className={`notch mode-${mode} ${notchGlow && now - notchGlow < 2600 ? "tour-glow" : ""}`}
-        style={{ width: mode === "speaking" && !captions ? 210 : mode === "result" && fileResult ? FILE_WIDTH : WIDTH[mode], height }}
+        // (Folding the dial: the notch is already its resting size underneath, so when the dial has
+        // closed there is nothing left to shrink.)
+        style={folding ? { width: WIDTH.idle, height: 10 } : { width: mode === "speaking" && !captions ? 210 : mode === "result" && fileResult ? FILE_WIDTH : WIDTH[mode], height }}
         onClick={() => mode !== "open" && mode !== "full" && openFull()}
       >
         <i className="ear left" />
@@ -463,31 +504,17 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
           )}
 
           {mode === "full" && (
-            <div className="notch-full">
-              <div className="notch-head">
-                <Firefly live={state === "listening" || state === "speaking"} spin={state === "thinking" || state === "looking" || state === "transcribing"} />
-                <b>Pyxi</b>
-                <span className={state === "idle" ? "" : "shimmer"}>
-                  {state === "idle" ? (connected ? "Ready" : "Waiting for the brain") : state === "listening" ? "Listening" : state === "speaking" ? "Speaking" : status}
-                </span>
-                <button className="notch-btn" title="Fold away (Esc)" onClick={(e) => { e.stopPropagation(); close(); }}><Close /></button>
-              </div>
-              <nav className="tabs notch-tabs">
-                {TABS.map(([id, label]) => (
-                  <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{label}</button>
-                ))}
-              </nav>
-              <main className="body notch-body">
-                {tab === "chat" && <Chat />}
-                {tab === "team" && <Team />}
-                {tab === "routines" && <Routines />}
-                {tab === "palace" && <Palace />}
-                {tab === "activity" && <Activity />}
-                {tab === "gallery" && <Gallery />}
-                {tab === "voice" && <VoiceStudio />}
-                {tab === "settings" && <Settings />}
-              </main>
-            </div>
+            <Dial
+              tab={tab}
+              onTab={setTab}
+              size={size}
+              folding={folding}
+              status={state === "idle" ? (connected ? "Ready" : "Waiting for the brain") : state === "listening" ? "Listening" : state === "speaking" ? "Speaking" : status}
+              live={state === "listening" || state === "speaking"}
+              spin={state === "thinking" || state === "looking" || state === "transcribing"}
+              card={dialCard}
+              onClose={close}
+            />
           )}
 
           {mode === "open" && (

@@ -13,14 +13,29 @@ import { PICTURE_ALONE, useChatPicture } from "../shared/pictureInput";
 import type { Agent, Job } from "../shared/protocol";
 import { brain } from "../shared/socket";
 import { answer, getJson, usePanel } from "./store";
-import { Connections, Routines } from "./Connections";
+import { Routines } from "./Connections";
+import { Integrations } from "./Integrations";
+import { useMoodChoice } from "../shared/mood";
+import { MOOD_CHOICES, type MoodChoice } from "../shared/moodChoice";
 import { FileAccess } from "./FileAccess";
 import { PriceChecks } from "./PriceChecks";
 import { VoiceStudio } from "./VoiceStudio";
 import { offlineLabel } from "../shared/waking";
 
-export type Tab = "chat" | "team" | "routines" | "palace" | "activity" | "gallery" | "voice" | "settings";
-export const TABS: [Tab, string][] = [["chat", "Chat"], ["team", "Team"], ["routines", "Routines"], ["palace", "Memory"], ["activity", "Activity"], ["gallery", "3D"], ["voice", "Voice"], ["settings", "Settings"]];
+export type Tab = "chat" | "team" | "routines" | "palace" | "activity" | "gallery" | "voice" | "integrations" | "settings";
+export const TABS: [Tab, string][] = [["chat", "Chat"], ["team", "Team"], ["routines", "Routines"], ["palace", "Memory"], ["activity", "Activity"], ["gallery", "3D"], ["voice", "Voice"], ["integrations", "Integrations"], ["settings", "Settings"]];
+export const isTab = (id: unknown): id is Tab => TABS.some(([t]) => t === id);
+
+/** An area asked for from inside another one (Settings' "Open Integrations"): turn to it, once. */
+export function useGoTo(go: (tab: Tab) => void): void {
+  const goTo = usePanel((s) => s.goTo);
+  useEffect(() => {
+    if (!goTo) return;
+    usePanel.setState({ goTo: null });
+    if (isTab(goTo)) go(goTo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goTo]);
+}
 const STATE_LABEL: Record<string, string> = {
   idle: "Ready when you are", listening: "Listening…", transcribing: "Catching that…", looking: "Taking a look…",
   thinking: "Thinking…", speaking: "Talking",
@@ -29,6 +44,7 @@ const STATE_LABEL: Record<string, string> = {
 export function Panel() {
   const [tab, setTab] = useState<Tab>("chat");
   const { connected, hello, state, spentToday, requests } = usePanel();
+  useGoTo(setTab);
   return (
     <div className="panel">
       <header className="titlebar">
@@ -78,6 +94,7 @@ export function Panel() {
         {tab === "activity" && <Activity />}
         {tab === "gallery" && <Gallery />}
         {tab === "voice" && <VoiceStudio />}
+        {tab === "integrations" && <Integrations />}
         {tab === "settings" && <Settings />}
       </main>
     </div>
@@ -522,6 +539,27 @@ function ShareToggle() {
   );
 }
 
+/** The opened panel's mood: light, lights off, or whatever Windows is set to. Kept by the app
+ * with its other interface settings. */
+function MoodSetting() {
+  const [choice, setChoice] = useMoodChoice();
+  return (
+    <>
+      <label className="select-row">
+        <span>Pyxi's panel</span>
+        <select value={choice} onChange={(e) => setChoice(e.target.value as MoodChoice)}>
+          {MOOD_CHOICES.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+      </label>
+      <p className="muted">
+        {choice === "system"
+          ? "Light when Windows is light, lights off when Windows is dark."
+          : choice === "light" ? "Always light, whatever Windows is set to." : "Always lights off, whatever Windows is set to."}
+      </p>
+    </>
+  );
+}
+
 const DICTATION_KEYS: { id: DictationPrefs["keys"]; name: string }[] = [
   { id: "ctrl+win", name: "Ctrl + Windows" },
   { id: "alt+win", name: "Alt + Windows" },
@@ -625,6 +663,8 @@ export function Settings() {
       <label><input type="checkbox" checked={hello.privacy_paused} onChange={(e) => set("privacy_paused", e.target.checked)} /> Pause screen sharing (Ctrl+Alt+P)</label>
       <label><input type="checkbox" defaultChecked onChange={(e) => set("jobs_headed", e.target.checked)} /> Show teammates' browser windows</label>
       <ShareToggle />
+      <h4>Look</h4>
+      <MoodSetting />
       <h4>The tour</h4>
       <TourSettings />
       <h4>Booking details</h4>
@@ -640,7 +680,12 @@ export function Settings() {
       <h4>Shopping</h4>
       <PriceChecks />
       <h4 id="settings-accounts">Connected accounts</h4>
-      <Connections />
+      {/* They moved to their own area. The brain's own words still send people here
+          ("Settings, under Connected accounts"), so this says where they went. */}
+      <div className="moved">
+        <p className="muted">Google and your other accounts are in Integrations now: connect, disconnect, and what each one can read and do.</p>
+        <button type="button" className="primary" onClick={() => usePanel.setState({ goTo: "integrations" })}>Open Integrations</button>
+      </div>
       <h4>Hotkeys</h4>
       {keys.hold && <div className="kv"><span>Talk (hold, release to send)</span><kbd>{k("hold")}</kbd></div>}
       {keys.dictate && <div className="kv"><span>Dictate (types where your cursor is)</span><kbd>{k("dictate")}</kbd></div>}

@@ -1,5 +1,6 @@
 // window.pyxiBridge comes from the Electron preload. In a plain browser (vite.web.config.ts)
 // a mock stands in, so every page can be previewed and tested without Electron.
+import { type MoodChoice, moodChoice } from "./moodChoice";
 
 export interface DisplayInfo {
   id: number;
@@ -98,6 +99,10 @@ export interface Bridge {
   shareVisible(): Promise<boolean>;
   setShareVisible(value: boolean): void;
   onShareVisible(fn: (value: boolean) => void): () => void;
+  /** The opened panel's mood: light, lights off, or whatever Windows is set to (kept in ui.json). */
+  mood(): Promise<MoodChoice>;
+  setMood(value: MoodChoice): void;
+  onMood(fn: (value: MoodChoice) => void): () => void;
   setInteractive(interactive: boolean): void;
   togglePanel(): void;
   ptt(): void;
@@ -142,6 +147,8 @@ let mockDictation: DictationPrefs = {
   cloud: false,
 };
 let mockDictating = false;
+let mockMood: MoodChoice = moodChoice(new URLSearchParams(location.search).get("mood"));
+const mockMoodListeners = new Set<(value: MoodChoice) => void>();
 const mockDictationListeners = new Set<(prefs: DictationPrefs) => void>();
 
 function mockBridge(): Bridge {
@@ -294,6 +301,18 @@ function mockBridge(): Bridge {
     },
     setShareVisible() {},
     onShareVisible: noop,
+    // Browser preview: the mood is kept for the tab only (?mood=light or ?mood=dark starts it).
+    async mood() {
+      return mockMood;
+    },
+    setMood(value) {
+      mockMood = moodChoice(value);
+      mockMoodListeners.forEach((fn) => fn(mockMood));
+    },
+    onMood(fn) {
+      mockMoodListeners.add(fn);
+      return () => mockMoodListeners.delete(fn);
+    },
     onNotchOpen: noop,
     onNotchToggle(fn) {
       const h = (e: KeyboardEvent) => e.ctrlKey && e.altKey && e.code === "KeyW" && fn();
