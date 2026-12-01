@@ -266,7 +266,11 @@ async def test_anything_from_amazon_this_month(tmp_path):
     out = await g.gmail_search({"from": "Amazon", "when": "this month"})
     if ago(1).month == datetime.now(ZoneInfo(TZ)).month:
         assert "Your order has shipped" in out
-    assert "last year" not in out  # 400 days ago stays out
+        assert "last year" not in out  # 400 days ago stays out
+    else:
+        # The 1st of a month: yesterday's order was last month, so nothing from Amazon is in
+        # this one yet. It looks wider and says that it did (this failed the day December came).
+        assert "nothing matched" in out
 
 
 # ---------------------------------------------------------------- people

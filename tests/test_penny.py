@@ -225,7 +225,11 @@ async def test_pyxi_hands_the_month_to_penny(settings, monkeypatch):
     )
     await brain.jobs.wait_all()
     [monthly] = [r for r in brain.routines.items if (r.key or "").startswith("penny:monthly")]
-    assert (monthly.on, monthly.time, monthly.kind) == ("2026-12-01", "09:00", "job")
+    # The 1st of next month, by the PC's own clock (this once read "2026-12-01", and failed
+    # the day December came).
+    today = datetime.now()
+    first = datetime(today.year + today.month // 12, today.month % 12 + 1, 1)
+    assert (monthly.on, monthly.time, monthly.kind) == (first.date().isoformat(), "09:00", "job")
     assert monthly.job["params"] == {"action": "summary", "month": "last month", "monthly": True}
     assert fake.sent == []
     off = await specialists.handle(brain, "money", {"action": "monthly_off"})
