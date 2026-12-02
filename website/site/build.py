@@ -40,6 +40,7 @@ from markdown_it import MarkdownIt
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from alive import ASKS_BAND, RACE  # noqa: E402
 from more import CHANGES, RECEIPT, TRY, changelog  # noqa: E402
 from scenes import ANATOMY, scene  # noqa: E402
 
@@ -152,7 +153,7 @@ def expand(body):
     body = re.sub(r"\{\{said: (.*?)\}\}", lambda m: said(m[1]), body)
     body = re.sub(r"\{\{clip: (.*?)\}\}", lambda m: clip(m[1]), body)
     body = re.sub(r"\{\{scene: (.*?)\}\}", lambda m: scene(m[1]), body)
-    body = body.replace("{{anatomy}}", ANATOMY).replace("{{try}}", TRY).replace("{{receipt}}", RECEIPT)
+    body = body.replace("{{anatomy}}", ANATOMY).replace("{{try}}", TRY).replace("{{receipt}}", RECEIPT).replace("{{asks}}", ASKS_BAND).replace("{{race}}", RACE)
     body = re.sub(r"\{\{mic: (.*?)\}\}", lambda m: mic(m[1]), body)
     return (
         body.replace("{{stage}}", STAGE)

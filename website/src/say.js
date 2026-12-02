@@ -6,6 +6,7 @@
 import "@fontsource-variable/inter";
 import "./say.css";
 import { savePick } from "./pick.js";
+import { initRace } from "./alive.js";
 
 // Animations play for every visitor by default: the site is its demos, and a still page shows
 // none of them. A PC with animations turned off (Windows: Settings, Accessibility, Visual
@@ -881,3 +882,6 @@ if (ty) {
   if ("IntersectionObserver" in window) new IntersectionObserver(([e]) => ty.classList.toggle("live", e.isIntersecting)).observe(ty.querySelector(".ty-stage"));
   screen("settings", true);
 }
+
+// ---------------------------------------------------------------- the race (home): the usual way against one question
+document.querySelectorAll("[data-race]").forEach((r) => initRace(r, reduced));
