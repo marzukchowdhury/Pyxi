@@ -104,6 +104,15 @@ Pyxi never sends an email, posts, messages, invites someone or cancels anything 
 
 **Sign-in tokens** for connected accounts, and your Pyxi sign-in, are stored on your computer, encrypted with Windows' own data protection (DPAPI), so they can't be used if the files are copied to another PC or Windows account.
 
+## The Pyxi browser extension
+
+If you add "Pyxi in your browser" to Chrome, Edge or Firefox and pair it with Pyxi, it lets the Pyxi app on your computer read and work in the tabs you allow. It reads a tab only on a site you let it into: by clicking its icon in that tab, or by choosing "Always allow on this site" or "Every site".
+
+- **What it reads:** the page's address and title, its visible text, and the buttons, links and fields on it, with the text in ordinary fields. It never reads or types into password, card, bank or ID number fields.
+- **Where it goes:** only to the Pyxi app on the same computer, over a connection to 127.0.0.1. The extension itself sends nothing to us or to anyone else. The Pyxi app then uses it like anything else on your screen: to answer your request it sends what it needs to the AI model, as described below.
+- **What it keeps:** only its pairing key and port number, in the browser's own extension storage. It has no access to your cookies, history, downloads or bookmarks.
+- We don't sell this data, and we use it only to do what you asked.
+
 ## What leaves your computer
 
 | What | Where it goes | Why |
