@@ -4094,6 +4094,8 @@ class Brain:
             self._queries: list[str] = []  # this turn's web searches (a reworded one is turned back)
             self._pages: list[pages.Read] = []  # every page really read this turn, with its text
             self._figure_sent_back = False  # a card with an unread live figure went back: once
+            self._row_sent_back = False  # a card with another row's figures went back: once
+            self._page_price_sent_back = False  # a card whose page says another price: once
             self._looked: dict[tuple[str, str], str] = {}  # lookups this turn, and what they said
             self._lookups: dict[str, int] = {}
             self._repeats = 0
@@ -5225,6 +5227,11 @@ class Brain:
         if name in TOOL_ALIASES:  # a name the model made up for a real tool
             name, extra = TOOL_ALIASES[name]
             args = {**extra, **args}
+        if name in ANOTHER_ANSWER:
+            # A new answer of another kind: "open it" / "the best one" now means this one, not
+            # an earlier shop pick. Live, 2 December: after a diagram of free movie sites, "open
+            # the best one" opened the headset picked three questions before.
+            self._pick = None
         if name in tabwork.FETCHES and (no := await tabwork.before_fetch(self, name, args)):
             return no  # an address the model wrote after reading something: they're asked first
         if name != "say" and (no := await addresscheck.before(self, name, args)):
@@ -7481,6 +7488,8 @@ TOOL_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
     "explain_picture": ("explain_on_screen", {"style": "on_picture"}),
 }
 QUIET_NOTES = {"say", "explain_on_screen", "point", "circle", "highlight", "arrow", "remember"}
+# Answers that are not a shop pick: once one is up, an earlier pick is no longer "it".
+ANOTHER_ANSWER = {"draw_diagram", "sketch_diagram", "show_places", "explain_in_3d"}
 # A visual the model drew wrong: the note says what to fix, and it gets one more try.
 VISUAL_INVALID = ("SCENE_INVALID", "MODEL_INVALID", "SKETCH_INVALID", "DIAGRAM_INVALID")
 THREE_D_TOOLS = {"build_3d_model", "model_from_photo", "edit_3d_model", "explain_in_3d", "explode_view"}
@@ -7528,7 +7537,10 @@ def friendly_error(exc: BaseException) -> str:
 
 
 _FILLER_LEAD = re.compile(
-    r"^\s*(there you go|here you go|sure thing|sure|okay so|alright)\b[,.!]?\s*"
+    # (Live, 2 December: "Will do. Free and legal for La Liga: ..." for a question, not a job.
+    # These only go when a stop or comma ends them: "Of course the bank closes at five" stays.)
+    r"^\s*(there you go|here you go|sure thing|sure|okay so|alright|"
+    r"(?:will do|absolutely|of course|certainly)(?=\s*[,.!]))\b[,.!]?\s*"
     r"(i(?:'ve| have) done (this|that|it)[.!]?\s*)?",
     re.IGNORECASE,
 )
@@ -7706,6 +7718,13 @@ def without_restated(sentence: str, said: list[set[str]]) -> str:
     when every word of it that carries meaning was in ONE sentence already said (words from
     here and there do not make a restatement), and it turns nothing round. What is left has
     to still say something: otherwise the sentence stays as it was written."""
+    # A card point arrives as "[note:1] It's a ..., ...": the colon inside the marker split it
+    # into "[note:" and "1] It's a ...", and the restated part was never found. Live, 2
+    # December: "It's a Sadcasm meme about..." then "It's a Sadcasm meme, the joke being...".
+    lead = LEADING_NOTES.match(sentence)
+    if lead and lead.end() < len(sentence):
+        rest = without_restated(sentence[lead.end() :], said)
+        return f"{lead.group(0).strip()} {rest}"
     parts = _PART.findall(sentence)
     if len(parts) < 2 or not said:
         return sentence
@@ -8022,6 +8041,9 @@ _ASKS_LONG = re.compile(
     r"what does (?:it|this|that|he|she|they) say|how (?:do|does|did|can|could|should|would|to)|"
     r"why|what happened|compare|difference|pros and cons|in detail|details|elaborate|go on|"
     r"teach me|step by step|steps|understand|meaning|what am i looking at|"
+    # Live, 2 December: "what's on my screen?" got "It's a Facebook feed." and nothing more,
+    # its card's points left unsaid: it asks the same as "what am I looking at".
+    r"what(?:'s| is) (?:on|in front of me on) (?:my|the|this) (?:screen|monitor|display)|"
     r"what(?:'s| is| are| does| do) (?:this|that|these|those|it|they)\b[^?.!]{0,40}(?:mean|do|for|about)?)\b"
 )
 

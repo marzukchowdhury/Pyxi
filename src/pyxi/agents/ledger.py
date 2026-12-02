@@ -3407,4 +3407,27 @@ async def _run_ledger(
                 "Nothing in the file was touched. Ask again, or for one part at a time."
             )
         result.summary = f"I couldn't make that change.{why}"
+    if (
+        no := chart_not_drawn(task, targets, result.changes)
+    ) and no not in result.summary:
+        result.summary = f"{no} {result.summary}".strip()
     return result
+
+
+_CHART_ASKED = re.compile(r"(?i)\b(?:bar|line|pie|column)?\s*(?:chart|graph|plot)s?\b")
+NO_CHART_IN_DOCS = (
+    "I can't draw a chart inside a document yet, so there is no chart: the figures are in a "
+    "table. To chart them, use Insert > Chart in the document, or ask me to make the chart in "
+    "a spreadsheet."
+)
+
+
+def chart_not_drawn(task: str, targets: list[Any], changes: list[str]) -> str:
+    """Asked for a chart in a Google Doc, which Ledger has no edit for: said, never a table
+    passed off as done. Live, 2 December: "insert a bar chart" in a Doc came back twice as
+    "Added a paragraph; added a 6 x 2 table", reported done, with empty cells for the bars."""
+    if not _CHART_ASKED.search(task or "") or not any(isinstance(t, (GoogleDoc, WordDoc)) for t in targets):
+        return ""
+    if any(re.search(r"(?i)\b(?:image|picture|chart)\b", c) for c in changes):
+        return ""  # a picture of a chart went in
+    return NO_CHART_IN_DOCS

@@ -113,6 +113,7 @@ DOCS_SCOPE = "https://www.googleapis.com/auth/documents"
 # A Google API that is switched off in the Google Cloud project behind the Google client the
 # installer ships. Someone using Pyxi cannot turn it on: it is ours to mend.
 GOOGLE_OUR_SIDE = "That's a problem on our side with Google, not something you did. Try again later."
+GOOGLE_NOT_OURS = "Google only lets Pyxi rename files it made itself."
 
 
 def google_error(status: int, body: str, *, own_client: bool = False) -> str:
@@ -1461,8 +1462,7 @@ class GoogleConnector(Connector):
         except Exception as exc:
             if re.search(r"\b(403|404)\b", str(exc)):
                 raise RuntimeError(
-                    "Google only lets Pyxi rename files it made itself. Rename this one by "
-                    "clicking its title at the top."
+                    f"{GOOGLE_NOT_OURS} Rename this one by clicking its title at the top."
                 ) from None
             raise
 

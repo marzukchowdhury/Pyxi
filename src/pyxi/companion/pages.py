@@ -215,6 +215,77 @@ def check(brain: Any, args: dict[str, Any]) -> str | None:
     return None
 
 
+_ROW = re.compile(r"(?m)^\d+\. (.+?) \| (.+)$")
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.casefold()))
+
+
+def _names(title: str, name: str) -> bool:
+    """Is a results row about the thing the card names? Every word of the title is in the row's
+    name (a title of four words or more may drop one: "Razer BlackShark V2 X headset")."""
+    want, have = _words(title), _words(name)
+    if not want:
+        return False
+    return len(want - have) <= (1 if len(want) >= 4 else 0)
+
+
+def same_row(brain: Any, args: dict[str, Any]) -> str | None:
+    """A pick's price, rating and link come from its own row of a shop's results, never the
+    row next to it. Live, 2 December: "a gaming headset within $50" got a card titled Razer
+    BlackShark V2 X with CA$48.92 and 4.8 stars from 412 ratings, and a button to that row's
+    page: all three were the Razer Kitty Ears (a clip-on for a headset) on the same list.
+    Every figure was "in a page read this turn", so the check above let it through.
+
+    Once a turn the card goes back naming whose row it took; the second time the card is put
+    right from the named thing's own row, or shown without the figure and link."""
+    title = str(args.get("title") or "")
+    figure = str(args.get("figure") or "")
+    page = str(args.get("page") or "")
+    asin = re.search(r"/dp/([A-Z0-9]{10})", page)
+    rows = [(m.group(1), m.group(0)) for r in reads(brain) for m in _ROW.finditer(r.text)]
+    if not rows or not title:
+        return None
+    mine = [line for name, line in rows if _names(title, name)]
+
+    def theirs(line: str) -> bool:  # the figure and the link the card gives are in this row
+        return (not _numbers(figure) or holds(Read("", line), figure)) and (not asin or asin.group(1) in line)
+
+    if any(theirs(line) for line in mine):
+        return None
+    took = next((name for name, line in rows if (asin and asin.group(1) in line) or (figure and _numbers(figure) and holds(Read("", line), figure))), "")
+    if not took or _names(title, took):
+        return None  # the figure isn't from this list's rows: the other checks have it
+    if not getattr(brain, "_row_sent_back", False):
+        brain._row_sent_back = True
+        own = f" Its own row: {mine[0]}" if mine else f" {title} is not in the results you read."
+        return (
+            f"show_answer: not shown, and your line with it was not said. The figure and page on "
+            f"this card are from another row of the results: {took!r}, not {title}.{own} A pick's "
+            "price, rating and `page` all come from its own row. Pick again from the rows (one that "
+            "is the thing they asked for, not an accessory for it) and show the card with that row's "
+            "name, price, rating and page."
+        )
+    if mine:  # put right from its own row
+        line = mine[0]
+        price = next((m.group(0) for m in _MONEY.finditer(line)), "")
+        args["figure"] = price
+        own_page = re.search(r"its page: (\S+)", line)
+        args["page"] = own_page.group(1) if own_page else ""
+        rating = _RATING.search(line)
+        args["facts"] = [f for f in (args.get("facts") or []) if not _RATING.search(str(f)) or ":" in str(f)]
+        if rating:
+            args["facts"] = [line.split(" | ")[2] if line.count(" | ") >= 2 else rating.group(0), *args["facts"]]
+    else:
+        args["figure"] = ""
+        args["page"] = ""
+        args["facts"] = [f for f in (args.get("facts") or []) if not _RATING.search(str(f)) or ":" in str(f)]
+        args["note"] = f"Unconfirmed: no price for {title} was read."
+    return None
+
+
 VERIFY_S = 6.0  # how long the page a card links to is given to be read before the card goes up
 
 

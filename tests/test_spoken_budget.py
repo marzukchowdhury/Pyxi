@@ -65,7 +65,7 @@ def test_a_job_being_started_gets_its_first_sentence():
 def test_an_explanation_they_asked_for_may_run_to_five():
     six = "One. Two. Three. Four. Five. Six."
     assert fit_to_say(six, "answer", fresh(), True) == ("One. Two. Three. Four. Five.", 5)
-    for words in ("Can you explain this diagram?", "Why is the sky blue?", "Walk me through it.", "Summarise this email."):
+    for words in ("Can you explain this diagram?", "Why is the sky blue?", "Walk me through it.", "Summarise this email.", "Pyxi, what's on my screen?"):
         assert asks_long(words), words
     for words in ("Pyxi, how are you?", "Can you open Gmail?", "Find me the best earbuds under $30.", "Can you see?"):
         assert not asks_long(words), words

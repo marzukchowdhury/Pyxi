@@ -19,7 +19,12 @@ import re
 from dataclasses import dataclass
 
 from pyxi import account
-from pyxi.connectors.google import GOOGLE_EXPIRED, GOOGLE_OUR_SIDE, OFFICE_IN_GOOGLE
+from pyxi.connectors.google import (
+    GOOGLE_EXPIRED,
+    GOOGLE_NOT_OURS,
+    GOOGLE_OUR_SIDE,
+    OFFICE_IN_GOOGLE,
+)
 from pyxi.logscrub import scrub
 
 log = logging.getLogger(__name__)
@@ -505,6 +510,11 @@ def explain(exc: BaseException, *, beta: bool | None = None, job: bool = False) 
     if "switched off in Pyxi's Google Cloud project" in text:
         # Only someone with a Google client of their own gets this (connectors/google.py):
         # it says what to turn on, with the link.
+        return Plain(text.strip()[:300], "google")
+    if GOOGLE_NOT_OURS in text:
+        # A Doc they made themselves (docs.new in their browser) can be edited but not renamed
+        # with the access Pyxi has. Live, 2 December: "rename the document" came back as
+        # "Ledger couldn't finish that", and the line saying what to click was thrown away.
         return Plain(text.strip()[:300], "google")
     if "Google said " in text and (line := _google(text, low)):
         return Plain(line, "google")

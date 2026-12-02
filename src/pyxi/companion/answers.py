@@ -659,6 +659,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         return no
     if no := pages.check(brain, args):
         return no  # a live figure no page read this turn holds (companion/pages.py)
+    if no := pages.same_row(brain, args):
+        return no  # its figures are another row's on the shop's results
     if no := await pages.same_as_page(brain, args):
         return no  # the page the button opens says another price
     button = pages.link(
@@ -697,6 +699,7 @@ async def show(brain: Brain, card: AnswerCard) -> None:
         # Kept apart: a teammate's result card takes the pick's place on screen, and "show me"
         # still means the pick.
         brain._pick = brain._answer  # type: ignore[attr-defined]
+        brain._pick_window = _window(brain)  # type: ignore[attr-defined]  # where they were
     await brain.hub.emit("answer", card=card.model_dump(mode="json"))
 
 
@@ -713,6 +716,18 @@ def on_screen(brain: Brain) -> str:
     card = current(brain)
     if card is None:
         return ""
+    was, now = str(getattr(brain, "_pick_window", "") or ""), _window(brain)
+    if was and now and now != was and not _its_own_page(card, now):
+        # They have moved on to another page or app since. Live, 2 December: asked for
+        # headsets under $30, then on a Facebook post selling a keyboard, "is it worth 30
+        # bucks?" was answered about the headset. What is in front of them comes first.
+        link = f" ({card.button.url})" if card.button else ""
+        return (
+            f"Earlier you picked {card.title}{link}, on another page ({was[:60]!r}). They have "
+            f"moved on: they are now on {now[:60]!r}. 'It', 'this', 'is it worth it?', 'open "
+            "it' mean what is on their screen now; the earlier pick only when they name it or "
+            "nothing on screen fits."
+        )
     line = f"An answer card for your pick: {card.title}" + (
         f" ({card.figure})" if card.figure else ""
     )
@@ -732,7 +747,37 @@ def on_screen(brain: Brain) -> str:
             "card), and give no other price or rating for it than the card's unless a page "
             "you read now shows a new one: then say it changed."
         )
+    else:
+        # No link of its own (a list of options, not one product). Live, 2 December: on a card
+        # of free sports streams, "open one for me" opened the movie site from the question
+        # before. "One", "it", "the best one" are on this card.
+        facts = f" It lists: {'; '.join(card.facts)}" if card.facts else ""
+        line += (
+            f".{facts} 'Open one', 'open it' or 'the best one' means a thing on this card, "
+            "never one from an earlier answer"
+        )
     return line + "."
+
+
+def _window(brain: Brain) -> str:
+    """The page or app in front of them, by its window title ('' when there was no look)."""
+    ctx = getattr(brain, "_ctx", None)
+    window = getattr(ctx, "window", None)
+    return " ".join(str(getattr(window, "title", "") or "").split())
+
+
+def _its_own_page(card: AnswerCard, window: str) -> bool:
+    """Is the window in front the pick's own page, or its shop ("show me" opened it)? Then they
+    haven't moved on: "is it this one?" there is still about the pick."""
+    low = window.casefold()
+    name = [w for w in re.findall(r"[a-z0-9]+", card.title.casefold()) if len(w) > 1][:3]
+    if name and all(w in low for w in name):
+        return True
+    if card.button:
+        host = urlparse(card.button.url).netloc.casefold().removeprefix("www.")
+        shop = host.split(".")[0] if host else ""
+        return bool(shop) and shop in low
+    return False
 
 
 def _is_search(url: str) -> bool:
@@ -1041,6 +1086,26 @@ def headline(summary: str, limit: int = 140) -> str:
     return first if first[-1:] in ".!?" else first + "."
 
 
+_SAME_AS_LEAD = re.compile(r"(?i)^\s*I couldn't (?:make|do|finish) (?:that|it)(?: change)?\.\s*")
+
+
+def failure_reason(summary: str, limit: int = 220) -> str:
+    """Why a teammate couldn't do it, said after "<name> couldn't finish that.": the reason
+    and what to do next, up to three short sentences. Live, 2 December: a Doc they made in
+    their browser couldn't be renamed, Ledger's summary began "I couldn't make that change."
+    and went on to say what to click, and all they got was "Ledger couldn't finish that."
+    (the first sentence alone was taken, and dropped for starting with "I")."""
+    text = _SAME_AS_LEAD.sub("", " ".join(str(summary or "").split()))
+    out = ""
+    for s in split_sentences(text):
+        if _UNSPEAKABLE.search(s) or _FIRST_PERSON.match(s) or len(out) + len(s) + 1 > limit:
+            break
+        out = f"{out} {s}".strip()
+        if out.count(". ") >= 2:
+            break
+    return out if not out or out[-1:] in ".!?" else out + "."
+
+
 RESULT_KEEPS = 6000  # characters of a finished job's result that later turns can see
 
 
@@ -1104,6 +1169,11 @@ def spoken_line(
     row and a chart were each only "Ledger's done.", with nothing about where to look. Still
     one sentence, and never the list of edits."""
     generic = title in (f"{agent} finished", f"{agent} couldn't finish", "")
+    from pyxi.agents.ledger import NO_CHART_IN_DOCS
+
+    if ok and (summary or "").startswith(NO_CHART_IN_DOCS):
+        # What was asked for isn't there: that is what they hear, not "Added a table".
+        return NO_CHART_IN_DOCS
     if ok and role in DOERS:
         return made.strip() or f"{agent}'s done."
     if ok and agent == "Pyxi" and generic and not _CAVEAT.search(summary or ""):
@@ -1115,7 +1185,7 @@ def spoken_line(
         from pyxi import plainwords
 
         # Never a provider's own words aloud ("Google said 400: ..."): plainwords.for_person.
-        why = headline(plainwords.for_person(summary or ""), 160)
+        why = failure_reason(plainwords.for_person(summary or ""))
         lead = (
             f"{agent} couldn't finish that."
             if generic
