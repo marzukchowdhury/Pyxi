@@ -184,6 +184,59 @@ def keys(text):
     return re.sub(r"(<kbd>[^<]+</kbd>(?:\s*\+?\s*<kbd>[^<]+</kbd>)+)", r'<span class="keys">\1</span>', text)
 
 
+def structured(name, p):
+    """What the page is, said the way search engines read it (schema.org JSON-LD): the app on
+    the home and download pages, the questions and answers on the FAQ. Search results can then
+    show Pyxi as a Windows app with its price, and the questions under the link."""
+    import json as _json
+
+    data = None
+    if name in ("index", "download"):
+        plans = [("Starter", "9"), ("Pro", "19"), ("Max", "49")]
+        data = {
+            "@context": "https://schema.org",
+            "@type": "SoftwareApplication",
+            "name": "Pyxi",
+            "applicationCategory": "ProductivityApplication",
+            "operatingSystem": "Windows 10, Windows 11",
+            "url": f"{SITE}/",
+            "downloadUrl": f"{SITE}/download",
+            "image": f"{SITE}/og.png",
+            "description": re.sub(r"<[^>]+>", "", p.get("desc", "")),
+            "offers": [
+                {"@type": "Offer", "name": f"{plan} plan", "price": price, "priceCurrency": "USD",
+                 "category": "subscription", "url": f"{SITE}/pricing"}
+                for plan, price in plans
+            ],
+            "publisher": {"@type": "Organization", "name": "Pyxi", "url": f"{SITE}/", "email": EMAIL},
+        }
+    elif name == "faq":
+        body = keys(p["html"])
+        pairs = re.findall(r'<details class="qa"><summary>(.*?)</summary><div class="a">(.*?)</div></details>', body, re.S)
+
+        def text(s):
+            s = re.sub(r"<[^>]+>", " ", s)
+            # The site's own values ({{downloadFile}} and the rest) stay for Vite to fill in, as
+            # everywhere else on the page; the page's drawings ({{wave}}) go.
+            s = re.sub(r"\{\{(?!downloadFile|downloadUrl|contactEmail|siteUrl|version)[^}]*\}\}", "", s)
+            return " ".join(html.unescape(s).split())
+
+        qa = [(text(q), text(a)) for q, a in pairs]
+        qa = [(q, a) for q, a in qa if q and a]
+        if qa:
+            data = {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in qa
+                ],
+            }
+    if not data:
+        return ""
+    raw = _json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return f'<script type="application/ld+json">{raw}</script>'
+
+
 def page(name, p):
     """One whole page. `name` is the file's name without .html; `p` is what `read` or `build` made."""
     path = "/" if name == "index" else f"/{name}"
@@ -234,6 +287,8 @@ def page(name, p):
         # the choice of lights, before anything is drawn, so a dark page never flashes light
         '<script>try{if(localStorage.getItem("pyxi-lights")==="off")document.documentElement.dataset.lights="off"}catch(e){}</script>',
     ]
+    if not hidden and (data := structured(name, p)):
+        head.append(data)
     if p.get("head"):
         head.append(p["head"])
     # say.js brings the stylesheet and the font with it, so Vite bundles all three
