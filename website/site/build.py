@@ -357,6 +357,7 @@ ASKS = {
     "What Pyxi listens to": "Are you listening to me?",
     "Your files": "Do you read my files?",
     "Your email and accounts": "Can you see my email?",
+    "The Pyxi browser extension": "What does the browser extension read?",
     "What leaves your computer": "What leaves my computer?",
     "What's stored on your computer": "What do you keep on my computer?",
     "Using your mouse and keyboard": "Can you use my mouse and keyboard?",
