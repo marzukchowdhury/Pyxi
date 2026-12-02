@@ -1254,6 +1254,38 @@ class Brain:
         self._spawn(go())
         return None
 
+    async def _page_in_front(self, address: str) -> bool:
+        """Is this address the page in the browser window they are looking at?"""
+        ctx = self._ctx
+        window = getattr(ctx, "window", None)
+        if window is None or not re.search(r"(?i)firefox|chrome|edge|brave|opera|vivaldi", f"{window.title} {window.process}"):
+            return False
+        try:
+            from pyxi.companion import pricecheck
+
+            shown = await asyncio.wait_for(asyncio.to_thread(pricecheck.browser_url, window.hwnd or None), 1.5)
+        except Exception:
+            return False
+        return pages._same_page(shown, address)
+
+    async def _read_their_tab(self) -> str:
+        """The page in front, read through their linked browser, or '' when none is linked or
+        it would not read."""
+        from pyxi import screenlink
+
+        if screenlink.choose(self) is None:
+            return ""
+        try:
+            page = str(await asyncio.wait_for(tabwork.handle(self, "read_tab", {}), 9) or "")
+        except Exception:
+            return ""
+        if not page or page.startswith("read_tab:"):
+            return ""
+        address = re.search(r"(?m)^Address: (\S+)", page)
+        pages.record(self, address.group(1) if address else "", page, "tab")
+        self._turn_reads.append((safety.SOURCE_LABEL["read_tab"], page))
+        return safety.fence("read_tab", page[:9000] + "\n(This is the page on their screen, read in their browser. Answer from it now.)")
+
     async def _find_fares(self, args: dict[str, Any]) -> str:
         """Real fares or rooms for a date: the search page that takes the route and the date
         in its address is opened and read, never a "from" price out of a search snippet.
@@ -1548,6 +1580,8 @@ class Brain:
             return None
         if action == "open_app":
             note = await open_app(value)
+            if note.startswith("Opened") and "notepad" in value.lower():
+                await self._blank_notepad()
             return None if note.startswith("Opened") else note
         if action == "copy":
             await self.hub.emit("action", kind="copy", value=value)
@@ -1563,6 +1597,34 @@ class Brain:
             await self.hub.emit("action", kind="insert", value=value)
             return None
         return f"Unknown quick action {action}."
+
+    async def _blank_notepad(self) -> None:
+        """Notepad opened to write something in: make sure what is in front is an empty note.
+
+        Windows' Notepad comes back with whatever was open in it last. Live, 1 December:
+        "open Notepad and type hello" brought up a file of theirs with private things in it,
+        Pyxi looked at it, opened Notepad a second time to leave it alone, and the request
+        took 17 s. When they asked for something to be typed and the note in front is not
+        "Untitled", a new tab is opened (ctrl+n) before anything is looked at or typed."""
+        if not re.search(r"(?i)\b(type|write|put|jot|note down|paste)\b", self._user_text or ""):
+            return
+        if not (windows.available() and hands.available()):
+            return
+        for _ in range(12):  # the window takes a moment to come up
+            await asyncio.sleep(0.2)
+            front = windows.foreground()
+            if front and Path(windows.exe_of(int(front))).name.lower() == "notepad.exe":
+                break
+        else:
+            return
+        title = next((t for h, t, _ in windows.open_windows() if h == front), "")
+        if title.lstrip("*").strip().lower().startswith("untitled"):
+            return
+        try:
+            await asyncio.to_thread(hands.Hands().press, "ctrl+n")
+            await asyncio.sleep(0.3)
+        except Exception:
+            log.info("couldn't open a new note in Notepad", exc_info=True)
 
     async def _tabs(self, value: str) -> str | None:
         """Close, open or switch tabs in the browser in front with the browser's own keys.
@@ -2014,12 +2076,21 @@ class Brain:
         self._watcher = asyncio.ensure_future(watch())
 
     async def _now(self) -> str:
+        """The date and time for the turn's notes, in the calendar's time zone when Google is
+        connected. Google is asked for that zone at most once in ten minutes, whatever it
+        answered: live, 1 December, a sign-in Google would not renew made every round of
+        every turn wait 0.9 to 1.3 s for the same refusal ("clock 1.0s" in the slow-turn
+        lines), up to five seconds on one answer."""
+        asked = getattr(self, "_zone_asked", None)
+        if asked is not None and time.monotonic() - asked[0] < ZONE_KEPT_S:
+            return now_block(asked[1])
         tz = None
         if self.connectors.google.connected():
             try:
-                tz = await self.connectors.google.time_zone()
+                tz = await asyncio.wait_for(self.connectors.google.time_zone(), 3)
             except Exception:
                 tz = None
+        self._zone_asked = (time.monotonic(), tz)
         return now_block(tz)
 
     def _narrate_card(self) -> None:
@@ -4290,7 +4361,7 @@ class Brain:
                 return {"stop": "interrupted", "needs_more": False}
             await self.set_state("thinking")
             self._say_in_board = False  # a board only takes over the reply of its own round
-            self._lap("told the screen")
+            self._lap("did the round's work" if state.get("round", 0) else "told the screen")
             system = self._system()
             self._lap("rules")
             now_t = time.time()
@@ -5590,7 +5661,8 @@ class Brain:
             self._searches = getattr(self, "_searches", 0) + 1
             if self._searches > 3:
                 return "web_search: that's enough searching. Answer now from what you've found, and say how sure you are."
-            return await web.search_text(query)
+            # A search for a price, hours or a rating reads the first result's page with it.
+            return await pages.search_and_read(self, query, await web.search_text(query))
         if name == "find_fares":
             return await self._find_fares(args)
         if name == "read_page":
@@ -5599,11 +5671,27 @@ class Brain:
                 listing := await answers.read_shop(self, address, tab=False)
             ):
                 return listing  # a shop's results: every one, with its price and rating
+            in_front = await self._page_in_front(address)
+            if in_front and (theirs := await self._read_their_tab()):
+                return theirs  # the page they are on, read in their own browser: all of it
             try:
                 city = await asyncio.wait_for(self._home_city(), 2)
             except Exception:
                 city = ""
             page = await pages.read(address, city=city)
+            if in_front and (not page or page.startswith("read_page:")):
+                # Live, 1 December: "explain the main point of this page" asked the site for
+                # the article, which did not answer, tried again, then searched: four rounds
+                # and 16 s for a page that was on the screen all along. Two later requests
+                # on that page (a bar chart of four numbers among them) began the same way.
+                return (
+                    "read_page: that is the page on their screen, and its site would not give "
+                    "it to you. You can see it: the screen text and the picture are the part "
+                    "in view. Answer from that now, on the page itself (explain_on_screen "
+                    "with quotes from it). If they need more than the part in view, say in "
+                    "one short sentence that you can read on once they scroll. Don't read "
+                    "or search for this page again."
+                )
             # Every extra page is another model round (4-5 s): one page answers one fact.
             return (page or "") + (
                 "\n(If this answers their question, answer now. Don't read another page for the same fact.)"
@@ -5677,6 +5765,17 @@ class Brain:
         if line := self.connectors.not_yet_tool(name):
             # LinkedIn or Discord, which a customer has no way to connect: one plain line.
             return f'{name}: say exactly this, and nothing about set-up: "{line}"'
+        if self.connectors.find(name) is None and name.startswith(("gmail_", "calendar_")):
+            # A Google tool that is not on offer (nothing connected, or no mailbox): the way in
+            # is their own browser, as for an errand. Live check, 1 December: "find the email
+            # from Sam and reply" called gmail_search with no account connected, and the turn
+            # ended on words instead of in their Gmail tab.
+            from pyxi.companion import tabroute
+
+            link = getattr(self, "browser", None)
+            route = tabroute.note(self._user_text or "", bool(link is not None and link.connected))
+            if route:
+                return route.replace("errand:", f"{name}:", 1)
         if (connector_tool := self.connectors.find(name)) is not None:
             if name in ("sheets_read", "docs_read"):
                 # A Sheet or Doc of their own, named by its name or as "this one": when it is
@@ -5787,7 +5886,12 @@ class Brain:
                 from pyxi.companion import tabroute
 
                 link = getattr(self, "browser", None)
-                if route := tabroute.note(task, bool(link is not None and link.connected), mail_only=True):
+                if route := tabroute.note(
+                    task,
+                    bool(link is not None and link.connected),
+                    mail_only=True,
+                    account=tabroute.account_of(self.connectors.google),
+                ):
                     return route
             if not self.connectors.tools():
                 return "errand: no accounts are connected yet; tell the user to connect one in Settings."
@@ -7766,7 +7870,8 @@ ACTS = (CAN_REFUSE - {"ask_sheet", "guide"}) | {
 }  # fmt: skip
 _HAS_PRICE = re.compile(r"[$£€]\s?\d|\d\s?(?:dollars|bucks)", re.I)
 OPENER_WORDS = 10  # a line said before a lookup: this short, or it is "On it."
-WARM_AFTER_S = 55 * 60  # the model's cache lasts an hour from its last read (stream_llm.cache_for)
+ZONE_KEPT_S = 600  # the calendar's time zone is asked of Google once in ten minutes (_now)
+WARM_AFTER_S = 55 * 60 # the model's cache lasts an hour from its last read (stream_llm.cache_for)
 EARLY_WORDS = 12# a first sentence this short is spoken as it arrives; a longer one waits
 SAY_LIMIT = {False: (3, 2), True: (6, 5)}  # sentences a turn, and of them the answer's
 _ASKS_LONG = re.compile(

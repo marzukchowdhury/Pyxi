@@ -1,8 +1,8 @@
 /**
  * What the plan includes, said quietly where it matters (shared/features.ts has the words):
  *
- * - PlanNote: one slim line in an area about its own feature ("Part of Pro and Max. 15 lines to
- *   try"), with a lamp that dims as the taste is used and a small way to the plans;
+ * - PlanNote: one slim line in an area about its own feature ("Part of Pro and Max. One build
+ *   to try"), with a lamp that dims as the taste is used and a small way to the plans;
  * - TasteLamps: a row of lamps, one for each taste, hung where the panel opens: lit while
  *   unused, dimmer as it is used, out when spent. Pressing one turns to its area. It says
  *   nothing and never moves: it is there to be noticed, not to ask;
@@ -42,7 +42,7 @@ export function Lamp({ share, small = false }: { share: number; small?: boolean 
   return <i className={`tn-lamp ${state} ${small ? "small" : ""}`} style={{ ["--left" as string]: share.toFixed(3) }} aria-hidden="true" />;
 }
 
-/** What is left, as marks to count: one for each line, build or run (hours get the lamp alone). */
+/** What is left, as marks to count: one for each build or run (hours get the lamp alone). */
 function Ticks({ left, of }: { left: number; of: number }) {
   if (of > 15 || of < 1) return null;
   return (

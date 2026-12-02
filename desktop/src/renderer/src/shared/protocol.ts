@@ -432,8 +432,12 @@ export interface VoiceInfo {
 }
 
 export interface VoicePublic {
+  /** The engine and voice that speak now: theirs if they picked one, else the one Pyxi starts
+   * with (one of Google's voices when signed in, the voice on this PC when not). */
   engine: "kokoro" | "elevenlabs" | "gemini";
   voice: string;
+  /** True once they picked a voice themselves (an older brain does not say). */
+  chosen?: boolean;
   speed: number;
   language: string;
   captions: boolean;
@@ -540,8 +544,10 @@ export interface AccountState {
   features?: Features | null;
 }
 
-/** The four things Pro and Max add. The trial and Starter get one taste of each. */
-export type FeatureId = "cloud_voice" | "models_3d" | "routines" | "integrations";
+/** The three things Pro and Max add. The trial and Starter get one taste of each. (Google's
+ * voices were once a fourth. They come with every plan now: a server may still send a
+ * `cloud_voice` entry, and the app does not read it.) */
+export type FeatureId = "models_3d" | "routines" | "integrations";
 export type FeatureAccess =
   | { access: "yes" }
   | {
@@ -549,7 +555,7 @@ export type FeatureAccess =
       /** What is left of the taste, in `unit`. */
       left: number;
       of: number;
-      unit: "lines" | "builds" | "runs" | "hours";
+      unit: "builds" | "runs" | "hours";
       /** Routines and integrations: true once the one routine or connection has been chosen. */
       bound?: boolean;
       /** Integrations: when the 48 hours are up (null until the first use starts them). */
@@ -560,8 +566,8 @@ export type FeatureAccess =
 export type Features = Partial<Record<FeatureId, FeatureAccess>> & Record<string, unknown>;
 
 /**
- * A taste was just used, or the server refused one (pyxi's side of `POST /api/taste`, and the
- * voice route's 402). Sent by the brain (src/pyxi/tastes.py). An older brain sends none, and
+ * A taste was just used, or the server refused one (pyxi's side of `POST /api/taste`). Sent
+ * by the brain (src/pyxi/tastes.py). An older brain sends none, and
  * the app works without it, from the account's `features` alone (shared/tastes.ts). With it,
  * the count moves at once and the offer card can say what was done.
  */
@@ -569,10 +575,10 @@ export interface TasteEvent {
   type: "taste";
   feature: FeatureId;
   /** "spent": one use came off the taste and the thing is going ahead. "refused": the server
-   * said no (402), so the thing did not happen (the voice: the line was said by the PC's voice). */
+   * said no (402), so the thing did not happen. */
   what: "spent" | "refused";
   /** The server's code for a refusal. */
-  code?: "taste_used" | "taste_other" | "voice_taste_used";
+  code?: "taste_used" | "taste_other";
   /** The server's sentence for a refusal, as it should be shown. */
   message?: string;
   /** `features` as the server now has them (its reply carries them). */
@@ -799,7 +805,8 @@ export type BrainEvent =
   | { type: "notice"; message: string }
   | { type: "private_apps"; apps: string[]; built_in: string[] }
   | { type: "grants"; grants: Grant[] }
-  | ({ type: "browser"; code?: string; expires_in?: number; setup?: BrowserSetup } & BrowserState)
+  /** `card`: put the code on Pyxi's own card on screen too (a setup they started is under way). */
+  | ({ type: "browser"; code?: string; expires_in?: number; card?: boolean; setup?: BrowserSetup } & BrowserState)
   | { type: "audit"; entries: AuditEntry[] }
   | { type: "memories"; memories: MemoryItem[] }
   | { type: "beta"; ok: boolean; message: string }
@@ -904,9 +911,8 @@ export type ClientMessage =
   | { type: "disconnect"; id: string }
   | { type: "guide_cancel" }
   | { type: "object_closed"; by_them?: boolean }
-  /** `text` (at most 300 letters are spoken; an older brain ignores it): say this sentence instead of the voice's sample line,
-   * for "Hear the difference" (overlay/OfferCard.tsx). The reply's `text` says what was spoken,
-   * so the card knows which it got. A line spoken for this must not come off the voice taste. */
+  /** `text` (at most 300 letters are spoken; an older brain ignores it): say this sentence instead of the voice's sample line.
+   * The reply's `text` says what was spoken. */
   | { type: "voice_preview"; engine: string; voice: string; speed?: number; text?: string }
   /** "Try again" on a failure card: the brain runs what that card stands for, once. */
   | { type: "retry"; job_id: string }

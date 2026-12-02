@@ -2,11 +2,12 @@
 // asks OpenRouter's speech endpoint with the founder's key, which never leaves the server.
 // Whoever asks is held to the same rules as a model call (signed in, inside their allowance,
 // not paused), and what the audio cost is counted against that allowance.
+// Google's voices are part of every plan, the trial included: no line is counted or refused
+// for the plan someone is on. What holds the voice is the allowance and SPEAK_PER_MINUTE.
 
 import { type Config, admit, record } from "./beta.js";
 import type { Stripe } from "./stripe.js";
 import type { Store } from "./store.js";
-import { giveBackVoiceLine, takeVoiceLine } from "./tastes.js";
 import { json } from "./util.js";
 import { alert } from "./alert.js";
 
@@ -60,46 +61,27 @@ export async function speak(
   const voice = String(body?.voice ?? "");
   if (!(VOICES as readonly string[]).includes(voice)) return json({ error: { code: "bad_voice_request", message: "That voice isn't one Pyxi has." } }, 400);
   const instructions = typeof body?.instructions === "string" ? body.instructions.trim().slice(0, MAX_INSTRUCTIONS) : "";
-  // Google's voices come with Pro and Max. The trial and Starter hear their first 15 lines,
-  // counted here, once per account; after that the answer is 402 "voice_taste_used" and the
-  // app says the line with the voice on the PC. Someone on Pro or Max is never counted.
-  const line = await takeVoiceLine(store, cfg, who);
-  if (line instanceof Response) return line;
-  // A counted line that is never spoken is given back.
-  const unspoken = async () => {
-    if (line === "counted") await giveBackVoiceLine(store, who);
-  };
 
-  let upstream: Response;
-  try {
-    upstream = await fetchImpl("https://openrouter.ai/api/v1/audio/speech", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${cfg.openrouterKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://pyxi.app",
-        "X-Title": "Pyxi",
-      },
-      body: JSON.stringify({ model: cfg.voiceModel, input, voice, response_format: "wav", ...(instructions ? { instructions } : {}) }),
-    });
-  } catch (err) {
-    await unspoken();
-    throw err;
-  }
+  const upstream = await fetchImpl("https://openrouter.ai/api/v1/audio/speech", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.openrouterKey}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://pyxi.app",
+      "X-Title": "Pyxi",
+    },
+    body: JSON.stringify({ model: cfg.voiceModel, input, voice, response_format: "wav", ...(instructions ? { instructions } : {}) }),
+  });
   if ([401, 402, 403].includes(upstream.status))
     await alert(store, cfg.alertUrl, "model_key", `OpenRouter refused the server's key (${upstream.status}). Nobody can get a reply. Check the key's credit and its limit.`, 3600, fetchImpl);
   if (!upstream.ok) {
     await upstream.arrayBuffer().catch(() => undefined);
-    await unspoken();
     // The app speaks the line with the voice on the PC instead; nothing was made, nothing is counted.
     return json({ error: { code: "voice_failed", message: "The cloud voice didn't answer." } }, 502);
   }
   const audio = new Uint8Array(await upstream.arrayBuffer());
   const seconds = wavSeconds(audio);
-  if (!seconds) {
-    await unspoken();
-    return json({ error: { code: "voice_failed", message: "The cloud voice didn't answer." } }, 502);
-  }
+  if (!seconds) return json({ error: { code: "voice_failed", message: "The cloud voice didn't answer." } }, 502);
   // The endpoint reports no cost, so it is worked out: by the second of audio made, and a
   // little for the words read (VOICE_USD_PER_SECOND, VOICE_USD_PER_1K_CHARS).
   const cost = seconds * cfg.voiceUsdPerSecond + (input.length / 1000) * cfg.voiceUsdPer1kChars;

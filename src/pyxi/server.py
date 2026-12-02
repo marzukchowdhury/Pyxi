@@ -498,7 +498,7 @@ def create_app(
 
     async def _preview(msg: dict[str, Any]) -> None:
         """Speak a sample line in a voice without changing the setting (the voice picker), or
-        the sentence the app gives as ``text`` (the offer card's "Hear the difference")."""
+        the sentence the app gives as ``text``."""
         studio = brain.studio
         if studio is None:
             return

@@ -1,10 +1,10 @@
-"""The four things Pro and Max add, and the taste of each that the trial and Starter get.
+"""The three things Pro and Max add, and the taste of each that the trial and Starter get.
 
 The server counts the tastes and is the one that decides (``cloud/lib/tastes.ts``; the rule in
 words is in ``cloud/README.md``, "What a plan may use"). This is the brain's half: before Pyxi
 builds a 3D model for someone, runs or makes a routine, or connects or uses an integration
-beyond Google, it asks ``POST /api/taste``. The voice is counted where it is spoken, so the
-voice only reports here when the server has refused a line (``voice_refused``).
+beyond Google, it asks ``POST /api/taste``. Google's voices are not one of them: they come
+with every plan, nothing is counted for them, and nothing about them is asked or told here.
 
 Who is never asked, because nothing is locked for them: a PC with no account (an invite-code
 tester, someone with a key of their own, local mode), an account whose server sent no
@@ -39,7 +39,7 @@ from pyxi.account import GATES, Account, _error
 
 log = logging.getLogger(__name__)
 
-MODELS, ROUTINES, INTEGRATIONS, VOICE = "models_3d", "routines", "integrations", "cloud_voice"
+MODELS, ROUTINES, INTEGRATIONS = "models_3d", "routines", "integrations"
 SPENDABLE = (MODELS, ROUTINES, INTEGRATIONS)
 FILE = "tastes.json"  # the ids of uses that were asked for and have not finished yet
 TIMEOUT_S = 6.0
@@ -52,7 +52,6 @@ LOCKED = {
     MODELS: "You've built your free 3D model. More come with Pro and Max.",
     ROUTINES: "Your routine has had its three free runs. Routines come with Pro and Max.",
     INTEGRATIONS: "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max.",
-    VOICE: "You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.",
 }
 REFUSALS = ("taste_used", "taste_other")  # the server's two "no"s about a taste
 # What a use of Discord or LinkedIn did, in one plain line, by the tool that was called.
@@ -148,10 +147,10 @@ class Tastes:
     def prompt_note(self) -> str:
         """One line for the model, only for an account with something counted, so it never
         promises what may be locked. The code does the refusing."""
-        if not any(self.counted(f) for f in (VOICE, *SPENDABLE)):
+        if not any(self.counted(f) for f in SPENDABLE):
             return ""
         return (
-            "\n- Building a 3D model, routines, connections beyond Google and Google's voices "
+            "\n- Building a 3D model, routines and connections beyond Google "
             "come with Pro and Max; their plan has one taste of each. Never promise one or "
             "judge it yourself: call the tool as usual, and if it comes back refused, say "
             "the sentence it gives and stop."
@@ -302,17 +301,13 @@ class Tastes:
         self._integration_ok = {item: time.monotonic() + max(0.0, wait)}
 
     # ------------------------------------------------------------------ the voice
+    # Google's voices come with every plan: there is no taste of them to count or to tell
+    # the windows about. These two are kept only because the brain still hands them to the
+    # voice (companion/brain.py), which no longer calls either.
     async def voice_refused(self, message: str, features: Any) -> None:
-        """The server would not speak a line in one of Google's voices: the 15 are heard. The
-        line was said by the voice on this PC; the windows hear the count and the sentence."""
-        await self.account.features_now(features, tell=False)
-        await self._event(VOICE, "refused", code="voice_taste_used", message=" ".join(message.split())[:300] or LOCKED[VOICE])
+        """Nothing to do: a spoken line is never refused for the plan any more. An older
+        server that still does is handled quietly by the voice itself (voice/studio.py)."""
 
     def voice_access(self) -> str:
-        """Where the account stands with Google's voices, for the voice itself
-        (voice/studio.py): "yes", "taste" or "no", or "" when nothing is known here (no
-        account, or no ``features`` from the server). On "no" the voice on this PC speaks
-        and no line is sent to be refused."""
-        raw = (self._features() or {}).get(VOICE)
-        access = raw.get("access") if isinstance(raw, dict) else None
-        return access if access in ("yes", "taste", "no") else ""
+        """Always "yes": Google's voices are part of every plan."""
+        return "yes"

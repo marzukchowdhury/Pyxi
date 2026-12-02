@@ -82,9 +82,9 @@ export interface Plan {
 }
 export const PLANS: Plan[] = [
   { id: "starter", name: "Starter", for: "For the odd question and a few errands.", month: 9, year: 90,
-    includes: ["The smallest monthly allowance", "Answers about your screen, shown where to click", "Spoken answers with cards, and teammates", "A taste of each Pro feature, once"] },
+    includes: ["The smallest monthly allowance", "Answers about your screen, shown where to click", "Spoken answers in Google's voices, with cards", "Teammates doing jobs in the background", "A taste of each Pro feature, once"] },
   { id: "pro", name: "Pro", for: "Everything Pyxi does, through the working day.", month: 19, year: 180,
-    includes: ["A monthly allowance a little over twice Starter's", "Everything in Starter", "Google's voices and 3D models built for you", "Routines, and integrations beyond Google"] },
+    includes: ["A monthly allowance a little over twice Starter's", "Everything in Starter", "3D models built for you", "Routines, and integrations beyond Google"] },
   { id: "max", name: "Max", for: "For handing Pyxi real work, all day.", month: 49, year: 468,
     includes: ["The biggest monthly allowance, about five times Starter's", "Everything in Pro"] },
 ];

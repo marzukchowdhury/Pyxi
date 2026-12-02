@@ -2,6 +2,8 @@
  * The voice studio. Pick who Pyxi sounds like: every voice has a signature (a little waveform
  * drawn from its name, so no two look alike) and a personality, and tapping one plays a short
  * line in character. Engine, speed, language and captions apply from the next sentence.
+ * Google's voices come first: they are what Pyxi speaks with for anyone signed in, on every
+ * plan. The voice on this PC is the one that works offline, and takes over when they can't.
  */
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AudioQueue } from "../shared/audio";
@@ -9,12 +11,9 @@ import { bridge } from "../shared/bridge";
 import { Play, Stop } from "../shared/icons";
 import type { VoiceInfo, VoicePublic } from "../shared/protocol";
 import { brain } from "../shared/socket";
-import { useAccount } from "../shared/account";
-import { accessOf, standingOf, tasting } from "../shared/features";
-import { comparing } from "../shared/tastes";
-import { PlanNote, ProMark } from "./PlanNote";
+import "./plans.css";
 import { usePanel } from "./store";
-import { type Engine, ENGINES, GEMINI_ON_A_TASTE, keySteps, KOKORO_ON_A_TASTE, looksLikeKey, packButton, packLine, previewToPlay } from "./voiceText";
+import { type Engine, ENGINES, INCLUDED_LINE, keySteps, looksLikeKey, OFFLINE_MARK, packButton, packLine, previewToPlay } from "./voiceText";
 
 const player = new AudioQueue();
 
@@ -75,8 +74,7 @@ export function VoiceStudio() {
   const preview = usePanel((s) => s.voicePreview);
   const keyResult = usePanel((s) => s.voiceKey);
   const [playing, setPlaying] = useState<string | null>(null);
-  const [engine, setEngine] = useState<VoicePublic["engine"]>(live?.engine ?? "kokoro");
-  const account = useAccount((s) => s.account);
+  const [engine, setEngine] = useState<VoicePublic["engine"]>(live?.engine ?? "gemini");
 
   useEffect(() => brain.send({ type: "voice_catalog" }), []);
   useEffect(() => {
@@ -89,8 +87,7 @@ export function VoiceStudio() {
   const opened = useRef(Date.now());
   const played = useRef(0);
   useEffect(() => {
-    // (A reading the "Hear the difference" card asked for is that card's to play, not this tab's.)
-    if (!preview || comparing() || !previewToPlay(preview, opened.current, played.current)) return;
+    if (!preview || !previewToPlay(preview, opened.current, played.current)) return;
     played.current = preview.at;
     player.stop();
     player.enqueue({ b64: preview.audio, text: preview.text, onEnd: () => setPlaying(null) });
@@ -103,8 +100,6 @@ export function VoiceStudio() {
   const current = [...(catalog?.[live.engine] ?? [])].find((v) => v.id === live.voice);
   const ready = live.available[engine];
   const info = ENGINES.find((e) => e.id === engine)!;
-  // Google's voices through Pyxi are part of Pro and Max (a key of their own is their own affair).
-  const planned = tasting(account) && !live.own_keys?.gemini && standingOf(accessOf(account, "cloud_voice")) !== "open";
 
   const listen = (v: VoiceInfo) => {
     if (playing === v.id) {
@@ -142,14 +137,12 @@ export function VoiceStudio() {
         {ENGINES.map((e) => (
           <button key={e.id} className={engine === e.id ? "on" : ""} onClick={() => setEngine(e.id)}>
             {e.name}
-            {e.id === "gemini" && planned && <ProMark feature="cloud_voice" />}
-            {e.id === "kokoro" && planned && <em className="tn-mark free">Free</em>}
+            {e.id === "kokoro" && <em className="tn-mark free">{OFFLINE_MARK}</em>}
             {!live.available[e.id] && <i title="Needs a key" />}
           </button>
         ))}
       </div>
-      <p className="studio-blurb">{engine === "gemini" && planned ? GEMINI_ON_A_TASTE : engine === "kokoro" && planned ? KOKORO_ON_A_TASTE : info.blurb}</p>
-      {engine === "gemini" && planned && <PlanNote feature="cloud_voice">When they are used, I carry on in the voice on this PC.</PlanNote>}
+      <p className="studio-blurb">{info.blurb}</p>
 
       {!ready && info.site ? (
         <KeyBox engine={engine} name={info.name} site={info.site} />
@@ -168,9 +161,7 @@ export function VoiceStudio() {
         </div>
       )}
       {ready && engine === "kokoro" && <VoicePackBox installed />}
-      {ready && engine !== "kokoro" && live.included?.[engine] && (
-        planned ? <p className="studio-blurb">No key of yours is needed. Each line you hear counts a little toward your allowance, and its words are sent to Google to be spoken. Teammates keep their own voices, and if the cloud voice can't be reached, the voice on this PC speaks instead.</p> : <p className="studio-blurb">Included with Pyxi: no key needed. Each line you hear counts a little toward your allowance, and its words are sent to Google to be spoken. Teammates keep their own voices, and if the cloud voice can't be reached, the voice on this PC speaks instead.</p>
-      )}
+      {ready && engine !== "kokoro" && live.included?.[engine] && <p className="studio-blurb">{INCLUDED_LINE}</p>}
       {ready && engine !== "kokoro" && live.own_keys?.[engine] && (
         <div className="studio-repair">
           <button className="ghost" onClick={() => brain.send({ type: "voice_key", engine, forget: true })}>Remove my {info.name} key from this PC</button>

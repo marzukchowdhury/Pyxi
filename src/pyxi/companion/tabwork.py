@@ -1321,6 +1321,12 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if url and strict_address(url) is None:
         return "use_tab: that isn't a web address."
     read = sorted({label for label, _ in getattr(brain, "_turn_reads", [])})
+    if url:
+        url, draft = _gmail_account(brain, url, bool(read))
+        if draft:
+            from pyxi.companion import tabroute
+
+            task = task[: 800 - len(tabroute.DRAFT_READY)] + tabroute.DRAFT_READY
     claim = _Claim()
     brain._tab_operator = claim  # taken now, not when the task gets to run
     brain._spawn(
@@ -1336,6 +1342,25 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         )
     )
     return None
+
+
+def _gmail_account(brain: Brain, url: str, read: bool) -> tuple[str, bool]:
+    """A Gmail address for use_tab, in the account they named or the one connected to Pyxi,
+    and with a filled-in draft only when it is all their own words (companion/tabroute.py).
+    (the address, whether it opens a filled-in draft). Any other address is left as it is."""
+    from pyxi.companion import addresscheck, tabroute
+
+    try:
+        return tabroute.checked_url(
+            url,
+            str(getattr(brain, "_user_text", "") or ""),
+            own=addresscheck.own_addresses(brain),
+            account=tabroute.account_of(getattr(getattr(brain, "connectors", None), "google", None)),
+            read=read,
+        )
+    except Exception:  # the address as it was given, but never a draft nobody checked
+        log.exception("couldn't work out the Gmail account for a tab task")
+        return (tabroute.GMAIL if "mail.google.com" in url.lower() and "view=cm" in url.lower() else url), False
 
 
 async def _read_tab(brain: Brain, link: BrowserLink, which: str) -> str:

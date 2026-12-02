@@ -588,6 +588,14 @@ async def _ask_sheet(brain: Brain, args: dict[str, Any]) -> str:
         + (", and that the breakdown is on the card" if card else "")
         + ". If a Note changes what the figure means (repeated rows, numbers typed as text), "
         "say it in a few words. Don't offer to do the sum another way."
+        + (
+            # Live, 1 December: with the breakdown already up, a second card was put over it
+            # (show_answer, then a cue card), and a shop's search was opened for its title.
+            " The card is already on their screen: answer with `say` alone. No show_answer, no "
+            "explain_on_screen, no search and no page for this."
+            if card
+            else ""
+        )
     )
 
 

@@ -4,7 +4,7 @@ A tiny Vercel project that lets people run Pyxi without an API key. It holds the
 
 - swaps invite codes for tokens (the beta testers);
 - signs people in with Google, gives each account a 7-day trial with no card, then a paid plan through Stripe;
-- says what each plan may use: four features come with Pro and Max, and the trial and Starter get one taste of each (see [What a plan may use](#what-a-plan-may-use));
+- says what each plan may use: three features come with Pro and Max, and the trial and Starter get one taste of each (see [What a plan may use](#what-a-plan-may-use));
 - passes each user's model calls to OpenRouter;
 - keeps every tester inside a daily allowance, every account inside its plan's monthly allowance, and the whole service inside a monthly cap.
 
@@ -21,7 +21,7 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `spend:trial:<Google account id>` | what the account spent over its trial | with the account |
 | `spend:acct:<Google account id>:<month>` | what the account spent that month | about 40 days |
 | `spend:all:<month>` | the whole service's cost that month | about 40 days |
-| `taste:<Google account id>:voice`, `:models`, `:runs` | how much of each taste the account has used: lines spoken in Google's voices, 3D models built, runs of its routine (three counts) | with the account, and after it is erased, so signing in again can't bring a taste back |
+| `taste:<Google account id>:models`, `:runs` | how much of each taste the account has used: 3D models built, runs of its routine (two counts). An account from before Google's voices came with every plan may still have a `:voice` count; nothing reads it or adds to it | with the account, and after it is erased, so signing in again can't bring a taste back |
 | `taste:<Google account id>:routine`, `:integration` | which routine and which integration the taste is for (a short hash of the app's own id for it, never its name), and when it was first used | the same |
 | `taste:<Google account id>:id:<hash>` | that one use of a taste was already counted, so a retry isn't counted twice (at most four per account) | the same |
 | `fun:<Google account id>` | the founder's funnel, as dates only: the day of the account's first request and of the first later day it came back, the day each taste was first used and each lock first met, the day a payment page was first opened, the day a plan first started and which plan | until erased |
@@ -47,7 +47,7 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `POST /api/auth/signout` | This device's token stops working. Other devices carry on |
 | `GET /api/me` | Today's spend and what's left, for the caller only, their short device id (`user`), and `account` (null for a tester's device). `account.features` says what the plan may use |
 | `POST /api/taste` `{"feature", "id", "item"?, "claim_only"?}` | Spend one use of a tasted feature before using it: a 3D build, a routine's run, an integration's connection. 402 `taste_used`, `taste_other`. See [What a plan may use](#what-a-plan-may-use) |
-| `POST /api/v1/audio/speech` `{"input", "voice", "instructions"?}` | One line of a reply, spoken in one of Google's voices, as a WAV. Counted against the allowance. 402 `voice_taste_used` once a trial or Starter account has heard its 15 lines |
+| `POST /api/v1/audio/speech` `{"input", "voice", "instructions"?}` | One line of a reply, spoken in one of Google's voices, as a WAV. Part of every plan, the trial included: no limit on lines. Counted against the allowance, and held to `SPEAK_PER_MINUTE` |
 | `POST /api/billing/checkout` `{"plan": "starter"/"pro"/"max", "yearly": bool}` | `{"url"}` of a Stripe Checkout page for the caller's account. 503 `billing_off` until Stripe is set up |
 | `POST /api/billing/portal` | `{"url"}` of Stripe's own page: change plan or card, cancel, receipts. 409 `no_subscription` |
 | `POST /api/billing/webhook` | Stripe's events, signature checked → `{"received": true}` |
@@ -70,11 +70,10 @@ How accounts work:
 
 ## What a plan may use
 
-Everyone, the trial included, gets the heart of Pyxi: asking about the screen, being shown where to click, spoken answers with cards, and teammates working in the background. Four features come with Pro and Max. The trial and Starter get one taste of each, then it locks with an offer to move up:
+Everyone, the trial included, gets the heart of Pyxi: asking about the screen, being shown where to click, answers spoken in Google's voices with cards, and teammates working in the background. Three features come with Pro and Max. The trial and Starter get one taste of each, then it locks with an offer to move up:
 
 | Feature (its name in the API) | The taste |
 |---|---|
-| Google's voices (`cloud_voice`) | the first 15 spoken lines |
 | 3D models (`models_3d`) | the first build |
 | Routines (`routines`) | one routine, for its first three runs |
 | Integrations beyond Google (`integrations`) | one connection, for 48 hours from its first use |
@@ -85,21 +84,21 @@ A taste belongs to the account and is used once, ever. It is counted here, so a 
 
 | Where the account stands | `cloud_voice` | `models_3d` | `routines` | `integrations` |
 |---|---|---|---|---|
-| Trial | taste | taste | taste | taste |
-| Starter | taste | taste | taste | taste |
+| Trial | yes | taste | taste | taste |
+| Starter | yes | taste | taste | taste |
 | Pro, Max | yes | yes | yes | yes |
-| Payment failed, inside `GRACE_DAYS` | what the plan gave | the same | the same | the same |
+| Payment failed, inside `GRACE_DAYS` | yes | what the plan gave | the same | the same |
 | Payment failed, grace over | no | no | no | no |
 | Trial over or plan ended | no | no | no | no |
 | Invite-code tester (no account) | yes | yes | yes | yes |
 
 Starter's tastes are the trial's: what was used on the trial is used. An invite-code tester has no account to count against and no plan to move up to, so nothing is locked for them; that ends with the invite-code beta.
 
-**What the app is told.** `account.features`, in `GET /api/me` and in the sign-in reply, has one entry per feature. An app from before this never reads it.
+**What the app is told.** `account.features`, in `GET /api/me` and in the sign-in reply, has one entry per feature. An app from before this never reads it. `cloud_voice` (Google's voices) is no longer a tasted feature: it is `"yes"` for every account Pyxi still works for. The key is kept so an app that reads it carries on.
 
 ```json
 "features": {
-  "cloud_voice":  {"access": "taste", "left": 15, "of": 15, "unit": "lines"},
+  "cloud_voice":  {"access": "yes"},
   "models_3d":    {"access": "taste", "left": 1, "of": 1, "unit": "builds"},
   "routines":     {"access": "taste", "left": 3, "of": 3, "unit": "runs", "bound": false},
   "integrations": {"access": "taste", "left": 48, "of": 48, "unit": "hours", "bound": false, "ends_at": null}
@@ -108,9 +107,9 @@ Starter's tastes are the trial's: what was used on the trial is used. An invite-
 
 `"access"` is `"yes"`, `"taste"` or `"no"`. A `"no"` carries `"why"` (`"taste_used"`, or `"no_plan"` when the trial or plan is over) and the `"message"` to show. `bound` turns true once the account has chosen the one routine or the one integration its taste is for; `ends_at` is when the 48 hours are up. When `account` is null (an invite-code tester) everything is allowed.
 
-**The voice** is counted where it is spoken. On Pro and Max `POST /api/v1/audio/speech` is never refused for this and never counted. On the trial and Starter each line that is spoken counts (a line that fails is given back); after the fifteenth the answer is 402 `{"error": {"code": "voice_taste_used", "message": "You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.", "feature": "cloud_voice"}, "features": {...}}`, and the app says the line with the voice on the PC.
+**The voice** is part of every plan. `POST /api/v1/audio/speech` is never refused for the plan someone is on and no line is counted: the trial, Starter, Pro and Max all hear Google's voices for every line. What holds it is what holds a model call: the account's allowance (the audio's cost is counted against it) and `SPEAK_PER_MINUTE`. When the server can't be reached or doesn't answer in time, the app says the line with the voice on the PC. The server no longer sends 402 `voice_taste_used`; an app meeting it from an older server falls back to the PC's voice the same way.
 
-**Everything else** the app asks about first, because only the app can see it being used: `POST /api/taste` with the device's token.
+**The three tasted features** the app asks about first, because only the app can see it being used: `POST /api/taste` with the device's token.
 
 | Field | |
 |---|---|

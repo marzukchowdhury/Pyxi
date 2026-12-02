@@ -13,7 +13,7 @@ import { PLAN_NAMES, readPick } from "../pick.js";
 
 const PLANS = [
   { id: "starter", for: "For the odd question and a few errands. Includes a taste of what Pro adds.", month: 9, year: 90 },
-  { id: "pro", for: "Everything Pyxi does: adds Google's voices, 3D models, routines and integrations beyond Google.", month: 19, year: 180 },
+  { id: "pro", for: "Everything Pyxi does: adds 3D models, routines and integrations beyond Google.", month: 19, year: 180 },
   { id: "max", for: "Everything in Pro, with the biggest allowance.", month: 49, year: 468 },
 ];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];

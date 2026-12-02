@@ -1,6 +1,8 @@
-// What a plan includes, as the app understands it. Everyone gets the heart of Pyxi; four things
-// come with Pro and Max, and the trial and Starter get one taste of each (the server's rule is
-// cloud/lib/tastes.ts; the account carries its answer as `features`).
+// What a plan includes, as the app understands it. Everyone gets the heart of Pyxi, Google's
+// voices included; three things come with Pro and Max, and the trial and Starter get one taste
+// of each (the server's rule is cloud/lib/tastes.ts; the account carries its answer as
+// `features`). The server still names `cloud_voice` there, always "yes": the app never reads it,
+// so nothing about the voice is counted, locked or offered, whatever a server says.
 //
 // This reads that answer and turns it into words. It is forgiving on purpose: no account (an
 // invite-code tester), an account with no `features` (an older server or brain), an entry that
@@ -9,7 +11,7 @@
 // (Only types are imported here: the tests load it without the app around it.)
 import type { FeatureAccess, FeatureId } from "./protocol";
 
-export const FEATURES: readonly FeatureId[] = ["cloud_voice", "models_3d", "routines", "integrations"];
+export const FEATURES: readonly FeatureId[] = ["models_3d", "routines", "integrations"];
 
 /** The least of an account this needs (shared/protocol.ts AccountState has all of it). */
 export interface PlanFacts {
@@ -20,15 +22,13 @@ export interface PlanFacts {
 }
 
 export const FEATURE_NAME: Record<FeatureId, string> = {
-  cloud_voice: "Google's voices",
   models_3d: "3D models",
   routines: "Routines",
   integrations: "Integrations beyond Google",
 };
 
 /** The area of the panel a feature lives in (panel/Panel.tsx TABS). */
-export const FEATURE_AREA: Record<FeatureId, "voice" | "gallery" | "routines" | "integrations"> = {
-  cloud_voice: "voice",
+export const FEATURE_AREA: Record<FeatureId, "gallery" | "routines" | "integrations"> = {
   models_3d: "gallery",
   routines: "routines",
   integrations: "integrations",
@@ -36,14 +36,13 @@ export const FEATURE_AREA: Record<FeatureId, "voice" | "gallery" | "routines" | 
 
 /** How big each taste is, for words that have no account to read it from (the plan picker). */
 export const TASTE_SIZE: Record<FeatureId, string> = {
-  cloud_voice: "your first 15 spoken lines",
   models_3d: "your first build",
   routines: "one routine, for its first three runs",
   integrations: "one connection, for 48 hours",
 };
 
 const YES: FeatureAccess = { access: "yes" };
-const UNITS = new Set(["lines", "builds", "runs", "hours"]);
+const UNITS = new Set(["builds", "runs", "hours"]);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** One entry of `features`, made into something that can be trusted. Anything not understood
@@ -59,7 +58,7 @@ export function readAccess(raw: unknown): FeatureAccess {
       access: "taste",
       left: Math.max(0, Math.min(of, left)),
       of,
-      unit: r.unit as "lines" | "builds" | "runs" | "hours",
+      unit: r.unit as "builds" | "runs" | "hours",
       ...(typeof r.bound === "boolean" ? { bound: r.bound } : {}),
       ...(typeof r.ends_at === "string" || r.ends_at === null ? { ends_at: r.ends_at as string | null } : {}),
     };
@@ -118,17 +117,15 @@ export function shareLeft(a: FeatureAccess, now: number = Date.now()): number {
   return Math.max(0, Math.min(1, left / a.of));
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const WORDS = ["no", "one", "two", "three"];
 const word = (n: number) => WORDS[n] ?? String(n);
 const Word = (n: number) => word(n).replace(/^./, (c) => c.toUpperCase());
 
-/** What is left to try, in the feature's own terms: "15 lines to try", "One build to try",
+/** What is left to try, in the feature's own terms: "One build to try",
  * "One routine to try, for three runs", "2 of 3 runs left", "31 hours left". "" when there is
  * nothing to say (included, or spent). */
 export function tasteLine(feature: FeatureId, a: FeatureAccess, now: number = Date.now()): string {
   if (a.access !== "taste" || a.left <= 0) return "";
-  if (feature === "cloud_voice") return `${plural(a.left, "line")} to try`;
   if (feature === "models_3d") return `${Word(a.left)} ${a.left === 1 ? "build" : "builds"} to try`;
   if (feature === "routines") {
     if (!a.bound && a.left === a.of) return `One routine to try, for ${word(a.of)} runs`;
@@ -141,7 +138,6 @@ export function tasteLine(feature: FeatureId, a: FeatureAccess, now: number = Da
 
 /** What to say once a taste is gone, when the server sent no sentence of its own. */
 const SPENT: Record<FeatureId, string> = {
-  cloud_voice: "You've heard your 15 lines in Google's voices. I'm using the voice on this PC now.",
   models_3d: "You've built your free 3D model.",
   routines: "Your routine has had its three free runs.",
   integrations: "Your 48 hours with this connection are up.",
@@ -222,10 +218,9 @@ export function lamps(account: PlanFacts | null | undefined, now: number = Date.
   return out;
 }
 
-/** What every plan has, and what Pro and Max add: the same four lines the website's table has. */
-export const IN_EVERY_PLAN = ["Answers about your screen", "Shown where to click", "Spoken answers with cards", "Teammates doing jobs in the background", "The voice on this PC"];
+/** What every plan has, and what Pro and Max add: the same lines the website's table has. */
+export const IN_EVERY_PLAN = ["Answers about your screen", "Shown where to click", "Spoken answers with cards", "Google's voices", "Teammates doing jobs in the background"];
 export const PRO_ADDS: { feature: FeatureId; name: string; about: string }[] = [
-  { feature: "cloud_voice", name: "Google's voices", about: "Every line, not only the first 15" },
   { feature: "models_3d", name: "3D models built for you", about: "Past the first one" },
   { feature: "routines", name: "Routines", about: "More than one, past three runs" },
   { feature: "integrations", name: "Integrations beyond Google", about: "Discord and LinkedIn, past 48 hours" },

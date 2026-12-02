@@ -1,8 +1,8 @@
 /**
  * The tastes, as the windows live them: which offer cards are waiting and which one is up, what
  * the app remembers about its offers (once a day, "Not now"), and what each card needs to sell
- * with what the person just did: the last line spoken in a Google voice, the model they built,
- * their routine's runs, their connection.
+ * with what the person just did: the model they built, their routine's runs, their connection.
+ * (Google's voices are in every plan: there is no card for them and nothing is kept for one.)
  *
  * It listens to the brain and to the account (shared/account.ts). The rules themselves are the
  * plain functions in shared/offers.ts; this only feeds them and keeps what they decide. The
@@ -14,7 +14,7 @@
  */
 import { create } from "zustand";
 import { trialDaysLeft, useAccount } from "./account";
-import { accessOf, standingOf } from "./features";
+import { accessOf, FEATURES, standingOf } from "./features";
 import { afterDeclined, afterShown, nextOffer, NO_MEMORY, offerable, type OfferKind, type OfferMemory, ranOut, readMemory, trialMoment, usedUp } from "./offers";
 import type { AccountState, BrainEvent, FeatureId, ObjectScene, RoutineInfo } from "./protocol";
 import { brain } from "./socket";
@@ -35,10 +35,6 @@ export interface TasteStore {
   finished: boolean;
   /** Counts the things that finish: the quiet before a card is counted from the latest one. */
   finishes: number;
-  /** The last line spoken in a Google voice, with its sound: "Hear the difference" plays it. */
-  voiceClip: { text: string; audio: string } | null;
-  /** The built-in voice's reading of a sentence, when the brain has made one for the card. */
-  localClip: { text: string; audio: string | null; asked: string } | null;
   /** The model built with the taste, kept on this PC. */
   model: { spec: ObjectScene; at: number } | null;
   /** The routine the taste is for (the app's best knowledge), and its runs. */
@@ -85,8 +81,6 @@ export const useTastes = create<TasteStore>(() => ({
   memory: NO_MEMORY,
   finished: false,
   finishes: 0,
-  voiceClip: null,
-  localClip: null,
   model: null,
   routine: null,
   runs: [],
@@ -133,10 +127,6 @@ function wait(kind: OfferKind): void {
   useTastes.setState((s) => (s.waiting.includes(kind) || s.showing?.kind === kind ? s : { waiting: [...s.waiting, kind] }));
 }
 
-// The Google voice being used, and how many of its lines were heard since the account was last
-// read: a line counts as a Google one only while the taste still had lines for it.
-let engine = "kokoro";
-let saidSince = 0;
 // The last model that came up, and whether the next one is the taste's own.
 let lastModel: { spec: ObjectScene; at: number } | null = null;
 let modelDue = false;
@@ -154,7 +144,6 @@ function tasteRoutine(): RoutineInfo | null {
 /** The account changed: what ran out, what was used. */
 function accountChanged(before: AccountState | null, after: AccountState | null): void {
   own(after);
-  if (before?.features !== after?.features) saidSince = 0;
   if (!offerable(after)) {
     // Pro, Max, a tester, signed out: nothing waits and nothing stays up.
     if (useTastes.getState().waiting.length || useTastes.getState().showing) useTastes.setState({ waiting: [], showing: null });
@@ -196,29 +185,6 @@ useAccount.subscribe((s, before) => {
 
 brain.on((e: BrainEvent) => {
   switch (e.type) {
-    case "hello":
-    case "settings":
-      if (e.voice) engine = e.voice.engine;
-      break;
-    case "voice_catalog":
-      engine = e.voice.engine;
-      break;
-    case "say": {
-      const account = useAccount.getState().account;
-      const a = accessOf(account, "cloud_voice");
-      if (!e.audio || !e.text.trim() || engine === "kokoro" || !offerable(account) || a.access !== "taste") break;
-      if (saidSince < a.left) useTastes.setState({ voiceClip: { text: e.text, audio: e.audio }, localClip: null });
-      saidSince += 1;
-      break;
-    }
-    case "voice_preview": {
-      // The built-in voice's reading, asked for by the "Hear the difference" card (askLocalClip).
-      if (asking && e.engine === "kokoro") {
-        useTastes.setState({ localClip: { text: e.text, audio: e.audio, asked: asking } });
-        asking = "";
-      }
-      break;
-    }
     case "object": {
       const account = useAccount.getState().account;
       if (!offerable(account)) break;
@@ -255,7 +221,8 @@ brain.on((e: BrainEvent) => {
     }
     case "taste": {
       const account = useAccount.getState().account;
-      if (!account) break;
+      // An older brain may still speak of the voice as a taste: it is not one, and has no card.
+      if (!account || !FEATURES.includes(e.feature)) break;
       if (e.what === "refused" && e.message) useTastes.setState((s) => ({ refused: { ...s.refused, [e.feature]: e.message } }));
       if (e.feature === "routines" && e.what === "spent") noteRun(e.did ?? "", e.item?.name ?? "", e.next_run ?? null, e.item?.id ?? "");
       if (e.feature === "integrations" && e.item) {
@@ -281,21 +248,6 @@ brain.on((e: BrainEvent) => {
 });
 
 // ---------------------------------------------------------------------------- the card's side
-let asking = "";
-
-/** Ask the brain for a sentence in the built-in voice (its answer lands in `localClip`). With a
- * brain that does not take `text` yet, the voice's own sample line comes back instead, and the
- * card says which sentence it is playing. */
-export function askLocalClip(text: string, voice: string, speed?: number): void {
-  asking = text;
-  useTastes.setState({ localClip: null });
-  brain.send({ type: "voice_preview", engine: "kokoro", voice, text, ...(speed ? { speed } : {}) });
-}
-/** Is a built-in reading being waited for? (The Voice area must not play it too.) */
-export function comparing(): boolean {
-  return asking !== "" || useTastes.getState().showing?.kind === "cloud_voice";
-}
-
 /**
  * Called by the card's own clock on the main screen: `quietFor` is how long Pyxi has had
  * nothing under way. Puts the trial's card in line on its two days, and brings up the next

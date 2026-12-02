@@ -25,7 +25,7 @@ def studio(tmp_path, monkeypatch):
 
 def test_prefs_persist_and_switching_engine_picks_a_voice(studio, tmp_path):
     studio.update(engine="gemini")
-    assert studio.prefs.voice == "Puck"
+    assert studio.prefs.voice == "Sulafat"
     studio.update(speed=1.25, language="es", captions=False)
     again = VoiceStudio(VoiceConfig(), tmp_path / "models", tmp_path / "voice.json")
     assert (again.prefs.engine, again.prefs.speed, again.prefs.language, again.prefs.captions) == (
@@ -139,10 +139,11 @@ def _wav(seconds: float = 1.5) -> bytes:
 class _Server:
     """Pyxi's server, for one test: what it was asked, and what it answers."""
 
-    def __init__(self, monkeypatch, status=200, error=None):
+    def __init__(self, monkeypatch, status=200, error=None, down=None):
         import httpx
 
         self.asked: list = []
+        self.down = down  # an httpx error to raise instead of answering: no internet, too slow
         server = self
 
         class Client:
@@ -157,6 +158,8 @@ class _Server:
 
             async def post(self, url, headers=None, json=None):
                 server.asked.append({"url": url, "headers": headers, "json": json, "timeout": self.timeout})
+                if server.down is not None:
+                    raise server.down
                 if status == 200:
                     return httpx.Response(200, content=_wav(), headers={"Content-Type": "audio/wav"})
                 return httpx.Response(status, json={"error": error or {}})
@@ -236,3 +239,134 @@ def test_every_voice_offered_is_one_the_server_lets_through():
     allowed = set(re.findall(r'"([A-Z][a-z]+)"', source.split("export const VOICES = [", 1)[1].split("]", 1)[0]))
     assert len(allowed) == 30
     assert {v.id for v in GEMINI_CATALOG} <= allowed
+
+
+# ---------------------------------------------------------------- Google's voice is the default
+
+
+def _signed_out(monkeypatch):
+    for name in ("PYXI_BETA", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_the_default_google_voice_is_one_the_server_and_the_voice_tab_have():
+    from pathlib import Path
+
+    from pyxi.voice.studio import GEMINI_CATALOG, GOOGLE_DEFAULT_VOICE, VoiceStudio
+
+    source = (Path(__file__).resolve().parent.parent / "cloud" / "lib" / "speak.ts").read_text(encoding="utf-8")
+    assert f'"{GOOGLE_DEFAULT_VOICE}"' in source.split("export const VOICES = [", 1)[1].split("]", 1)[0]
+    assert [v.vibe for v in GEMINI_CATALOG if v.id == GOOGLE_DEFAULT_VOICE] == ["Warm"]
+    assert VoiceStudio.default_voice("gemini") == GOOGLE_DEFAULT_VOICE == "Sulafat"
+
+
+async def test_someone_signed_in_who_never_picked_a_voice_hears_googles(studio, monkeypatch):
+    _signed_in(monkeypatch)
+    server = _Server(monkeypatch)
+    assert studio.prefs.chosen is False and studio.speaking() == ("gemini", "Sulafat")
+    shown = studio.public()
+    assert (shown["engine"], shown["voice"], shown["chosen"]) == ("gemini", "Sulafat", False)
+    assert studio.engine_name == "gemini"
+    speech = await studio.synthesize("Here it is.")
+    assert speech.wav[:4] == b"RIFF" and not studio.calls
+    assert server.asked[0]["json"]["voice"] == "Sulafat" and server.asked[0]["timeout"] == 12.0
+    # Changing something else is not picking a voice.
+    studio.update(speed=1.2, captions=False)
+    assert studio.prefs.chosen is False and studio.speaking() == ("gemini", "Sulafat")
+
+
+async def test_not_signed_in_the_voice_on_this_pc_speaks_and_nothing_is_sent(studio, monkeypatch):
+    _signed_out(monkeypatch)
+    server = _Server(monkeypatch)
+    assert studio.speaking() == ("kokoro", "af_heart") and studio.public()["engine"] == "kokoro"
+    speech = await studio.synthesize("Here it is.")
+    assert speech.wav == b"RIFF" and studio.calls[-1]["voice"] == "af_heart"
+    assert server.asked == [] and studio.last_error is None
+    # Signing in later brings Google's voice, with nothing to set.
+    _signed_in(monkeypatch)
+    assert studio.speaking() == ("gemini", "Sulafat")
+
+
+async def test_a_local_voice_someone_picked_stays_theirs_when_signed_in(studio, monkeypatch, tmp_path):
+    _signed_in(monkeypatch)
+    server = _Server(monkeypatch)
+    studio.update(engine="kokoro", voice="bf_emma")
+    assert studio.prefs.chosen is True and studio.speaking() == ("kokoro", "bf_emma")
+    await studio.synthesize("Right then.")
+    assert studio.calls[-1]["voice"] == "bf_emma" and server.asked == []
+    again = VoiceStudio(VoiceConfig(), tmp_path / "models", tmp_path / "voice.json")
+    assert again.prefs.chosen is True and again.speaking() == ("kokoro", "bf_emma")
+    # Picking the PC's first voice on purpose is a choice too, and is kept.
+    studio.update(engine="kokoro", voice="af_heart")
+    again = VoiceStudio(VoiceConfig(), tmp_path / "models", tmp_path / "voice.json")
+    assert again.speaking() == ("kokoro", "af_heart")
+
+
+def test_picking_another_google_voice_starts_from_the_one_being_heard(studio, monkeypatch, tmp_path):
+    _signed_in(monkeypatch)
+    studio.update(voice="Achird")  # the Voice tab showed Google's as theirs, so it sends only the voice
+    assert (studio.prefs.engine, studio.prefs.voice, studio.prefs.chosen) == ("gemini", "Achird", True)
+    again = VoiceStudio(VoiceConfig(), tmp_path / "models", tmp_path / "voice.json")
+    assert again.speaking() == ("gemini", "Achird")
+
+
+def test_a_voice_file_from_before_keeps_a_picked_voice_and_moves_everyone_else(tmp_path, monkeypatch):
+    import json
+
+    _signed_in(monkeypatch)
+    before = {"speed": 1.1, "language": "en", "captions": True, "listen_here": False}
+
+    def opened(engine: str, voice: str) -> VoiceStudio:
+        path = tmp_path / f"{engine}-{voice}.json"
+        path.write_text(json.dumps({**before, "engine": engine, "voice": voice}), encoding="utf-8")
+        return VoiceStudio(VoiceConfig(), tmp_path / "models", path)
+
+    # Never moved off the voice Pyxi started with: Google's from now on, their speed kept.
+    never = opened("kokoro", "af_heart")
+    assert never.prefs.chosen is False and never.speaking() == ("gemini", "Sulafat") and never.prefs.speed == 1.1
+    # A local voice they picked, and a cloud voice they picked: both stay.
+    assert opened("kokoro", "bm_george").speaking() == ("kokoro", "bm_george")
+    assert opened("gemini", "Puck").speaking() == ("gemini", "Puck")
+    assert opened("elevenlabs", "abc").prefs.chosen is True
+
+
+async def test_offline_or_too_slow_the_voice_here_speaks_and_the_server_is_left_a_moment(studio, monkeypatch):
+    import httpx
+
+    from pyxi.voice import studio as studio_module
+
+    _signed_in(monkeypatch)
+    for down in (httpx.ConnectError("getaddrinfo failed"), httpx.ReadTimeout("timed out")):
+        studio._rest_until, studio.last_error = 0.0, None
+        studio.calls.clear()
+        server = _Server(monkeypatch, down=down)
+        speech = await studio.synthesize("Here it is.")
+        assert speech.wav == b"RIFF" and studio.calls[-1]["voice"] == "af_heart"  # spoken all the same
+        assert "Pyxi's own voice is speaking" in studio.last_error
+        # The next lines are not held up asking a server that just did not answer.
+        await studio.synthesize("And the next.")
+        await studio.synthesize("And one more.")
+        assert len(server.asked) == 1 and len(studio.calls) == 3
+        # Pressing a voice to hear it still asks.
+        await studio.preview("gemini", "Achird")
+        assert len(server.asked) == 2
+    # A minute on, the server is asked again.
+    assert studio_module.UNREACHED_FOR_S == 60.0
+    studio._rest_until = 0.0
+    back = _Server(monkeypatch)
+    assert (await studio.synthesize("Back.")).wav[:4] == b"RIFF" and len(back.asked) == 1
+    assert studio.speaking() == ("gemini", "Sulafat")  # the default never changed
+
+
+def test_removing_their_own_google_key_goes_back_to_what_pyxi_starts_with(studio, monkeypatch):
+    _signed_out(monkeypatch)
+    assert studio.keys.save("gemini", "made-up-key-0123456789") == ""
+    studio.update(engine="gemini", voice="Kore")
+    studio.forget_key("gemini")
+    assert studio.prefs.chosen is False and studio.speaking() == ("kokoro", "af_heart")
+    # Signed in, the voice they picked still comes with Pyxi: it stays.
+    _signed_in(monkeypatch)
+    assert studio.keys.save("gemini", "made-up-key-0123456789") == ""
+    studio.update(engine="gemini", voice="Kore")
+    studio.forget_key("gemini")
+    assert studio.speaking() == ("gemini", "Kore")

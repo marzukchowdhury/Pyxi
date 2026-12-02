@@ -587,6 +587,16 @@
 .overlay .pc-clear { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px 1px 10px; border: 0; border-radius: 0 0 12px 12px; background: #0b0b0d; color: #d6d0c3; font: 600 12.5px/1 var(--pc-font); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28); animation: pc-drop 0.3s var(--pc-spring) both; }
 .overlay .pc-clear:hover { color: #17140a; background: #ffd84d; }
 .overlay .pc-clear svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* The pairing code while the browser add-on is being added (PairCodeCard.tsx): under Clear,
+   to the left of the notch, so it never covers the notch or the browser's own small panel. */
+.overlay .pc-pair-wrap { position: fixed; top: 34px; z-index: 69; pointer-events: auto; }
+.overlay .pc-pair-code { display: grid; gap: 4px; width: 250px; padding: 10px 12px 11px; border-radius: 12px; background: #0b0b0d; color: #d6d0c3; font: 500 12.5px/1.35 var(--pc-font); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28); animation: pc-drop 0.3s var(--pc-spring) both; }
+.overlay .pc-pair-code b { color: #ffd84d; font: 700 22px/1.1 var(--pc-font); letter-spacing: 0.1em; font-variant-numeric: tabular-nums; user-select: text; }
+.overlay .pc-pair-note { color: #a8a294; }
+.overlay .pc-pair-buttons { display: flex; gap: 8px; margin-top: 4px; }
+.overlay .pc-pair-buttons button { height: 26px; padding: 0 12px; border: 0; border-radius: 8px; background: #ffd84d; color: #17140a; font: 600 12.5px/1 var(--pc-font); }
+.overlay .pc-pair-buttons button.quiet { background: #26262b; color: #d6d0c3; }
+.overlay .pc-pair-buttons button:hover { filter: brightness(1.08); }
 /* A walk-through step that has waited a long while no longer looks live (guideMarks.ts). */
 .overlay .annotations.guide-quiet .click-pulse, .overlay .annotations.guide-quiet .guide-arrow, .overlay .annotations.guide-quiet .click-cursor, .overlay .annotations.guide-quiet .guide-scroll { display: none; }
 .overlay .annotations.guide-quiet .click-frame { stroke-dasharray: 6 6; opacity: 0.6; }

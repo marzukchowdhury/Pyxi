@@ -79,6 +79,35 @@ def note_read(brain: Any, name: str, args: dict[str, Any], note: str | None) -> 
     elif name in ("read_tab", "use_tab"):
         address = re.search(r"(?m)^Address: (\S+)", note)
         record(brain, address.group(1) if address else "", note, "tab")
+    elif name not in _NOT_A_READ and not note.startswith(f"{name}:"):
+        # What a tool worked out or looked up from their own things (a sum over their
+        # spreadsheet, a file, their calendar) is read as surely as a page is. Live, 1
+        # December: "which month had the lowest revenue?" was summed from the sheet, the card
+        # with that sum was sent back as "a live figure from a search snippet", and the model
+        # then opened a shop's search for the card's title. A tool's refusal starts with its
+        # own name and is not a read.
+        record(brain, "", note, "data")
+
+
+# Tools whose answer is not a source for a figure: search snippets (the very thing a figure
+# must not come from), and the cards and words themselves.
+_NOT_A_READ = {"web_search", "show_answer", "show_places", "say", "explain_on_screen", "explain_on_picture", "quick_action"}
+
+
+def on_screen(brain: Any, name: str) -> bool:
+    """Is the thing a card is about (a place, a product) named on the screen in front of
+    them, in a turn with no search? Then its figures are ones the model sees: it is shown
+    the screen as a picture, and reads more off it than the text Pyxi lifts from it (a
+    rating beside a name is often a row of stars, or a line the lifted text was cut before).
+    Live, 1 December: the picks for "suggest me some cuisines", read off the map results in
+    front of them, were sent back as "in no page you read this turn" and no card was shown.
+    With a search in the turn the rule is as strict as ever: a snippet's figure is no read."""
+    calls = getattr(brain, "_calls", None) or []
+    screen = _screen(brain)
+    name = " ".join(str(name or "").casefold().split())
+    if screen is None or len(name) < 4 or any(c.get("tool") == "web_search" for c in calls):
+        return False
+    return name in " ".join(screen.text.casefold().split())
 
 
 def _screen(brain: Any) -> Read | None:
@@ -121,7 +150,8 @@ def holds(read: Read, figure: str) -> bool:
 
 
 def held_by(brain: Any, figure: str) -> Read | None:
-    for read in [*reversed(reads(brain)), *([s] if (s := _screen(brain)) else [])]:
+    said = str(getattr(brain, "_user_text", "") or "")  # a figure they gave is theirs to hear back
+    for read in [*reversed(reads(brain)), *([s] if (s := _screen(brain)) else []), *([Read("", said, "said")] if said else [])]:
         if holds(read, figure):
             return read
     return None
@@ -148,21 +178,29 @@ def check(brain: Any, args: dict[str, Any]) -> str | None:
     turn holds. Once a turn: the second time, the card is shown without that figure (``args``
     is changed in place) and the figure is named for what it is."""
     figures = live_in(args)
+    if on_screen(brain, str(args.get("title") or "")) or on_screen(brain, str(args.get("query") or "")):
+        return None  # the thing itself is in front of them: its figures are read off the screen
     unread = [f for f in figures if held_by(brain, f) is None]
     if not unread:
         return None
     if not getattr(brain, "_figure_sent_back", False):
         brain._figure_sent_back = True
         had = "You have read no page this turn" if not reads(brain) else "No page you read this turn says it"
+        # A shop's results are only somewhere to send them for a thing a shop sells: live, 1
+        # December, a sum from their own spreadsheet was sent back with "open their shop's
+        # results", and a shop's search opened for the words "Lowest revenue month: July".
+        shop = str(args.get("shop") or "").strip().casefold()
+        shops = ", or quick_action open_url their shop's results" if shop and shop != "none" else ""
         return (
             f"show_answer: not shown, and your line with it was not said. {unread[0]!r} is a "
             f"live figure (a price, a fare, a rating, stock, hours). {had}: it is from a "
             "search snippet, which is not that product, date or place. Read the page that "
             "holds it now: read_page the pick's own page (its product page, the place's own "
-            "site or menu), find_fares for a flight or a stay on a date, or quick_action "
-            "open_url their shop's results. Then show the card with that page's figures and "
-            "the page's address as `page`. Don't search again. If no page can be read, say so "
-            "in one sentence, give no figure, and open the right page for them."
+            f"site or menu), find_fares for a flight or a stay on a date{shops}. A figure worked "
+            "out from their own file or sheet is read with that tool (ask_sheet, read_file), "
+            "never from the web and never at a shop. Then show the card with what was read "
+            "and the page's address as `page`. Don't search again. If nothing can be read, say "
+            "so in one sentence, give no figure, and open the right page for them."
         )
     # Asked again with nothing read: the card goes up truthfully, without the figure.
     figure = str(args.get("figure") or "")
@@ -234,6 +272,54 @@ def link(brain: Any, args: dict[str, Any], usual: CardLink | None) -> CardLink |
 
 def _site(url: str) -> str:
     return urlparse(url).netloc.removeprefix("www.")
+
+
+# ------------------------------------------------------------------ a search that reads its answer
+_ASKS_FIGURE = re.compile(
+    r"(?i)\b(price[ds]?|pricing|costs?|how much|cheap(?:er|est)?|worth|on sale|deals?|"
+    r"opening hours|hours|open (?:now|today|tonight|tomorrow)|closes?|rat(?:ing|ed)|in stock)\b"
+)
+_RESULT_URL = re.compile(r"(?m)^- .*\) (https?://\S+)$")
+SEARCH_READ_S = 5.0  # how long the first results are given to be read with the search
+
+
+async def search_and_read(brain: Any, query: str, found: str, *, city: str = "", fetch: Any = None) -> str:
+    """A search for a price, hours or a rating comes back with the first result's own page
+    already read, so the figure is there in the same round.
+
+    Live, 1 December: "What does a MacBook Air cost right now?" was searched, the snippets
+    held no price, and Pyxi said "I won't guess one" and asked whether it should read the
+    maker's page. Twice. The price was the first thing on that page. A snippet's figure is
+    still never an answer: the page's is, and it is one read, made here.
+
+    The first two results are read together; the first that holds a live figure is given.
+    Nothing is added when they asked for no figure, or no page can be read in time."""
+    asked = f"{getattr(brain, '_user_text', '') or ''} {query}"
+    urls = [u for u in _RESULT_URL.findall(found) if not re.search(r"(?i)youtube\.com|facebook\.com|reddit\.com|\.pdf$", u)][:2]
+    if not _ASKS_FIGURE.search(asked) or not urls:
+        return found
+
+    async def one(url: str) -> tuple[str, str]:
+        try:
+            return url, await asyncio.wait_for(read(url, city=city, fetch=fetch), SEARCH_READ_S)
+        except Exception:
+            return url, "read_page:"
+
+    got = await asyncio.gather(*(one(u) for u in urls))
+    for url, text in got:
+        if text and not text.startswith("read_page:") and live(text):
+            record(brain, url, text)
+            return (
+                f"{found}\n\nThe page of a first result, read for you now ({url}):\n{text[:3500]}\n"
+                "(This page's figures are read: answer from them now, on show_answer with `page` "
+                f"set to {url}, in their money. Never ask whether to read a page for a figure "
+                "they asked for: read it and answer. A snippet's figure alone is still not an answer.)"
+            )
+    return found + (
+        "\n(They asked for a figure and the first results could not be read just now. read_page "
+        "the maker's or the shop's own page from the list, this turn, and answer from it. Never "
+        "ask whether you should read it, and never end on 'I won't guess'.)"
+    )
 
 
 # ------------------------------------------------------------------ searching once, then reading

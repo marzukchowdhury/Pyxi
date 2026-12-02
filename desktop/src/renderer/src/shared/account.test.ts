@@ -93,7 +93,10 @@ describe("the account's words", () => {
   it("says on each plan what it includes, in the new terms", () => {
     const [starter, pro, max] = PLANS;
     expect(starter.includes).toContain("A taste of each Pro feature, once");
-    expect(pro.includes.join(" ")).toMatch(/Google's voices.*3D models/);
+    // Google's voices are in every plan: Starter says so, and Pro does not sell them.
+    expect(starter.includes).toContain("Spoken answers in Google's voices, with cards");
+    expect(pro.includes.join(" ")).toMatch(/3D models/);
+    expect(pro.includes.join(" ")).not.toMatch(/voice/i);
     expect(pro.includes.join(" ")).toMatch(/Routines.*integrations beyond Google/);
     expect(max.includes).toContain("Everything in Pro");
     for (const p of PLANS) for (const line of p.includes) expect(line).not.toMatch(/[\u2014\u2013]/);

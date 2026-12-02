@@ -360,6 +360,33 @@ def handoff(brain: Brain, tool: str, starting: str, args: dict[str, Any]) -> tup
     )
 
 
+def _same_file(brain: Brain, task: str) -> bool | None:
+    """Did they ask for the change in the file itself ("on this file, not a separate file")?
+    True, False (a copy, or the original left alone), or None when nobody said. Their own
+    words this turn come first; the task written from them, when their words don't say."""
+    from pyxi.agents import ledger_inplace
+
+    own = ledger_inplace.wish(str(getattr(brain, "_user_text", "") or ""))
+    return own if own is not None else ledger_inplace.wish(task)
+
+
+def _original(brain: Brain, path: Path) -> Path:
+    """The file a copy of Ledger's was made from (the path itself for any other file)."""
+    from pyxi.agents import ledger_inplace
+
+    jobs = getattr(getattr(brain, "jobs", None), "jobs", None) or {}
+    return ledger_inplace.original_of(path, list(jobs.values()))
+
+
+def _same_file_started(job: Any, names: list[str]) -> str:
+    return (
+        f"Started {job.id}: {job.agent_name} is changing {', '.join(names[:3])} itself, not a "
+        "copy, as they asked. A copy of how it is now goes into Pyxi's backups first. If an app "
+        "has the file locked, the change goes into a copy instead and the result says so. Say "
+        "one short line that names the job and promises neither; they're told when it's done."
+    )
+
+
 def _just_made(brain: Brain, drafts_only: bool = False) -> tuple[list[str], str]:
     """The files the last finished job made, if that was recent, and where a new file from
     them should be saved ("" for beside them). A writer's draft comes under a real name."""
@@ -557,6 +584,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         then, note = handoff(brain, "edit_document", "Ledger", args)
         if note:
             return note
+        # "Add it on this file, not a separate file": the file itself is changed, never a
+        # second copy (agents/ledger_inplace.py). Their own words say it, or the task does.
+        same = _same_file(brain, task)
+        if same and files:
+            files = [str(_original(brain, Path(f))) for f in files]
         if files and not new and not google and all(Path(f).suffix.lower() in _TABLE_TEXT for f in files):
             # A .csv is not a file Ledger can open ("Ledger works on Excel, Word and PowerPoint
             # files, not .csv" was how that job ended): making it a workbook is a conversion,
@@ -646,6 +678,10 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             from pyxi.companion import opendoc
 
             found = await opendoc.find(brain)
+            if found is None and same:
+                # The file and the copy Ledger made of it, both open: "this file, not a
+                # separate file" is the file, and nothing to ask about.
+                found = await opendoc.find_original(brain)
             if found is None:
                 # No file to be found: a new document nobody has saved yet, open in an app
                 # Ledger has no door into. Then the app's own menus are the way, and the model
@@ -669,7 +705,17 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                     "edit_document: which file? Give files (paths on this PC), google (a link or the "
                     "file's name), or app (excel, word or powerpoint) for the one open in that app."
                 )
-            job = await brain.jobs.start("ledger", task, files=[str(found)], params={"google": []}, **({"then": then} if then else {}))
+            if same:
+                # A copy Ledger made a moment ago is not "this file": the file it was made
+                # from is. (Live, 1 December: the second ask was saved as copy number 2.)
+                seen, found = found, _original(brain, found)
+                params: dict[str, Any] = {"google": [], "in_place": True}
+                if found == seen:
+                    params["open"] = True  # it is the one on their screen right now
+                job = await brain.jobs.start("ledger", task, files=[str(found)], params=params, **({"then": then} if then else {}))
+                return _same_file_started(job, [found.name])
+            params = {"google": []} if same is None else {"google": [], "in_place": False}
+            job = await brain.jobs.start("ledger", task, files=[str(found)], params=params, **({"then": then} if then else {}))
             if then is None:
                 brain._spawn(_open_when_done(brain, job.id))
             return (
@@ -742,9 +788,14 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             title = "Sample data" if kind == "sheet" else "Sample document"
             google = [f"{_NEW[kind]}: {title}" if g in out_of_reach else g for g in google]
             made_instead = True
+        params = {"google": google}  # (typed above: dict[str, Any])
+        if files and same is not None:
+            params["in_place"] = same
         job = await brain.jobs.start(
-            "ledger", task, files=files, params={"google": google}, **({"then": then} if then else {})
+            "ledger", task, files=files, params=params, **({"then": then} if then else {})
         )
+        if files and same and not google:
+            return _same_file_started(job, [Path(f).name for f in files])
         if not made_instead and any(g.lower().startswith("new ") for g in google):
             # "Open a new Google Doc and write...": a file made in their Drive goes on screen.
             brain._spawn(_open_when_done(brain, job.id))

@@ -2,8 +2,6 @@
  * The offer: the one card Pyxi shows when a taste has run out, or on day 5 and the last day of
  * the trial. Each sells with what the person just did, never with pressure:
  *
- *   Google's voices   the sentence Pyxi just said, to play in the Google voice and in the
- *                     voice on this PC
  *   3D models         the model they built, theirs to keep, and outlines of what could be next
  *   Routines          a receipt: the routine, its three runs, when it would have run next
  *   Integrations      the lamp, out after its 48 hours, and what Pyxi did with the connection
@@ -18,20 +16,19 @@ import { useEffect, useRef, useState } from "react";
 import { friendlyDate, showPlans, useAccount } from "../shared/account";
 import { brainUrl, openNotch, toggleNotch } from "../shared/bridge";
 import { FEATURE_NAME, lamps } from "../shared/features";
-import { Close, Cube, Play, Stop } from "../shared/icons";
+import { Close, Cube } from "../shared/icons";
 import { OFFER_WORDS, PRICE_LINE, quiet, trialEndLine, TRIAL_PRICE_LINE, type WeekRow, weekRows } from "../shared/offers";
 import type { AuditEntry } from "../shared/protocol";
 import { brain } from "../shared/socket";
-import { accepted, askLocalClip, declined, leftAlone, onShowModel, pump, showModel, useTastes } from "../shared/tastes";
+import { accepted, declined, leftAlone, onShowModel, pump, showModel, useTastes } from "../shared/tastes";
 import { usePanel } from "../panel/store";
-import { CardTab, VoiceBars } from "./cardKit";
+import { CardTab } from "./cardKit";
 import { SIDE_WIDTHS, type SideCard, sideSpot, TOP_STRIP } from "./cardPlace";
 import { Interactive } from "./Interactive";
 import "./offers.css";
 import { isPrimary, useOverlay, voice } from "./store";
 
 const LINGER_MS = 90_000; // unanswered and with the pointer elsewhere, the card leaves by itself
-const PC_VOICE = "af_heart"; // the voice on this PC that takes over from a Google one
 const TURNS_ASKED = 400; // the most turns the week's card asks the brain for
 
 /** Is Pyxi still, on this screen? (Everything shared/offers.ts `quiet` wants to know.) */
@@ -126,7 +123,6 @@ export function OfferCard() {
       <CardTab label={kind === "trial" ? (showing.moment === "last" ? "Last day of your trial" : "Day 5 of your trial") : words.tab} />
       <button className="pc-close" onClick={no} aria-label="Not now" title="Not now"><Close /></button>
       <div className="pc-title">{words.title}</div>
-      {kind === "cloud_voice" && <VoiceOffer />}
       {kind === "models_3d" && <ModelOffer />}
       {kind === "routines" && <RoutineOffer />}
       {kind === "integrations" && <IntegrationOffer />}
@@ -137,74 +133,6 @@ export function OfferCard() {
       </div>
       <p className="of-fine">{kind === "trial" ? TRIAL_PRICE_LINE : PRICE_LINE}</p>
     </Interactive>
-  );
-}
-
-// ---------------------------------------------------------------------------- Google's voices
-const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
-
-function VoiceOffer() {
-  const clip = useTastes((s) => s.voiceClip);
-  const local = useTastes((s) => s.localClip);
-  const refused = useTastes((s) => s.refused.cloud_voice);
-  const [playing, setPlaying] = useState<"google" | "pc" | null>(null);
-  const [waiting, setWaiting] = useState(false);
-  const wanted = useRef(false);
-  useEffect(() => () => voice.stop("offer"), []);
-
-  const play = (which: "google" | "pc", b64: string | null, text: string) => {
-    voice.stop("offer");
-    setPlaying(which);
-    voice.enqueue({ b64, text, owner: "offer", onEnd: () => setPlaying((p) => (p === which ? null : p)), onCancel: () => setPlaying((p) => (p === which ? null : p)) });
-  };
-  // The built-in voice's reading arrives a moment after it is asked for: play it then.
-  useEffect(() => {
-    if (!local || !wanted.current) return;
-    wanted.current = false;
-    setWaiting(false);
-    if (local.audio) play("pc", local.audio, local.text);
-  }, [local]);
-  // The brain never answered (the voice on this PC is not downloaded, or it is busy).
-  useEffect(() => {
-    if (!waiting) return undefined;
-    const id = window.setTimeout(() => { wanted.current = false; setWaiting(false); }, 12_000);
-    return () => window.clearTimeout(id);
-  }, [waiting]);
-
-  if (!clip)
-    return <p className="of-say">{refused || "You've heard your 15 lines in Google's voices. I'm using the voice on this PC from here. It is the same me, with a plainer voice."}</p>;
-  const press = (which: "google" | "pc") => {
-    if (playing === which) {
-      voice.stop("offer");
-      setPlaying(null);
-      return;
-    }
-    if (which === "google") return play("google", clip.audio, clip.text);
-    if (local?.audio && local.asked === clip.text) return play("pc", local.audio, local.text);
-    wanted.current = true;
-    setWaiting(true);
-    askLocalClip(clip.text, PC_VOICE);
-  };
-  const other = local && local.asked === clip.text && local.audio && !same(local.text, clip.text) ? local.text : "";
-  return (
-    <>
-      <p className="of-say">That was the last of your 15 lines in Google's voices. Here is what I just said, both ways.</p>
-      <blockquote className="of-quote">{clip.text}</blockquote>
-      <div className="of-voices">
-        <button type="button" className={`of-voice ${playing === "google" ? "on" : ""}`} onClick={() => press("google")} aria-pressed={playing === "google"}>
-          <span className="of-play">{playing === "google" ? <Stop /> : <Play />}</span>
-          <span className="of-voice-text"><b>Google's voice</b><small>The one you have been hearing</small></span>
-          <VoiceBars live={playing === "google"} />
-        </button>
-        <button type="button" className={`of-voice plain ${playing === "pc" ? "on" : ""}`} onClick={() => press("pc")} aria-pressed={playing === "pc"} disabled={waiting}>
-          <span className="of-play">{playing === "pc" ? <Stop /> : <Play />}</span>
-          <span className="of-voice-text"><b>The voice on this PC</b><small>{waiting ? "Getting it ready" : "What I use from here"}</small></span>
-          <VoiceBars live={playing === "pc"} />
-        </button>
-      </div>
-      {other && <p className="of-note">The voice on this PC is reading its own sample line: "{other}"</p>}
-      {local && local.asked === clip.text && !local.audio && <p className="of-note">I couldn't get the voice on this PC to read that just now.</p>}
-    </>
   );
 }
 

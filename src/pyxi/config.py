@@ -22,8 +22,17 @@ DEFAULT_EXCLUDED = [
     r"keepass",
     r"lastpass",
     r"dashlane",
-    r"\bbank\b",
+    # A bank's own name ends in "bank" as often as it stands alone. Live, 1 December, "what
+    # is on my screen?" on a page titled "Accounts | <Name>bank" was read out, balances and
+    # all: only the word on its own was matched.
+    r"(?<!bur)bank\b",
     r"banking",
+    r"credit union",
+    # Banks, brokers and wallets whose names have no "bank" in them.
+    r"\broyal bank\b|\brbc (online|royal)|\beasyweb\b|td canada trust|\bbmo\b|\bcibc\b|desjardins",
+    r"wells fargo|capital one|\bhsbc\b|barclays|natwest|santander|\bmonzo\b|revolut|jpmorgan",
+    r"american express|\bamex\b|paypal|wealthsimple|questrade|fidelity|charles schwab|vanguard",
+    r"robinhood|coinbase|interactive brokers",
     r"credential",
     r"windows security",
     # The lock and sign-in screens, and User Account Control prompts

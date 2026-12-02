@@ -24,6 +24,7 @@ import { isPrimary, useOverlay, voice } from "./store";
 import { Team } from "./Team";
 import { Walkthrough } from "./Walkthrough";
 import { ClearChip } from "./ClearChip";
+import { PairCodeCard } from "./PairCodeCard";
 import { PlacesCard } from "./PlacesCard";
 import { ResultSheet } from "./ResultSheet";
 import { useMood } from "../shared/mood";
@@ -272,6 +273,7 @@ export function Overlay() {
       <ResultSheet />
       <OfferCard />
       <ClearChip />
+      <PairCodeCard />
       <ScenePanel />
       <ObjectPanel />
       <SketchBoard />

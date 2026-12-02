@@ -2,15 +2,21 @@
 
 Engines:
 
-* **kokoro** (default, free): Kokoro-82M on this PC. No account, works offline.
+* **gemini** (the default for anyone signed in): Google's Gemini TTS voices, with a delivery
+  style ("warm, quick, lightly amused"). Signed in to Pyxi, they need no key and come with
+  every plan, the trial included: the line goes to Pyxi's server, which has it spoken and
+  counts its cost toward the allowance (cloud/lib/speak.ts). With a key of your own
+  (``GEMINI_API_KEY``) it goes straight to Google instead, with inline sounds like ``<laugh>``.
+* **kokoro**: Kokoro-82M on this PC. No account, works offline. It is what speaks when Google's
+  voice can't: not signed in, local mode, offline, or a line that took too long to come back.
 * **elevenlabs**: the most human-sounding option, with your own ElevenLabs key
   (``ELEVENLABS_API_KEY``). Uses ``eleven_v4_turbo``, ElevenLabs' expressive real-time model.
-* **gemini**: Google's Gemini TTS voices, with a delivery style ("warm, quick, lightly
-  amused"). Signed in to Pyxi, they need no key: the line goes to Pyxi's server, which has it
-  spoken and counts it toward the allowance (cloud/lib/speak.ts). With a key of your own
-  (``GEMINI_API_KEY``) it goes straight to Google instead, with inline sounds like ``<laugh>``.
 
-Pyxi's own lines use the chosen voice; teammates keep their own Kokoro voices so you can always
+Which voice speaks (``VoiceStudio.speaking``): the one the person picked, if they ever picked
+one (``VoicePrefs.chosen``), a voice on this PC included. Someone who never picked gets
+``GOOGLE_DEFAULT_VOICE`` while they are signed in, and the voice on this PC otherwise.
+
+Pyxi's own lines use that voice; teammates keep their own Kokoro voices so you can always
 tell who's talking. If a cloud voice fails (no credit left, offline), that line falls back to
 Kokoro and the panel says why, instead of Pyxi going silent. Preferences persist in
 ``.pyxi/voice.json``.
@@ -64,9 +70,19 @@ STYLE: dict[str, str] = {
     "whisper": "a soft conspiratorial half-whisper",
 }
 SPEED_BY_TONE = {"excited": 1.06, "calm": 0.94, "whisper": 0.92, "dry": 0.97}
-TASTE_USED = "voice_taste_used"  # the server's code once the 15 lines in Google's voices are heard
-REFUSED_FOR_S = 600.0  # with no account to read it from, a refusal is believed this long
+# Google's voices come with every plan now. A server from before that still answers 402 with
+# this code once a trial or Starter account has heard 15 lines: the voice on this PC says the
+# line, quietly, and that server is not asked again for a while.
+TASTE_USED = "voice_taste_used"
+REFUSED_FOR_S = 600.0
+# Pyxi's server could not be reached, or took too long: the voice on this PC speaks for this
+# long before the server is tried again, so an outage is not a long wait before every line.
+UNREACHED_FOR_S = 60.0
 PREVIEW_MAX = 300  # letters of a sentence the app asks to hear as a preview
+# The Google voice a signed-in person hears until they pick one: Sulafat, the one Google
+# itself calls "Warm". It is in the server's list (cloud/lib/speak.ts VOICES).
+GOOGLE_DEFAULT_VOICE = "Sulafat"
+LOCAL_DEFAULT_VOICE = "af_heart"
 
 
 class VoiceInfo(BaseModel):
@@ -279,8 +295,11 @@ KOKORO_VOICE_FOR = {
 
 
 class VoicePrefs(BaseModel):
+    # What they picked. Until ``chosen`` is true nobody picked: these two are then only the
+    # voice on this PC, and what speaks is ``VoiceStudio.speaking()``.
     engine: Engine = "kokoro"
-    voice: str = "af_heart"
+    voice: str = LOCAL_DEFAULT_VOICE
+    chosen: bool = False  # True once they picked an engine or a voice themselves
     speed: float = Field(1.0, ge=0.5, le=1.6)
     language: str = "en"  # Automatic is opt-in: it downloads a bigger multilingual model
     captions: bool = True
@@ -394,13 +413,13 @@ class VoiceStudio:
         self._prep: Any = None
         self._eleven_voices: list[VoiceInfo] | None = None
         self.name = "studio"
-        # Google's voices come with Pro and Max; the trial and Starter hear 15 lines (the
-        # server counts them, cloud/lib/speak.ts). The brain sets these two (pyxi/tastes.py):
-        # where the account stands with Google's voices ("yes", "taste", "no", or "" when
-        # nothing is known), and who to tell when the server refuses a line.
+        # From when Google's voices were a taste: the brain still sets these two. Nothing
+        # here reads them now (the voices come with every plan, and nothing is counted).
         self.voice_access: Callable[[], str] = lambda: ""
         self.on_voice_refused: Callable[[str, Any], Awaitable[None]] | None = None
-        self._refused_until = 0.0  # the server said the taste is used: not asked again before this
+        # Pyxi's server is not asked to speak before this (it was unreachable a moment ago,
+        # or it is an older one that refused): the voice on this PC speaks until then.
+        self._rest_until = 0.0
 
     # ------------------------------------------------------------------ language
     @property
@@ -440,7 +459,7 @@ class VoiceStudio:
         """A question is coming: load the voice that will answer it, in the background."""
         if self.wants_bengali():
             self.prepare_bengali()
-        elif self.prefs.engine == "kokoro" or not self.available().get(self.prefs.engine):
+        elif (engine := self.speaking()[0]) == "kokoro" or not self.available().get(engine):
             self.kokoro.warm()
 
     def release_idle(self, idle_s: float) -> list[str]:
@@ -467,12 +486,35 @@ class VoiceStudio:
     # ------------------------------------------------------------------ prefs
     def _load(self) -> VoicePrefs:
         try:
-            return VoicePrefs.model_validate_json(self.prefs_path.read_text(encoding="utf-8"))
+            raw = json.loads(self.prefs_path.read_text(encoding="utf-8"))
+            prefs = VoicePrefs.model_validate(raw)
         except (OSError, ValueError):
             return VoicePrefs(voice=self.config.voice)
+        if "chosen" not in raw:
+            # Kept before Google's voices were everyone's: the file has a voice in it whether
+            # or not anyone picked one. Anything but the voice Pyxi started with was picked.
+            started_with = {LOCAL_DEFAULT_VOICE, self.config.voice}
+            prefs.chosen = prefs.engine != "kokoro" or prefs.voice not in started_with
+        return prefs
+
+    def speaking(self) -> tuple[str, str]:
+        """The engine and voice Pyxi's own lines use right now. What they picked, if they
+        ever picked. Otherwise one of Google's voices while this PC is signed in to Pyxi,
+        and the voice on this PC when it is not (signed out, local mode, a key of their own
+        for the model)."""
+        if not self.prefs.chosen and self.included("gemini"):
+            return "gemini", GOOGLE_DEFAULT_VOICE
+        return self.prefs.engine, self.prefs.voice
 
     def update(self, **changes: Any) -> VoicePrefs:
-        data = {**self.prefs.model_dump(), **{k: v for k, v in changes.items() if v is not None}}
+        changes = {k: v for k, v in changes.items() if v is not None}
+        data = self.prefs.model_dump()
+        if "engine" in changes or "voice" in changes:
+            # They are picking: from the voice they hear now (which the Voice tab shows as
+            # theirs), and it is their choice from here on.
+            data["engine"], data["voice"] = self.speaking()
+            data["chosen"] = True
+        data.update(changes)
         if "engine" in changes and "voice" not in changes:
             data["voice"] = self.default_voice(data["engine"])
         self.prefs = VoicePrefs.model_validate(data)
@@ -485,7 +527,7 @@ class VoiceStudio:
 
     @staticmethod
     def default_voice(engine: str) -> str:
-        return {"kokoro": "af_heart", "gemini": "Puck"}.get(engine, "")
+        return {"kokoro": LOCAL_DEFAULT_VOICE, "gemini": GOOGLE_DEFAULT_VOICE}.get(engine, "")
 
     def available(self) -> dict[str, bool]:
         return {
@@ -525,13 +567,16 @@ class VoiceStudio:
         self.keys.forget(engine)
         if engine == "elevenlabs":
             self._eleven_voices = None
-        if self.prefs.engine == engine and not self.keys.get(engine):
-            self.update(engine="kokoro")  # back to the voice on this PC
+        if self.prefs.chosen and self.prefs.engine == engine and not self.available().get(engine):
+            # The voice they picked is gone with the key: back to what Pyxi starts with
+            # (Google's voice when signed in, else the voice on this PC).
+            self.update(engine="kokoro")
+            self.update(chosen=False)
         return f"The {KEY_NAMES[engine]} key was removed from this PC."
 
     @property
     def engine_name(self) -> str:
-        return self.prefs.engine
+        return self.speaking()[0]
 
     async def catalog(self) -> dict[str, list[dict[str, Any]]]:
         out: dict[str, list[dict[str, Any]]] = {
@@ -589,7 +634,14 @@ class VoiceStudio:
             if is_bengali(text):
                 return await self._bengali(text, self.prefs.speed)
             return await self.kokoro.synthesize(text, voice)
-        return await self.speak_as(self.prefs.engine, self.prefs.voice, text, tone=tone)
+        engine, own = self.speaking()
+        if engine == "gemini" and not self.keys.get("gemini") and time.monotonic() < self._rest_until:
+            # Pyxi's server is being left alone for a moment (see ``_rest_until``): the voice
+            # on this PC says the line at once, with nothing more shown.
+            if is_bengali(text):
+                return await self._bengali(text, self.prefs.speed * SPEED_BY_TONE.get(tone, 1.0))
+            engine, own = "kokoro", LOCAL_DEFAULT_VOICE
+        return await self.speak_as(engine, own, text, tone=tone)
 
     async def speak_as(
         self,
@@ -605,12 +657,6 @@ class VoiceStudio:
         bengali = is_bengali(text)
         if bengali and (engine == "kokoro" or not self.available().get(engine)):
             return await self._bengali(text, speed)
-        if engine == "gemini" and not self.keys.get("gemini") and self._taste_used():
-            # Their 15 lines in Google's voices are heard: the voice on this PC says it, with
-            # nothing sent to be refused and nothing shown as a fault.
-            if bengali:
-                return await self._bengali(text, speed)
-            return await self._kokoro("af_heart", text, speed, lang)
         try:
             if engine == "elevenlabs":
                 return await self._eleven(voice, text, speed)
@@ -621,15 +667,13 @@ class VoiceStudio:
             # (it used to read "elevenlabs voice failed (HTTP 401: {"detail": ...").
             name = {"elevenlabs": "ElevenLabs", "gemini": "Gemini"}.get(engine, engine)
             if isinstance(exc, PyxiVoiceError) and exc.code == TASTE_USED:
-                # Not a fault: the taste of Google's voices is used. The line is said by the
-                # voice on this PC, and the app shows its own offer (the `taste` event).
-                self._refused_until = time.monotonic() + REFUSED_FOR_S
-                if self.on_voice_refused is not None:
-                    try:
-                        await self.on_voice_refused(exc.message, exc.features)
-                    except Exception:
-                        log.exception("telling the app about the voice taste failed")
+                # An older server, which still counts lines: not a fault and nothing to show.
+                # The voice on this PC says the line, and that server is left alone a while.
+                self._rest_until = time.monotonic() + REFUSED_FOR_S
+                log.info("an older server refused a spoken line: the voice on this PC is speaking")
             else:
+                if engine == "gemini" and not self.keys.get("gemini") and _unreached(exc):
+                    self._rest_until = time.monotonic() + UNREACHED_FOR_S
                 msg = (
                     exc.said()
                     if isinstance(exc, PyxiVoiceError)
@@ -642,16 +686,7 @@ class VoiceStudio:
             voice = self.kokoro.config.voice
             if bengali:
                 return await self._bengali(text, speed)
-        return await self._kokoro(voice if engine == "kokoro" else "af_heart", text, speed, lang)
-
-    def _taste_used(self) -> bool:
-        """Is the taste of Google's voices known to be used up? The account's own answer
-        when there is one (so a move to Pro is heard at once); else the server's last
-        refusal, for a while."""
-        access = self.voice_access()
-        if access:
-            return access == "no"
-        return time.monotonic() < self._refused_until
+        return await self._kokoro(voice if engine == "kokoro" else LOCAL_DEFAULT_VOICE, text, speed, lang)
 
     async def _kokoro(self, voice: str, text: str, speed: float, lang: str) -> Speech:
         if voice == BENGALI_VOICE:  # Mitali chosen, but this line isn't Bengali
@@ -727,7 +762,7 @@ class VoiceStudio:
                 }
             ],
             "response_format": {"type": "audio"},
-            "generation_config": {"speech_config": [{"voice": voice or "Puck"}]},
+            "generation_config": {"speech_config": [{"voice": voice or GOOGLE_DEFAULT_VOICE}]},
         }
         async with httpx.AsyncClient(timeout=40) as client:
             r = await client.post(GEMINI_URL, headers={"x-goog-api-key": key}, json=body)
@@ -766,7 +801,7 @@ class VoiceStudio:
             r = await client.post(
                 url,
                 headers={"Authorization": f"Bearer {token}", **cloud.headers()},
-                json={"input": clean[:600], "voice": voice or "Puck", "instructions": style},
+                json={"input": clean[:600], "voice": voice or GOOGLE_DEFAULT_VOICE, "instructions": style},
             )
         if r.status_code >= 400:
             try:
@@ -782,7 +817,7 @@ class VoiceStudio:
                 r.status_code,
                 str(error.get("code") or ""),
                 str(error.get("message") or ""),
-                features=answer.get("features"),  # the taste as it now stands (with a 402)
+                features=answer.get("features"),
             )
         audio = r.content
         seconds = _wav_duration(audio)
@@ -793,14 +828,10 @@ class VoiceStudio:
     async def preview(
         self, engine: str, voice: str, speed: float | None = None, text: str | None = None
     ) -> Speech:
-        """A voice's sample line, or (``text``) a sentence the app gives: the offer card's
-        "Hear the difference" has the voice on this PC say the line a Google voice just said.
-        A given sentence never comes off the taste of Google's voices: where the server would
-        count it, nothing is spoken (the app keeps the sound it already heard)."""
+        """A voice's sample line, or (``text``) a sentence the app gives, said in that voice
+        without changing the setting."""
         said = " ".join(str(text or "").split())[:PREVIEW_MAX]
         if said:
-            if engine == "gemini" and not self.keys.get("gemini") and self.voice_access() in ("taste", "no"):
-                return Speech(text=said, wav=None)
             tone, said = split_tone(said)
             return await self.speak_as(engine, voice, said, tone=tone, speed=speed)
         sample = next(
@@ -810,8 +841,13 @@ class VoiceStudio:
         return await self.speak_as(engine, voice, line, tone="playful", speed=speed)
 
     def public(self) -> dict[str, Any]:
+        engine, voice = self.speaking()
         return {
             **self.prefs.model_dump(),
+            # The voice that speaks now: theirs if they picked one, else the one Pyxi starts
+            # with here (``chosen`` says which).
+            "engine": engine,
+            "voice": voice,
             "available": self.available(),
             # Whether a key of theirs is kept for each cloud voice. Never the key itself.
             "own_keys": self.keys.saved(),
@@ -840,6 +876,13 @@ class PyxiVoiceError(RuntimeError):
         if self.code == "voice_off":
             return f"The cloud voice isn't available right now. {tail}"
         return f"The cloud voice didn't answer, so {tail} Try again in a minute."
+
+
+def _unreached(exc: Exception) -> bool:
+    """Did the line never get an answer (no internet, the server down, too slow)?"""
+    import httpx
+
+    return isinstance(exc, httpx.TransportError)
 
 
 def _kind(exc: Exception) -> str:

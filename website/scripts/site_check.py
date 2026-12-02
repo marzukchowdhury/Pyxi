@@ -486,13 +486,13 @@ def files() -> None:
 
 
 def offer() -> None:
-    """What the pages promise about plans. Every plan has the heart of Pyxi; Google's voices, 3D
-    models, routines and integrations beyond Google come with Pro and Max; the trial and Starter
-    get one taste of each. No page may still say the trial is Pro, or that every plan does
-    everything."""
+    """What the pages promise about plans. Every plan has the heart of Pyxi, Google's voices
+    included; 3D models, routines and integrations beyond Google come with Pro and Max; the trial
+    and Starter get one taste of each. No page may still say the trial is Pro, that every plan
+    does everything, or that Google's voices are a taste or need Pro."""
     print("== the offer, as the pages state it")
     words = lambda name: re.sub(r"\s+", " ", html_text((DIST / f"{name}.html").read_text(encoding="utf-8")))  # noqa: E731
-    old = re.compile(r"(trial|days) of Pro\b|does everything|only thing that differs|differ only in|differ in one thing|Most popular", re.I)
+    old = re.compile(r"(trial|days) of Pro\b|does everything|only thing that differs|differ only in|differ in one thing|Most popular|15 spoken lines|lines in Google's voices|add Google's voices|add four things|taste of each of the four", re.I)
     for name in PAGES + HIDDEN:
         for m in old.finditer(words(name)):
             fail(f"{name}: still says {m.group(0)!r}")
@@ -501,10 +501,10 @@ def offer() -> None:
         fail(f"a script still says {m.group(0)!r}")
     pricing = words("pricing")
     must = {
-        "pricing": ["Try Pyxi free for 7 days", "In every plan", "Comes with Pro and Max", "your first 15 spoken lines", "your first build", "one routine, for its first three runs", "one connection, for 48 hours", "A taste is yours once", "$9", "$19", "$49", "$90", "$180", "$468"],
-        "index": ["Try Pyxi free for 7 days", "the trial and Starter include a taste of each"],
+        "pricing": ["Try Pyxi free for 7 days", "In every plan", "Comes with Pro and Max", "add three things", "Google's voices are in every plan", "your first build", "one routine, for its first three runs", "one connection, for 48 hours", "A taste is yours once", "$9", "$19", "$49", "$90", "$180", "$468"],
+        "index": ["Try Pyxi free for 7 days", "speaks in Google's voices", "the trial and Starter include a taste of each"],
         "faq": ["What do I get in the trial?", "What is a taste?", "What happens when a taste runs out?"],
-        "terms": ["Some features need Pro or Max", "A taste is one-time."],
+        "terms": ["answers spoken in Google's voices", "Some features need Pro or Max", "A taste is one-time."],
     }
     for name, wants in must.items():
         text = words(name)
@@ -515,7 +515,10 @@ def offer() -> None:
     plans = re.findall(r'class="tile plan[^"]*" data-plan="(\w+)"', raw)
     rows = len(re.findall(r'<span class="sip">', raw))
     print(f"   pricing: plans {plans}, {rows} tasted features in the table, {len(pricing)} characters of text")
-    if plans != ["starter", "pro", "max"] or rows != 4:
+    in_every = raw.split("Comes with Pro and Max", 1)[0]
+    if "<th scope=\"row\">Google's voices" not in in_every:
+        fail("pricing: Google's voices are not listed under In every plan")
+    if plans != ["starter", "pro", "max"] or rows != 3:
         fail(f"pricing: plans {plans}, tasted rows {rows}")
 
 

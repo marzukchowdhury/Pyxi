@@ -135,3 +135,17 @@ def test_settings_round_trip_and_the_brain_says_it_cant_see(settings):
     asyncio.run(turn())
     notes = [e["message"] for e in rec.events if e["type"] == "notice"]
     assert notes == ["Bitwarden is private, so I can't see that window."]
+
+
+def test_a_bank_whose_name_ends_in_bank_or_has_no_bank_in_it_is_private(reader):
+    """Live, 1 December: a page titled "Accounts | <Name>bank" was read out, balances and all."""
+    for title in (
+        "Accounts | Northbank — Mozilla Firefox",
+        "Sign in - Harbour Credit Union - Google Chrome",
+        "Summary - PayPal — Mozilla Firefox",
+        "Wealthsimple | Home - Google Chrome",
+        "EasyWeb Login - Microsoft Edge",
+    ):
+        assert reader.is_excluded(WindowInfo(title, "firefox.exe")), title
+    for title in ("Burbank weather - Google Search", "Thames Embankment walk - Maps", "Banksy prints - Shop"):
+        assert reader.is_excluded(WindowInfo(title, "firefox.exe")) is None, title

@@ -3,7 +3,7 @@ import { afterDeclined, afterShown, dayKey, mayOffer, nextOffer, NO_MEMORY, OFFE
 import type { Features } from "./protocol";
 
 const FRESH: Features = {
-  cloud_voice: { access: "taste", left: 15, of: 15, unit: "lines" },
+  cloud_voice: { access: "yes" }, // in every plan: never a taste, never offered
   models_3d: { access: "taste", left: 1, of: 1, unit: "builds" },
   routines: { access: "taste", left: 3, of: 3, unit: "runs", bound: false },
   integrations: { access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null },
@@ -11,14 +11,16 @@ const FRESH: Features = {
 const gone = (message = "") => ({ access: "no" as const, why: "taste_used" as const, message });
 const trial = (features: Features = FRESH) => ({ signed_in: true, plan: "trial", status: "trial", features });
 const pro = { signed_in: true, plan: "pro", status: "active", features: { cloud_voice: { access: "yes" }, models_3d: { access: "yes" }, routines: { access: "yes" }, integrations: { access: "yes" } } as Features };
-const voiceGone = trial({ ...FRESH, cloud_voice: gone() });
+const modelGone = trial({ ...FRESH, models_3d: gone() });
+// What a server from before sent once 15 lines were heard: the app must not make an offer of it.
+const oldVoiceGone = trial({ ...FRESH, cloud_voice: gone("You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.") });
 
 const STILL: Stillness = { connected: true, state: "idle", speaking: false, listening: false, jobs: 0, asks: 0, guiding: false, touring: false };
 const DAY = 86_400_000;
 const NOON = new Date(2026, 11, 1, 12, 0, 0).getTime(); // 1 December 2026, midday on this PC
 const memory = (m: Partial<OfferMemory> = {}): OfferMemory => ({ ...NO_MEMORY, who: "sam@example.com", ...m });
 const ask = (a: Partial<Parameters<typeof nextOffer>[0]> = {}) =>
-  nextOffer({ waiting: ["cloud_voice"], memory: memory(), account: voiceGone, quietFor: QUIET_MS, finished: true, showing: false, now: NOON, ...a });
+  nextOffer({ waiting: ["models_3d"], memory: memory(), account: modelGone, quietFor: QUIET_MS, finished: true, showing: false, now: NOON, ...a });
 
 describe("an offer comes only after Pyxi has finished", () => {
   it("is quiet only when nothing at all is under way", () => {
@@ -37,7 +39,7 @@ describe("an offer comes only after Pyxi has finished", () => {
   });
 
   it("waits for the quiet to have lasted, and for something to have finished", () => {
-    expect(ask()).toBe("cloud_voice");
+    expect(ask()).toBe("models_3d");
     expect(ask({ quietFor: QUIET_MS - 1 })).toBeNull();
     expect(ask({ quietFor: 0 })).toBeNull();
     expect(ask({ finished: false })).toBeNull(); // nothing has finished: a card never opens the conversation
@@ -48,41 +50,59 @@ describe("an offer comes only after Pyxi has finished", () => {
 
 describe("a taste has fully worked before its offer", () => {
   it("offers only for a taste that is used up", () => {
-    expect(ask({ account: trial() })).toBeNull(); // 15 lines still to hear: nothing is offered
-    expect(ask({ account: trial({ ...FRESH, cloud_voice: { access: "taste", left: 1, of: 15, unit: "lines" } }) })).toBeNull();
+    expect(ask({ account: trial() })).toBeNull(); // the build is still to try: nothing is offered
     expect(ask({ waiting: ["routines"], account: trial({ ...FRESH, routines: { access: "taste", left: 1, of: 3, unit: "runs", bound: true } }) })).toBeNull();
     expect(ask({ waiting: ["routines"], account: trial({ ...FRESH, routines: gone() }) })).toBe("routines");
-    expect(usedUp(voiceGone, "cloud_voice")).toBe(true);
-    expect(usedUp(voiceGone, "models_3d")).toBe(false);
-    expect(usedUp(trial({ ...FRESH, cloud_voice: { access: "taste", left: 0, of: 15, unit: "lines" } }), "cloud_voice")).toBe(true);
+    expect(usedUp(modelGone, "models_3d")).toBe(true);
+    expect(usedUp(modelGone, "routines")).toBe(false);
+    expect(usedUp(trial({ ...FRESH, routines: { access: "taste", left: 0, of: 3, unit: "runs", bound: true } }), "routines")).toBe(true);
   });
 
   it("sees a taste run out between two looks at the account, and nothing else", () => {
-    expect(ranOut(trial(), voiceGone)).toEqual(["cloud_voice"]);
+    expect(ranOut(trial(), modelGone)).toEqual(["models_3d"]);
     expect(ranOut(trial(), trial({ ...FRESH, models_3d: gone(), routines: gone() }))).toEqual(["models_3d", "routines"]);
-    expect(ranOut(trial(), trial({ ...FRESH, cloud_voice: { access: "taste", left: 4, of: 15, unit: "lines" } }))).toEqual([]); // used, not used up
-    expect(ranOut(voiceGone, voiceGone)).toEqual([]); // it was gone already: no card on every refresh
-    expect(ranOut(null, voiceGone)).toEqual([]); // the app has just started: nothing ran out in front of it
+    expect(ranOut(trial(), trial({ ...FRESH, routines: { access: "taste", left: 1, of: 3, unit: "runs", bound: true } }))).toEqual([]); // used, not used up
+    expect(ranOut(modelGone, modelGone)).toEqual([]); // it was gone already: no card on every refresh
+    expect(ranOut(null, modelGone)).toEqual([]); // the app has just started: nothing ran out in front of it
     expect(ranOut(trial(), pro)).toEqual([]); // they paid
     const over = { signed_in: true, plan: "none", status: "ended", features: Object.fromEntries(Object.keys(FRESH).map((f) => [f, { access: "no", why: "no_plan", message: "Choose a plan to carry on." }])) as Features };
     expect(ranOut(trial(), over)).toEqual([]); // the trial ending is not a taste running out
   });
 
   it("goes past a card whose taste is not used up to one whose is", () => {
-    expect(ask({ waiting: ["models_3d", "cloud_voice"] })).toBe("cloud_voice");
+    expect(ask({ waiting: ["routines", "models_3d"] })).toBe("models_3d");
+  });
+});
+
+describe("Google's voices are in every plan: nothing is ever offered for them", () => {
+  it("has no card, no words and no place in what is remembered", () => {
+    expect(OFFER_KINDS).toEqual(["models_3d", "routines", "integrations", "trial"]);
+    expect(Object.keys(OFFER_WORDS).sort()).toEqual(["integrations", "models_3d", "routines", "trial"]);
+    expect(JSON.stringify(OFFER_WORDS)).not.toMatch(/Hear the difference|voice/i);
+    // A memory kept by an app from before, with the voice's card in it: those entries are dropped.
+    const before = { who: "sam@example.com", shown: { cloud_voice: "2026-11-30", routines: "2026-11-30" }, declined: { cloud_voice: 5 }, ran_out: ["cloud_voice", "routines"], trial: [] };
+    expect(readMemory(before, "sam@example.com")).toEqual({ who: "sam@example.com", shown: { routines: "2026-11-30" }, declined: {}, ran_out: ["routines"], trial: [] });
+  });
+
+  it("makes no offer when an older server says the voice's lines are used", () => {
+    expect(ranOut(trial(), oldVoiceGone)).toEqual([]);
+    expect(ranOut(trial({ ...FRESH, cloud_voice: { access: "taste", left: 1, of: 15, unit: "lines" } }), oldVoiceGone)).toEqual([]);
+    for (const kind of OFFER_KINDS) if (kind !== "trial") expect(usedUp(oldVoiceGone, kind)).toBe(false);
+    expect(ask({ account: oldVoiceGone, waiting: [...OFFER_KINDS].filter((k) => k !== "trial") })).toBeNull();
+    expect(weekRows({ since: 0, account: oldVoiceGone })).toEqual([]);
   });
 });
 
 describe("at most once a day for each feature", () => {
   it("does not show a card twice on one day, and may the day after", () => {
-    const shown = afterShown(memory(), "cloud_voice", NOON);
-    expect(mayOffer("cloud_voice", shown, NOON + 1)).toBe(false);
-    expect(mayOffer("cloud_voice", shown, new Date(2026, 11, 1, 23, 59).getTime())).toBe(false);
-    expect(mayOffer("cloud_voice", shown, new Date(2026, 11, 2, 0, 1).getTime())).toBe(true);
+    const shown = afterShown(memory(), "models_3d", NOON);
+    expect(mayOffer("models_3d", shown, NOON + 1)).toBe(false);
+    expect(mayOffer("models_3d", shown, new Date(2026, 11, 1, 23, 59).getTime())).toBe(false);
+    expect(mayOffer("models_3d", shown, new Date(2026, 11, 2, 0, 1).getTime())).toBe(true);
     expect(ask({ memory: shown })).toBeNull();
     // each feature has its own day
-    expect(mayOffer("models_3d", shown, NOON + 1)).toBe(true);
-    expect(ask({ memory: shown, waiting: ["cloud_voice", "models_3d"], account: trial({ ...FRESH, cloud_voice: gone(), models_3d: gone() }) })).toBe("models_3d");
+    expect(mayOffer("routines", shown, NOON + 1)).toBe(true);
+    expect(ask({ memory: shown, waiting: ["models_3d", "routines"], account: trial({ ...FRESH, models_3d: gone(), routines: gone() }) })).toBe("routines");
   });
 
   it("counts a day as the day on this PC", () => {
@@ -135,11 +155,11 @@ describe("Pro, Max and invite-code testers never see any of it", () => {
     expect(ask({ account: { signed_in: true, plan: "trial", status: "trial" }, waiting: everything })).toBeNull(); // an older server: no features
     expect(ask({ account: { signed_in: false, plan: "trial", status: "trial", features: FRESH }, waiting: everything })).toBeNull();
     // even if a server slipped and sent a Pro account spent tastes
-    expect(ask({ account: { ...pro, features: { ...FRESH, cloud_voice: gone() } }, waiting: everything })).toBeNull();
+    expect(ask({ account: { ...pro, features: { ...FRESH, models_3d: gone() } }, waiting: everything })).toBeNull();
     expect(offerable(pro)).toBe(false);
     expect(offerable(null)).toBe(false);
-    expect(usedUp(pro, "cloud_voice")).toBe(false);
-    expect(ranOut(trial(), { ...pro, features: { ...FRESH, cloud_voice: gone() } })).toEqual([]);
+    expect(usedUp(pro, "models_3d")).toBe(false);
+    expect(ranOut(trial(), { ...pro, features: { ...FRESH, models_3d: gone() } })).toEqual([]);
   });
 });
 
@@ -174,12 +194,11 @@ describe("the week, in real numbers only", () => {
       turns: [{ ts: secs(0.1) }, { ts: secs(1) }, { ts: secs(4.9) }, { ts: secs(9) }, { ts: secs(2), error: "carried into the next turn" }],
       audit: [{ ts: secs(1), kind: "sent" }, { ts: secs(2), kind: "wrote", undone: true }, { ts: secs(2), kind: "undid" }, { ts: secs(3), kind: "booked" }, { ts: secs(20), kind: "sent" }],
       since,
-      account: trial({ ...FRESH, cloud_voice: { access: "taste", left: 3, of: 15, unit: "lines" }, models_3d: gone(), routines: { access: "taste", left: 1, of: 3, unit: "runs", bound: true } }),
+      account: trial({ ...FRESH, models_3d: gone(), routines: { access: "taste", left: 1, of: 3, unit: "runs", bound: true } }),
     });
     expect(rows).toEqual([
       { figure: "3", label: "questions answered" },
       { figure: "2", label: "things done for you" },
-      { figure: "12", label: "lines in Google's voices" },
       { figure: "1", label: "3D model built" },
       { figure: "2", label: "routine runs" },
     ]);
@@ -208,7 +227,6 @@ describe("the week, in real numbers only", () => {
 
 describe("the words", () => {
   it("gives each card one way in and one way out, and the founder's titles", () => {
-    expect(OFFER_WORDS.cloud_voice).toMatchObject({ title: "Hear the difference.", yes: "Keep this voice" });
     expect(OFFER_WORDS.models_3d).toMatchObject({ title: "Yours to keep.", yes: "Build the next one" });
     expect(OFFER_WORDS.routines.yes).toBe("Keep it running");
     expect(OFFER_WORDS.trial.title).toBe("Your week with Pyxi.");

@@ -1289,6 +1289,14 @@ class JobManager:
             if isinstance(ref, dict) and ref.get("app") in ledger_live.APPS:
                 live.append(ledger_live.target(str(ref["app"]), ref.get("hwnd") or None, confirm=confirm))
         google_refs = [str(g) for g in job.params.get("google") or [] if str(g).strip()]
+        # "In this file, not a separate file": the file itself is changed, with a copy of how
+        # it was kept in Pyxi's backups (ledger_inplace.py). The tool says so when it heard
+        # them say it; a job started any other way is read from its own task.
+        from pyxi.agents import ledger_inplace
+
+        same_file = job.params.get("in_place")
+        if same_file is None:
+            same_file = ledger_inplace.wants_same_file(job.task)
         try:
             result = await run_ledger(
                 job.task,
@@ -1303,6 +1311,8 @@ class JobManager:
                 progress=progress,
                 new=[n for n in job.params.get("new") or [] if isinstance(n, dict)],
                 ask_quick=ask_quick if quick is not None else None,
+                in_place=bool(same_file),
+                backups=ledger_inplace.backup_dir(self.settings.data_dir),
             )
         except ledger_live.Unreachable as exc:
             # The app went away or got busy between the look and the job. Nothing was changed,
@@ -1320,6 +1330,8 @@ class JobManager:
             "outputs": result.outputs,
             "edited": result.live,
         }
+        if result.kept:
+            job.data["same_file"] = [s.record() for s in result.kept]
         if not result.changes:
             job.status = "failed"
             job.summary = result.summary or "I couldn't make that change."
@@ -1359,9 +1371,20 @@ class JobManager:
         if result.made:  # a new file, not a copy of one: where it is, so it can be opened
             made = Path(result.made[0])
             parts.append(f"It's a new file, {made.name}, in {made.parent}.")
+        elif result.kept:
+            # Asked for in the file itself: say which it was, the file or a copy, and never
+            # the one for the other (live, 1 December: "I'll edit this open sheet directly,
+            # not save a copy", and a second copy was what was saved).
+            shown = True if job.params.get("open") else None
+            parts.extend(ledger_inplace.sentences(result.outputs, result.kept, shown))
         elif result.outputs:
             names = ", ".join(Path(o).name for o in result.outputs)
             parts.append(f"Saved as {names}, beside the original.")
+            # Nobody said either way, so it is a copy: the safe one. That the file itself can
+            # be changed is said once, the first time, and never again.
+            unsaid = job.params.get("in_place") is None and ledger_inplace.wish(job.task) is None
+            if unsaid and (offer := ledger_inplace.offer_once(self.settings.data_dir)):
+                parts.append(offer)
         if result.live:
             parts.append(f"Changed in {' and '.join(result.live)}, where it's open. I haven't saved it.")
         made = any(str(g).lower().startswith("new ") for g in job.params.get("google") or [])

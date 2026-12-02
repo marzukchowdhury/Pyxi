@@ -154,7 +154,7 @@ describe("POST /api/auth/google", () => {
       mail_access: false,
       // A trial has a taste of each paid feature (test/tastes.test.ts has the rules).
       features: {
-        cloud_voice: { access: "taste", left: 15, of: 15, unit: "lines" },
+        cloud_voice: { access: "yes" },
         models_3d: { access: "taste", left: 1, of: 1, unit: "builds" },
         routines: { access: "taste", left: 3, of: 3, unit: "runs", bound: false },
         integrations: { access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null },

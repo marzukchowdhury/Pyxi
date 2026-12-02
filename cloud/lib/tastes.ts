@@ -1,7 +1,7 @@
 // What a plan may use. Everyone gets the heart of Pyxi: asking about the screen, being shown
-// where to click, spoken answers with cards, teammates working in the background. Four things
-// come with Pro and Max only: Google's voices, 3D models, routines, and integrations beyond
-// Google. The trial and Starter get one taste of each, once per account, then it locks.
+// where to click, answers spoken in Google's voices with cards, teammates working in the
+// background. Three things come with Pro and Max only: 3D models, routines, and integrations
+// beyond Google. The trial and Starter get one taste of each, once per account, then it locks.
 //
 // A taste is counted here, on the server, against the account: a new device, a fresh install,
 // a longer trial or a plan that came and went never bring one back.
@@ -12,13 +12,17 @@ import type { Config, Who } from "./beta.js";
 import type { Store } from "./store.js";
 import { json, sha256 } from "./util.js";
 
+// "cloud_voice" (Google's voices) was once a fourth tasted feature. It is now part of every
+// plan: its key stays in what the app is told, always "yes" while Pyxi itself runs, so an app
+// from before still reads it. Nothing is counted for it and nothing refuses it.
 export const FEATURES = ["cloud_voice", "models_3d", "routines", "integrations"] as const;
 export type Feature = (typeof FEATURES)[number];
+/** The features that come with Pro and Max, and have a taste. */
+export const TASTED = ["models_3d", "routines", "integrations"] as const;
+export type Tasted = (typeof TASTED)[number];
 
 /** How big each taste is. */
 export const TASTE = {
-  /** Spoken lines in Google's voices. */
-  voiceLines: 15,
   /** 3D models built. */
   modelBuilds: 1,
   /** Runs of the one routine. */
@@ -54,7 +58,6 @@ export type Features = Record<Feature, Access>;
 
 /** What an account has used of its tastes, ever. */
 export interface TastesUsed {
-  voice: number;
   models: number;
   runs: number;
   /** True once a routine has been chosen for the taste. */
@@ -62,11 +65,10 @@ export interface TastesUsed {
   /** When the one integration was first used (ms); 0 if never. */
   integration: number;
 }
-export const NOTHING_USED: TastesUsed = { voice: 0, models: 0, runs: 0, routine: false, integration: 0 };
+export const NOTHING_USED: TastesUsed = { models: 0, runs: 0, routine: false, integration: 0 };
 
 /** The sentences a person reads when a taste is gone, exactly as the app shows them. */
-export const LOCKED: Record<Feature, string> = {
-  cloud_voice: "You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.",
+export const LOCKED: Record<Tasted, string> = {
   models_3d: "You've built your free 3D model. More come with Pro and Max.",
   routines: "Your routine has had its three free runs. Routines come with Pro and Max.",
   integrations: "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max.",
@@ -82,11 +84,12 @@ const NO_PLAN = "Choose a plan to carry on.";
  * account). */
 export type Where = { plan: "trial" | "starter" | "pro" | "max" | "none"; status: "trial" | "active" | "past_due" | "ended"; stop: string } | null;
 
-/** The whole rule, as one pure function: for each paid feature, "yes", "taste" (and how much
- * is left) or "no".
+/** The whole rule, as one pure function: for each feature, "yes", "taste" (and how much is
+ * left) or "no". Google's voices are "yes" for anyone Pyxi itself still works for.
  *
  *   Pro, Max                       yes to everything
- *   trial, Starter                 a taste of each, while any of it is left; then no
+ *   trial, Starter                 Google's voices; a taste of each of the other three, while
+ *                                  any of it is left, then no
  *   payment failed, in its grace   what the plan gave: nothing is taken away while Pyxi still works
  *   payment failed, grace over     no (Pyxi itself is stopped until the card is fixed)
  *   trial over, plan ended         no (Pyxi itself is stopped until a plan is chosen)
@@ -98,12 +101,12 @@ export function entitlements(where: Where, used: TastesUsed = NOTHING_USED, now 
   if (!where) return all({ access: "yes" });
   if (where.stop || where.plan === "none") return all({ access: "no", why: "no_plan", message: NO_PLAN });
   if (where.plan === "pro" || where.plan === "max") return all({ access: "yes" });
-  const gone = (f: Feature): Access => ({ access: "no", why: "taste_used", message: LOCKED[f] });
-  const count = (f: Feature, usedUp: number, of: number, unit: "lines" | "builds" | "runs", bound?: boolean): Access =>
+  const gone = (f: Tasted): Access => ({ access: "no", why: "taste_used", message: LOCKED[f] });
+  const count = (f: Tasted, usedUp: number, of: number, unit: "builds" | "runs", bound?: boolean): Access =>
     usedUp >= of ? gone(f) : { access: "taste", left: of - Math.max(0, usedUp), of, unit, ...(bound === undefined ? {} : { bound }) };
   const ends = used.integration ? used.integration + TASTE.integrationHours * HOUR_MS : 0;
   return {
-    cloud_voice: count("cloud_voice", used.voice, TASTE.voiceLines, "lines"),
+    cloud_voice: { access: "yes" },
     models_3d: count("models_3d", used.models, TASTE.modelBuilds, "builds"),
     routines: count("routines", used.runs, TASTE.routineRuns, "runs", used.routine),
     integrations: !ends
@@ -115,7 +118,6 @@ export function entitlements(where: Where, used: TastesUsed = NOTHING_USED, now 
 }
 
 // Where the tastes are kept, per account (the Google account id, as everything else is):
-//   taste:<id>:voice        how many lines were spoken in Google's voices (a count)
 //   taste:<id>:models       how many 3D models were built (a count)
 //   taste:<id>:runs         how many times the routine ran (a count)
 //   taste:<id>:routine      which routine the taste is for (a short hash of the app's own id for it)
@@ -138,11 +140,10 @@ const boundOf = (raw: string | null): Bound | null => {
 };
 
 export async function tastesUsed(store: Store, sub: string): Promise<TastesUsed> {
-  const [voice, models, runs, routine, integration] = await Promise.all(
-    ["voice", "models", "runs", "routine", "integration"].map((w) => store.get(key(sub, w))),
+  const [models, runs, routine, integration] = await Promise.all(
+    ["models", "runs", "routine", "integration"].map((w) => store.get(key(sub, w))),
   );
   return {
-    voice: Math.max(0, Number(voice ?? 0)),
     models: Math.max(0, Number(models ?? 0)),
     runs: Math.max(0, Number(runs ?? 0)),
     routine: boundOf(routine) !== null,
@@ -161,7 +162,7 @@ export async function featuresOf(store: Store, cfg: Config, acct: AccountRecord 
 
 /** The refusal for a taste that is gone: the contract's error shape, and the features as they
  * now stand so the app need not ask again. */
-function locked(code: string, feature: Feature, message: string, features: Features): Response {
+function locked(code: string, feature: Tasted, message: string, features: Features): Response {
   return json({ error: { code, message, feature }, features }, 402);
 }
 
@@ -175,36 +176,13 @@ async function takeOne(store: Store, k: string, of: number): Promise<number> {
   return 0;
 }
 
-/** The voice, before a line is spoken (lib/speak.ts): "free" for Pro, Max and testers,
- * "counted" when the line came off the taste, or the refusal to send when the taste is gone.
- * The app then says the line with the voice on the PC and shows the offer. */
-export async function takeVoiceLine(store: Store, cfg: Config, who: Who, now = Date.now()): Promise<"free" | "counted" | Response> {
-  const acct = who.account;
-  if (!acct) return "free";
-  const where = standing(acct, cfg, now);
-  if (!where.stop && (where.plan === "pro" || where.plan === "max")) return "free";
-  const n = await takeOne(store, key(acct.sub, "voice"), TASTE.voiceLines);
-  if (n) {
-    if (n === 1) await mark(store, acct.sub, { taste: "cloud_voice" });
-    return "counted";
-  }
-  await mark(store, acct.sub, { lock: "cloud_voice" });
-  return locked("voice_taste_used", "cloud_voice", LOCKED.cloud_voice, await featuresOf(store, cfg, acct, now));
-}
-
-/** A line that was counted and then never spoken (the speech model failed) is given back. */
-export async function giveBackVoiceLine(store: Store, who: Who): Promise<void> {
-  if (who.account) await store.incr(key(who.account.sub, "voice"), -1);
-}
-
 const ID = /^[\w.:-]{8,80}$/;
-const SPENDABLE: readonly Feature[] = ["models_3d", "routines", "integrations"];
 const bad = (message: string) => json({ error: { code: "bad_taste_request", message } }, 400);
 
 /** POST /api/taste (Bearer) {"feature", "id", "item"?, "claim_only"?}: the app asks this before
  * it uses a paid feature that only it can see being used: building a 3D model, running a
- * routine, connecting or using an integration beyond Google. (The voice is counted where it
- * is spoken, lib/speak.ts, and is refused here.)
+ * routine, connecting or using an integration beyond Google. (Google's voices are part of every
+ * plan: nothing is counted for them, and asking for them here is refused.)
  *
  *   feature     "models_3d", "routines" or "integrations"
  *   id          the app's own id for this one use (8 to 80 letters, digits, - _ . :). The same
@@ -227,7 +205,7 @@ export async function taste(store: Store, cfg: Config, req: Request, who: Who | 
   // A website sign-in sees the plan and opens Stripe's pages; it uses nothing.
   if (!who || who.web) return json({ error: { code: "not_signed_in", message: "Sign in to Pyxi to carry on." } }, 401);
   const body = (await req.json().catch(() => null)) as { feature?: unknown; id?: unknown; item?: unknown; claim_only?: unknown } | null;
-  const feature = SPENDABLE.find((f) => f === body?.feature);
+  const feature = TASTED.find((f) => f === body?.feature);
   if (!feature) return bad('"feature" is "models_3d", "routines" or "integrations".');
   const id = typeof body?.id === "string" && ID.test(body.id) ? body.id : "";
   if (!id) return bad('Send an "id" for this use: 8 to 80 letters, digits or dashes.');
@@ -313,8 +291,8 @@ export async function taste(store: Store, cfg: Config, req: Request, who: Who | 
 export interface FunnelRecord {
   first?: string;
   second?: string;
-  taste?: Partial<Record<Feature, string>>;
-  lock?: Partial<Record<Feature, string>>;
+  taste?: Partial<Record<Tasted, string>>;
+  lock?: Partial<Record<Tasted, string>>;
   checkout?: string;
   paid?: string;
   paid_plan?: "starter" | "pro" | "max";
@@ -334,7 +312,7 @@ export async function funnelOf(store: Store, sub: string): Promise<FunnelRecord>
 export async function mark(
   store: Store,
   sub: string,
-  step: { active?: true; taste?: Feature; lock?: Feature; checkout?: true; paid?: "starter" | "pro" | "max" },
+  step: { active?: true; taste?: Tasted; lock?: Tasted; checkout?: true; paid?: "starter" | "pro" | "max" },
   now = Date.now(),
 ): Promise<void> {
   try {
@@ -384,7 +362,7 @@ export function funnelRange(from: unknown, to: unknown, now = Date.now()): { fro
  * any time since. Counts, and nothing else: no email, no id, nothing anyone asked. */
 export async function funnel(store: Store, accounts: Pick<AccountRecord, "sub" | "created">[], range: { from: string; to: string }) {
   const cohort = accounts.filter((a) => dayOf(a.created) >= range.from && dayOf(a.created) <= range.to);
-  const none = () => Object.fromEntries(FEATURES.map((f) => [f, 0])) as Record<Feature, number>;
+  const none = () => Object.fromEntries(TASTED.map((f) => [f, 0])) as Record<Tasted, number>;
   const out = {
     from: range.from,
     to: range.to,
@@ -402,7 +380,7 @@ export async function funnel(store: Store, accounts: Pick<AccountRecord, "sub" |
     for (const rec of page) {
       if (rec.first) out.made_a_request += 1;
       if (rec.second) out.active_on_a_second_day += 1;
-      for (const f of FEATURES) {
+      for (const f of TASTED) {
         if (rec.taste?.[f]) out.used_taste[f] += 1;
         if (rec.lock?.[f]) out.hit_lock[f] += 1;
       }

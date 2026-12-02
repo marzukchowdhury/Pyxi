@@ -258,7 +258,7 @@ export function NotesCard() {
     <>
       <svg className={`notes-ink pc-ink ${leaving ? "leaving" : ""}`} width="100%" height="100%">
         {shown.map((item) => item.rect && item.mark !== "none" && (
-          <Mark key={`${card.id}-${item.n}`} item={item} seed={hash(card.id) + item.n} from={anchors[item.n]} cardLeft={left} cardRight={cardRight} />
+          <Mark key={`${card.id}-${item.n}`} item={item} seed={hash(card.id) + item.n} from={anchors[item.n]} cardLeft={left} cardRight={cardRight} threaded={toneOf(item.n, revealed, talking, settled) === "live"} />
         ))}
         {sketches.map((s, i) => <SketchMark key={`${card.id}-s${i}`} sketch={s} seed={hash(card.id) + 97 * i} />)}
       </svg>
@@ -438,8 +438,10 @@ function hash(s: string): number {
   return h >>> 0;
 }
 
+const MAX_THREAD = 460; // px: a longer thread crosses too much of the page to follow
+
 /** The outline around what a point is about, its number, and the thread back to the card. */
-function Mark({ item, seed, from, cardLeft, cardRight }: { item: NoteItem; seed: number; from?: Pt; cardLeft: number; cardRight: number }) {
+function Mark({ item, seed, from, cardLeft, cardRight, threaded }: { item: NoteItem; seed: number; from?: Pt; cardLeft: number; cardRight: number; threaded: boolean }) {
   const r = rectToLocal(item.rect!);
   const pad = 6;
   const x = r.x - pad;
@@ -457,7 +459,11 @@ function Mark({ item, seed, from, cardLeft, cardRight }: { item: NoteItem; seed:
   const tx = leftOfFrame ? x : x + w;
   const ty = Math.min(Math.max(from?.[1] ?? y, y + 8), y + h - 8);
   const mid = (sx + tx) / 2;
-  const thread = from && (leftOfFrame || rightOfFrame) ? `M ${sx} ${from[1]} C ${mid} ${from[1]}, ${mid} ${ty}, ${tx} ${ty}` : "";
+  // Only the point being said keeps its thread, and only a short one: the number stamped on
+  // the card and on the page ties the rest. Live, 1 December: four threads at once, one of
+  // them across the whole page, read as scribble over the article and over the map.
+  const near = !!from && Math.hypot(tx - sx, ty - from[1]) <= MAX_THREAD;
+  const thread = threaded && near && (leftOfFrame || rightOfFrame) ? `M ${sx} ${from![1]} C ${mid} ${from![1]}, ${mid} ${ty}, ${tx} ${ty}` : "";
   const id = `ink-${seed}`;
   // The point's number, on the thing itself: the same stamp as on its row of the card. It sits
   // on the corner nearest the card, where the thread arrives.

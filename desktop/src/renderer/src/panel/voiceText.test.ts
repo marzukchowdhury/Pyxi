@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ENGINES, keySteps, looksLikeKey, packButton, packLine } from "./voiceText";
+import { ENGINES, INCLUDED_LINE, keySteps, looksLikeKey, OFFLINE_MARK, packButton, packLine } from "./voiceText";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Words that send someone to a settings file or a command line.
@@ -44,6 +44,8 @@ describe("the Voice tab's set-up words", () => {
     const words = [
       ...ENGINES.flatMap((e) => [e.name, e.blurb]),
       ...ENGINES.filter((e) => e.site).flatMap((e) => keySteps(e.name)),
+      INCLUDED_LINE,
+      OFFLINE_MARK,
       packButton(null, false).label,
       packButton(null, true).label,
       packLine(null, false).text,
@@ -83,5 +85,25 @@ describe("the Voice tab only speaks when a voice is pressed", () => {
     expect(previewToPlay(pressed, 5000, 0)).toBe(true);
     expect(previewToPlay(pressed, 5000, 6000)).toBe(false); // the same one again (a redraw)
     expect(previewToPlay({ at: 7000 }, 5000, 6000)).toBe(true); // the next voice pressed
+  });
+});
+
+describe("Google's voices are the normal choice, on every plan", () => {
+  it("lists Google's voices first, and the voice on this PC as the one that works offline", () => {
+    expect(ENGINES.map((e) => e.id)).toEqual(["gemini", "kokoro", "elevenlabs"]);
+    expect(ENGINES[0].blurb).toMatch(/In every plan/);
+    expect(ENGINES[1].blurb).toMatch(/^Works offline\./);
+    expect(OFFLINE_MARK).toBe("Works offline");
+    expect(INCLUDED_LINE).toMatch(/in every plan/);
+    expect(INCLUDED_LINE).toMatch(/the voice on this PC speaks instead/);
+  });
+
+  it("sells nothing in the tab: no plan mark, no count of lines, no offer", () => {
+    const words = [...ENGINES.flatMap((e) => [e.name, e.blurb]), INCLUDED_LINE, OFFLINE_MARK].join(" ");
+    expect(words).not.toMatch(/Pro\b|Max\b|Starter|trial|taste|lines? (left|to try)|15/);
+    const source = readFileSync(join(here, "VoiceStudio.tsx"), "utf8");
+    expect(source).not.toMatch(/PlanNote|ProMark|cloud_voice|tasting\(|to try|Hear the difference/);
+    // and it still plays a preview only when a voice is pressed
+    expect(source).toMatch(/previewToPlay\(preview, opened\.current, played\.current\)/);
   });
 });

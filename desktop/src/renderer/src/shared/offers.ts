@@ -13,11 +13,11 @@
 //   - Pro and Max, and people on an invite code, are never offered anything (`offerable`).
 //
 // (Only types and the pure shared/features.ts are imported: the tests load it without the app.)
-import { accessOf, type PlanFacts, standingOf, tasting } from "./features";
+import { accessOf, FEATURES, type PlanFacts, standingOf, tasting } from "./features";
 import type { FeatureId } from "./protocol";
 
 export type OfferKind = FeatureId | "trial";
-export const OFFER_KINDS: readonly OfferKind[] = ["cloud_voice", "models_3d", "routines", "integrations", "trial"];
+export const OFFER_KINDS: readonly OfferKind[] = ["models_3d", "routines", "integrations", "trial"];
 
 /** Pyxi must have been doing nothing for this long before a card comes up. */
 export const QUIET_MS = 1500;
@@ -127,7 +127,7 @@ export const offerable = tasting;
 export function ranOut(before: PlanFacts | null | undefined, after: PlanFacts | null | undefined): FeatureId[] {
   if (!before || !offerable(after)) return [];
   const out: FeatureId[] = [];
-  for (const f of ["cloud_voice", "models_3d", "routines", "integrations"] as const) {
+  for (const f of FEATURES) {
     if (standingOf(accessOf(before, f)) === "taste" && standingOf(accessOf(after, f)) === "spent") out.push(f);
   }
   return out;
@@ -196,9 +196,6 @@ export function weekRows(f: WeekFacts, capped = 0): WeekRow[] {
   }
   const done = rows(f.audit).filter((e) => (ms(e.ts) ?? 0) >= f.since && e.undone !== true && e.kind !== "undid");
   if (done.length > 0) out.push({ figure: String(done.length), label: done.length === 1 ? "thing done for you" : "things done for you" });
-  const voice = accessOf(f.account, "cloud_voice");
-  const heard = voice.access === "taste" ? voice.of - voice.left : voice.access === "no" && voice.why === "taste_used" ? 15 : 0;
-  if (heard > 0) out.push({ figure: String(heard), label: heard === 1 ? "line in Google's voices" : "lines in Google's voices" });
   if (standingOf(accessOf(f.account, "models_3d")) === "spent") out.push({ figure: "1", label: "3D model built" });
   const runs = accessOf(f.account, "routines");
   const ran = runs.access === "taste" ? runs.of - runs.left : runs.access === "no" && runs.why === "taste_used" ? 3 : 0;
@@ -225,7 +222,6 @@ export interface OfferWords {
 }
 
 export const OFFER_WORDS: Record<OfferKind, OfferWords> = {
-  cloud_voice: { tab: "Google's voices", title: "Hear the difference.", yes: "Keep this voice", no: "The PC's voice is fine" },
   models_3d: { tab: "3D models", title: "Yours to keep.", yes: "Build the next one", no: "One is enough" },
   routines: { tab: "Routines", title: "Three runs, done.", yes: "Keep it running", no: "Let it rest" },
   integrations: { tab: "Integrations", title: "48 hours, up.", yes: "Keep it connected", no: "Not now" },

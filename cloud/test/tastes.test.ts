@@ -1,6 +1,6 @@
-// What a plan may use: everyone gets the heart of Pyxi; Google's voices, 3D models, routines
-// and integrations beyond Google come with Pro and Max; the trial and Starter get one taste
-// of each, counted on the server, once per account, for good.
+// What a plan may use: everyone gets the heart of Pyxi, Google's voices included; 3D models,
+// routines and integrations beyond Google come with Pro and Max; the trial and Starter get one
+// taste of each, counted on the server, once per account, for good.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { run, signupsBodyFor } from "../admin.js";
 import { adminAccount, signIn, signInWeb, standing } from "../lib/accounts.js";
@@ -8,7 +8,7 @@ import { chat, configFromEnv, join, me, tasteRequest, wantsTaste } from "../lib/
 import { checkout, webhook } from "../lib/billing.js";
 import { speak } from "../lib/speak.js";
 import { MemoryStore } from "../lib/store.js";
-import { type Access, entitlements, FEATURES, type Features, funnelRange, LOCKED, NOTHING_USED, ONE_ONLY, TASTE, type Where } from "../lib/tastes.js";
+import { type Access, entitlements, FEATURES, type Features, funnelRange, LOCKED, NOTHING_USED, ONE_ONLY, TASTE, TASTED, type Where } from "../lib/tastes.js";
 import { as, errorOf, FakeStripe, post, type Signer, signer, STRIPE_ENV, stripeEvent, stored } from "./helpers.js";
 
 const DAY = 86_400_000;
@@ -46,6 +46,10 @@ const view = async (store: MemoryStore, token: string) =>
 const feats = async (store: MemoryStore, token: string) => (await view(store, token)).features;
 const accessOf = (f: Features) => Object.fromEntries(FEATURES.map((k) => [k, f[k].access]));
 const ALL = (a: string) => Object.fromEntries(FEATURES.map((k) => [k, a]));
+/** The trial and Starter: Google's voices, and a taste of each of the other three. */
+const TASTES = { cloud_voice: "yes", models_3d: "taste", routines: "taste", integrations: "taste" };
+/** The same, with every taste used up: the voice is still theirs. */
+const USED_UP = { cloud_voice: "yes", models_3d: "no", routines: "no", integrations: "no" };
 
 let nextId = 0;
 const useId = () => `use-${String(++nextId).padStart(6, "0")}`;
@@ -102,9 +106,8 @@ const say = (store: MemoryStore, token: string, fetchImpl: typeof fetch) => spea
 const model = (async () => new Response(JSON.stringify({ choices: [], usage: { cost: 0.01 } }), { status: 200 })) as unknown as typeof fetch;
 const ask = (store: MemoryStore, token: string) => chat(store, cfg, post("/api/v1/chat/completions", { model: MODEL, messages: [{ role: "user", content: "hi" }] }, as(token)), model);
 
-describe("the rule itself: every standing by every paid feature", () => {
+describe("the rule itself: every standing by every feature", () => {
   const where = (plan: string, status: string, stop = ""): Where => ({ plan, status, stop }) as Where;
-  const TASTES = { cloud_voice: "taste", models_3d: "taste", routines: "taste", integrations: "taste" };
 
   it("is the table the founder decided", () => {
     const table: [string, Where, Record<string, string>][] = [
@@ -125,25 +128,39 @@ describe("the rule itself: every standing by every paid feature", () => {
 
   it("a fresh taste says exactly how much there is", () => {
     expect(entitlements(where("trial", "trial"), NOTHING_USED, T0)).toEqual({
-      cloud_voice: { access: "taste", left: 15, of: 15, unit: "lines" },
+      cloud_voice: { access: "yes" },
       models_3d: { access: "taste", left: 1, of: 1, unit: "builds" },
       routines: { access: "taste", left: 3, of: 3, unit: "runs", bound: false },
       integrations: { access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null },
     });
-    expect([TASTE.voiceLines, TASTE.modelBuilds, TASTE.routineRuns, TASTE.integrationHours]).toEqual([15, 1, 3, 48]);
+    expect([TASTE.modelBuilds, TASTE.routineRuns, TASTE.integrationHours]).toEqual([1, 3, 48]);
+    expect(TASTED).toEqual(["models_3d", "routines", "integrations"]);
   });
 
   it("counts a taste down, then locks it with the sentence to show", () => {
-    const part = entitlements(where("starter", "active"), { voice: 14, models: 0, runs: 2, routine: true, integration: T0 - 47.5 * HOUR }, T0);
-    expect(part.cloud_voice).toEqual({ access: "taste", left: 1, of: 15, unit: "lines" });
+    const part = entitlements(where("starter", "active"), { models: 0, runs: 2, routine: true, integration: T0 - 47.5 * HOUR }, T0);
     expect(part.routines).toEqual({ access: "taste", left: 1, of: 3, unit: "runs", bound: true });
     expect(part.integrations).toEqual({ access: "taste", left: 1, of: 48, unit: "hours", bound: true, ends_at: new Date(T0 + HOUR / 2).toISOString() });
-    const gone = entitlements(where("trial", "trial"), { voice: 15, models: 1, runs: 3, routine: true, integration: T0 - 48 * HOUR }, T0);
-    for (const f of FEATURES) expect(gone[f]).toEqual({ access: "no", why: "taste_used", message: LOCKED[f] });
+    const gone = entitlements(where("trial", "trial"), { models: 1, runs: 3, routine: true, integration: T0 - 48 * HOUR }, T0);
+    for (const f of TASTED) expect(gone[f]).toEqual({ access: "no", why: "taste_used", message: LOCKED[f] });
+  });
+
+  it("Google's voices are everyone's: yes on every plan, whatever was used, and never a taste", () => {
+    const used = { models: 1, runs: 3, routine: true, integration: T0 - 48 * HOUR };
+    for (const [plan, status] of [["trial", "trial"], ["starter", "active"], ["starter", "past_due"], ["pro", "active"], ["max", "active"]]) {
+      expect(entitlements(where(plan, status), NOTHING_USED, T0).cloud_voice, plan).toEqual({ access: "yes" });
+      expect(entitlements(where(plan, status), used, T0).cloud_voice, plan).toEqual({ access: "yes" });
+    }
+    expect(entitlements(null).cloud_voice).toEqual({ access: "yes" });
+    // Only when Pyxi itself is stopped is the voice stopped with it.
+    expect(entitlements(where("none", "ended", "trial_ended"), NOTHING_USED, T0).cloud_voice).toMatchObject({ access: "no", why: "no_plan" });
+    // The key is still there for an app from before, which reads it.
+    expect(FEATURES).toContain("cloud_voice");
+    expect(Object.keys(LOCKED).sort()).toEqual(["integrations", "models_3d", "routines"]);
   });
 
   it("Pro and Max are yes whatever was used before, and a plan that is over is no whatever is left", () => {
-    const used = { voice: 15, models: 1, runs: 3, routine: true, integration: 1 };
+    const used = { models: 1, runs: 3, routine: true, integration: 1 };
     expect(accessOf(entitlements(where("pro", "active"), used, T0))).toEqual(ALL("yes"));
     expect(accessOf(entitlements(where("max", "active"), used, T0))).toEqual(ALL("yes"));
     const over = entitlements(where("none", "ended", "subscription_ended"), NOTHING_USED, T0);
@@ -163,7 +180,8 @@ describe("what the app is told", () => {
   it("the sign-in reply and /api/me both carry the features, inside the account", async () => {
     const store = new MemoryStore();
     const { token, account } = await signedIn(store);
-    expect(accessOf(account.features)).toEqual(ALL("taste"));
+    expect(accessOf(account.features)).toEqual(TASTES);
+    expect(account.features.cloud_voice).toEqual({ access: "yes" });
     expect(await feats(store, token)).toEqual(account.features);
   });
 
@@ -177,9 +195,10 @@ describe("what the app is told", () => {
     // It chats, and it never calls /api/taste: nothing is counted, nothing is refused.
     expect((await ask(store, token)).status).toBe(200);
     expect([...store.data.keys()].filter((k) => k.startsWith("taste:"))).toEqual([]);
-    // Its voice works for the taste, and then gets an answer it already treats as "use the PC's voice": not a 200.
+    // Its voice works, and is never refused for the plan: it reads "yes" where it read a taste.
     const net = voiceNet();
-    expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+    for (let i = 0; i < 20; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+    expect([...store.data.keys()].filter((k) => k.startsWith("taste:"))).toEqual([]);
   });
 
   it("an invite-code tester has no account, and may use everything", async () => {
@@ -192,7 +211,7 @@ describe("what the app is told", () => {
     expect(accessOf(built.features)).toEqual(ALL("yes"));
     expect((await ok(await spend(store, token, { feature: "models_3d" }))).access).toBe("yes"); // and again
     const net = voiceNet();
-    for (let i = 0; i < TASTE.voiceLines + 3; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+    for (let i = 0; i < 18; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(200);
     expect([...store.data.keys()].filter((k) => k.startsWith("taste:") || k.startsWith("fun:"))).toEqual([]);
   });
 });
@@ -210,7 +229,8 @@ describe("POST /api/taste: spending a taste", () => {
     const second = await refused(await spend(store, token, { feature: "models_3d", id: "build-0002" }));
     expect(second.error).toEqual({ code: "taste_used", message: "You've built your free 3D model. More come with Pro and Max.", feature: "models_3d" });
     expect(second.features.models_3d.access).toBe("no");
-    expect(second.features.cloud_voice.access).toBe("taste"); // the other tastes are untouched
+    expect(second.features.routines.access).toBe("taste"); // the other tastes are untouched
+    expect(second.features.cloud_voice.access).toBe("yes");
     expect(store.data.get(`taste:${SUB}:models`)).toBe("1");
   });
 
@@ -284,7 +304,7 @@ describe("POST /api/taste: spending a taste", () => {
     const { token } = await signedIn(store);
     const sent = (body: unknown) => tasteRequest(store, cfg, post("/api/taste", body, as(token)));
     for (const body of [
-      { feature: "cloud_voice", id: "line-00001" }, // the voice is counted where it is spoken
+      { feature: "cloud_voice", id: "line-00001" }, // the voice is part of every plan: there is nothing to spend
       { feature: "everything", id: "line-00001" },
       { feature: "models_3d" }, // no id
       { feature: "models_3d", id: "short" },
@@ -342,91 +362,101 @@ describe("POST /api/taste: spending a taste", () => {
   });
 });
 
-describe("the voice is counted where it is spoken", () => {
-  it("the trial hears its first 15 lines in Google's voices, then is told to use the PC's", async () => {
+describe("Google's voices are part of every plan", () => {
+  it("the trial hears every line in Google's voices: no count, no limit, no refusal", async () => {
     const store = new MemoryStore();
     const { token } = await signedIn(store);
     const net = voiceNet();
-    for (let i = 0; i < TASTE.voiceLines; i++) expect((await say(store, token, net.fetchImpl)).status, `line ${i + 1}`).toBe(200);
-    expect((await feats(store, token)).cloud_voice.access).toBe("no");
-    const res = await say(store, token, net.fetchImpl);
-    const body = await refused(res);
-    expect(body.error).toEqual({
-      code: "voice_taste_used",
-      message: "You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.",
-      feature: "cloud_voice",
-    });
-    expect(body.features.cloud_voice.access).toBe("no");
-    expect(net.asked).toBe(TASTE.voiceLines); // the sixteenth never reached the speech model
-    expect(store.data.get(`taste:${SUB}:voice`)).toBe("15");
-    expect((await ask(store, token)).status).toBe(200); // everything else carries on
+    for (let i = 0; i < 40; i++) expect((await say(store, token, net.fetchImpl)).status, `line ${i + 1}`).toBe(200);
+    expect(net.asked).toBe(40);
+    expect((await feats(store, token)).cloud_voice).toEqual({ access: "yes" });
+    // Nothing is kept for it: no count, and no step in the founder's funnel.
+    expect([...store.data.keys()].filter((k) => k.startsWith("taste:"))).toEqual([]);
+    expect(JSON.stringify([...store.data.entries()].filter(([k]) => k.startsWith("fun:")))).not.toMatch(/cloud_voice|taste|lock/);
+    expect((await ask(store, token)).status).toBe(200);
   });
 
-  it("a line that was never spoken is not counted", async () => {
-    const store = new MemoryStore();
-    const { token } = await signedIn(store);
-    const net = voiceNet();
-    net.status = 500;
-    for (let i = 0; i < 20; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(502);
-    expect((await feats(store, token)).cloud_voice).toMatchObject({ access: "taste", left: 15 });
-    // Nor one that was refused before it got that far.
-    expect((await speak(store, cfg, post("/api/v1/audio/speech", { input: "Hello.", voice: "alloy" }, as(token)), net.fetchImpl)).status).toBe(400);
-    expect((await feats(store, token)).cloud_voice).toMatchObject({ left: 15 });
-    net.status = 200;
-    expect((await say(store, token, net.fetchImpl)).status).toBe(200);
-    expect((await feats(store, token)).cloud_voice).toMatchObject({ left: 14 });
-  });
-
-  it("many lines at once never get more than fifteen", async () => {
+  it("many lines at once are all spoken", async () => {
     const store = new MemoryStore();
     const { token } = await signedIn(store);
     const net = voiceNet();
     const all = await Promise.all(Array.from({ length: 40 }, () => say(store, token, net.fetchImpl)));
-    expect(all.filter((r) => r.status === 200).length).toBe(15);
-    expect(all.filter((r) => r.status === 402).length).toBe(25);
+    expect(all.filter((r) => r.status === 200).length).toBe(40);
   });
 
-  it("someone on Pro or Max is never refused for this, and never counted", async () => {
-    for (const plan of ["pro", "max"] as const) {
+  it("a count left over from when the voice was a taste refuses nobody", async () => {
+    const store = new MemoryStore();
+    const { token } = await signedIn(store);
+    store.data.set(`taste:${SUB}:voice`, "15"); // an account that heard its 15 lines, before
+    const net = voiceNet();
+    expect((await feats(store, token)).cloud_voice).toEqual({ access: "yes" });
+    for (let i = 0; i < 5; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+    expect(store.data.get(`taste:${SUB}:voice`)).toBe("15"); // not touched either
+  });
+
+  it("every plan is the same: Starter, Pro and Max, and a card still inside its grace", async () => {
+    for (const plan of ["starter", "pro", "max"] as const) {
       const store = new MemoryStore();
       const stripe = new FakeStripe();
       const { token } = await signedIn(store);
       const net = voiceNet();
-      for (let i = 0; i < TASTE.voiceLines; i++) await say(store, token, net.fetchImpl); // the whole taste, on the trial
-      expect((await say(store, token, net.fetchImpl)).status).toBe(402);
       await pay(store, stripe, token, plan);
       for (let i = 0; i < 40; i++) expect((await say(store, token, net.fetchImpl)).status, `${plan} line ${i + 1}`).toBe(200);
-      expect(store.data.get(`taste:${SUB}:voice`)).toBe("15");
-      // A card that is failing, still inside its grace: nothing is taken away.
+      expect((await feats(store, token)).cloud_voice).toEqual({ access: "yes" });
       await pay(store, stripe, token, plan, "past_due");
       expect((await view(store, token)).status).toBe("past_due");
       expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+      expect([...store.data.keys()].filter((k) => k.startsWith("taste:"))).toEqual([]);
     }
   });
 
-  it("Starter has the same taste as the trial, not a new one", async () => {
+  it("what it costs is still counted against the allowance, and a line never spoken costs nothing", async () => {
     const store = new MemoryStore();
-    const stripe = new FakeStripe();
     const { token } = await signedIn(store);
     const net = voiceNet();
-    for (let i = 0; i < 10; i++) await say(store, token, net.fetchImpl);
-    await pay(store, stripe, token, "starter");
-    expect((await feats(store, token)).cloud_voice).toMatchObject({ access: "taste", left: 5 });
-    for (let i = 0; i < 5; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(200);
-    expect((await refused(await say(store, token, net.fetchImpl))).error.code).toBe("voice_taste_used");
+    net.status = 500;
+    for (let i = 0; i < 5; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(502);
+    expect(store.data.get(`spend:trial:${SUB}`)).toBeUndefined();
+    expect((await speak(store, cfg, post("/api/v1/audio/speech", { input: "Hello.", voice: "alloy" }, as(token)), net.fetchImpl)).status).toBe(400);
+    net.status = 200;
+    expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+    const one = Number(store.data.get(`spend:trial:${SUB}`));
+    expect(one).toBeCloseTo(2 * cfg.voiceUsdPerSecond + (LINE.input.length / 1000) * cfg.voiceUsdPer1kChars, 9);
+    expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+    expect(Number(store.data.get(`spend:trial:${SUB}`))).toBeCloseTo(2 * one, 9);
+  });
+
+  it("the per-minute limit still holds it", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    const { token } = await signedIn(store);
+    const net = voiceNet();
+    for (let i = 0; i < cfg.speakPerMinute; i++) expect((await say(store, token, net.fetchImpl)).status).toBe(200);
+    const res = await say(store, token, net.fetchImpl);
+    expect(res.status).toBe(429);
+    expect(net.asked).toBe(cfg.speakPerMinute);
+  });
+
+  it("when Pyxi itself is stopped the voice stops with it, in the account's own words", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    const { token } = await signedIn(store);
+    at(T0 + 8 * DAY);
+    const net = voiceNet();
+    const res = await say(store, token, net.fetchImpl);
+    expect([res.status, (await errorOf(res)).code]).toEqual([402, "trial_ended"]);
+    expect(net.asked).toBe(0);
   });
 });
 
 describe("a taste is once per account, for good", () => {
   /** Use every taste up. */
   async function useAll(store: MemoryStore, token: string) {
-    const net = voiceNet();
-    for (let i = 0; i < TASTE.voiceLines; i++) await say(store, token, net.fetchImpl);
     await ok(await spend(store, token, { feature: "models_3d" }));
     for (let i = 0; i < TASTE.routineRuns; i++) await ok(await spend(store, token, { feature: "routines", item: "routine-morning" }));
     await ok(await spend(store, token, { feature: "integrations", item: "integration-notes" }));
   }
-  const GONE = { cloud_voice: "no", models_3d: "no", routines: "no", integrations: "taste" }; // the 48 hours are still running
+  const GONE = { cloud_voice: "yes", models_3d: "no", routines: "no", integrations: "taste" }; // the 48 hours are still running
 
   it("signing in on another device, or signing out and in, brings nothing back", async () => {
     at(T0);
@@ -441,9 +471,9 @@ describe("a taste is once per account, for good", () => {
     expect((await refused(await spend(store, second.token, { feature: "models_3d" }))).error.code).toBe("taste_used");
     expect((await refused(await spend(store, second.token, { feature: "routines", item: "routine-morning" }))).error.code).toBe("taste_used");
     expect((await refused(await spend(store, second.token, { feature: "routines", item: "routine-brand-new" }))).error.code).toBe("taste_other");
-    expect((await say(store, second.token, voiceNet().fetchImpl)).status).toBe(402);
+    expect((await say(store, second.token, voiceNet().fetchImpl)).status).toBe(200); // the voice is not a taste
     at(T0 + 49 * HOUR);
-    expect(accessOf(await feats(store, second.token))).toEqual(ALL("no"));
+    expect(accessOf(await feats(store, second.token))).toEqual(USED_UP);
     // The same ids the first device used are not a way back in either.
     expect((await refused(await spend(store, second.token, { feature: "models_3d", id: "a-new-id-0001" }))).error.code).toBe("taste_used");
   });
@@ -459,11 +489,12 @@ describe("a taste is once per account, for good", () => {
     expect((await admin({ extend_trial_days: 7 })).status).toBe(200);
     const back = await view(store, token);
     expect(back.plan).toBe("trial");
-    for (const f of FEATURES) expect(back.features[f]).toMatchObject({ access: "no", why: "taste_used" });
+    for (const f of TASTED) expect(back.features[f]).toMatchObject({ access: "no", why: "taste_used" });
+    expect(back.features.cloud_voice).toEqual({ access: "yes" });
     // Erased, then the same Google account signs in again.
     expect((await admin({ erase: true })).status).toBe(200);
     const again = await signedIn(store);
-    for (const f of FEATURES) expect(again.account.features[f]).toMatchObject({ access: "no", why: "taste_used" });
+    for (const f of TASTED) expect(again.account.features[f]).toMatchObject({ access: "no", why: "taste_used" });
     expect((await refused(await spend(store, again.token, { feature: "models_3d" }))).error.code).toBe("taste_used");
   });
 
@@ -517,9 +548,10 @@ describe("a taste is once per account, for good", () => {
     await pay(store, stripe, token, "starter");
     const starter = await view(store, token);
     expect(starter.plan).toBe("starter");
-    for (const f of FEATURES) expect(starter.features[f]).toMatchObject({ access: "no", why: "taste_used" });
+    for (const f of TASTED) expect(starter.features[f]).toMatchObject({ access: "no", why: "taste_used" });
+    expect(starter.features.cloud_voice).toEqual({ access: "yes" });
     expect((await refused(await spend(store, token, { feature: "models_3d" }))).error.code).toBe("taste_used");
-    expect((await say(store, token, voiceNet().fetchImpl)).status).toBe(402);
+    expect((await say(store, token, voiceNet().fetchImpl)).status).toBe(200);
     // Moving up from Starter to Pro opens them at once.
     await pay(store, stripe, token, "pro");
     expect(accessOf(await feats(store, token))).toEqual(ALL("yes"));
@@ -547,7 +579,7 @@ describe("a taste is once per account, for good", () => {
     const b = await signedIn(store2);
     await pay(store2, stripe2, b.token, "starter");
     await pay(store2, stripe2, b.token, "starter", "past_due");
-    expect(accessOf(await feats(store2, b.token))).toEqual(ALL("taste"));
+    expect(accessOf(await feats(store2, b.token))).toEqual(TASTES);
   });
 });
 
@@ -570,10 +602,9 @@ describe("what is kept for a taste", () => {
       `taste:${SUB}:models`,
       `taste:${SUB}:routine`,
       `taste:${SUB}:runs`,
-      `taste:${SUB}:voice`,
     ]);
     const get = (what: string) => store.data.get(`taste:${SUB}:${what}`)!;
-    expect([get("models"), get("runs"), get("voice")]).toEqual(["1", "1", "1"]);
+    expect([get("models"), get("runs")]).toEqual(["1", "1"]);
     expect(JSON.parse(get("routine"))).toEqual({ item: expect.stringMatching(/^[0-9a-f]{16}$/), at: T0 });
     expect(JSON.parse(get("integration"))).toEqual({ item: expect.stringMatching(/^[0-9a-f]{16}$/), at: T0 });
     for (const [k, v] of kept) if (k.includes(":id:")) expect(v).toBe("1");
@@ -611,17 +642,17 @@ describe("the founder's funnel", () => {
     const p = [];
     for (let n = 1; n <= 5; n++) p.push(await signedIn(store, person(n)));
     for (const n of [0, 1, 2, 3]) expect((await ask(store, p[n].token)).status).toBe(200);
-    // One uses the voice and builds a model, and meets the model's lock.
+    // One hears the voice (which is no step in the funnel), builds a model, and meets the model's lock.
     await say(store, p[0].token, net.fetchImpl);
     await ok(await spend(store, p[0].token, { feature: "models_3d" }));
     await refused(await spend(store, p[0].token, { feature: "models_3d" }));
     // One makes a routine run and connects an integration.
     await ok(await spend(store, p[1].token, { feature: "routines", item: "routine-morning" }));
     await ok(await spend(store, p[1].token, { feature: "integrations", item: "integration-notes" }));
-    // Day three: three of them come back; one hears the voice out and meets its lock.
+    // Day three: three of them come back; one hears the voice a good deal, and meets no lock.
     at(T0 + 2 * DAY);
     for (const n of [0, 1, 2]) expect((await ask(store, p[n].token)).status).toBe(200);
-    for (let i = 0; i < TASTE.voiceLines + 1; i++) await say(store, p[2].token, net.fetchImpl);
+    for (let i = 0; i < 20; i++) expect((await say(store, p[2].token, net.fetchImpl)).status).toBe(200);
     // Two open the payment page; one of them pays, for Pro.
     expect((await checkout(store, cfg, post("/api/billing/checkout", { plan: "pro" }, as(p[0].token)), stripe)).status).toBe(200);
     expect((await checkout(store, cfg, post("/api/billing/checkout", { plan: "starter" }, as(p[1].token)), stripe)).status).toBe(200);
@@ -638,8 +669,8 @@ describe("the founder's funnel", () => {
       accounts_created: 5,
       made_a_request: 4,
       active_on_a_second_day: 3,
-      used_taste: { cloud_voice: 2, models_3d: 1, routines: 1, integrations: 1 },
-      hit_lock: { cloud_voice: 1, models_3d: 1, routines: 0, integrations: 0 },
+      used_taste: { models_3d: 1, routines: 1, integrations: 1 },
+      hit_lock: { models_3d: 1, routines: 0, integrations: 0 },
       checkout_started: 2,
       paid: 1,
       paid_by_plan: { starter: 0, pro: 1, max: 0 },

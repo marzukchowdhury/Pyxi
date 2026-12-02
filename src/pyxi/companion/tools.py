@@ -603,6 +603,8 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "Read one web page (a search result, a link on screen, a place's own site). ALWAYS for anything live "
         "or specific: a price, stock, a menu and its dishes, opening hours, a rating: those are on the page, "
         "never in a search snippet. If a site refuses, read the next source; don't search again. "
+        "Never for a request that needs no page (a chart of numbers they gave, a sum, a fact you know), and "
+        "for the page on their screen only when they ask about more of it than you can see. "
         "Not needed for a shop's search results: open those with quick_action open_url and every result "
         "comes back to you as a list, with its price and rating.",
         {"url": {"type": "string"}},
@@ -1207,7 +1209,11 @@ COMPANION_TOOLS += [
         "text boxes, shapes, pictures, tables and charts on a slide, moving and resizing things, "
         "backgrounds, speaker notes. Changing something already there (the table in this doc, the "
         "chart on this sheet) is this tool too: say which one in the task. A local file is saved as "
-        "a copy beside the original; Google files are edited in place. A workbook, document or deck "
+        "a copy beside the original, unless they ask for the change in the file itself ('in this "
+        "file', 'not a separate file', 'not a copy'): then put those words in the task and Ledger "
+        "changes the original, keeping a copy of how it was in Pyxi's backups. Never promise which "
+        "until the result says: a file an app has locked gets a copy. Google files are edited in "
+        "place. A workbook, document or deck "
         "that is OPEN in the Excel, Word or PowerPoint app on this PC is changed right there, live, "
         "in a few seconds and without their mouse: give `app` (and no files). Nothing is saved and "
         "no copy is made; it can do cells, formulas, totals, formatting, sorting, a pivot and a chart "

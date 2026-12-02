@@ -1,8 +1,9 @@
 """What Pro and Max add, and the taste of each the trial and Starter get (pyxi/tastes.py).
 
 The server here is pretend, and keeps the tastes the way cloud/lib/tastes.ts does: one 3D
-build, one routine for three runs, one connection beyond Google for 48 hours, 15 lines in
-Google's voices. Nothing in this file reaches the real server, a model or a voice."""
+build, one routine for three runs, one connection beyond Google for 48 hours. Google's voices
+are not a taste: they come with every plan. Nothing in this file reaches the real server, a
+model or a voice."""
 
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ RUNS_USED = "Your routine has had its three free runs. Routines come with Pro an
 ONE_ROUTINE = "Your plan includes one routine to try. More come with Pro and Max."
 ONE_CONNECTION = "Your plan includes one connection beyond Google to try. More come with Pro and Max."
 HOURS_UP = "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max."
-VOICE_USED = "You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now."
+# What a server from before Google's voices came with every plan said after 15 lines.
+OLD_VOICE_USED = "You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now."
 
 
 class TasteServer:
@@ -46,7 +48,7 @@ class TasteServer:
     def __init__(self, plan: str = "trial") -> None:
         self.plan = plan  # "trial", "starter", "pro", "max"
         self.sends_features = True  # False: a server from before tastes
-        self.voice, self.models, self.runs = 0, 0, 0
+        self.models, self.runs = 0, 0
         self.routine: str | None = None
         self.integration: tuple[str, float] | None = None
         self.ids: set[str] = set()
@@ -82,7 +84,7 @@ class TasteServer:
                 "ends_at": datetime.fromtimestamp(ends, UTC).isoformat().replace("+00:00", "Z"),
             }
         return {
-            "cloud_voice": count(self.voice, 15, "lines", VOICE_USED),
+            "cloud_voice": {"access": "yes"},  # every plan: never a taste
             "models_3d": count(self.models, 1, "builds", MODEL_USED),
             "routines": count(self.runs, 3, "runs", RUNS_USED, self.routine is not None),
             "integrations": hours,
@@ -657,12 +659,14 @@ def a_wav(seconds: float = 1.5) -> bytes:
 
 
 class VoiceServer:
-    """Pyxi's voice route: it speaks ``lines`` lines, then refuses with 402 voice_taste_used."""
+    """Pyxi's voice route. As it is now it speaks every line. ``lines``: an older server,
+    which speaks that many and then refuses with 402 voice_taste_used."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, lines: int, features: dict[str, Any]) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, lines: int | None = None, features: dict[str, Any] | None = None) -> None:
         self.asked: list[dict[str, Any]] = []
-        self.lines, self.features = lines, features
-        self.fault = False  # True: the speech model is down (a real fault, not the taste)
+        self.lines, self.features = lines, features or {}
+        self.fault = False  # True: the speech model is down
+        self.down = False  # True: no internet
         server = self
 
         class Client:
@@ -677,19 +681,21 @@ class VoiceServer:
 
             async def post(self, url: str, headers: Any = None, json: Any = None) -> httpx.Response:
                 server.asked.append(json)
+                if server.down:
+                    raise httpx.ConnectError("no route to the server")
                 if server.fault:
                     return httpx.Response(502, json={"error": {"code": "voice_failed", "message": "The cloud voice didn't answer."}})
-                if len(server.asked) <= server.lines:
+                if server.lines is None or len(server.asked) <= server.lines:
                     return httpx.Response(200, content=a_wav(), headers={"Content-Type": "audio/wav"})
-                return httpx.Response(402, json={"error": {"code": "voice_taste_used", "message": VOICE_USED, "feature": "cloud_voice"}, "features": server.features})
+                return httpx.Response(402, json={"error": {"code": "voice_taste_used", "message": OLD_VOICE_USED, "feature": "cloud_voice"}, "features": server.features})
 
         monkeypatch.setattr(httpx, "AsyncClient", Client)
 
 
 @pytest.fixture
 def voice(tmp_path, monkeypatch):
-    """A studio speaking in a Google voice through Pyxi's server, wired to an account as the
-    brain wires it, with a pretend voice on the PC."""
+    """A studio on a PC signed in to Pyxi on the trial, where nobody has picked a voice,
+    wired to an account as the brain wires it, with a pretend voice on the PC."""
     monkeypatch.setenv("PYXI_BETA", "1")
     monkeypatch.setenv("PYXI_OPENROUTER_URL", "https://api.example.com/api/v1")
     monkeypatch.setenv("OPENROUTER_API_KEY", "pyxi_test_token")
@@ -700,7 +706,6 @@ def voice(tmp_path, monkeypatch):
     rec = Recorder(hub)
     acct = Account(tmp_path, hub)
     plan = TasteServer()
-    plan.voice = 14  # one line of the fifteen is left
     acct.info = {**plan.account(), "mail_access": False}
     taste = Tastes(acct, hub, tmp_path)
     studio = VoiceStudio(VoiceConfig(), tmp_path / "models", tmp_path / "voice.json")
@@ -713,37 +718,45 @@ def voice(tmp_path, monkeypatch):
         return Speech(text=text, wav=b"RIFF-on-this-pc", duration_s=1.0)
 
     monkeypatch.setattr(studio.kokoro, "synthesize_with", kokoro)
-    studio.update(engine="gemini", voice="Achird")
-    plan.voice = 15
-    server = VoiceServer(monkeypatch, lines=1, features=plan.features())
+    server = VoiceServer(monkeypatch)
 
     class V:
         pass
 
     v = V()
-    v.studio, v.rec, v.account, v.here, v.server, v.taste = studio, rec, acct, here, server, taste
+    v.studio, v.rec, v.account, v.here, v.server, v.taste, v.plan = studio, rec, acct, here, server, taste, plan
     return v
 
 
-async def test_the_sixteenth_line_is_said_by_the_pc_voice_with_no_error(voice):
-    first = await voice.studio.synthesize("That is the last of the fifteen.")
-    assert first.wav[:4] == b"RIFF" and voice.here == [] and voice.rec.of("taste") == []
-    line = await voice.studio.synthesize("And this is the sixteenth.")
-    assert line.wav == b"RIFF-on-this-pc" and line.text == "And this is the sixteenth."  # spoken all the same
-    assert voice.here == [{"text": "And this is the sixteenth.", "voice": "af_heart"}]
+async def test_the_trial_hears_every_line_in_googles_voice_with_no_count_and_no_offer(voice):
+    assert voice.account.public()["features"]["cloud_voice"] == {"access": "yes"}
+    for n in range(40):  # far past the fifteen there used to be
+        line = await voice.studio.synthesize(f"Line {n + 1}.")
+        assert line.wav[:4] == b"RIFF" and line.wav != b"RIFF-on-this-pc"
+    assert len(voice.server.asked) == 40 and voice.here == []
+    assert {asked["voice"] for asked in voice.server.asked} == {"Sulafat"}  # nobody picked: Google's warm one
+    assert voice.rec.of("taste") == [] and voice.studio.last_error is None
+    assert voice.taste.prompt_note() and "voice" not in voice.taste.prompt_note()  # nothing for the model to refuse
+
+
+async def test_an_older_server_that_refuses_a_line_is_met_quietly(voice, monkeypatch):
+    used = {**voice.plan.features(), "cloud_voice": {"access": "no", "why": "taste_used", "message": OLD_VOICE_USED}}
+    voice.server.lines, voice.server.features = 1, used
+    first = await voice.studio.synthesize("The older server speaks this one.")
+    assert first.wav[:4] == b"RIFF" and voice.here == []
+    line = await voice.studio.synthesize("And refuses this one.")
+    assert line.wav == b"RIFF-on-this-pc" and line.text == "And refuses this one."  # spoken all the same
+    assert voice.here == [{"text": "And refuses this one.", "voice": "af_heart"}]
     assert voice.studio.last_error is None and voice.studio.public()["error"] is None  # no banner
-    [event] = voice.rec.of("taste")
-    assert (event["feature"], event["what"], event["code"], event["message"]) == ("cloud_voice", "refused", "voice_taste_used", VOICE_USED)
-    assert event["features"]["cloud_voice"] == {"access": "no", "why": "taste_used", "message": VOICE_USED}
-    assert voice.account.public()["features"]["cloud_voice"]["access"] == "no"  # passed on to the account
-    # From here the PC's voice speaks with nothing sent to be refused, and nothing said twice.
-    await voice.studio.synthesize("A seventeenth.")
-    await voice.studio.synthesize("An eighteenth.")
-    assert len(voice.server.asked) == 2 and len(voice.here) == 3 and len(voice.rec.of("taste")) == 1
-    assert voice.studio.last_error is None
-    # They move to Pro: Google's voice is asked again at once.
-    voice.account.info = {**voice.account.info, "features": {"cloud_voice": {"access": "yes"}}}
-    voice.server.lines = 99
+    assert voice.rec.of("taste") == []  # and no offer: there is nothing to sell here
+    assert voice.account.public()["features"]["cloud_voice"] == {"access": "yes"}  # the account is as it was
+    # That server is left alone for a while: the PC's voice speaks with nothing sent.
+    await voice.studio.synthesize("A third.")
+    await voice.studio.synthesize("A fourth.")
+    assert len(voice.server.asked) == 2 and len(voice.here) == 3 and voice.rec.of("taste") == []
+    # Later (the server has been brought up to date) Google's voice is asked again.
+    voice.studio._rest_until = 0.0
+    voice.server.lines = None
     back = await voice.studio.synthesize("Back in a Google voice.")
     assert back.wav[:4] == b"RIFF" and len(voice.server.asked) == 3 and len(voice.here) == 3
 
@@ -752,9 +765,14 @@ async def test_a_real_fault_of_the_cloud_voice_still_says_why(voice):
     voice.server.fault = True
     await voice.studio.synthesize("Here it is.")
     assert "didn't answer" in voice.studio.last_error and voice.rec.of("taste") == []
+    assert voice.here == [{"text": "Here it is.", "voice": "af_heart"}]
+    # The server answered, so the next line asks it again.
+    voice.server.fault = False
+    assert (await voice.studio.synthesize("And again.")).wav[:4] == b"RIFF"
+    assert len(voice.server.asked) == 2 and len(voice.here) == 1
 
 
-async def test_a_sentence_is_previewed_in_the_pc_voice_and_never_counted(voice):
+async def test_a_sentence_is_previewed_in_the_voice_asked_for(voice):
     said = "Two new emails from your professor, and one from the library."
     speech = await voice.studio.preview("kokoro", "af_heart", None, said)
     assert speech.wav == b"RIFF-on-this-pc" and speech.text == said
@@ -764,10 +782,12 @@ async def test_a_sentence_is_previewed_in_the_pc_voice_and_never_counted(voice):
     assert len(long.text) <= 300
     sample = await voice.studio.preview("kokoro", "af_heart")
     assert sample.text and sample.text != said
-    # In a Google voice the server would count it: nothing is sent, nothing is spoken.
-    quiet = await voice.studio.preview("gemini", "Achird", None, said)
-    assert quiet.wav is None and quiet.text == said and voice.server.asked == []
+    # In a Google voice it is spoken by the server like any line: nothing is held back.
+    google = await voice.studio.preview("gemini", "Achird", None, said)
+    assert google.wav[:4] == b"RIFF" and google.wav != b"RIFF-on-this-pc"
+    assert voice.server.asked[-1]["voice"] == "Achird" and voice.server.asked[-1]["input"] == said
     assert voice.rec.of("taste") == [] and voice.studio.last_error is None
+    assert voice.studio.prefs.chosen is False  # hearing a voice is not picking it
 
 
 def test_the_app_asks_for_a_sentence_and_hears_it_back(settings, monkeypatch):

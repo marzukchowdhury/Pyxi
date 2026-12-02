@@ -1452,8 +1452,8 @@ async def test_a_fault_while_opening_the_page_falls_back_to_the_address_bar(sett
     assert any("opening the extensions page went wrong" in r.getMessage() for r in caplog.records)
 
 
-async def test_add_to_firefox_opens_the_signed_add_on_in_firefox_then_pairs(settings, bundle, monkeypatch, fast):
-    model = Guide(point(4, "Add"), DONE, point(4, "Extensions"))
+def _add_to_firefox(settings, monkeypatch, model) -> tuple[Any, Cards, list[tuple[str, ...]]]:
+    """Firefox is in front and a signed add-on is published: all set for "Add to Firefox"."""
     brain = _brain(settings, model)
     started: list[tuple[str, ...]] = []
     monkeypatch.setattr(browsersetup, "front", lambda key="", open_windows=None: FIREFOX)
@@ -1463,18 +1463,131 @@ async def test_add_to_firefox_opens_the_signed_add_on_in_firefox_then_pairs(sett
         return f"{LATEST}/pyxi-firefox.xpi"
 
     monkeypatch.setattr(browsersetup, "firefox_addon", published)
-    cards = Cards(brain.hub)
+    return brain, Cards(brain.hub), started
+
+
+def _codes(cards: Cards) -> list[dict]:
+    return [e for e in cards.events if e["type"] == "browser" and e.get("code")]
+
+
+async def test_add_to_firefox_is_one_walk_through_with_the_code_there_from_the_start(settings, bundle, monkeypatch, fast):
+    """Live, 1 December: the walk-through ended at Add, then pointed at the add-on's code box
+    for a code nobody had, and stopped when the person went to look for one in Settings."""
+    model = Guide(
+        point(4, "Add"),
+        point(3, "Pyxi in your browser"),
+        point(1, "Code box", action="type", text="Ctrl+V"),
+        point(4, "Connect"),
+    )
+    brain, cards, started = _add_to_firefox(settings, monkeypatch, model)
     flow = asyncio.ensure_future(browsersetup.setup(brain, "firefox"))
     await _until(lambda: brain._guide is not None and brain._guide.label == "Add")
     assert started == [(FIREFOX[1], f"{LATEST}/pyxi-firefox.xpi")]  # in Firefox, whatever the default browser is
     assert brain.said[0] == "Firefox is asking whether to add Pyxi. Press Add."
     assert not browsersetup.folder("firefox").exists()  # nothing to load by hand
+
+    # The code exists before the first step: on Pyxi's card, in Settings, and copied.
+    (told,) = _codes(cards)
+    code = told["code"]
+    assert told["card"] is True and told["expires_in"] == 300 and told["setup"]["running"] is True
+    assert browsersetup.CLIP["text"] == code
+    # The model is given the real steps, and the first is a click on Add.
+    asked = model.asked[0]
+    assert "action 'click' on the button itself, never action 'look'" in asked
+    assert "not paired yet. That is expected" in asked and "never say you can't tell" in asked
+    assert f"The code is {code}" in asked and "text 'Ctrl+V'" in asked and "click on 'Connect'" in asked
+    assert "never send me to Settings" in asked
+    assert "Don't call guide with done=true yourself" in asked
+    assert brain._guide.action == "click" and brain._guide.step == 1
+
     await brain.guide_clicked("clicked")
-    await _until(lambda: brain._guide is not None and brain._guide.label == "Extensions")
+    await _until(lambda: brain._guide is not None and brain._guide.label == "Pyxi in your browser")
+    await brain.guide_clicked("clicked")
+    await _until(lambda: brain._guide is not None and brain._guide.action == "type")
+    assert len(_codes(cards)) == 1  # the same code all the way: no second one to mix it up with
+
+    # Firefox pairs. Pyxi sees it itself: nobody had to say done.
     PretendBrowser(brain.browser, name="Firefox")
     await asyncio.wait_for(flow, 10)
     assert brain.said[-1] == "Firefox is connected. Ask me to do something in a tab."
+    assert brain._guide is None and not brain._browser_setup
+    ended = [e for e in cards.events if e["type"] == "guide"][-1]
+    assert ended["active"] is False and ended["finished"] is True
+    last = [e for e in cards.events if e["type"] == "browser"][-1]
+    assert last["connected"] and not last.get("code") and last["setup"]["running"] is False  # the card goes
+    assert browsersetup.CLIP["text"] == "what I had copied"  # and their own copied text is back
     assert not any("developer mode" in e.get("message", "") for e in cards.events)  # not Firefox's business
+    assert not any("show me a code" in e.get("message", "") for e in cards.events)  # nobody is sent to Settings
+
+
+async def test_a_first_step_that_only_looks_is_asked_for_again_as_a_click(settings, bundle, monkeypatch, fast):
+    """Live: step 1 was "look at the Firefox add-on prompt", with the Add button right there."""
+    model = Guide(point(2, "Firefox add-on prompt", action="look"), point(4, "Add"))
+    brain, _cards, _ = _add_to_firefox(settings, monkeypatch, model)
+    flow = asyncio.ensure_future(browsersetup.setup(brain, "firefox"))
+    await _until(lambda: brain._guide is not None and brain._guide.label == "Add")
+    assert brain._guide.action == "click" and brain._guide.step == 1  # the click is step 1, not step 2
+    assert "That step was a 'look'" in model.asked[1] and "action 'click'" in model.asked[1]
+    assert len(model.asked) == 2  # asked once, not over and over
+    PretendBrowser(brain.browser, name="Firefox")
+    await asyncio.wait_for(flow, 10)
+    assert brain.said[-1] == "Firefox is connected. Ask me to do something in a tab."
+
+
+async def test_a_model_that_keeps_to_look_is_not_asked_a_third_time(settings, bundle, monkeypatch, fast):
+    model = Guide(point(2, "Firefox add-on prompt", action="look"))  # then only "Okay."
+    brain, _cards, _ = _add_to_firefox(settings, monkeypatch, model)
+    flow = asyncio.ensure_future(browsersetup.setup(brain, "firefox"))
+    await _until(lambda: len(model.asked) == 2 and brain._guide is not None)
+    assert brain._guide.label == "Firefox add-on prompt"  # the step that was there stays, rather than none
+    PretendBrowser(brain.browser, name="Firefox")
+    await asyncio.wait_for(flow, 10)
+    assert len(model.asked) == 2
+
+
+async def test_a_walk_through_they_leave_keeps_the_code_copied_and_says_where_it_goes(settings, bundle, monkeypatch, fast):
+    """Live: the small panel closed, the guide said "I'll stop guiding here", and the person
+    was left to find a code. Now the code they already have still works, and they are told."""
+    model = Guide(point(4, "Add"))
+    brain, cards, _ = _add_to_firefox(settings, monkeypatch, model)
+    flow = asyncio.ensure_future(browsersetup.setup(brain, "firefox"))
+    await _until(lambda: brain._guide is not None and brain._guide.label == "Add")
+    code = _codes(cards)[0]["code"]
+    brain._guide = None  # the guide stops: they closed the pointer, or it lost its way
+    await asyncio.wait_for(flow, 10)
+    assert not brain._browser_setup
+    notice = [e["message"] for e in cards.events if e["type"] == "notice"][-1]
+    assert notice == f"Your code is {code}, and it is still copied. Click the Pyxi button in Firefox's toolbar, paste it in the box and press Connect."
+    assert browsersetup.CLIP["text"] == code  # not taken back while they still need it
+    assert len(_codes(cards)) == 1 and "show me a code" not in notice
+    said = len(brain.said)
+    PretendBrowser(brain.browser, name="Firefox")  # they paste it after all
+    await _until(lambda: len(brain.said) > said)
+    assert brain.said[-1] == "Firefox is connected. Ask me to do something in a tab."
+
+
+async def test_a_model_that_says_done_early_does_not_start_a_second_pairing(settings, bundle, monkeypatch, fast):
+    model = Guide(point(4, "Add"), DONE)
+    brain, cards, _ = _add_to_firefox(settings, monkeypatch, model)
+    flow = asyncio.ensure_future(browsersetup.setup(brain, "firefox"))
+    await _until(lambda: brain._guide is not None and brain._guide.label == "Add")
+    await brain.guide_clicked("clicked")  # the model calls done=true, though nothing is paired
+    await asyncio.wait_for(flow, 10)
+    assert len(_codes(cards)) == 1 and len(model.asked) == 2  # no second code, no "now pair" turn
+    assert not brain.browser.connected and "is connected" not in " ".join(brain.said)
+
+
+async def test_nothing_pairs_without_the_code_being_typed_into_the_add_on(settings, bundle, monkeypatch, fast):
+    """The code is shown and copied for them, never used for them: the brain still only
+    pairs an extension that proves it knows the code (pyxi/browserlink.py)."""
+    model = Guide(point(4, "Add"))
+    brain, _cards, _ = _add_to_firefox(settings, monkeypatch, model)
+    flow = asyncio.ensure_future(browsersetup.setup(brain, "firefox"))
+    await _until(lambda: brain._guide is not None and brain._guide.label == "Add")
+    assert not brain.browser.connected and brain.browser.public()["browsers"] == []
+    assert brain.browser._code is not None and brain.browser._code[2] == 0  # made, and not tried by anyone
+    flow.cancel()
+    await asyncio.gather(flow, return_exceptions=True)
 
 
 @pytest.mark.parametrize(
@@ -1573,7 +1686,7 @@ async def test_connect_browser_only_puts_up_a_card_and_the_user_starts_it(settin
 
 async def test_the_card_for_firefox_says_what_will_really_happen(settings, monkeypatch, setups):
     monkeypatch.setattr(browsersetup, "front", lambda key="", open_windows=None: FIREFOX)
-    for state, says in (("yes", "Firefox asks you to add it, then you type a code."), ("no", "That one lasts until Firefox closes.")):
+    for state, says in (("yes", "Firefox asks you to add it, then you paste a code Pyxi has copied for you."), ("no", "That one lasts until Firefox closes.")):
         monkeypatch.setattr(browsersetup, "_addon", (time.monotonic(), state, XPI if state == "yes" else ""))
         brain = _brain(settings)
         cards = Cards(brain.hub, answer=False)
@@ -1764,7 +1877,7 @@ async def test_firefox_is_only_offered_once_a_signed_add_on_is_published(setting
     await _offered(brain)
     await asyncio.sleep(0.05)
     assert cards.asked == ["Set up Pyxi in Firefox, so it can work in your own tabs?"]
-    assert "Firefox asks you to add it, then you type a code." in cards.card()["reason"]
+    assert "Firefox asks you to add it, then you paste a code Pyxi has copied for you." in cards.card()["reason"]
     assert setups == ["firefox"] and note is None
 
 

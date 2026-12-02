@@ -748,8 +748,12 @@ class Workbook(WorkbookExtras):
             ws.append(list(row))
         return f"Added sheet {ws.title}"
 
-    def save(self) -> Path:
-        if getattr(self, "fresh", False):  # built from nothing: saved under its own name
+    def save(self, to: Path | None = None) -> Path:
+        """``to``: the exact file to write (ledger_inplace.py, on its way into the original's
+        place). Without it, a copy beside the original, as always."""
+        if to is not None:
+            out = to
+        elif getattr(self, "fresh", False):  # built from nothing: saved under its own name
             self.path.parent.mkdir(parents=True, exist_ok=True)
             out = unique_path(self.path.parent, self.path.name)
         else:
@@ -1187,8 +1191,8 @@ class WordDoc(WordExtras):
         p._p.getparent().remove(p._p)
         return f"Removed paragraph {op['i']}"
 
-    def save(self) -> Path:
-        out = unique_path(out_dir_for(self.path), edited_name(self.path, ".docx"))
+    def save(self, to: Path | None = None) -> Path:
+        out = to or unique_path(out_dir_for(self.path), edited_name(self.path, ".docx"))
         self.doc.save(str(out))
         return out
 
@@ -1332,8 +1336,8 @@ class Deck(DeckExtras):
         self._slide(op).notes_slide.notes_text_frame.text = str(op.get("text") or "")
         return f"Wrote speaker notes on slide {op.get('slide')}"
 
-    def save(self) -> Path:
-        out = unique_path(out_dir_for(self.path), edited_name(self.path, ".pptx"))
+    def save(self, to: Path | None = None) -> Path:
+        out = to or unique_path(out_dir_for(self.path), edited_name(self.path, ".pptx"))
         self.prs.save(str(out))
         return out
 
@@ -2902,6 +2906,9 @@ class LedgerResult:
     built: dict[str, list[str]] = field(default_factory=dict)
     made: list[str] = field(default_factory=list)  # outputs that are new files, not copies
     kind: str = ""  # "deck" for a new deck (deck_build.py): its problems are notes, not failed edits
+    # Files they asked to have changed themselves, not as a copy (ledger_inplace.Saved): which
+    # were, and for one that couldn't be, the copy the change is in and why.
+    kept: list[Any] = field(default_factory=list)
 
 
 def parse_edits(text: str) -> dict[str, Any]:
@@ -3075,6 +3082,8 @@ async def _run_ledger(
     new: list[dict[str, Any]] | None = None,
     new_dir: Path | None = None,
     ask_quick: Ask | None = None,
+    in_place: bool = False,
+    backups: Path | None = None,
 ) -> LedgerResult:
     began = time.perf_counter()
     deck = next((n for n in new or [] if str(n.get("kind") or "") == "pptx"), None)
@@ -3365,6 +3374,14 @@ async def _run_ledger(
         t = targets[i]
         if getattr(t, "live", False):
             result.live.append(t.title)  # changed where it's open; saving is theirs to do
+        elif in_place and backups is not None and i in sources and i not in fresh:
+            # They asked for the change in the file itself: a safety copy of it first, then
+            # the changed file in its place, or a copy and the reason (ledger_inplace.py).
+            from pyxi.agents import ledger_inplace
+
+            saved = await asyncio.to_thread(ledger_inplace.save, t, sources[i], backups)
+            result.kept.append(saved)
+            result.outputs.append(str(saved.path))
         elif hasattr(t, "save"):
             result.outputs.append(str(await asyncio.to_thread(t.save)))
             if i in fresh:

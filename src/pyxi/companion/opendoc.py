@@ -441,7 +441,11 @@ def _open_programs() -> list[str]:
         return []
 
 
-def _locate(brain: Any, kinds: tuple[str, ...]) -> Found:
+def _locate(brain: Any, kinds: tuple[str, ...], originals: bool = False) -> Found:
+    """``originals``: they said "this file, not a separate file", so a copy Ledger made
+    ("sales (edited by Pyxi).xlsx") is not what they mean while the file it was made from
+    is open beside it. Such a copy is left out of the app's list and of the tabs, and the
+    two are then not something to ask about."""
     lately = saved_lately(brain, kinds)
     ctx = getattr(brain, "_ctx", None)
     front = getattr(ctx, "window", None)
@@ -452,6 +456,11 @@ def _locate(brain: Any, kinds: tuple[str, ...]) -> Found:
         return Found(web=front_title)
     process = str(getattr(front, "process", "") or "")
     records = [p for p in app_records(process) if p.suffix.lower() in kinds] if process else []
+    from pyxi.agents import ledger_inplace
+
+    if originals:
+        keep = ledger_inplace.without_copies([p.name for p in records])
+        records = [p for p in records if p.name in keep]
     seen = ""
 
     def where(name: str) -> Found | None:
@@ -485,6 +494,9 @@ def _locate(brain: Any, kinds: tuple[str, ...]) -> Found:
                 if not any(k.name.casefold().endswith(t.name.casefold()) for k in kept):
                     kept.append(t)
             tabs = kept or [max(tabs, key=lambda t: len(t.name))]
+        if originals and len(tabs) > 1:
+            keep = ledger_inplace.without_copies([t.name for t in tabs])
+            tabs = [t for t in tabs if t.name in keep]
         if tabs:
             tab = active_tab(tabs, ctx) if not tabs[0].guess or len(tabs) == 1 else None
             if tab is None:
@@ -525,6 +537,17 @@ def _locate(brain: Any, kinds: tuple[str, ...]) -> Found:
 async def locate(brain: Brain, kinds: tuple[str, ...] = ALL) -> Found:
     """The file of the document they are looking at, or why it could not be told (see Found)."""
     return await asyncio.to_thread(_locate, brain, kinds)
+
+
+async def find_original(brain: Brain, kinds: tuple[str, ...] = ALL) -> Path | None:
+    """`find`, for "this file, not a separate file": between a file and the copy of it that
+    Ledger made, both open, it is the file. For when `find` could not tell the two apart."""
+    found = await asyncio.to_thread(_locate, brain, kinds, True)
+    try:
+        brain._opendoc = found
+    except Exception:
+        pass
+    return found.path
 
 
 async def find(brain: Brain, kinds: tuple[str, ...] = ALL) -> Path | None:

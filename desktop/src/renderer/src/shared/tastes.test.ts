@@ -15,17 +15,19 @@ vi.stubGlobal("localStorage", {
 
 const { useAccount } = await import("./account");
 const { QUIET_MS, REST_DAYS } = await import("./offers");
-const { accepted, askLocalClip, declined, leftAlone, pump, useTastes } = await import("./tastes");
+const { accepted, declined, leftAlone, pump, useTastes } = await import("./tastes");
 const fromBrain = (e: unknown) => wire.handlers.forEach((fn) => fn(e as BrainEvent));
 
 const FRESH: Features = {
-  cloud_voice: { access: "taste", left: 15, of: 15, unit: "lines" },
+  cloud_voice: { access: "yes" }, // in every plan
   models_3d: { access: "taste", left: 1, of: 1, unit: "builds" },
   routines: { access: "taste", left: 3, of: 3, unit: "runs", bound: false },
   integrations: { access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null },
 };
 const gone = (message: string) => ({ access: "no" as const, why: "taste_used" as const, message });
-const VOICE_GONE = gone("You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.");
+const MODEL_GONE = gone("You've built your free 3D model. More come with Pro and Max.");
+// What a server and a brain from before said once 15 lines in Google's voices were heard.
+const OLD_VOICE_GONE = gone("You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.");
 const DAY = 86_400_000;
 const NOW = new Date(2026, 11, 1, 12).getTime();
 
@@ -35,34 +37,33 @@ const account = (changes: Partial<AccountState> = {}): AccountState => ({
   features: FRESH, ...changes,
 });
 const see = (changes: Partial<AccountState> = {}) => useAccount.setState({ account: account(changes) });
-const sayLine = (text: string, audio: string | null = "UklGRg==") => fromBrain({ type: "say", agent: "Pyxi", index: 0, total: 1, text, audio, duration_s: 1, annotations: [] });
 const model = (id: string, title: string): ObjectScene => ({ id, title, subtitle: null, style: "studio", parts: [], motions: [], beats: [], cutaway: false, auto_play: true });
 
 beforeEach(() => {
   wire.sent.length = 0;
   wire.kept.clear();
   useAccount.setState({ account: null });
-  useTastes.setState({ waiting: [], showing: null, finished: false, voiceClip: null, localClip: null, model: null, routine: null, runs: [], integration: null, refused: {} });
+  useTastes.setState({ waiting: [], showing: null, finished: false, model: null, routine: null, runs: [], integration: null, refused: {} });
   fromBrain({ type: "voice_catalog", catalog: {}, voice: { engine: "gemini" } });
 });
 
 describe("a taste running out", () => {
   it("puts its card in line, and the card comes up only once Pyxi has finished and is quiet", () => {
     see();
-    see({ features: { ...FRESH, cloud_voice: VOICE_GONE } });
-    expect(useTastes.getState().waiting).toEqual(["cloud_voice"]);
+    see({ features: { ...FRESH, models_3d: MODEL_GONE } });
+    expect(useTastes.getState().waiting).toEqual(["models_3d"]);
     pump(60_000, NOW); // quiet for a minute, but nothing has finished: no card
     expect(useTastes.getState().showing).toBeNull();
     fromBrain({ type: "turn_done", turn_id: "t1", cost_usd: 0, tokens: 0, spent_today: 0, daily_budget: 1 });
     pump(QUIET_MS - 100, NOW); // she has only just stopped talking
     expect(useTastes.getState().showing).toBeNull();
     pump(QUIET_MS, NOW);
-    expect(useTastes.getState().showing).toMatchObject({ kind: "cloud_voice" });
+    expect(useTastes.getState().showing).toMatchObject({ kind: "models_3d" });
     expect(useTastes.getState().waiting).toEqual([]);
   });
 
   it("is not announced at start-up for a taste that was already gone", () => {
-    see({ features: { ...FRESH, cloud_voice: VOICE_GONE, models_3d: gone("You've built your free 3D model. More come with Pro and Max.") } });
+    see({ features: { ...FRESH, routines: gone(""), models_3d: MODEL_GONE } });
     fromBrain({ type: "turn_done", turn_id: "t1", cost_usd: 0, tokens: 0, spent_today: 0, daily_budget: 1 });
     pump(60_000, NOW);
     expect(useTastes.getState().waiting).toEqual([]);
@@ -71,37 +72,71 @@ describe("a taste running out", () => {
 
   it("shows one card at a time, each after something of its own has finished", () => {
     see();
-    see({ features: { ...FRESH, cloud_voice: VOICE_GONE, models_3d: gone("") } });
+    see({ features: { ...FRESH, models_3d: MODEL_GONE, routines: gone("") } });
     fromBrain({ type: "turn_done", turn_id: "t1", cost_usd: 0, tokens: 0, spent_today: 0, daily_budget: 1 });
     pump(QUIET_MS, NOW);
-    expect(useTastes.getState().showing?.kind).toBe("cloud_voice");
+    expect(useTastes.getState().showing?.kind).toBe("models_3d");
     pump(60_000, NOW);
-    expect(useTastes.getState().showing?.kind).toBe("cloud_voice"); // the second waits its turn
+    expect(useTastes.getState().showing?.kind).toBe("models_3d"); // the second waits its turn
     leftAlone();
     pump(60_000, NOW); // nothing has finished since the last card
     expect(useTastes.getState().showing).toBeNull();
     fromBrain({ type: "job_ready", job_id: "j1", agent: "Scout", ok: true, title: "Done", body: "", files: [], changes: [], notes: [], actions: [] });
     pump(QUIET_MS, NOW);
+    expect(useTastes.getState().showing?.kind).toBe("routines");
+  });
+});
+
+describe("Google's voices are in every plan", () => {
+  const spoken = () => fromBrain({ type: "say", agent: "Pyxi", index: 0, total: 1, text: "It renewed on 12 March.", audio: "UklGRg==", duration_s: 1, annotations: [] });
+  const settle = (at: number) => {
+    fromBrain({ type: "turn_done", turn_id: "t1", cost_usd: 0, tokens: 0, spent_today: 0, daily_budget: 1 });
+    pump(60_000, at);
+  };
+
+  it("never puts a card up for the voice, however many lines are heard", () => {
+    see();
+    for (let i = 0; i < 40; i++) spoken();
+    settle(NOW);
+    expect(useTastes.getState()).toMatchObject({ waiting: [], showing: null });
+    expect(useTastes.getState()).not.toHaveProperty("voiceClip"); // no line is kept to sell with
+    expect(wire.sent.filter((m) => (m as { type: string }).type === "voice_preview")).toEqual([]); // nothing is asked of the brain for a comparison
+  });
+
+  it("makes no offer when an older server or brain still calls the voice a taste", () => {
+    see({ features: { ...FRESH, cloud_voice: { access: "taste", left: 1, of: 15, unit: "lines" } } });
+    spoken();
+    // The server says the 15 are heard, and the brain says a line was refused.
+    see({ features: { ...FRESH, cloud_voice: OLD_VOICE_GONE } });
+    fromBrain({ type: "taste", feature: "cloud_voice", what: "refused", code: "voice_taste_used", message: OLD_VOICE_GONE.message, features: { ...FRESH, cloud_voice: OLD_VOICE_GONE } });
+    expect(useTastes.getState().waiting).toEqual([]);
+    expect(useTastes.getState().refused).toEqual({});
+    settle(NOW);
+    settle(NOW + 9 * DAY);
+    expect(useTastes.getState()).toMatchObject({ waiting: [], showing: null });
+    // A real taste beside it is still offered as before.
+    see({ plan: "starter", status: "active", trial_ends_at: null, days_left: null, features: { ...FRESH, cloud_voice: OLD_VOICE_GONE, models_3d: MODEL_GONE } });
+    settle(NOW + 10 * DAY);
     expect(useTastes.getState().showing?.kind).toBe("models_3d");
   });
 });
 
 describe("Not now", () => {
   it("is one press, is remembered on this PC, and the card stays away", () => {
-    see();
-    see({ features: { ...FRESH, cloud_voice: VOICE_GONE } });
+    see({ trial_ends_at: new Date(NOW + 30 * DAY).toISOString() }); // (far from the trial's own card)
+    see({ trial_ends_at: new Date(NOW + 30 * DAY).toISOString(), features: { ...FRESH, models_3d: MODEL_GONE } });
     fromBrain({ type: "turn_done", turn_id: "t1", cost_usd: 0, tokens: 0, spent_today: 0, daily_budget: 1 });
     pump(QUIET_MS, NOW);
     declined(NOW + 4000);
     expect(useTastes.getState().showing).toBeNull();
-    expect(JSON.parse(wire.kept.get("pyxi.tastes.v1")!).memory.declined.cloud_voice).toBe(NOW + 4000);
-    // The 16th line is refused the next day: the server's sentence is kept, the card is not shown.
-    fromBrain({ type: "taste", feature: "cloud_voice", what: "refused", code: "voice_taste_used", message: VOICE_GONE.message });
-    expect(useTastes.getState().refused.cloud_voice).toBe(VOICE_GONE.message);
+    expect(JSON.parse(wire.kept.get("pyxi.tastes.v1")!).memory.declined.models_3d).toBe(NOW + 4000);
+    // A second build is refused the next day: the server's sentence is kept, the card is not shown.
+    fromBrain({ type: "taste", feature: "models_3d", what: "refused", code: "taste_used", message: MODEL_GONE.message });
+    expect(useTastes.getState().refused.models_3d).toBe(MODEL_GONE.message);
     pump(60_000, NOW + DAY);
     expect(useTastes.getState().showing).toBeNull();
     pump(60_000, NOW + (REST_DAYS + 1) * DAY);
-    expect(useTastes.getState().showing?.kind).toBe("cloud_voice"); // a week on, after their own try
+    expect(useTastes.getState().showing?.kind).toBe("models_3d"); // a week on, after their own try
   });
 
   it("does not come back the same day after the button either", () => {
@@ -120,7 +155,7 @@ describe("Not now", () => {
 
 describe("people who are never offered anything", () => {
   const everything = () => {
-    fromBrain({ type: "taste", feature: "cloud_voice", what: "refused", code: "voice_taste_used", message: "x", features: { ...FRESH, cloud_voice: VOICE_GONE } });
+    fromBrain({ type: "taste", feature: "routines", what: "refused", code: "taste_used", message: "x", features: { ...FRESH, routines: gone("x") } });
     fromBrain({ type: "taste", feature: "models_3d", what: "spent", features: { ...FRESH, models_3d: gone("") } });
     fromBrain({ type: "turn_done", turn_id: "t1", cost_usd: 0, tokens: 0, spent_today: 0, daily_budget: 1 });
     pump(60_000, NOW);
@@ -132,11 +167,9 @@ describe("people who are never offered anything", () => {
     for (const plan of ["pro", "max"] as const) {
       see({ plan, status: "active", trial_ends_at: null, days_left: null, features: yes });
       const before = useAccount.getState().account;
-      sayLine("It renewed on 12 March.");
       everything();
       expect(useTastes.getState().waiting).toEqual([]);
       expect(useTastes.getState().showing).toBeNull();
-      expect(useTastes.getState().voiceClip).toBeNull();
       expect(useAccount.getState().account?.plan).toBe(before?.plan);
     }
   });
@@ -159,7 +192,7 @@ describe("people who are never offered anything", () => {
 
   it("takes a card down the moment they are on Pro", () => {
     see();
-    see({ features: { ...FRESH, cloud_voice: VOICE_GONE } });
+    see({ features: { ...FRESH, models_3d: MODEL_GONE } });
     fromBrain({ type: "turn_done", turn_id: "t1", cost_usd: 0, tokens: 0, spent_today: 0, daily_budget: 1 });
     pump(QUIET_MS, NOW);
     expect(useTastes.getState().showing).not.toBeNull();
@@ -188,33 +221,6 @@ describe("what the brain's own word adds", () => {
 });
 
 describe("what each card has to show", () => {
-  it("keeps the last line spoken in a Google voice, and not the ones after the taste ran dry", () => {
-    see({ features: { ...FRESH, cloud_voice: { access: "taste", left: 2, of: 15, unit: "lines" } } });
-    sayLine("It is your yearly storage plan.");
-    sayLine("It renewed on 12 March.");
-    sayLine("And it went up by twenty dollars."); // the 16th: this PC's voice said it
-    expect(useTastes.getState().voiceClip).toEqual({ text: "It renewed on 12 March.", audio: "UklGRg==" });
-    sayLine("A silent one.", null);
-    expect(useTastes.getState().voiceClip?.text).toBe("It renewed on 12 March.");
-  });
-
-  it("does not take the PC's own voice for a Google one", () => {
-    fromBrain({ type: "voice_catalog", catalog: {}, voice: { engine: "kokoro" } });
-    see();
-    sayLine("Hello there.");
-    expect(useTastes.getState().voiceClip).toBeNull();
-  });
-
-  it("asks for the same sentence in the voice on this PC", () => {
-    askLocalClip("It renewed on 12 March.", "af_heart");
-    expect(wire.sent).toEqual([{ type: "voice_preview", engine: "kokoro", voice: "af_heart", text: "It renewed on 12 March." }]);
-    fromBrain({ type: "voice_preview", engine: "kokoro", voice: "af_heart", text: "It renewed on 12 March.", audio: "AAAA", error: null });
-    expect(useTastes.getState().localClip).toEqual({ text: "It renewed on 12 March.", audio: "AAAA", asked: "It renewed on 12 March." });
-    // a preview nobody here asked for (the Voice area's) is left alone
-    fromBrain({ type: "voice_preview", engine: "kokoro", voice: "am_adam", text: "Hey, it's me.", audio: "BBBB", error: null });
-    expect(useTastes.getState().localClip?.audio).toBe("AAAA");
-  });
-
   it("counts the routine's runs as they come off the taste", () => {
     see();
     fromBrain({ type: "routines", routines: [{ id: "r1", task: "Tell me what's on my calendar today", when: "Every day at 09:00", next_run: 1_800_000_000, last_run: null, enabled: true }] });

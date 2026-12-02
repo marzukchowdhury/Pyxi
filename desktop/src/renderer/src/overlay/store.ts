@@ -9,6 +9,7 @@ import { startChime } from "../shared/chime";
 import { brain } from "../shared/socket";
 import { type AddressItem, spoken } from "./addressParts";
 import { type DictationView, takesOver } from "./dictationText";
+import { type PairCodeView, pairCodeAfter } from "./pairCode";
 
 export const display = currentDisplay();
 export const isPrimary = display.primary;
@@ -153,6 +154,8 @@ interface OverlayState {
    * instead of as a one-line notice in the notch. */
   worked: OverlayState["toasts"][number] | null;
   guide: { step: number; total: number | null; goal: string; label: string; action: string } | null;
+  /** The pairing code on Pyxi's own card while the browser add-on is being added (pairCode.ts). */
+  pairCode: PairCodeView | null;
   /** What Pyxi's hands are doing right now ("Clicking Save"), while she has the mouse. */
   driving: string | null;
   /** A guide they finished themselves: a brief moment of light where they made the last move. */
@@ -221,6 +224,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   places: null,
   worked: null,
   guide: null,
+  pairCode: null,
   driving: null,
   cheer: null,
   toasts: [],
@@ -636,6 +640,9 @@ brain.on((e: BrainEvent) => {
         // Results drop down from the notch, one at a time (newest first).
         useOverlay.setState((s) => ({ toasts: [toast, ...s.toasts.filter((t) => t.job_id !== e.job_id)].slice(0, 3) }));
       }
+      break;
+    case "browser": // a browser add-on being paired: the code on Pyxi's own card (pairCode.ts)
+      if (isPrimary) useOverlay.setState((s) => ({ pairCode: pairCodeAfter(s.pairCode, e, performance.now()) }));
       break;
     case "action":
       if (isPrimary) bridge.runAction(e.kind, e.value);

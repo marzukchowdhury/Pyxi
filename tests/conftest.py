@@ -177,6 +177,15 @@ def _addresses_are_right(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_gmail_account_left_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts with the Google account an earlier test's brain was connected to
+    (companion/tabroute.py keeps the last one it was told, for the address Gmail opens at)."""
+    from pyxi.companion import tabroute
+
+    monkeypatch.setattr(tabroute, "_account", "")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_files_of_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test finds "the open document" among this PC's own files (companion/opendoc.py): no
     office app's own list of what it has open is read, the Desktop, Documents and Downloads

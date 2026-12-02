@@ -166,8 +166,9 @@ def build(brain: Any, args: dict[str, Any], said: str = "") -> tuple[dict[str, A
         opening = p.get("open") if isinstance(p.get("open"), dict) else {}
         for key in ("until", "opens"):
             figures[f"open.{key}"] = str(opening.get(key) or "")
+        seen = pages.on_screen(brain, name)  # a place in the results in front of them
         for key, value in figures.items():
-            if value and re.search(r"\d", value) and not _read_says(brain, value):
+            if value and re.search(r"\d", value) and not seen and not _read_says(brain, value):
                 faults.append(f"{name}: {key.split('.')[-1]} {value!r} is in no page you read this turn")
         picks_raw = p.get("picks") if isinstance(p.get("picks"), list) else []
         if len(picks_raw) > MAX_PICKS:
