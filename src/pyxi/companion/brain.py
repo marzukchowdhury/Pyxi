@@ -1509,6 +1509,19 @@ class Brain:
                 no := filework.blank_for_work(url, self._user_text or "")
             ):
                 return no  # work in a Google file is Ledger's, not an empty tab and the mouse
+            if not getattr(self, "_synthetic", False) and filework.is_blank_file(url) and any(
+                c.get("tool") == "edit_document"
+                and any(str(g).strip().lower().startswith("new ") for g in (c.get("arguments") or {}).get("google") or [])
+                for c in self._calls
+            ):
+                # Live, 2 December: "open a new tab on Google Slides and make a deck" made the
+                # deck AND an empty "Untitled presentation" beside it. The new file Ledger
+                # makes is the tab they asked for: it opens by itself when it is ready.
+                return (
+                    "open_url: not opened. The new file Ledger is making in this request opens in "
+                    "a tab of its own when it is ready: a blank one would be a second, empty file "
+                    "in their Drive. Say nothing about opening a tab."
+                )
             url = _no_made_up_account(url, self._user_text or "", addresscheck.own_addresses(self))
             g = self.connectors.google
             url = in_account(url, g._saved_email() if g.connected() else None)
@@ -6968,15 +6981,45 @@ class Brain:
         )
         if not hasattr(self, "_results_waiting"):
             self._results_waiting = []
-        self._results_waiting.append({"line": line, "agent": job.agent_name, "ok": ok})
-        self._spawn(
-            self._say_when_free(
-                line,
-                about=job.agent_name,
-                since=self._turn_id,
-                result=f"{title} {body} {job.summary}",
-            )
+        since = self._turn_id
+
+        async def tell() -> None:
+            said = await self._result_in_words(job, line) if ok else line
+            self._results_waiting.append({"line": said, "agent": job.agent_name, "ok": ok})
+            await self._say_when_free(said, about=job.agent_name, since=since, result=f"{title} {body} {job.summary}")
+
+        self._spawn(tell())
+
+    async def _result_in_words(self, job: Job, plain: str) -> str:
+        """A finished job told the way a person would tell it, in one short sentence: what is
+        now true and where to find it. Written by the chat model from the job's own record,
+        and kept only when it says nothing the record does not.
+
+        Live, 2 December: a new deck in Google Slides was announced as "Set the title text
+        on slide 1, and 4 more changes." The record (``plain``) is said when the model is
+        not to hand, slow, or writes something the record does not hold."""
+        if job.role not in answers.DOERS or not isinstance(self.llm, StreamingChat):
+            return plain
+        record = " ".join(str(x) for x in (job.task, job.summary, plain) if x)[:1600]
+        ask = (
+            f"{job.agent_name}, a teammate of Pyxi's, just finished work the user asked for.\n"
+            f"What they asked: {str(job.task)[:600]}\nWhat the job reports: {str(job.summary)[:700]}\n\n"
+            "Write the one sentence Pyxi says out loud now, the way a sharp, warm friend would "
+            "tell them: what is ready and where to find it. Under 18 words. Plain words: no cell "
+            "ranges, no counts of edits, no 'Done', 'Okay' or 'I', no file paths, no web "
+            "addresses, no em dashes. Only facts from the lines above. Reply with the sentence alone."
         )
+        try:
+            response = await asyncio.wait_for(
+                self.llm.complete(system="You write one spoken sentence.", messages=[Message("user", [TextPart(ask)])], max_tokens=60),
+                RESULT_WORDS_S,
+            )
+        except Exception:
+            log.info("the result's sentence wasn't written; saying the record", exc_info=True)
+            return plain
+        self.turns.add_spend("result_line", getattr(response.usage, "cost_usd", 0.0) or 0.0)
+        said = " ".join(str(getattr(response, "text", "") or "").split()).strip().strip('"')
+        return said if result_words_ok(said, record) else plain
 
     def _talking(self) -> bool:
         """Is anyone mid-sentence: a turn under way, the user speaking, or Pyxi's voice still
@@ -8244,6 +8287,25 @@ def same_page(a: str | None, b: str | None) -> bool:
         return re.sub(r"\s+", " ", t).strip().lower()
 
     return norm(a) == norm(b)
+
+
+RESULT_WORDS_S = 4.0  # how long a finished job's sentence may take to write (_result_in_words)
+
+
+def result_words_ok(said: str, record: str) -> bool:
+    """Is this sentence fit to say for that job: short, one or two sentences, no address or
+    range or em dash, and every number and capitalised name in it found in the job's record?"""
+    if not said or len(said) > 160 or "—" in said or re.search(r"https?://|[A-Z]{1,2}\d+:[A-Z]{1,2}\d+|\\", said):
+        return False
+    if re.match(r"(?i)(okay|ok|done|i\b|i'm|i've)", said) or len(re.findall(r"[.!?](?:\s|$)", said)) > 2:
+        return False
+    low = record.casefold()
+    for n in re.findall(r"\d[\d,.]*", said):
+        if n.rstrip(".,") not in record:
+            return False
+    names = re.findall(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-zA-Z]+", said)
+    known = {"Google", "Slides", "Sheets", "Docs", "Drive", "Pyxi", "Ledger", "Pixel", "Scout", "Quill", "Penny", "Atlas", "Excel", "Word", "PowerPoint", "PDF"}
+    return all(w in known or w.casefold() in low for w in names)
 
 
 def results_together(batch: list[dict[str, Any]]) -> str:

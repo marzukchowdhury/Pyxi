@@ -462,6 +462,11 @@ _WORK_ASKED = re.compile(
 )
 
 
+def is_blank_file(url: str) -> bool:
+    """Is this the address that makes a new, empty Google Doc, Sheet or deck?"""
+    return _BLANK_FILE.match((url or "").strip()) is not None
+
+
 def blank_for_work(url: str, asked: str) -> str | None:
     """The note back when a blank new Google Doc, Sheet or deck is being opened by its address
     for a request that asked for work in one and never for a blank one: else None.
