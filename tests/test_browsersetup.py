@@ -105,10 +105,14 @@ def signed_xpi(version: str | None = None, addon_id: str = ID, sign: bool = True
     spec["version"] = version or spec["version"]
     spec["browser_specific_settings"]["gecko"]["id"] = addon_id
     out = io.BytesIO()
+    # One fixed date on every file inside: a zip stamps the time (to two seconds), so two of
+    # these made a moment apart were different bytes, and a test that compares their hashes
+    # failed whenever the clock ticked between them (it stopped a release run, 1 December).
+    when = (2026, 1, 1, 0, 0, 0)
     with zipfile.ZipFile(out, "w") as z:
-        z.writestr("manifest.json", json.dumps(spec))
+        z.writestr(zipfile.ZipInfo("manifest.json", when), json.dumps(spec))
         if sign:
-            z.writestr("META-INF/mozilla.rsa", b"signature")
+            z.writestr(zipfile.ZipInfo("META-INF/mozilla.rsa", when), b"signature")
     return out.getvalue()
 
 
