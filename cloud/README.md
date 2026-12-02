@@ -21,6 +21,7 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `spend:trial:<Google account id>` | what the account spent over its trial | with the account |
 | `spend:acct:<Google account id>:<month>` | what the account spent that month | about 40 days |
 | `spend:all:<month>` | the whole service's cost that month | about 40 days |
+| `spend:free:<month>` | the cost of free use that month (trials, invite codes), for `MONTHLY_CAP_USD` | about 40 days |
 | `taste:<Google account id>:models`, `:runs` | how much of each taste the account has used: 3D models built, runs of its routine (two counts). An account from before Google's voices came with every plan may still have a `:voice` count; nothing reads it or adds to it | with the account, and after it is erased, so signing in again can't bring a taste back |
 | `taste:<Google account id>:routine`, `:integration` | which routine and which integration the taste is for (a short hash of the app's own id for it, never its name), and when it was first used | the same |
 | `taste:<Google account id>:id:<hash>` | that one use of a taste was already counted, so a retry isn't counted twice (at most four per account) | the same |
@@ -374,6 +375,7 @@ Then in Vercel, **Settings**, **Environment Variables**, add these. The names mu
 |---|---|
 | `STRIPE_SECRET_KEY` | Stripe, **Developers**, **API keys**, the secret key (`sk_test_...` in test mode, `sk_live_...` when live) |
 | `STRIPE_WEBHOOK_SECRET` | the endpoint's signing secret from just above |
+| `STRIPE_AUTOMATIC_TAX` | `1` once Stripe Tax is switched on (Stripe, **Tax**, with your registrations added): checkout then adds the tax for the buyer's address. Leave it unset until then: asked for without Stripe Tax, checkout is refused |
 | `STRIPE_PRICE_STARTER` | the Starter monthly price id |
 | `STRIPE_PRICE_STARTER_YEARLY` | the Starter yearly price id |
 | `STRIPE_PRICE_PRO` | the Pro monthly price id |

@@ -23,6 +23,8 @@ export interface Config {
   googleWebClientId: string;
   /** Stripe's secret key and the webhook signing secret; either empty means plans aren't open. */
   stripeKey: string;
+  /** Stripe works out sales tax at checkout (STRIPE_AUTOMATIC_TAX=1, once Stripe Tax is on). */
+  automaticTax: boolean;
   stripeWebhookSecret: string;
   /** Stripe price ids, by "starter", "starter_yearly", "pro", ... (only the ones that are set). */
   prices: Record<string, string>;
@@ -101,6 +103,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     googleClientId: (env.GOOGLE_SIGNIN_CLIENT_ID ?? "").trim(),
     googleWebClientId: (env.GOOGLE_WEB_CLIENT_ID ?? "").trim(),
     stripeKey: (env.STRIPE_SECRET_KEY ?? "").trim(),
+    automaticTax: (env.STRIPE_AUTOMATIC_TAX ?? "").trim() === "1",
     stripeWebhookSecret: (env.STRIPE_WEBHOOK_SECRET ?? "").trim(),
     prices,
     siteUrl: siteUrl(env.SITE_URL),
@@ -394,6 +397,11 @@ export function roughCost(model: string, askedChars: number, writtenBytes: numbe
   return read * rate + (writtenBytes / 4) * rate * 5;
 }
 
+/** Is this caller on a paid plan that is in force (or in its grace period)? */
+function paysNow(who: Who, cfg: Config): boolean {
+  return Boolean(who.account) && ["active", "past_due"].includes(standing(who.account as AccountRecord, cfg).status);
+}
+
 export async function record(store: Store, cfg: Config, who: Who, cost: number, fetchImpl: typeof fetch = fetch): Promise<void> {
   if (!(cost > 0)) return;
   await store.incr(`spend:${who.id}:${day()}`, cost, DAY_TTL);
@@ -402,16 +410,21 @@ export async function record(store: Store, cfg: Config, who: Who, cost: number, 
     await store.incr(key, cost, ttl);
   }
   const all = await store.incr(`spend:all:${month()}`, cost, MONTH_TTL);
+  // Free use (trials, invite codes) is counted apart, for the cap on free use: counted with
+  // everyone's, it would be reached by paying customers' use and refuse every new trial.
+  const pays = paysNow(who, cfg);
+  const free = pays ? Number((await store.get(`spend:free:${month()}`)) ?? 0) : await store.incr(`spend:free:${month()}`, cost, MONTH_TTL);
+  const before = pays ? free : free - cost;
   if (!cfg.alertUrl) return;
-  for (const [name, cap] of [["the cap on free use", cfg.monthlyCapUsd], ["the cap on everything", cfg.hardCapUsd]] as const)
-    for (const pct of crossed(all - cost, all, cap))
+  for (const [name, cap, was, now] of [["the cap on free use", cfg.monthlyCapUsd, before, free], ["the cap on everything", cfg.hardCapUsd, all - cost, all]] as const)
+    for (const pct of crossed(was, now, cap))
       await alert(
         store,
         cfg.alertUrl,
         `spend:${month()}:${name}:${pct}`,
         pct >= 100
           ? `this month's model cost has reached ${name} ($${cap}). ${name === "the cap on free use" ? "Trials are refused until next month, or until MONTHLY_CAP_USD is raised." : "EVERYONE is refused, paying customers too, until HARD_CAP_USD is raised."}`
-          : `this month's model cost is at ${pct}% of ${name} ($${all.toFixed(2)} of $${cap}).`,
+          : `this month's model cost is at ${pct}% of ${name} ($${now.toFixed(2)} of $${cap}).`,
         MONTH_TTL,
         fetchImpl,
       );
@@ -484,11 +497,12 @@ export async function admit(
   if (asks > (kind === "speak" ? cfg.speakPerMinute : cfg.chatPerMinute))
     return json({ error: { code: "too_fast", message: "Pyxi is being asked too fast. Give it a minute, then try again." } }, 429);
   const all = Number((await store.get(`spend:all:${month()}`)) ?? 0);
+  const free = Number((await store.get(`spend:free:${month()}`)) ?? 0);
   // The monthly cap is for free use. Someone who pays is held to their own plan's allowance
   // (accountGate, above) and never to what everybody else spent: live, one setting left at
   // its default would have told every paying customer "at its limit for this month".
-  const paying = Boolean(who.account) && ["active", "past_due"].includes(standing(who.account as AccountRecord, cfg).status);
-  if (all >= cfg.hardCapUsd || (!paying && all >= cfg.monthlyCapUsd))
+  const paying = paysNow(who, cfg);
+  if (all >= cfg.hardCapUsd || (!paying && free >= cfg.monthlyCapUsd))
     return json(
       {
         error: {

@@ -383,7 +383,8 @@ describe("what chat answers for an account", () => {
     const tight = configFromEnv({ ...ENV, MONTHLY_CAP_USD: "5", HARD_CAP_USD: "50" });
     const store = new MemoryStore();
     const { token } = await signInAs(store);
-    store.data.set("spend:all:2027-02", "5"); // everybody together has used the free cap
+    store.data.set("spend:all:2027-02", "5");
+    store.data.set("spend:free:2027-02", "5"); // free use together has reached its cap
     // On the trial: stopped, and told what to do about it. No mention of a beta.
     const free = await ask(store, token, never, tight);
     expect(free.status).toBe(429);
@@ -481,8 +482,23 @@ describe("what chat answers for an account", () => {
   it("the whole service's monthly cap still applies to accounts", async () => {
     const store = new MemoryStore();
     const { token } = await signInAs(store);
-    await store.set(`spend:all:${new Date().toISOString().slice(0, 7)}`, "50");
+    await store.set(`spend:all:${new Date().toISOString().slice(0, 7)}`, "1000"); // the default HARD_CAP_USD
     expect((await ask(store, token, never)).status).toBe(429);
+  });
+
+  it("paying customers' use never uses up the free cap", async () => {
+    // Live: one counter for everybody, so paying customers' use alone would have refused
+    // every new trial with "free use is at its limit".
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    const month = new Date().toISOString().slice(0, 7);
+    await store.set(`spend:all:${month}`, "500");
+    expect((await ask(store, token, costing(0.01))).status).toBe(200); // a trial, under the free cap
+    expect(Number(await store.get(`spend:free:${month}`))).toBeCloseTo(0.01);
+    setPaid(store, { plan: "pro", status: "active", period_end: Date.now() + 30 * 86_400_000 });
+    expect((await ask(store, token, costing(0.02))).status).toBe(200);
+    expect(Number(await store.get(`spend:free:${month}`))).toBeCloseTo(0.01); // paid use is not free use
+    expect(Number(await store.get(`spend:all:${month}`))).toBeCloseTo(500.03);
   });
 
   it("counts a streamed reply's cost against the account", async () => {

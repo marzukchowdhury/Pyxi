@@ -547,6 +547,14 @@ describe("talking to Stripe (plain fetch)", () => {
       cancel_url: "https://www.heypyxi.com/pricing.html",
     });
     expect(Object.fromEntries(new URLSearchParams(sent[0].body))).toEqual({ email: "anna@example.com" }); // nothing else about the person
+    // With STRIPE_AUTOMATIC_TAX=1, Stripe works out the tax from the buyer's address.
+    const taxed = stripeFromKey("sk_test_only", fake, true);
+    await taxed.createCheckout({ customer: "cus_live1", price: "price_pro_m", successUrl: "https://www.heypyxi.com/pricing.html?checkout=done", cancelUrl: "https://www.heypyxi.com/pricing.html" });
+    const taxForm = Object.fromEntries(new URLSearchParams(sent[sent.length - 1].body));
+    expect([taxForm["automatic_tax[enabled]"], taxForm["customer_update[address]"]]).toEqual(["true", "auto"]);
+    expect(configFromEnv({ STRIPE_AUTOMATIC_TAX: "1" }).automaticTax).toBe(true);
+    expect(configFromEnv({}).automaticTax).toBe(false);
+    sent.length = 5;
     // A Stripe error surfaces as a status only: no key, no Stripe message.
     const failing = stripeFromKey("sk_test_only", (async () => new Response('{"error":{"message":"Invalid API Key provided: sk_test_only"}}', { status: 401 })) as unknown as typeof fetch);
     await expect(failing.createCustomer("anna@example.com")).rejects.toThrow(/^stripe customers: 401$/);

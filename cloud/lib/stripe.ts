@@ -65,7 +65,7 @@ export function readSubscription(raw: Record<string, unknown>): Subscription {
 }
 
 /** The real thing. Errors say only the HTTP status, never a key or Stripe's message. */
-export function stripeFromKey(key: string, fetchImpl: typeof fetch = fetch): Stripe {
+export function stripeFromKey(key: string, fetchImpl: typeof fetch = fetch, automaticTax = false): Stripe {
   async function call(method: "GET" | "POST" | "DELETE", path: string, form?: Record<string, string>): Promise<Response> {
     return fetchImpl(`https://api.stripe.com/v1/${path}`, {
       method,
@@ -90,6 +90,9 @@ export function stripeFromKey(key: string, fetchImpl: typeof fetch = fetch): Str
         "line_items[0][quantity]": "1",
         success_url: o.successUrl,
         cancel_url: o.cancelUrl,
+        // Tax worked out by Stripe from the buyer's address, when Stripe Tax is switched on in the
+        // dashboard (STRIPE_AUTOMATIC_TAX=1). Asked for without it, Stripe refuses the checkout.
+        ...(automaticTax ? { "automatic_tax[enabled]": "true", "customer_update[address]": "auto" } : {}),
       }, "url"),
     createPortal: (customer, returnUrl) => post("billing_portal/sessions", { customer, return_url: returnUrl }, "url"),
     async getSubscription(id) {

@@ -93,6 +93,7 @@ describe("the proxy", () => {
     const token = await tokenFor(store);
     const month = new Date().toISOString().slice(0, 7);
     await store.set(`spend:all:${month}`, "5");
+    await store.set(`spend:free:${month}`, "5");
     const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
     expect((await chat(store, cfg, chatRequest(token, { model: "anthropic/claude-haiku-5.5" }), ok)).status).toBe(429);
     expect((await chat(store, cfg, chatRequest("pyxi_" + "0".repeat(48), { model: "anthropic/claude-haiku-5.5" }), ok)).status).toBe(401);
@@ -360,6 +361,7 @@ describe("the beta server keeps nothing it doesn't need", () => {
         "spend:<hash>:<date>",
         "spend:acct:108000000000000000001:<date>",
         "spend:all:<date>",
+        "spend:free:<date>",
         "spend:trial:108000000000000000001",
         "tok:<hash>",
       ]);

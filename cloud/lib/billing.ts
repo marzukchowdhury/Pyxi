@@ -19,7 +19,7 @@ const EVENT_TTL = 7 * 86400; // Stripe retries an event for up to three days
 export const billingOn = (cfg: Config) => Boolean(cfg.stripeKey && cfg.stripeWebhookSecret);
 
 export function stripeFromConfig(cfg: Config): Stripe | null {
-  return billingOn(cfg) ? stripeFromKey(cfg.stripeKey) : null;
+  return billingOn(cfg) ? stripeFromKey(cfg.stripeKey, fetch, cfg.automaticTax) : null;
 }
 
 /** Which plan a Stripe price id is, monthly or yearly; null for a price that isn't Pyxi's. */

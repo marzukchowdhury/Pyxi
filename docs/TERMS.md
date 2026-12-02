@@ -8,6 +8,8 @@ These terms are an agreement between you and Marzuk Haider Chowdhury, British Co
 
 Pyxi is a desktop assistant for Windows. It looks at your screen when you ask, explains things, works on files you point it at, works in accounts you connect, and can use your mouse and keyboard and a browser on your behalf when you allow it. Its teammates (Scout, Quill, Sketch, Pixel, Ledger, Atlas, Penny, Scribe, Sage, Patch, Ditto, Trace and others) do parts of that work.
 
+You must be 16 or older to use Pyxi. By using it you confirm that you are.
+
 ## 2. The trial, plans and payment
 
 **The trial.** When you first sign in to Pyxi with Google, you get a free trial of 7 days. No card is needed. The trial has its own allowance of AI use. It includes what every plan includes, and a taste of the features that come only with Pro and Max (see "Tastes" below). When the trial's time or allowance runs out, Pyxi stops answering until you choose a plan. One trial per person: signing in with another Google account on a computer that has already had its trials does not start a new one.
