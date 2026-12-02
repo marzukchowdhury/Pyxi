@@ -18,7 +18,7 @@
  *   about    the jar: email, date of birth, what they like, what the PC is for
  *   google   connect Google, or maybe later
  *   demos    three tiny demos to tap, or skip; "Tidy my desktop" rehearses the first Allow
- *   landing  the firefly flies up into the notch; the lights come back on
+ *   landing  the lights come back on at once; the firefly flies up into the notch
  *
  * Every step can be skipped (Esc), the whole tour can be skipped from any step, and nothing
  * waits forever: a step that needs them offers "Next" after a while.
@@ -301,8 +301,10 @@ function tick(t: Tour, ms: number, speaking: boolean): Tour {
   // Their voice brings the room up while the keys are down; it settles again after.
   const held = waiting && t.keys ? Math.min(T.voiceFull, t.held + ms) : Math.max(0, t.held - ms);
   // A line still being said holds the phase (its words are the point), but never for long.
+  // Never the landing: the tour is over, and its last line is said as the room comes back
+  // (a voice from the cloud arrives late and held the dark for some fifteen seconds).
   const next = { ...t, elapsed: t.elapsed + ms, held };
-  const holds = speaking && limit !== null && next.elapsed < limit + T.maxSpeaking && t.phase !== "working" && t.phase !== "allow";
+  const holds = speaking && limit !== null && next.elapsed < limit + T.maxSpeaking && t.phase !== "working" && t.phase !== "allow" && t.step !== "landing";
   if (limit !== null && next.elapsed >= limit && !holds) return timedOut(next);
   if (t.step === "talk" && t.phase === "wait" && !t.written && next.elapsed >= T.written) next.written = true;
   if (t.phase === "wait" && !t.hint && next.elapsed >= (t.step === "talk" ? T.talkHint : T.screenHint)) return { ...next, hint: true };
@@ -498,5 +500,6 @@ export function screenClear(t: Tour): boolean {
   // card sat on the list of accounts, so a tester could not see what to click.
   if (t.step === "google" && t.phase === "connecting") return true;
   if (t.step === "code" && t.phase === "browser") return true; // the same, signing in to Pyxi
-  return (t.step === "screen" && t.phase !== "demo") || (t.step === "landing" && t.phase === "glow");
+  // The landing: the lights are up from its first moment (lights.ts, dimFor).
+  return (t.step === "screen" && t.phase !== "demo") || t.step === "landing";
 }

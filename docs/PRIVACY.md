@@ -150,9 +150,10 @@ Everything lives in `%APPDATA%\Pyxi\.pyxi`:
 - the email addresses you confirmed on the "is this the address you meant?" card, so Pyxi doesn't ask about the same one twice. Only the addresses (at most 500), in `confirmed_addresses.json`; nothing about what was sent. "Wipe everything" clears them, and you can open or delete the file yourself;
 - teammates' task records, flashcard decks and budgets;
 - a copy of each Google Sheet that Pyxi read to answer a question about it, in the `sheet-reads` folder, replaced the next time that sheet is read; you can delete the folder yourself;
-- the booking details you saved (name, email, phone, date of birth, city and preferences). Health card, passport and other ID numbers are never saved;
+- the booking details you saved (name, email, phone, date of birth, city, postal code and preferences). Health card, passport and other ID numbers are never saved;
 - what you told Pyxi in the welcome tour, the first time it ran. Every answer is optional, and none of it is sent to us or to any server to be stored:
   - your name, email and date of birth go into the booking details above (`profile.json`), so forms and bookings you ask for can use them;
+  - your postal code, if you give one, is kept with them on this PC. It is the one booking detail that goes along with your requests to the AI model, and only so its answers fit where you are: "near me" then means your own area, for places, shops, weather and delivery. Pyxi does not use it to follow where you go, and it is not sent to us to be stored. You can change or clear it in Settings, Booking details, and "Delete what I told the tour" removes it;
   - what to call you, a few things you like and what you mostly use the PC for are kept as three memories ("Call them Sam."), with the other things Pyxi remembers. Like every memory, they go along with your requests to the AI model, so its answers fit you;
   - a small marker, `onboarding.json`, records that the tour was shown, how it ended, and which booking details it filled in (their names, never their values);
 - your settings, including which folders Pyxi may search, and how you like captions shown (text size, top or bottom, original shown too), in `listen.json`. No words from captions and no sound are kept;
@@ -170,7 +171,7 @@ Pyxi controls your mouse and keyboard only after you press **Allow** on its requ
 - **Delete it:**
   - "Wipe everything" in the Memory tab forgets every memory (what you told the welcome tour included), the Memory Palace, the conversations with their screenshots, and your booking details. It asks first.
   - "Forget …" removes a memory.
-  - "Delete what I told the tour" in Settings removes the tour's three memories and the booking details it filled in. You can also change or clear any booking detail in Settings, Booking details.
+  - "Delete what I told the tour" in Settings removes the tour's three memories and the booking details it filled in, your postal code among them. You can also change or clear any booking detail in Settings, Booking details.
   - Disconnect an account in Settings to remove its tokens.
   - Turn off "Let Pyxi search my files" in Settings.
   - Uninstalling Pyxi and deleting `%APPDATA%\Pyxi` removes everything.

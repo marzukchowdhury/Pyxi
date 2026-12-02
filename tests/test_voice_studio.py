@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from pyxi.config import VoiceConfig
-from pyxi.voice.studio import VoiceStudio, split_tone
+from pyxi.voice.studio import STEADY, VoiceStudio, split_tone
 from pyxi.voice.tts import Speech, split_sentences, strip_tags
 
 
@@ -204,8 +204,9 @@ async def test_a_line_is_spoken_by_pyxis_server_with_no_key_here(studio, monkeyp
     assert asked["json"] == {
         "input": "July had the lowest revenue .",
         "voice": "Achird",
-        "instructions": "Say it warm, kind and unhurried.",
+        "instructions": "Say it warm, kind and unhurried. " + STEADY,
     }
+    assert len(asked["json"]["instructions"]) <= 400  # what the server keeps of it
     assert asked["timeout"] == 12.0  # never a long silence waiting for the cloud
     assert studio.last_error is None
 

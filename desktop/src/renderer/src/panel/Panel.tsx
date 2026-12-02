@@ -394,7 +394,9 @@ const DETAILS: [string, string, string][] = [
   ["email", "Email", "email"],
   ["phone", "Phone", "tel"],
   ["date_of_birth", "Date of birth (YYYY-MM-DD)", "bday"],
-  ["city", "City or postal code", "postal-code"],
+  ["city", "City", "address-level2"],
+  // Also tells the chat model where "near me" is (pyxi/onboarding.py, basics): docs/PRIVACY.md.
+  ["postal_code", "Postal code (so answers fit where you are)", "postal-code"],
   ["preferences", "Preferences (mornings, aisle seats, Dr. Lee)", "off"],
 ];
 
@@ -402,7 +404,7 @@ const DETAILS: [string, string, string][] = [
 function TourSettings() {
   return (
     <div className="tour-settings">
-      <p className="muted">The firefly's tour of Pyxi takes about two minutes. What you told it stays on this PC: your name, email and date of birth are in Booking details below, and what you like is in the Memory tab.</p>
+      <p className="muted">The firefly's tour of Pyxi takes about two minutes. What you told it stays on this PC: your name, email, date of birth and postal code are in Booking details below, and what you like is in the Memory tab.</p>
       <div className="booking-row">
         <button className="primary" onClick={() => brain.send({ type: "onboarding", action: "replay" })}>Replay the tour</button>
         <button className="ghost" onClick={() => brain.send({ type: "onboarding", action: "forget" })}>Delete what I told the tour</button>

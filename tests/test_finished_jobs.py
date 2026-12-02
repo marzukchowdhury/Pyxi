@@ -381,4 +381,5 @@ async def test_a_line_cut_off_twice_is_left_to_the_card(settings):
     brain.tts.synthesize = pressed_every_time  # type: ignore[method-assign]
     await brain._job_done(scout_job(brain))
     await asyncio.sleep(1.0)
-    assert len(presses) == 2  # tried twice, never a third time
+    # Tried twice, never a third time (the sentence after it is voiced ahead each time).
+    assert presses.count(presses[0]) == 2

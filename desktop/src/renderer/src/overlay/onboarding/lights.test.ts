@@ -150,10 +150,24 @@ describe("the dim", () => {
     expect(dimFor(done("landing"), { plain: true }).level).toBe(0);
   });
 
-  it("stays down while the firefly rises, then the lights come back on", () => {
-    const rise = done("landing");
-    expect(dimFor(rise).level).toBeGreaterThan(NEEDS_BACKING - 0.001);
-    expect(dimFor(run(rise, wait(T.rise)))).toEqual({ level: 0, backing: false });
+  it("the lights are up from the first moment of the landing, whatever is still being said", () => {
+    // The recording of 1 December: the room stayed dark for some fifteen seconds after the
+    // last card, while the last line was still on its way from the voice.
+    const before = done("demos");
+    expect(dimFor(before).level).toBeGreaterThan(NEEDS_BACKING - 0.001);
+    const rise = run(before, { type: "next" }); // "Carry on"
+    expect([rise.step, rise.phase]).toEqual(["landing", "rise"]);
+    expect(dimFor(rise)).toEqual({ level: 0, backing: true }); // the last words stand on a backing
+    const speaking: TourEvent = { type: "tick", ms: 100, speaking: true };
+    let t = rise;
+    for (let ms = 0; ms < T.rise + T.glow - 100; ms += 100) {
+      t = reduce(t, speaking);
+      expect(dimFor(t).level, `${ms} ms in`).toBe(0);
+      expect(lightsFor(t, SEEN).filter((l) => l.id !== "fly" && !l.id.startsWith("lamp-")), `${ms} ms in`).toEqual([]);
+    }
+    expect(dimFor(run(rise, wait(T.rise)))).toEqual({ level: 0, backing: false }); // the words have gone
+    // Skipped from the last card, the same.
+    expect(dimFor(run(before, { type: "skip_step" })).level).toBe(0);
   });
 
   it("is gone the moment the tour is over, however it ended", () => {
@@ -212,13 +226,11 @@ describe("the pools of light", () => {
     expect(ids(run(done("demos"), { type: "demo", demo: "build" }))).not.toContain("card");
   });
 
-  it("the lights come back on from the notch once the firefly is there", () => {
+  it("the landing cuts no hole of its own: the room is already up", () => {
     const rise = done("landing");
-    const before = lightsFor(rise, SEEN).find((l) => l.id === "sun")!;
-    const after = lightsFor(run(rise, wait(DAWN)), SEEN).find((l) => l.id === "sun")!;
-    expect([before.x, before.y, before.k]).toEqual([683, 16, 0]);
-    expect("r" in after && after.r).toBeGreaterThan(Math.hypot(VIEW.w, VIEW.h)); // past every corner
-    expect(after.k).toBe(1);
+    expect(ids(rise)).not.toContain("sun");
+    expect(ids(run(rise, wait(DAWN)))).not.toContain("sun");
+    expect(dimFor(run(rise, wait(DAWN))).level).toBe(0);
   });
 
   it("only ever uses numbers a canvas can draw", () => {

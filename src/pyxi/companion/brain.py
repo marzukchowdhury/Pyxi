@@ -342,6 +342,7 @@ class Brain:
         self._spawn(self.set_state("listening"))
         self.warm_voice(listening=True)
         self._spawn(self._warm_model())
+        self._spawn(asyncio.to_thread(now_block))  # the time zones, read once (about a second)
 
     def look_ahead(self) -> None:
         """They started typing to Pyxi: capture the screen now, so the answer starts sooner."""
@@ -349,6 +350,7 @@ class Brain:
             self._prefetch = asyncio.create_task(self._capture())
         self.warm_voice()
         self._spawn(self._warm_model())
+        self._spawn(asyncio.to_thread(now_block))
 
     def warm_voice(self, *, listening: bool = False) -> None:
         """Load the models a question needs while it is still being asked: the ears while they
@@ -1255,7 +1257,10 @@ class Brain:
         return None
 
     async def _page_in_front(self, address: str) -> bool:
-        """Is this address the page in the browser window they are looking at?"""
+        """Is this address the page in the browser window they are looking at? One that Pyxi
+        opened for this request is."""
+        if any(pages._same_page(u, address) for u in getattr(self, "_opened_urls", ())):
+            return True
         ctx = self._ctx
         window = getattr(ctx, "window", None)
         if window is None or not re.search(r"(?i)firefox|chrome|edge|brave|opera|vivaldi", f"{window.title} {window.process}"):
@@ -4028,7 +4033,10 @@ class Brain:
             self._card_sent_back = False  # an explaining call with nothing in it: asked again once
             self._round_kind = "answer"  # what the model is doing this round: see _note_kind
             self._answer_before_round = 0
-            self._long_form = asks_long(user_text)
+            from pyxi import onboarding as _tour
+
+            # The tour's first question is answered in two sentences, whatever its words.
+            self._long_form = asks_long(user_text) and _tour.FIRST_ANSWER not in user_text
             self._promise_nudged = False  # "you said you'd do it, so do it": once a turn at most
             self._cant_nudged = False  # said it can't open an app, which it can: told once
             self._gave_up = False  # a tool said no twice and was not tried a third time: told once
@@ -5030,9 +5038,27 @@ class Brain:
                         if second
                         else ""
                     )
+                    or (
+                        # Live, 1 December: with the map's results in front of it the model
+                        # searched the web for the same places, had its card sent back, and
+                        # drew a cue card over the map instead: six rounds and 28 s.
+                        "It's open on their screen now (you're looking at it): the map's results. "
+                        "Answer with ONE show_places card from the places you can see there, each "
+                        "with the rating, hours and price shown beside it (a place named in these "
+                        "results is read: its figures are accepted). For what to order, read_page "
+                        "one or two places' own menu pages first, at most. Never explain_on_screen "
+                        "for this, and don't open the map again."
+                        if _ASKS_PLACES.search(self._user_text or "")
+                        else ""
+                    )
                     or "It's open on their screen now (you're looking at it). Answer their question "
-                    "from it: mark the best options with explain_on_screen and say your pick. "
-                    "Don't open it again."
+                    "from it with ONE explain_on_screen card of THREE options, never one: your "
+                    "pick first (focus), then the two next best, each as 'Name: price, rating' "
+                    "exactly as the page shows them, each marked on the page (quote its name). "
+                    "Choose by what they asked for (their budget, the rating with how many "
+                    "reviews stand behind it), not by what is listed first. Say which you would "
+                    "buy and why in one sentence, and what the runner-up does better in another. "
+                    "Don't open it again, and don't read_page its address: you can see it."
                 )
             promised = any(
                 drop_false_promises(str(c.arguments.get("text", "")))[1]
@@ -5675,7 +5701,11 @@ class Brain:
             if in_front and (theirs := await self._read_their_tab()):
                 return theirs  # the page they are on, read in their own browser: all of it
             try:
-                city = await asyncio.wait_for(self._home_city(), 2)
+                from pyxi import onboarding as _tour
+
+                # Their postal code, when they gave one: a site's region chooser is answered
+                # with where they really are, not the big city of their time zone.
+                city = _tour.where_they_are(self) or await asyncio.wait_for(self._home_city(), 2)
             except Exception:
                 city = ""
             page = await pages.read(address, city=city)
@@ -6248,9 +6278,35 @@ class Brain:
             else:
                 merged.append(sentence)
         sentences = merged
+        # The next sentences are voiced while this one plays. A voice that is asked over the
+        # network takes a second or two a sentence: asked one at a time, each sentence waited
+        # for the one before to be sent, and a reply had gaps of 1 to 1.5 s inside it (live,
+        # 1 December, with Google's voice: a five-second line took fourteen).
+        quiet = self._quiet() or self._hushed()
+        ahead: dict[int, asyncio.Task[Any]] = {}
+
+        def voiced(k: int) -> None:
+            if quiet or k >= len(sentences) or k in ahead:
+                return
+            words = split_markers(sentences[k])[0]
+            if words:
+                ahead[k] = asyncio.ensure_future(self.tts.synthesize(words, voice))
+
+        try:
+            await self._say_in_turn(sentences, ahead, voiced, gen=gen, agent=agent, voice=voice, ctx=ctx)
+        finally:
+            for task in ahead.values():
+                if not task.done():
+                    task.cancel()
+
+    async def _say_in_turn(
+        self, sentences: list[str], ahead: dict[int, Any], voiced: Any, *, gen: int, agent: str, voice: str | None, ctx: ScreenContext | None
+    ) -> None:
         for i, sentence in enumerate(sentences):
             if gen != self._speech_gen:
                 return
+            for k in range(i, i + SPEAK_AHEAD):
+                voiced(k)
             clean, markers = split_markers(sentence)
             anns = [a.model_dump() for kind, eid in markers if (a := from_marker(ctx, kind, eid))]
             notes = [eid for kind, eid in markers if kind.lower() == "note"]
@@ -6272,7 +6328,7 @@ class Brain:
                 )
                 self._follow(anns, ctx, life_s=20.0)
                 continue
-            speech = await self.tts.synthesize(clean, voice)
+            speech = await ahead.pop(i) if i in ahead else await self.tts.synthesize(clean, voice)
             if gen != self._speech_gen:
                 return
             if i == 0:
@@ -6890,6 +6946,9 @@ class Brain:
                 made=made_line(job) if ok else "",
             )
         )
+        if not hasattr(self, "_results_waiting"):
+            self._results_waiting = []
+        self._results_waiting.append({"line": line, "agent": job.agent_name, "ok": ok})
         self._spawn(
             self._say_when_free(
                 line,
@@ -6946,7 +7005,20 @@ class Brain:
                 and self._turn_id != since
                 and told_already(" ".join(self._said), about, result)
             ):
+                self._results_waiting = [w for w in getattr(self, "_results_waiting", []) if w["line"] != line]
                 return
+            # Results that waited together are told together. Live, 1 December: three sheet
+            # jobs ended while they were asking about dinner, and when the floor was free
+            # Pyxi read out three results in a row ("Formatted A1:F1 on Sheet1. The pivot is
+            # on the Pivot tab. Set two cells on Sheet1 and one more change.").
+            waiting = getattr(self, "_results_waiting", None)
+            if waiting and result:
+                mine = [w for w in waiting if w["line"] == line]
+                if not mine:
+                    return  # told with the others, a moment ago
+                batch, self._results_waiting = list(waiting), []
+                if len(batch) > 1:
+                    line = results_together(batch)
             gen = self._speech_gen
             await self.say_line(line, record=False)
             if gen == self._speech_gen:
@@ -7870,7 +7942,13 @@ ACTS = (CAN_REFUSE - {"ask_sheet", "guide"}) | {
 }  # fmt: skip
 _HAS_PRICE = re.compile(r"[$£€]\s?\d|\d\s?(?:dollars|bucks)", re.I)
 OPENER_WORDS = 10  # a line said before a lookup: this short, or it is "On it."
-ZONE_KEPT_S = 600  # the calendar's time zone is asked of Google once in ten minutes (_now)
+# "Where should I eat", "coffee near me", "good places for dinner": answered on the places card.
+_ASKS_PLACES = re.compile(
+    r"(?i)\b(dinner|lunch|breakfast|brunch|restaurants?|cafes?|coffee|eat|food|cuisines?|"
+    r"bars?|pubs?|bakery|bakeries|hotels?|places? (?:to|for|near)|near me|nearby)\b"
+)
+SPEAK_AHEAD = 3  # sentences voiced at once: the one to say now and the two after it
+ZONE_KEPT_S = 600 # the calendar's time zone is asked of Google once in ten minutes (_now)
 WARM_AFTER_S = 55 * 60 # the model's cache lasts an hour from its last read (stream_llm.cache_for)
 EARLY_WORDS = 12# a first sentence this short is spoken as it arrives; a longer one waits
 SAY_LIMIT = {False: (3, 2), True: (6, 5)}  # sentences a turn, and of them the answer's
@@ -8145,6 +8223,21 @@ def same_page(a: str | None, b: str | None) -> bool:
         return re.sub(r"\s+", " ", t).strip().lower()
 
     return norm(a) == norm(b)
+
+
+def results_together(batch: list[dict[str, Any]]) -> str:
+    """One spoken line for several background results that waited for the floor together.
+    The cards carry each one's details; the voice says how it went, once."""
+    n = len(batch)
+    count = {2: "both", 3: "all three", 4: "all four"}.get(n, f"all {n}")
+    agents = {str(b.get("agent") or "") for b in batch}
+    who = next(iter(agents)) if len(agents) == 1 and "" not in agents else ""
+    failed = sum(1 for b in batch if not b.get("ok"))
+    if not failed:
+        return f"{who} finished {count}. They're on the cards." if who else f"{count.capitalize()} of those are done. They're on the cards."
+    done = n - failed
+    start = f"{who} finished {done} of {n}" if who else f"{done} of those {n} are done"
+    return f"{start}, and {'one' if failed == 1 else failed} didn't go through. The cards say which."
 
 
 def make_chat_llm(settings: PyxiSettings) -> LLMProvider:

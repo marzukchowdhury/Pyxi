@@ -625,6 +625,8 @@ export interface OnboardingDetails {
   email?: string;
   /** YYYY-MM-DD. */
   date_of_birth?: string;
+  /** As it is written ("A1A 1A1", "90000"); one that is not a postal code is left out. */
+  postal_code?: string;
   likes?: string[];
   use?: string;
 }
@@ -633,7 +635,7 @@ export type OnboardingEvent =
    * `code`: it opens with the step before the tour (the brain agrees they need it): "Continue
    * with Google" when the server has `sign_in` on, else the invite code. `offline`: the server
    * could not be asked. `only`: that step by itself, for someone who signed out. */
-  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth", string>> }
+  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>> }
   /** Which step it is on, told to every screen (the notch and the firefly may be on another). */
   | { type: "onboarding"; event: "step"; step: OnboardingStep }
   /** One of the tour's lines in Pyxi's voice (`audio` null: quiet was asked for, or no voice yet). */

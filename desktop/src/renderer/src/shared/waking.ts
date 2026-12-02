@@ -24,6 +24,22 @@ export function offlineWords(waitedMs: number, dev: boolean): OfflineWords {
   return { text: "Pyxi didn't start. Quit it from its tray icon, then open it again.", busy: false, command: false };
 }
 
+/** A brain that is starting is asked for this often, for this long; one that stays away, less. */
+export const RETRY_QUICK_MS = 1000;
+export const RETRY_SLOW_MS = 8000;
+
+/**
+ * How long to wait before asking for the brain again. `awayMs`: how long it has been away (0 for
+ * the first try after it dropped). While it is expected (a start, or its own restart after a
+ * sign-in) it is asked for every second at most: the wait used to double up to eight seconds,
+ * so a brain that was ready at ten seconds could go unnoticed until fifteen, with "Waking up"
+ * on screen. Once it has been away longer than a first start can take, the slow pace is enough.
+ */
+export function retryDelay(awayMs: number): number {
+  if (awayMs >= SLOW_MS) return RETRY_SLOW_MS;
+  return awayMs <= 0 ? RETRY_QUICK_MS / 2 : RETRY_QUICK_MS;
+}
+
 /** The same, for the small labels (the panel's header, the other screens' notice). */
 export function offlineLabel(dev: boolean): string {
   return dev ? "Brain offline: run pyxi serve" : "Waking up";

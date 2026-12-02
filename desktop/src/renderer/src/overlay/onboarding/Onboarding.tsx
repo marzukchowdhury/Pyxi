@@ -3,7 +3,7 @@
  * staged as "Lights off": the whole screen dims as if the lights were turned down, and one
  * firefly is the only light on it. Whatever it talks about, it lights; their voice brings the
  * room up; their name is written in light; each step that gets done leaves a lamp lit along the
- * top; and at the end the firefly flies into the notch and the lights come back on.
+ * top; and at the end the lights come back on at once and the firefly flies into the notch.
  * See machine.ts for the steps, lights.ts for the dim and the lights, dark.ts for the painter,
  * and docs/PRIVACY.md for what is kept.
  *
@@ -30,7 +30,7 @@ import { Dark } from "./dark";
 import { arc, aside, DAWN, dimFor, flightMs, flyHome, flyTarget, lampRow, lampWords, lightsFor, namePlan, nameReveal, nameSize, ownFirefly, type Point, type Rect, type Seen, stagePlace, telling, unitDelays } from "./lights";
 import { begin, type Demo, DEMOS, type Line, needsCode, reduce, showing, spoken, type Step, type Tour, type TourEvent, writing } from "./machine";
 import { safeTitle } from "./title";
-import { type About, birthdayFromIso, details, EMPTY_ABOUT, lights, LIKES, MONTHS, problems, tooYoung, USES } from "./validate";
+import { type About, birthdayFromIso, details, EMPTY_ABOUT, JAR_FULL, lights, LIKES, MONTHS, postalCode, postalNote, problems, tooYoung, USES } from "./validate";
 import "./onboarding.css";
 
 const TICK_MS = 100;
@@ -47,7 +47,7 @@ const query = new URLSearchParams(location.search);
  * brain with an empty data folder) only does when asked: ?tour=1. */
 const AUTO = bridge.electron || query.get("tour") === "1";
 
-type Have = Partial<Record<"first_name" | "email" | "date_of_birth", string>>;
+type Have = Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>>;
 /** What the step before the tour offers (the server's /api/config, through the brain). */
 type Way = { signIn: boolean; inviteCodes: boolean; offline: boolean; only: boolean };
 
@@ -158,7 +158,9 @@ export function Onboarding() {
   if (!run) return <Elsewhere />;
   const over = (how: OnboardingEnding, tell: boolean) => {
     if (tell) brain.send({ type: "onboarding", action: "finish", how });
-    voice.stop(VOICE_OWNER);
+    // A tour that ran to its end leaves its last line to be said out: the lights are already
+    // up and the screen is theirs again, and "whenever you need me" is worth hearing whole.
+    if (how !== "finished") voice.stop(VOICE_OWNER);
     bridge.releaseFocus();
     useOverlay.setState({ touring: false, tourFirefly: false });
     setRun(null);
@@ -276,7 +278,7 @@ const sameRect = (a: Rect | null, b: Rect | null) => a === b || (!!a && !!b && M
 function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; way: Way; front: string; onOver: (how: OnboardingEnding, tell: boolean) => void }) {
   const [tour, setTour] = useState<Tour>(() => begin({ code, demo: useOverlay.getState().demo, front, ...way }));
   const send = (e: TourEvent) => setTour((t) => reduce(t, e));
-  const [about, setAbout] = useState<About>(() => ({ ...EMPTY_ABOUT, email: have.email ?? "", birthday: birthdayFromIso(have.date_of_birth) }));
+  const [about, setAbout] = useState<About>(() => ({ ...EMPTY_ABOUT, email: have.email ?? "", birthday: birthdayFromIso(have.date_of_birth), postal: have.postal_code ?? "" }));
   const [google, setGoogle] = useState<{ status: ConnectorStatus | null; note: string }>({ status: null, note: "" });
   const [leaving, setLeaving] = useState(false);
   const [hold, setHold] = useState<string[]>(["Ctrl", "Alt"]);
@@ -638,7 +640,10 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
   // The tour has the keyboard (so Esc reaches it) in the steps that are typed into.
   const hasKeys = tour.step === "code" || tour.step === "about" || tour.step === "google" || tour.step === "demos" || (tour.step === "arrival" && tour.phase === "ask");
   const listening = (tour.step === "talk" || tour.step === "screen") && tour.phase === "wait" && tour.keys;
-  const backed = dim.backing && !landing && !leaving;
+  const backed = dim.backing && !leaving;
+  // The landing's words stay while the firefly rises (the room is up, so they stand on a
+  // backing), and go when it is home.
+  const said = landing && tour.phase === "glow";
   return (
     <div ref={root} className={`ob ${leaving ? "leaving" : ""} ${backed ? "backed" : ""} ${plain ? "plain" : ""} ${reduced ? "still" : ""} step-${tour.step} phase-${tour.phase}`}>
       <canvas ref={canvas} className="ob-dark" aria-hidden="true" />
@@ -666,7 +671,7 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
 
       <div ref={bug} className={`ob-bug ${own && !leaving && !(landing && dawn) ? "on" : ""}`} aria-hidden="true"><Bug /></div>
 
-      <div ref={stage} className={`ob-stage ${stepped ? "aside" : ""} ${scribing || (landing && dawn) ? "hide" : ""}`} style={{ left: place[0], top: place[1] }}>
+      <div ref={stage} className={`ob-stage ${stepped ? "aside" : ""} ${scribing || said ? "hide" : ""}`} style={{ left: place[0], top: place[1] }}>
         {line && (
           <div className="ob-say" key={line.id} aria-live="polite">
             <p className="ob-line">{line.text}</p>
@@ -932,7 +937,9 @@ function SignInBox({ phase, note, codes, onSignIn, onCancel, onRetry, onCode, on
 
 function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: string; about: About; busy: boolean; onChange: (a: About) => void; onSave: (e?: FormEvent) => void; onSkip: () => void }) {
   const [checked, setChecked] = useState(false); // problems show once they try to go on
+  const [leftPostal, setLeftPostal] = useState(false); // the postal code's line shows once they leave the box
   const wrong = problems(about);
+  const oddPostal = postalNote(about.postal);
   const n = lights(name, about);
   const set = (patch: Partial<About>) => onChange({ ...about, ...patch });
   const toggle = (like: string) => set({ likes: about.likes.includes(like) ? about.likes.filter((l) => l !== like) : [...about.likes, like] });
@@ -965,6 +972,29 @@ function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: stri
               </div>
               {checked && wrong.birthday && <span className="ob-wrong" role="alert">{wrong.birthday}</span>}
             </div>
+            <label className="ob-f">
+              <span className="ob-label">Postal code <em>optional</em></span>
+              <span className="ob-why">so what I find is near you: places, shops, weather</span>
+              <input
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="A1A 1A1"
+                maxLength={12}
+                value={about.postal}
+                onChange={(e) => set({ postal: e.target.value })}
+                onBlur={() => {
+                  // Written as it should be once they leave it; an odd one stays as typed, with its line.
+                  setLeftPostal(true);
+                  const tidy = postalCode(about.postal);
+                  if (tidy && tidy !== about.postal) set({ postal: tidy });
+                }}
+              />
+              {/* Never in the way of Continue: an odd value is just not saved. */}
+              {(leftPostal || checked) && oddPostal && <span className="ob-wrong" role="status">{oddPostal}</span>}
+            </label>
+          </div>
+          <div className="ob-col">
             <div className="ob-f">
               <span className="ob-label">What do you mostly use your computer for? <em>optional</em></span>
               <span className="ob-why">so my suggestions fit what you do</span>
@@ -974,8 +1004,6 @@ function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: stri
                 ))}
               </div>
             </div>
-          </div>
-          <div className="ob-col">
             <div className="ob-f">
               <span className="ob-label">A few things you like <em>optional</em></span>
               <span className="ob-why">so my examples are about things you care about</span>
@@ -1000,18 +1028,18 @@ function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: stri
   );
 }
 
-/** Where each light sits in the jar (five at most), so a new one always has its own place. */
-const SPOTS: [number, number][] = [[70, 132], [48, 104], [92, 96], [60, 70], [86, 150]];
+/** Where each light sits in the jar (JAR_FULL at most), so a new one always has its own place. */
+const SPOTS: [number, number][] = [[70, 132], [48, 104], [92, 96], [60, 70], [86, 150], [46, 150]];
 
 /** The jar: every answer adds a firefly to it, and the room around it gets lighter. */
 function Jar({ n }: { n: number }) {
   return (
-    <div className="ob-jar" role="status" aria-label={`${n} of 5 lights in the jar`}>
+    <div className="ob-jar" role="status" aria-label={`${n} of ${JAR_FULL} lights in the jar`}>
       <svg width="140" height="190" viewBox="0 0 140 190" aria-hidden="true">
         <defs>
           <radialGradient id="ob-jar-glow"><stop offset="0" stopColor="#ffd27a" stopOpacity=".6" /><stop offset="1" stopColor="#ffc861" stopOpacity="0" /></radialGradient>
         </defs>
-        <ellipse className="ob-jar-warm" cx="70" cy="112" rx="60" ry="68" fill="url(#ob-jar-glow)" style={{ opacity: Math.min(1, n * 0.24) }} />
+        <ellipse className="ob-jar-warm" cx="70" cy="112" rx="60" ry="68" fill="url(#ob-jar-glow)" style={{ opacity: Math.min(1, n * 0.2) }} />
         <rect className="ob-jar-lid" x="42" y="8" width="56" height="13" rx="4" />
         <path className="ob-jar-glass" d="M46 24 h48 v9 c20 7 30 22 30 40 v78 a22 22 0 0 1 -22 22 h-64 a22 22 0 0 1 -22 -22 v-78 c0 -18 10 -33 30 -40 z" />
         <path className="ob-jar-shine" d="M29 82 v62" />

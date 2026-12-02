@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageOn, allLikes, birthdayFromIso, birthdayIso, birthdayProblem, details, EMPTY_ABOUT, lights, looksLikeEmail, MIN_AGE, ownLikes, problems, tooYoung } from "./validate";
+import { ageOn, allLikes, birthdayFromIso, birthdayIso, birthdayProblem, details, EMPTY_ABOUT, JAR_FULL, lights, looksLikeEmail, MIN_AGE, ownLikes, postalCode, postalNote, problems, tooYoung } from "./validate";
 
 const TODAY = new Date(2026, 10, 13); // 13 November 2026
 const day = (d: string, month: string, year: string) => ({ day: d, month, year });
@@ -92,4 +92,42 @@ describe("the card", () => {
     expect(details(" Sam ", about, TODAY)).toEqual({ name: "Sam", email: "sam@example.com", date_of_birth: "2001-04-23", likes: ["football", "chess"], use: "study" });
     expect(details("", { ...EMPTY_ABOUT, email: "nope", use: "work" }, TODAY)).toEqual({ use: "work" });
   });
+
+  it("takes a postal code, written as it should be, and fills the jar", () => {
+    expect(details("Sam", { ...about, postal: " v0v0v0 " }, TODAY).postal_code).toBe("V0V 0V0");
+    expect(lights("Sam", { ...about, postal: "90000" }, TODAY)).toBe(JAR_FULL);
+    expect(lights("", { ...EMPTY_ABOUT, postal: "90000" }, TODAY)).toBe(1);
+  });
+
+  it("an odd postal code is left out, and never holds the card up", () => {
+    const odd = { ...about, postal: "??" };
+    expect(problems(odd, TODAY)).toEqual({}); // Continue is never blocked for it
+    expect(postalNote(odd.postal)).toBe("That doesn't look like a postal code, so I won't save it.");
+    expect("postal_code" in details("Sam", odd, TODAY)).toBe(false);
+    expect(details("Sam", odd, TODAY).email).toBe("sam@example.com"); // the rest still goes
+    expect(lights("Sam", odd, TODAY)).toBe(5);
+    expect(postalNote("")).toBeNull();
+    expect(postalNote("   ")).toBeNull();
+    expect(postalNote("V0V 0V0")).toBeNull();
+  });
+});
+
+describe("a postal code", () => {
+  it.each([
+    ["V0V 0V0", "V0V 0V0"],
+    ["v0v0v0", "V0V 0V0"], // Canada: any case, with or without the space
+    [" k0a  0b0 ", "K0A 0B0"],
+    ["90000", "90000"], // a US ZIP
+    ["90000-0000", "90000-0000"], // ZIP+4
+    ["zz1 1zz", "ZZ1 1ZZ"], // a UK postcode
+    ["ZZ11ZZ", "ZZ1 1ZZ"],
+    ["z1a 1zz", "Z1A 1ZZ"],
+    ["0000", "0000"], // anywhere else: short, of letters, digits, spaces and hyphens
+    ["00-000", "00-000"],
+    ["0000 aa", "0000 AA"],
+    ["000", "000"],
+    ["0000000000", "0000000000"],
+  ])("reads %s as %s", (typed, written) => expect(postalCode(typed)).toBe(written));
+
+  it.each(["", "  ", "V0", "ab", "00000000000", "V0V_0V0", "90000!", "-9000", "9000-", "sam@example.com", "12 Example Street, Sometown"])("does not take %s", (typed) => expect(postalCode(typed)).toBeNull());
 });

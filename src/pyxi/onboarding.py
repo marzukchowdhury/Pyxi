@@ -10,11 +10,18 @@ The overlay plays it (desktop/src/renderer/src/overlay/onboarding); this is the 
   restarts when the code works, so that step is not yet a try, and the tour starts when the
   brain is back (joined now, so the code is not asked for again).
   "Replay the tour" in Settings plays it again without touching the marker.
-* **what it keeps**: the name, email and date of birth go into the saved details Pyxi already
-  keeps for forms and bookings (booking.py, ``profile.json``). What to call them, what they
-  like and what they mostly use the PC for become memories, worded for the chat model
-  ("Call them Sam.") and always in its prompt (:func:`memories_for`). All of it stays on this
-  PC; nothing here talks to any server.
+* **what it keeps**: the name, email, date of birth and postal code go into the saved details
+  Pyxi already keeps for forms and bookings (booking.py, ``profile.json``). What to call them,
+  what they like and what they mostly use the PC for become memories, worded for the chat
+  model ("Call them Sam.") and always in its prompt (:func:`memories_for`). The postal code is
+  in its prompt too (:func:`basics`), so "near me" is their own neighbourhood. All of it stays
+  on this PC; nothing here talks to any server.
+* **one voice**: the tour's lines are spoken only once this PC has what it needs to think
+  (an account, an invite code or a key of its own). Before that they are shown, not spoken:
+  the voice on this PC would say the first lines and another voice the rest
+  (:func:`handle`, ``say``).
+* **the first question**: what they ask in the "point me at something" step goes to the model
+  with a note (:data:`FIRST_ANSWER`): two short sentences, one mark at most.
 * **children**: Pyxi is for people of :data:`MIN_AGE` and over (docs/PRIVACY.md, Children). A
   date of birth below that stores nothing at all and ends the tour.
 
@@ -47,6 +54,18 @@ CODE_STEP = "code"  # before the tour, for someone who needs an invite code: not
 STEPS = (CODE_STEP, "arrival", "talk", "screen", "about", "google", "demos", "landing")
 ENDED = ("finished", "skipped", "underage")  # never shown again by itself
 TALK_STEP_S = 120.0  # how long the "say hello" step may take their words for itself
+SCREEN_STEP_S = 180.0  # how long the "point me at something" step waits for their question
+# Goes to the model after their first question, in brackets as Pyxi's other guided requests
+# are. Live, 1 December: "What is this?" over a browser's start page got a five-point cue
+# card and 35 seconds of speech, in the middle of the tour. (Its words are chosen so that
+# none of the brain's own readings of a request fire on them: tests/test_onboarding.py.)
+FIRST_ANSWER = (
+    "(The welcome tour: this is the first thing they have ever asked you, and the tour moves "
+    "to its next step after your answer. Answer in two short sentences, about 25 words in "
+    "all: what it is, then one thing worth knowing about it. You may point at it once. No cue "
+    "card, no drawing, no list, no search. End on a statement: no question and no offer of "
+    "more.)"
+)
 
 SCOPE = "agent:pyxi"
 CALL_KEY = "what to call them"
@@ -60,10 +79,17 @@ USES = {
     "everything": "Uses this PC for a bit of everything.",
 }
 # The fields of the saved details the tour may fill in.
-PROFILE_FIELDS = ("first_name", "last_name", "email", "date_of_birth")
+PROFILE_FIELDS = ("first_name", "last_name", "email", "date_of_birth", "postal_code")
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
 _DATE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+# Postal codes, checked lightly (validate.ts has the same four): Canada's "A1A 1A1", a US ZIP
+# or ZIP+4, a UK postcode, and otherwise anything short made of letters, digits, spaces and
+# hyphens, since every country writes its own.
+_POSTAL_CA = re.compile(r"^([A-Z]\d[A-Z]) ?(\d[A-Z]\d)$")
+_POSTAL_US = re.compile(r"^\d{5}(-\d{4})?$")
+_POSTAL_UK = re.compile(r"^([A-Z]{1,2}\d[A-Z\d]?) ?(\d[A-Z]{2})$")
+_POSTAL_ANY = re.compile(r"^[A-Z0-9](?:[A-Z0-9 -]{1,8})[A-Z0-9]$")
 
 
 # ------------------------------------------------------------------ small checks
@@ -75,6 +101,16 @@ def clean_text(value: Any, limit: int) -> str:
 
 def valid_email(text: str) -> bool:
     return bool(_EMAIL.match(text)) and len(text) <= 200
+
+
+def postal_code(text: Any) -> str:
+    """A postal code as it is written ('v3j1x1' -> 'V3J 1X1'), or '' when it isn't one."""
+    code = " ".join(str(text or "").upper().split())
+    if m := _POSTAL_CA.match(code) or _POSTAL_UK.match(code):
+        return f"{m.group(1)} {m.group(2)}"
+    if _POSTAL_US.match(code):
+        return code
+    return code if _POSTAL_ANY.match(code) else ""
 
 
 def parse_birthday(text: str) -> date | None:
@@ -140,13 +176,42 @@ def basics(brain: Any) -> list[tuple[str, str]]:
         profile = {}
     if first := str(profile.get("first_name") or "").strip():
         out.append((f"Their first name is {first}.", "their saved details"))
+    code = postal_code(profile.get("postal_code"))
+    if code:
+        # Their own neighbourhood, where the clock only knows the time zone's big city (all of
+        # British Columbia is "Vancouver" to it).
+        out.append(
+            (
+                f"They are near postal code {code}: for 'near me', 'nearby', places, shops, "
+                "weather and delivery, search near that postal code.",
+                "their saved details",
+            )
+        )
     try:
         city = weather.city_of(localzone.local_zone())
     except Exception:
         city = ""
-    if city:
+    if city and code:
+        out.append(
+            (
+                f"Their time zone is {city}'s, so that is the region: the postal code says where in it.",
+                "this PC's clock",
+            )
+        )
+    elif city:
         out.append((f"They are in or near {city}.", "this PC's clock"))
     return out
+
+
+def where_they_are(brain: Any) -> str:
+    """Their postal code, when they saved one: the closest thing Pyxi knows to where they
+    are, for a search "near me". '' when there is none (the time zone's city is all there is)."""
+    from pyxi import booking
+
+    try:
+        return postal_code(booking.load(brain.settings.data_dir).get("postal_code"))
+    except Exception:
+        return ""
 
 
 def known_about_them(brain: Any) -> str:
@@ -159,7 +224,8 @@ def known_about_them(brain: Any) -> str:
         profile = booking.load(brain.settings.data_dir)
     except Exception:
         profile = {}
-    kept = [booking.FIELDS[k].lower() for k in profile if k != "first_name" and k in booking.FIELDS]
+    shown = ("first_name", "postal_code")  # said above, in the basics
+    kept = [booking.FIELDS[k].lower() for k in profile if k not in shown and k in booking.FIELDS]
     if kept:
         lines.append(f"- Saved details for bookings and forms: {join_words(kept)} (kept on this PC; you are not shown them here).")
     try:
@@ -214,10 +280,30 @@ class Tour:
         self.replay = False
         self.step: str | None = None
         self.step_at = 0.0  # when the overlay last said which step it is on
+        self.asked = False  # the "point me at something" step has had its question
 
     # -------------------------------------------------------------- when it runs
     def due(self) -> bool:
         return due(self.data_dir)
+
+    def speaks(self) -> bool:
+        """Are the tour's lines spoken? Not before this PC can think (no account, no invite
+        code, no key of its own): until then only the voice on this PC could say them, and
+        after the sign-in the voice would change in the middle of the tour. Shown, not
+        spoken, keeps it to one voice. Someone who goes on without signing in gets a silent
+        tour, until an account exists."""
+        return not self.needs_code()
+
+    def first_question(self, text: Any) -> str | None:
+        """Their question in the "point me at something" step, once: their words with the
+        note that keeps the answer short (:data:`FIRST_ANSWER`). None: not that moment, so
+        the words are an ordinary request."""
+        words = clean_text(text, 400)
+        waiting = self.active and self.step == "screen" and not self.asked
+        if not words or not waiting or time.monotonic() - self.step_at > SCREEN_STEP_S:
+            return None
+        self.asked = True
+        return f"{words}\n\n{FIRST_ANSWER}"
 
     def listening_for_hello(self) -> bool:
         """In the "say hello" step, and recently: an overlay that went away mid-tour must not
@@ -243,7 +329,7 @@ class Tour:
                 self.counted = False
             if not code:
                 self._count()
-        self.active, self.replay = True, replay
+        self.active, self.replay, self.asked = True, replay, False
         self.step = CODE_STEP if code else STEPS[1]
         self.step_at = time.monotonic()
         return True
@@ -277,6 +363,8 @@ class Tour:
         if self.active and step in STEPS:
             if step != CODE_STEP:
                 self._count()  # past the invite code: the tour itself has begun
+            if step != self.step:
+                self.asked = False
             self.step, self.step_at = step, time.monotonic()
 
     def finish(self, how: str) -> None:
@@ -304,6 +392,7 @@ class Tour:
         name = clean_text(details.get("name"), 40)
         email = clean_text(details.get("email"), 200)
         birthday = clean_text(details.get("date_of_birth"), 12)
+        typed_code = clean_text(details.get("postal_code"), 20)
         raw_likes = details.get("likes")
         likes: list[str] = []
         for item in raw_likes if isinstance(raw_likes, list) else []:
@@ -330,6 +419,9 @@ class Tour:
         if email and not valid_email(email):
             errors["email"] = "That doesn't look like an email address."
             email = ""
+        code = postal_code(typed_code)
+        if typed_code and not code:  # left out, and nothing else is held up by it
+            errors["postal_code"] = "That doesn't look like a postal code, so I left it out."
 
         saved: list[str] = []
         profile = booking.load(self.data_dir)
@@ -343,13 +435,14 @@ class Tour:
             if last:
                 profile["last_name"] = last
                 wrote.append("last_name")
-        for key, value in (("email", email), ("date_of_birth", birthday)):
+        typed = (("email", email), ("date_of_birth", birthday), ("postal_code", code))
+        for key, value in typed:
             if value:  # an empty answer never replaces what is already there
                 profile[key] = value
                 wrote.append(key)
         if wrote:
             booking.save(self.data_dir, profile)
-            saved += [k for k in ("email", "date_of_birth") if k in wrote]
+            saved += [k for k, _ in typed if k in wrote]
 
         from pyxi.memory_guard import why_sensitive
 
@@ -374,8 +467,9 @@ class Tour:
         return {"ok": not errors, "underage": False, "errors": errors, "saved": saved}
 
     def forget(self) -> int:
-        """Delete what the tour kept: its three memories, and the saved details it filled in
-        (never a detail they saved themselves). Returns how many things went."""
+        """Delete what the tour kept: its three memories, and the saved details it filled in,
+        the postal code among them (never a detail they saved themselves). Returns how many
+        things went."""
         gone = sum(self.memory.forget(SCOPE, key) for key in KEYS)
         state = load(self.data_dir)
         wrote = [k for k in state.get("wrote", []) if k in PROFILE_FIELDS]
@@ -393,12 +487,14 @@ class Tour:
 
 
 # ------------------------------------------------------------------ the messages
-async def _voice(brain: Any, hub: Any, line: str, text: str) -> None:
+async def _voice(brain: Any, hub: Any, line: str, text: str, *, speak: bool = True) -> None:
     """One of the tour's lines in Pyxi's own voice. The caption is drawn by the overlay either
-    way, so no voice (they asked for quiet, the voice isn't ready, it failed) is just silence."""
+    way, so no voice (they asked for quiet, the voice isn't ready, it failed) is just silence.
+    ``speak`` False: the tour is not speaking yet (:meth:`Tour.speaks`), so no voice is asked
+    for at all; the overlay holds the line for as long as it would have taken to say."""
     audio = None
     try:
-        if not brain._quiet():
+        if speak and not brain._quiet():
             speech = await brain.tts.synthesize(text, None)
             audio = base64.b64encode(speech.wav).decode() if speech.wav else None
     except Exception as exc:  # the caption carries it
@@ -413,6 +509,44 @@ async def heard(tour: Tour, hub: Any, text: str) -> bool:
         return False
     await hub.emit("onboarding", event="heard", text=clean_text(text, 200))
     return True
+
+
+async def spoken(tour: Tour, brain: Any, hub: Any, text: str, *, notes: bool = True) -> bool:
+    """What the brain hands over when it has heard them (its ``heard_hook``). True: the tour
+    took the words. In the "say hello" step it answers them itself (:func:`heard`). In the
+    "point me at something" step they are their first question: it goes to the model with
+    the note that keeps the answer short, and the turn runs here, inside the brain's own
+    hearing, so the look at the screen that began when the keys went down is still the one
+    it answers from. ``notes`` False: a scripted brain, which reads no notes."""
+    if await heard(tour, hub, text):
+        return True
+    asked = tour.first_question(text) if notes else None
+    if asked is None:
+        return False
+    brain._heard_text = text  # said, not typed (the brain's own hearing sets the same)
+    await first_turn(brain, asked, clean_text(text, 400))
+    return True
+
+
+def own_words(text: str) -> str:
+    """A request without the tour's note: what they themselves said."""
+    return str(text or "").replace(FIRST_ANSWER, "").strip()
+
+
+async def first_turn(brain: Any, asked: str, words: str, **more: Any) -> None:
+    """The turn for their first question (``asked``: their ``words`` and the note). Afterwards
+    the note is taken out of what the brain remembers of the conversation: it was for that
+    one answer, and left there it would keep the next few answers short too."""
+    try:
+        await brain.turn(asked, shown=words, **more)
+    finally:
+        try:
+            brain.history = [
+                (own_words(said), reply) if isinstance(said, str) and FIRST_ANSWER in said else (said, reply)
+                for said, reply in brain.history
+            ]
+        except (TypeError, ValueError):  # a history kept some other way: left as it is
+            log.debug("the tour's note stays in the history", exc_info=True)
 
 
 async def first_step(brain: Any) -> dict[str, bool]:
@@ -437,7 +571,8 @@ async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
         replay = action == "replay"
         only = action == "signin"  # signed out: the sign-in step by itself, not the tour
         if tour.start_sign_in() if only else tour.start(replay=replay, code=bool(msg.get("code"))):
-            brain.warm_voice()  # so the first line can be spoken, if the voice is on this PC
+            if tour.speaks():
+                brain.warm_voice()  # so the first line can be spoken, if the voice is on this PC
             profile = booking.load(tour.data_dir)
             await hub.emit(
                 "onboarding",
@@ -450,7 +585,9 @@ async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
                 **(await first_step(brain) if tour.step == CODE_STEP else {}),
                 # What is already saved, so someone updating isn't asked for it twice.
                 have={
-                    k: profile[k] for k in ("first_name", "email", "date_of_birth") if k in profile
+                    k: profile[k]
+                    for k in ("first_name", "email", "date_of_birth", "postal_code")
+                    if k in profile
                 },
             )
     elif action == "step" and msg.get("step") in STEPS and tour.active:
@@ -458,8 +595,16 @@ async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
         # To every screen: the tour plays on one, the notch and the firefly live on another.
         await hub.emit("onboarding", event="step", step=tour.step)
     elif action == "say" and tour.active and clean_text(msg.get("text"), 240):
+        # Before the sign-in the line is on screen and nothing is said (one voice for the whole
+        # tour): the overlay still hears of it, and gives the words the time they take to read.
         brain._spawn(
-            _voice(brain, hub, clean_text(msg.get("line"), 40), clean_text(msg["text"], 240))
+            _voice(
+                brain,
+                hub,
+                clean_text(msg.get("line"), 40),
+                clean_text(msg["text"], 240),
+                speak=tour.speaks(),
+            )
         )
     elif action == "save" and tour.active and isinstance(msg.get("details"), dict):
         result = tour.save(msg["details"])

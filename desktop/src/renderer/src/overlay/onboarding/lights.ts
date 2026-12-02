@@ -91,10 +91,14 @@ export function roomLevel(t: Tour): number {
  *  - pointing at something: half up, so they can see what they point at; all the way up once
  *    they start to ask, and while Pyxi answers (its marks are drawn under this).
  *  - talking: their voice brings the room up.
+ *  - the landing: the lights are up from its first moment. The tour is over for them once the
+ *    last card is gone, so the room never waits for the firefly's flight or for the last line
+ *    to be said (it once stayed dark for some fifteen seconds after "Carry on"). The last
+ *    words stand on a backing while the firefly rises.
  */
 export function dimFor(t: Tour, o: { plain?: boolean } = {}): Dim {
   if (t.ended) return { level: 0, backing: false };
-  if (t.step === "landing") return { level: t.phase === "glow" || o.plain || t.up ? 0 : roomLevel(t), backing: false };
+  if (t.step === "landing") return { level: 0, backing: t.phase === "rise" };
   let level = roomLevel(t);
   if (o.plain || t.up) level = 0;
   else if (t.step === "screen" && t.phase === "wait") level = POINTING * (1 - Math.min(1, t.held / 600));
@@ -160,7 +164,8 @@ export function flyRadius(t: Tour): number {
   return 105;
 }
 
-/** When the lights start coming back on from the notch, in milliseconds into the landing. */
+/** When the firefly is home in the notch and the lamps go out, in milliseconds into the landing.
+ * (The room itself is already up: see dimFor.) */
 export const DAWN = 1900;
 
 /** Every light on this screen at this moment. With the dim at 0 there is nothing to cut. */
@@ -184,11 +189,6 @@ export function lightsFor(t: Tour, s: Seen): Light[] {
   if (writing(t) && s.name) out.push({ id: "name", x: s.name.x - 30, y: s.name.y - 14, w: s.name.w + 60, h: s.name.h + 28, f: 70, k: 0.45, e: 0.05 });
   const cardLit = (t.step === "demos" && (t.phase === "allow" || (t.phase === "play" && t.demo === "tidy"))) || (t.step === "google" && t.phase === "connected");
   if (cardLit && s.card) out.push({ id: "card", x: s.card.x - 26, y: s.card.y - 26, w: s.card.w + 52, h: s.card.h + 52, f: 56, k: 0.6 });
-  if (t.step === "landing" && t.phase === "rise") {
-    // The firefly reaches the notch, and the lights come back on from there.
-    const far = Math.hypot(s.view.w, s.view.h) * 1.15;
-    out.push({ id: "sun", x: s.notch[0], y: s.notch[1], r: t.elapsed >= DAWN ? Math.round(far) : 40, k: t.elapsed >= DAWN ? 1 : 0, e: 0.035 });
-  }
   return out;
 }
 

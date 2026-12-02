@@ -10,6 +10,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -1049,10 +1050,23 @@ def test_the_hello_carries_the_account_and_no_token(settings, monkeypatch):
 
 
 # ------------------------------------------------------------------ the plans, offered once in a trial
+def a_day_on(account: Account, days: float = 1.0, *, since: float | None = None) -> float:
+    """Move this account's clock on (from ``since``, else from where it stands)."""
+    now = (account.now() if since is None else since) + days * 86400 + 1
+    account.now = lambda: now
+    return now
+
+
+# The trial in an_account() ends on 29 November 2026 at noon, so it began on the 22nd.
+TRIAL_BEGAN = datetime(2026, 11, 22, 12, 0, tzinfo=UTC).timestamp()
+
+
 async def test_a_trial_getting_real_use_is_shown_the_plans_once(world):
     signed_in(world, days_left=2, allowance={"used_usd": 0.2, "limit_usd": 1.5, "resets_at": None})
+    world.account.now = lambda: TRIAL_BEGAN + 3 * 86400
     await world.account.refresh()
     assert cards(world.rec) == []  # hardly used yet: nothing to offer
+    a_day_on(world.account)
     world.server.account["allowance"]["used_usd"] = 0.5  # a third of the trial's allowance
     await world.account.refresh()
     await world.account.refresh()
@@ -1063,16 +1077,95 @@ async def test_a_trial_getting_real_use_is_shown_the_plans_once(world):
         "at $9 a month. You pay on Stripe's page, and you can cancel any time."
     )
     assert card["actions"] == ["see_plans"] and card["ok"] is True
-    # Once a trial: not again after a restart.
+    # Once a trial: not again after a restart, however many days go by.
     later = Account(world.dir, world.account.hub)
     later.transport = world.account.transport
+    a_day_on(later, 2, since=world.account.now())
     await later.refresh()
     assert len(cards(world.rec)) == 1
+
+
+async def test_no_plans_card_in_the_first_day_after_signing_in(world):
+    """Live, 1 December, on a new data folder: "Getting good use out of Pyxi?" dropped onto
+    the welcome tour seconds after the sign-in. The account's trial had been used before, so a
+    third of its allowance was already gone the first time this PC asked."""
+    signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    first = TRIAL_BEGAN + 4 * 86400  # the trial is days old; this PC has only just met it
+    world.account.now = lambda: first
+    await world.account.refresh()
+    assert cards(world.rec) == []
+    for hours in (1, 12, 23.9):
+        world.account.now = lambda h=hours: first + h * 3600
+        await world.account.refresh()
+        assert cards(world.rec) == [], f"{hours} hours in"
+    a_day_on(world.account, since=first)  # a full day after this PC first saw the trial
+    await world.account.refresh()
+    (card,) = cards(world.rec)
+    assert card["title"] == "Getting good use out of Pyxi?"
+
+
+async def test_no_plans_card_in_the_first_day_of_a_trial_even_on_a_pc_that_knew_the_account(world):
+    signed_in(world, days_left=6, trial_ends_at="2026-11-29T12:00:00Z", allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    # This PC "saw" the trial long ago (a clock that was wrong, a copied folder): the trial's
+    # own first day still stands.
+    world.account._flag(trial_seen={"trial": "2026-11-29T12:00:00Z", "at": TRIAL_BEGAN - 30 * 86400})
+    world.account.now = lambda: TRIAL_BEGAN + 6 * 3600
+    await world.account.refresh()
+    assert cards(world.rec) == []
+    world.account.now = lambda: TRIAL_BEGAN + 86400 + 60
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 1
+
+
+async def test_no_card_of_the_account_s_lands_on_the_welcome_tour(world):
+    touring = {"on": True}
+    world.account.touring = lambda: touring["on"]
+    world.account.now = lambda: TRIAL_BEGAN + 5 * 86400
+    world.account._flag(trial_seen={"trial": "2026-11-29T12:00:00Z", "at": TRIAL_BEGAN})  # long past its first day
+    # Each of the three would go up on its own: the plans, the allowance nearly used, the last day.
+    for info in (
+        {"days_left": 2, "allowance": {"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None}},
+        {"days_left": 2, "allowance": {"used_usd": 1.3, "limit_usd": 1.5, "resets_at": None}},
+        {"days_left": 0, "allowance": {"used_usd": 0.1, "limit_usd": 1.5, "resets_at": None}},
+    ):
+        signed_in(world, **info)
+        await world.account.refresh()
+        assert cards(world.rec) == [], info
+    # Nothing was marked as said: with the tour over, the next look shows what still holds.
+    touring["on"] = False
+    await world.account.refresh()
+    assert [c["title"] for c in cards(world.rec)] == ["Your trial ends today"]
+    signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    await world.account.refresh()
+    assert [c["title"] for c in cards(world.rec)][-1] == "Getting good use out of Pyxi?"
+
+
+async def test_the_plans_are_never_offered_twice_in_a_day(world):
+    signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    world.account._flag(trial_seen={"trial": "2026-11-29T12:00:00Z", "at": TRIAL_BEGAN})
+    world.account.now = lambda: TRIAL_BEGAN + 5 * 86400
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 1
+    # Another trial on the same PC an hour later (signed out, signed in as someone else), a
+    # day and an hour old and well used: past its own first day, and still not offered,
+    # because the last offer on this PC was an hour ago.
+    signed_in(world, days_left=5, trial_ends_at="2026-12-03T11:00:00Z", allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    world.account._flag(trial_seen={"trial": "2026-12-03T11:00:00Z", "at": TRIAL_BEGAN})
+    world.account.now = lambda: TRIAL_BEGAN + 5 * 86400 + 3600
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 1
+    world.account.now = lambda: TRIAL_BEGAN + 6 * 86400 + 60  # a day after that offer
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 2
 
 
 async def test_the_offer_names_the_plan_they_picked_and_stays_out_of_the_way(world):
     signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
     world.account._flag(pick={"plan": "starter", "yearly": False})
+    world.account.now = lambda: TRIAL_BEGAN + 4 * 86400
+    await world.account.refresh()
+    assert cards(world.rec) == []  # the first look on this PC: never then
+    a_day_on(world.account)
     await world.account.refresh()
     (card,) = cards(world.rec)
     assert "Starter, the one you picked, is ready." in card["body"]

@@ -94,7 +94,7 @@ def note_read(brain: Any, name: str, args: dict[str, Any], note: str | None) -> 
 _NOT_A_READ = {"web_search", "show_answer", "show_places", "say", "explain_on_screen", "explain_on_picture", "quick_action"}
 
 
-def on_screen(brain: Any, name: str) -> bool:
+def on_screen(brain: Any, name: str, *, searched_too: bool = False) -> bool:
     """Is the thing a card is about (a place, a product) named on the screen in front of
     them, in a turn with no search? Then its figures are ones the model sees: it is shown
     the screen as a picture, and reads more off it than the text Pyxi lifts from it (a
@@ -105,7 +105,9 @@ def on_screen(brain: Any, name: str) -> bool:
     calls = getattr(brain, "_calls", None) or []
     screen = _screen(brain)
     name = " ".join(str(name or "").casefold().split())
-    if screen is None or len(name) < 4 or any(c.get("tool") == "web_search" for c in calls):
+    if screen is None or len(name) < 4:
+        return False
+    if not searched_too and any(c.get("tool") == "web_search" for c in calls):
         return False
     return name in " ".join(screen.text.casefold().split())
 
@@ -315,10 +317,15 @@ async def search_and_read(brain: Any, query: str, found: str, *, city: str = "",
                 f"set to {url}, in their money. Never ask whether to read a page for a figure "
                 "they asked for: read it and answer. A snippet's figure alone is still not an answer.)"
             )
+    # Live, 1 December: the maker's page gave no price as text (it is drawn by a script), a
+    # shop's page did not answer for nine seconds, and only then was the maker's page opened
+    # and the price read off it: five rounds and 35 s. Open it first.
     return found + (
-        "\n(They asked for a figure and the first results could not be read just now. read_page "
-        "the maker's or the shop's own page from the list, this turn, and answer from it. Never "
-        "ask whether you should read it, and never end on 'I won't guess'.)"
+        "\n(They asked for a figure, and the first results' pages gave none as text: such pages "
+        f"show it only in a browser. Call quick_action open_url {urls[0]} now, with one short "
+        "line that you're checking it; the page is then shown to you and you answer from what "
+        "it shows (the figure you can see on it is read). Don't read_page other sites first, "
+        "never ask whether you should, and never end on 'I won't guess'.)"
     )
 
 

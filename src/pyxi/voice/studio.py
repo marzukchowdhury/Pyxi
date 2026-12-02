@@ -69,6 +69,13 @@ STYLE: dict[str, str] = {
     "dry": "deadpan and dry, understated comic timing",
     "whisper": "a soft conspiratorial half-whisper",
 }
+# Said to Google's voice with every line. Each sentence is voiced by a request of its own, and
+# left to itself the voice performs each one afresh: live, 1 December, one reply's sentences
+# ran from 180 to 320 Hz, and "A blank spreadsheet, coming up." rose like a question.
+STEADY = (
+    "One line from the middle of a relaxed talk: same steady pitch, pace and energy as the "
+    "lines before, no burst at the start. Statements end falling, never like a question."
+)
 SPEED_BY_TONE = {"excited": 1.06, "calm": 0.94, "whisper": 0.92, "dry": 0.97}
 # Google's voices come with every plan now. A server from before that still answers 402 with
 # this code once a trial or Starter account has heard 15 lines: the voice on this PC says the
@@ -746,7 +753,7 @@ class VoiceStudio:
             else ", a little slower than usual"
             if speed < 0.92
             else ""
-        )
+        ) + ". " + STEADY
         body = {
             "model": GEMINI_MODEL,
             "input": [
@@ -796,7 +803,7 @@ class VoiceStudio:
             return Speech(text="", wav=None)
         style = "Say it " + STYLE[tone] + (
             ", a little faster than usual" if speed > 1.08 else ", a little slower than usual" if speed < 0.92 else ""
-        ) + "."
+        ) + ". " + STEADY
         async with httpx.AsyncClient(timeout=PYXI_VOICE_TIMEOUT_S) as client:
             r = await client.post(
                 url,

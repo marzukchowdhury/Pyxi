@@ -22,7 +22,7 @@ export const VOICES = [
 
 /** One spoken line: Pyxi sends a sentence or two at a time. Far longer is not a line of a reply. */
 export const MAX_INPUT = 600;
-const MAX_INSTRUCTIONS = 160;
+const MAX_INSTRUCTIONS = 400; // the tone for the line, and that it is one line of a conversation (steady pitch)
 
 /** Is this request for the voice? By its own path, or by the mark the rewrite adds (the
  * route shares a function with chat: the plan allows twelve). */

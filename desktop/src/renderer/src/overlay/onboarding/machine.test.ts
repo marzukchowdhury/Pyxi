@@ -547,7 +547,40 @@ describe("the dim", () => {
   it("lifts while they ask about their screen and when the tour lands", () => {
     expect(screenClear(at("screen"))).toBe(true);
     expect(screenClear(at("about"))).toBe(false);
+    expect(screenClear(at("landing"))).toBe(true); // from its first moment
     expect(screenClear(run(at("landing"), wait(T.rise)))).toBe(true);
     expect(screenClear(begin())).toBe(false);
+  });
+});
+
+describe("the landing", () => {
+  it("never waits for the last line to be said", () => {
+    // A voice from the cloud arrives late and talks for a while. Every other phase is held
+    // for its line; the landing is the end, and the screen is theirs again on time.
+    let t = at("landing");
+    expect([t.step, t.phase]).toEqual(["landing", "rise"]);
+    t = run(t, wait(T.rise, true));
+    expect(t.phase).toBe("glow");
+    t = run(t, wait(T.glow, true));
+    expect(t.ended).toBe("finished");
+    // In small ticks, as the overlay sends them: over within the two timers, to the tick.
+    let slow = at("landing");
+    let ms = 0;
+    while (!slow.ended && ms < 60_000) {
+      slow = reduce(slow, wait(100, true));
+      ms += 100;
+    }
+    expect(ms).toBe(T.rise + T.glow);
+  });
+
+  it("is where Carry on goes, at once", () => {
+    const t = run(at("demos"), { type: "next" });
+    expect([t.step, t.phase, t.elapsed]).toEqual(["landing", "rise", 0]);
+    expect(screenClear(t)).toBe(true);
+  });
+
+  it("still holds an earlier line that is being said", () => {
+    const hello = run(begin(), wait(T.fly), wait(T.hello, true));
+    expect(hello.phase).toBe("hello");
   });
 });

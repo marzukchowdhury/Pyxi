@@ -14,6 +14,12 @@ import type { Light } from "./lights";
 
 /** The share of the way a value goes each frame at 60 a second. */
 const RATE = 0.14;
+/** The room itself comes up and goes down a little slower than a light moves: still inside a
+ * second from fully dark to clear (dark.test.ts), which is what the end of the tour needs.
+ * (It was 0.6 of RATE, which took a frame or two over the second.) */
+export const ROOM_RATE = RATE * 0.7;
+/** Below this the dark is not painted at all. */
+export const CLEAR = 0.004;
 /** Reduced motion: places step, and light only fades, quickly. */
 const FADE = 0.3;
 const FRAME = 1000 / 60;
@@ -172,7 +178,7 @@ export class Dark {
     if (this.last && now - this.last < 250) keep(this.gaps, now - this.last);
     const began = performance.now();
     let busy = false;
-    const level = ease(this.level, this.want, rateFor(this.snap ? FADE : RATE * 0.6, dt), 0.004);
+    const level = ease(this.level, this.want, rateFor(this.snap ? FADE : ROOM_RATE, dt), CLEAR);
     if (level !== this.want) busy = true;
     this.level = level;
     for (const [id, l] of this.lights) {
@@ -195,7 +201,7 @@ export class Dark {
     const s = this.scale, W = this.canvas.width, H = this.canvas.height;
     g.globalCompositeOperation = "source-over";
     g.clearRect(0, 0, W, H);
-    if (this.level <= 0.004) return;
+    if (this.level <= CLEAR) return;
     g.fillStyle = `rgba(${NIGHT}, ${this.level})`;
     g.fillRect(0, 0, W, H);
     g.globalCompositeOperation = "destination-out";

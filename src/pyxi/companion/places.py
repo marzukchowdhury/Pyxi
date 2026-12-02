@@ -166,7 +166,10 @@ def build(brain: Any, args: dict[str, Any], said: str = "") -> tuple[dict[str, A
         opening = p.get("open") if isinstance(p.get("open"), dict) else {}
         for key in ("until", "opens"):
             figures[f"open.{key}"] = str(opening.get(key) or "")
-        seen = pages.on_screen(brain, name)  # a place in the results in front of them
+        # A place in the results in front of them. Its rating and hours are beside its name
+        # there, whatever else was searched this turn (a search for its menu, say): live, 1
+        # December, the card for places on the map was sent back because a menu was searched.
+        seen = pages.on_screen(brain, name, searched_too=True)
         for key, value in figures.items():
             if value and re.search(r"\d", value) and not seen and not _read_says(brain, value):
                 faults.append(f"{name}: {key.split('.')[-1]} {value!r} is in no page you read this turn")

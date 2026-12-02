@@ -27,7 +27,10 @@ FIELDS = {
     "email": "Email",
     "phone": "Phone",
     "date_of_birth": "Date of birth",
-    "city": "City or postal code",
+    "city": "City",
+    # Their own field since the welcome tour asks for it (pyxi/onboarding.py): it also tells
+    # the chat model where "near me" is. A "city" saved before that may still hold one.
+    "postal_code": "Postal code",
     "preferences": "Preferences (e.g. mornings, aisle seats, Dr. Lee)",
 }
 # Approving these buttons is approving the booking: they always get an Allow card.
@@ -143,7 +146,7 @@ def shared_labels(profile: dict[str, str]) -> str:
         labels.append("name")
     labels += [
         FIELDS[k].lower().split(" (")[0]
-        for k in ("email", "phone", "date_of_birth", "city")
+        for k in ("email", "phone", "date_of_birth", "city", "postal_code")
         if profile.get(k)
     ]
     if len(labels) > 1:

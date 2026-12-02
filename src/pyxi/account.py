@@ -82,6 +82,12 @@ WARN_AT = 0.8  # of the month's allowance: said once
 # is shown the plans once, while there is trial left to enjoy. Otherwise the first they hear of
 # plans is the day it stops.
 OFFER_AT = 0.3
+# ...and never in the first day: not of the trial, and not of Pyxi on this PC. Live, 1 December,
+# on a new data folder: the plans card dropped onto the welcome tour seconds after the sign-in
+# (the account's trial had been used before, so its allowance was already a third gone).
+DAY_S = 86400.0
+TRIAL_DAYS = 7
+OFFER_AFTER_S = DAY_S
 POLL_S = 3.0  # after checkout opens: ask the server this often...
 POLL_FOR_S = 600.0  # ...for this long
 REFRESH_EVERY_S = 30.0  # an unforced refresh is not repeated sooner than this
@@ -352,6 +358,10 @@ class Account:
         # Swapped by tests (with ``transport``): no network, no browser, no restart.
         self.open_url: Callable[[str], Any] = webbrowser.open
         self.restart: Callable[[], None] = lambda: None
+        # Is the welcome tour playing (pyxi/onboarding.py)? Set by the server. While it is,
+        # no warning or plans card goes up: each waits for the next look after the tour.
+        self.touring: Callable[[], bool] = lambda: False
+        self.now: Callable[[], float] = time.time  # the clock (tests move it on a day)
         # The desktop client's secret Google asks for with the code (see desktop_client_secret).
         self.secret_for: Callable[[str], str] = lambda client_id: os.environ.get(
             "PYXI_SIGNIN_CLIENT_SECRET", ""
@@ -556,6 +566,35 @@ class Account:
             return f"You're on the {PLAN_NAMES.get(info['plan'], info['plan'])} plan now. Pyxi is ready."
         return "Your subscription is up to date."
 
+    def _trial_seen(self, info: dict[str, Any]) -> float:
+        """When this PC first saw this trial (written down the first time it is asked)."""
+        trial = str(info["trial_ends_at"] or "trial")
+        seen = self._flags().get("trial_seen")
+        if isinstance(seen, dict) and seen.get("trial") == trial:
+            try:
+                return float(seen.get("at") or 0.0)
+            except (TypeError, ValueError):
+                pass
+        now = self.now()
+        self._flag(trial_seen={"trial": trial, "at": now})
+        return now
+
+    def _offer_due(self, info: dict[str, Any], seen: float) -> bool:
+        """May the plans be offered now? Not until a full day after the trial began and after
+        this PC first saw it (whichever is later), and not within a day of the last offer."""
+        now = self.now()
+        began = seen
+        try:
+            ends = datetime.fromisoformat(str(info["trial_ends_at"]).replace("Z", "+00:00"))
+            began = max(began, ends.timestamp() - TRIAL_DAYS * DAY_S)
+        except (TypeError, ValueError):
+            pass  # no end date to count back from: the day this PC first saw it stands
+        try:
+            last = float(self._flags().get("offered_at") or 0.0)
+        except (TypeError, ValueError):
+            last = 0.0
+        return now - began >= OFFER_AFTER_S and now - last >= DAY_S
+
     async def _warn(self, info: dict[str, Any]) -> None:
         """Said once each: 80 percent of the allowance, and the last day of the trial. Also the
         card for a trial or plan that has already ended, once a run."""
@@ -569,6 +608,11 @@ class Account:
             code = "trial_ended" if info["trial_ends_at"] else "subscription_ended"
             if code not in self._shown:
                 await self.show_gate(code)
+            return
+        seen = self._trial_seen(info) if info["status"] == "trial" else 0.0
+        if self.touring():
+            # Nothing is marked as said, so each card still comes: at the next look, once
+            # the tour is over.
             return
         if info["status"] == "trial" and info["days_left"] is not None and info["days_left"] <= 0:
             ends = str(info["trial_ends_at"] or "trial")
@@ -588,11 +632,13 @@ class Account:
             and OFFER_AT * limit <= used < WARN_AT * limit
             and (info["days_left"] is None or info["days_left"] > 0)
             and warned.get("offer") != str(info["trial_ends_at"] or "trial")
+            and self._offer_due(info, seen)
         ):
             # Once a trial, and not on its last day or with the allowance nearly gone: each
-            # of those has its own card, and two at once is a nag.
+            # of those has its own card, and two at once is a nag. Never in the first day,
+            # and never twice in a day (a new trial on the same PC).
             warned["offer"] = str(info["trial_ends_at"] or "trial")
-            self._flag(warned=warned)
+            self._flag(warned=warned, offered_at=self.now())
             pick = self.picked()
             name = PLAN_NAMES[pick["plan"]] if pick else ""
             await self._card(

@@ -46,11 +46,14 @@ async def test_a_place_named_in_the_results_in_front_of_them_keeps_its_figures(s
     args = {"title": "Dinner near you", "places": [{"name": "Harbour Table", "kind": "Seafood", "rating": 4.7, "reviews": 4028}]}
     card, no = places.build(brain, args)
     assert card is not None and no == "" and card["places"][0]["rating"] == 4.7
-    # A place that is not on the screen is still sent back, and so is everything once a search ran.
+    # A place that is not on the screen is still sent back.
     other = {"title": "Dinner near you", "places": [{"name": "Lantern House", "rating": 4.9}]}
     assert places.build(brain, other)[0] is None
+    # A search in the same turn (for a menu, say) takes nothing from a place on the screen,
+    # but an answer card's figure is as strict as ever once something was searched.
     brain._calls = [{"tool": "web_search"}]
-    assert places.build(brain, args)[0] is None
+    assert places.build(brain, args)[0] is not None
+    assert pages.on_screen(brain, "Harbour Table") is False
 
 
 async def test_a_price_search_comes_back_with_the_first_page_read(settings):
@@ -64,7 +67,7 @@ async def test_a_price_search_comes_back_with_the_first_page_read(settings):
     brain2, _ = make_brain(settings)
     brain2._user_text = "how much is it"
     out = await pages.search_and_read(brain2, "vireo h2", found, fetch=fetcher({}, refuse=("shop.example.com",)))
-    assert "read_page" in out and "never end on" in out and pages.reads(brain2) == []
+    assert f"open_url {PRODUCT}" in out and "never end on" in out and pages.reads(brain2) == []
     # A question with no figure in it is a plain search.
     brain3, _ = make_brain(settings)
     brain3._user_text = "who makes the Vireo H2"

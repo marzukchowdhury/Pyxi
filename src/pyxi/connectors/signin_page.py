@@ -61,10 +61,35 @@ _PAGE = """<!doctype html>
 <script>
   // The address holds a one-time code from Google. It has been used; take it off the screen.
   try { history.replaceState(null, "", "/"); } catch (e) {}
+  __CLOSE__
 </script>
 </body>
 </html>
 """
+
+# A sign-in that worked has nothing more to show: the tab tries to close itself after a
+# moment, so nobody is left on a page that leads nowhere. A browser only lets a page close a
+# tab that a script opened, so in most browsers this does nothing, and the line that says
+# "you can close this tab" stays the way out. A sign-in that did not work stays to be read.
+CLOSE_AFTER_MS = 2000
+_CLOSE = (
+    "setTimeout(function () { try { window.close(); } catch (e) {} }, "
+    + str(CLOSE_AFTER_MS)
+    + ");"
+)
+# The first line of a page that worked: where to go now.
+_BACK = "<p>You can close this tab and go back to Pyxi.</p>"
+_BACK_TO_TOUR = (
+    '<p class="who">Go back to Pyxi: the tour is waiting.</p><p>You can close this tab.</p>'
+)
+
+
+def on_tour() -> bool:
+    """Is the welcome tour playing (pyxi/onboarding.py)? The server swaps this for the tour's
+    own answer. The page then says the tour is waiting: live, 1 December, a new user was left
+    looking at this tab while the tour carried on behind it."""
+    return False
+
 
 _DONE = (
     "<p>You can close this tab and go back to Pyxi.</p>"
@@ -103,10 +128,19 @@ _ACCOUNT_REFUSED = (
 )
 
 
-def page(ok: bool, reason: str = "", *, account: bool = False) -> bytes:
+def page(ok: bool, reason: str = "", *, account: bool = False, tour: bool | None = None) -> bytes:
     """The closing page: connected, or not (with Google's own short reason when it gave one).
-    ``account``: the page for signing in to Pyxi itself, not for connecting Google's apps."""
+    ``account``: the page for signing in to Pyxi itself, not for connecting Google's apps.
+    ``tour``: the welcome tour is playing, so the page points back to it (None: ask
+    :data:`on_tour`)."""
     done, refused = (_ACCOUNT_DONE, _ACCOUNT_REFUSED) if account else (_DONE, _REFUSED)
+    if tour is None:
+        try:
+            tour = bool(on_tour())
+        except Exception:
+            tour = False
+    if tour:
+        done = done.replace(_BACK, _BACK_TO_TOUR, 1)
     yes = "You're signed in to Pyxi" if account else "Pyxi is connected to Google"
     no = "Pyxi couldn't sign you in" if account else "Pyxi couldn't connect to Google"
     fill = {
@@ -121,6 +155,7 @@ def page(ok: bool, reason: str = "", *, account: bool = False) -> bytes:
         "__ORB__": "#f5b942" if ok else "#8c93a8",
         "__ORB_DARK__": "#b9731a" if ok else "#4b5063",
         "__GLOW__": "rgba(245, 185, 66, 0.45)" if ok else "rgba(140, 147, 168, 0.25)",
+        "__CLOSE__": _CLOSE if ok else "",
     }
     out = _PAGE
     for key, value in fill.items():

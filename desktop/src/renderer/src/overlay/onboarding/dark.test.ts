@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ease, rateFor, stepLight } from "./dark";
-import type { Light } from "./lights";
+import { CLEAR, ease, rateFor, ROOM_RATE, stepLight } from "./dark";
+import { DARK, type Light } from "./lights";
 
 const FRAME = 1000 / 60;
 
@@ -19,6 +19,23 @@ describe("easing", () => {
     expect(two).toBeCloseTo(1 - (1 - 0.14) ** 2);
     expect(rateFor(0.14, 5000)).toBeLessThan(1); // a stall never teleports past the end
     expect(rateFor(0.14, 0)).toBeGreaterThan(0);
+  });
+});
+
+describe("the room coming up", () => {
+  it("is clear within a second of being told to, from fully dark", () => {
+    // What the end of the tour asks of the painter: the landing sets the room to 0 (lights.ts),
+    // and this is how long the dark then takes to go.
+    for (const dt of [FRAME, FRAME * 2, 100]) { // 60 a second, 30 a second, a slow machine
+      let level = DARK;
+      let ms = 0;
+      while (level > CLEAR && ms < 5000) {
+        level = ease(level, 0, rateFor(ROOM_RATE, dt), CLEAR);
+        ms += dt;
+      }
+      expect(ms, `at ${Math.round(dt)} ms a frame`).toBeLessThanOrEqual(1000);
+      expect(level).toBeLessThanOrEqual(CLEAR); // nothing of it is painted any more
+    }
   });
 });
 
