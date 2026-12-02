@@ -128,6 +128,10 @@ def _no_real_windows_read(monkeypatch: pytest.MonkeyPatch) -> None:
     from pyxi.screen import uia
 
     monkeypatch.setattr(uia, "other_windows", lambda screen, main=0, limit=3: [])
+    # Nor which control really has the keyboard on this PC. A release run stopped because the
+    # founder happened to be in a password box while the tests ran: Pyxi's hands (rightly)
+    # refuse to type into one, and a test of typing failed on it. A test of focus gives its own.
+    monkeypatch.setattr(uia, "read_focus", lambda: None)
     # Nor asks Windows which control has the keyboard: a dictation finds a text box in front
     # (a test of the other cases gives its own answer).
     from pyxi import dictation
