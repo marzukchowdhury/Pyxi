@@ -2237,6 +2237,26 @@ class Brain:
     def _builder_on(self) -> bool:
         return bool(self.settings.model_3d) and not self.settings.local_mode
 
+    def _chat_llm(self) -> Any:
+        """The model this turn is asked of: the stronger one for someone on the Max plan.
+
+        Measured on the same 34 live checks, 1 December: the usual model passed 24 at 6.7 s
+        and about 0.4 cents an answer, the stronger one 29 at 5.3 s and about 4.4 cents. Ten
+        times the cost is more than Starter or Pro brings in, so it comes with Max. Only
+        where Pyxi's own server answers and nobody chose a model themselves; the stronger
+        model has to think, so it thinks a little."""
+        from pyxi import cloud
+
+        base = self.llm
+        if not isinstance(base, StreamingChat) or base.model != cloud.BETA_MODEL or not cloud.in_beta():
+            return base
+        info = getattr(self.account, "info", None) or {}
+        if info.get("plan") != "max" or info.get("status") != "active":
+            return base
+        if getattr(self, "_max_llm", None) is None:
+            self._max_llm = StreamingChat(MAX_MODEL, reasoning={"effort": "low"}, cache_ttl=cache_for(MAX_MODEL))
+        return self._max_llm
+
     def _system(self) -> str:
         """The rules every round of a turn is asked with. With the tools, this is what the
         model keeps cached, so it is put together in one place: the warm-up before a
@@ -2265,7 +2285,7 @@ class Brain:
 
         Never when a turn is running, when today's budget is spent, or for a model that is
         not cached this way."""
-        llm = self.llm
+        llm = self._chat_llm()
         if not getattr(llm, "cache_ttl", "") or self._lock.locked() or getattr(self, "_warming", False):
             return
         if time.monotonic() - getattr(self, "_model_asked_at", float("-inf")) < WARM_AFTER_S:
@@ -4601,7 +4621,7 @@ class Brain:
                 extra = {"on_call": speak_early, "on_partial": as_it_streams}
             self._mark("got ready")
             self._model_asked_at = time.monotonic()
-            response = await self.llm.complete(
+            response = await self._chat_llm().complete(
                 system=system,
                 messages=[Message("user", parts)],
                 tools=self._round_tools(connector_tools),
@@ -7947,7 +7967,8 @@ _ASKS_PLACES = re.compile(
     r"(?i)\b(dinner|lunch|breakfast|brunch|restaurants?|cafes?|coffee|eat|food|cuisines?|"
     r"bars?|pubs?|bakery|bakeries|hotels?|places? (?:to|for|near)|near me|nearby)\b"
 )
-SPEAK_AHEAD = 3  # sentences voiced at once: the one to say now and the two after it
+MAX_MODEL = "anthropic/claude-sonnet-5.5"  # the conversation model on the Max plan (_chat_llm)
+SPEAK_AHEAD = 3 # sentences voiced at once: the one to say now and the two after it
 ZONE_KEPT_S = 600 # the calendar's time zone is asked of Google once in ten minutes (_now)
 WARM_AFTER_S = 55 * 60 # the model's cache lasts an hour from its last read (stream_llm.cache_for)
 EARLY_WORDS = 12# a first sentence this short is spoken as it arrives; a longer one waits
