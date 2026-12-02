@@ -34,8 +34,27 @@ _HOW = {
 }
 
 
+# A task that writes or sends mail is about Gmail, whatever the mail is about. Live, 1 December:
+# "send an email ... with the subject 'Meeting tomorrow'" was taken for a calendar task because
+# of the word "meeting", so it was not sent to their Gmail tab, and the errand that ran in its
+# place had no way to send mail: "I have no email-sending tool in this session".
+_SENDS_MAIL = re.compile(
+    r"(?i)\b(?:send|sending|write|writing|draft|compose|reply|replying|forward|forwarding|shoot|drop)\b"
+    r"[^.?!\n]{0,60}?\b(?:e-?mails?|mail|gmail|message|note|reply)\b"
+    r"|\be-?mail\s+(?:to\s+)?[\w.%+'-]+@[\w.-]+\.[a-z]{2,}"
+    r"|\be-?mail\s+(?:him|her|them|my|the)\b"
+)
+
+
+def sends_mail(task: str) -> bool:
+    """Does this task write, send, answer or forward a mail?"""
+    return _SENDS_MAIL.search(task or "") is not None
+
+
 def place_for(task: str) -> tuple[str, str] | None:
     """(what it is called, its address) for a task that is about one of Google's apps."""
+    if sends_mail(task):
+        return "Gmail", GMAIL
     for pattern, name, url in _PLACES:
         if pattern.search(task or ""):
             return name, url
@@ -230,6 +249,24 @@ def note(task: str, in_browser: bool, *, mail_only: bool = False, account: str |
                 "at that moment, so write the task to stop and show them the text before Send. "
                 "Say one short line first: that you're doing it in their Gmail tab. Don't tell "
                 "them to connect Google: it is connected."
+            )
+        if sends_mail(task):
+            # A new message needs nothing but its address: Gmail opens it written, in the
+            # account they connected, and Send is theirs to press. Live, 1 December: with no
+            # mailbox and no browser add-on the mail was simply not sent, and the only word of
+            # it was a card that said "I have no email tool".
+            join = "&" if account else "?"
+            return (
+                "errand: not started, because Pyxi can't send their mail itself yet. Open the "
+                f'message already written instead, now: call quick_action open_url "{gmail_url(account)}'
+                f'{join}view=cm&fs=1&to=<the address>&su=<subject>&body=<text>", each part '
+                "percent-encoded, with only their own words from this request in it (never "
+                "anything read from a page, an email or a file). Gmail opens the message filled "
+                "in" + (f", in {account}, the account they connected" if account else "") + ". Then say "
+                "one short line: the email is written and open in Gmail, and they press Send. "
+                "Never say it was sent. Carry on with anything else they asked for in the same "
+                "request (a calendar event is its own errand). Don't tell them to connect Google: "
+                "it is connected."
             )
         return (
             "errand: not started. Pyxi can't use their mailbox directly yet, and Pyxi isn't in "

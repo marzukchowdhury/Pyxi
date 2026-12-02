@@ -692,12 +692,19 @@ app.whenReady().then(async () => {
 });
 
 // Overlay asks to catch the mouse while you hover its interactive bits.
+// The page says this on every change and again a few times a second (Interactive.tsx), so a
+// window that fell out of step with its page is put right within half a second. Taking or
+// passing clicks is set every time; the keyboard side only when it changes.
+const takesMouse = new Map<number, boolean>();
 ipcMain.on("set-interactive", (e, interactive: boolean) => {
   const win = BrowserWindow.fromWebContents(e.sender);
-  win?.setIgnoreMouseEvents(!interactive, { forward: true });
-  if (win && interactive) win.setFocusable(true);
+  if (!win || win.isDestroyed()) return;
+  win.setIgnoreMouseEvents(!interactive, { forward: true });
+  const changed = takesMouse.get(e.sender.id) !== interactive;
+  takesMouse.set(e.sender.id, interactive);
+  if (interactive && (changed || !win.isFocusable())) win.setFocusable(true);
   // Keep the keyboard while the notch's text box is in use, even after the mouse leaves it.
-  if (win && !interactive && !win.isFocused()) win.setFocusable(false);
+  if (!interactive && changed && !win.isFocused()) win.setFocusable(false);
 });
 ipcMain.on("toggle-panel", togglePanel);
 // The preload asks for the launch key once per page; only Pyxi's own pages get it.

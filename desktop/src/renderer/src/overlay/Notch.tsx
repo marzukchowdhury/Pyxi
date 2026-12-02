@@ -358,7 +358,20 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
     <div className={`notch-zone ${open ? "is-open" : ""}`}>
       {/* Folded, the only thing that reacts is a thin strip on the top edge, so the browser
           tabs underneath stay clickable. */}
-      <Interactive className="notch-handle" onEnter={() => enter("handle")} onLeave={() => leave("handle")} />
+      {/* The strip lies over the top of the notch, so a click on it must open Pyxi too: live, 1
+          December, the top of the "Open Pyxi" tab took the click and did nothing with it. And
+          while the tab is showing, the pointer anywhere on the tab counts as on the strip, so
+          the window keeps taking clicks whichever part of the tab it rests on. */}
+      <Interactive
+        className="notch-handle"
+        hitRect={mode === "peek" ? () => {
+          const w = WIDTH.peek + 24;
+          return { left: innerWidth / 2 - w / 2, right: innerWidth / 2 + w / 2, top: 0, bottom: Math.max(12, height) + 14 };
+        } : undefined}
+        onEnter={() => enter("handle")}
+        onLeave={() => leave("handle")}
+        onClick={() => mode !== "open" && mode !== "full" && openFull()}
+      />
       <Interactive
         className="notch-hit"
         active={mode === "open" || mode === "full" || mode === "result" || mode === "peek"}

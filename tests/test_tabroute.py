@@ -18,7 +18,7 @@ from pyxi.companion import tabroute
         ("Move my meeting with Alex to 3 pm", "Google Calendar"),
         ("Add a column for tax to my budget spreadsheet", "Google Sheets"),
         ("Fix the headings in my Google Doc", "Google Docs"),
-        ("Email the meeting notes to Sam", "Google Calendar"),  # the first thing it names; either tab can do it
+        ("Email the meeting notes to Sam", "Gmail"),  # mail about a meeting is mail (test_mail_about_a_meeting.py)
     ],
 )
 def test_a_task_about_one_of_googles_apps_knows_where_it_lives(task, name):
