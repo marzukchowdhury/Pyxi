@@ -80,6 +80,10 @@ STAY_ON_DISK = {
     "comtypes",
     "certifi",
     "python-docx",
+    # Opens its blank deck and its notes templates by path. Zipped, every new deck failed in
+    # the installed app with "That file won't open" (live, 1 December, in the recording for
+    # Google's review of the Slides permission), though it passed every test from source.
+    "python-pptx",
     "pycparser",
 }
 NATIVE = {".pyd", ".dll", ".exe", ".so"}
@@ -491,6 +495,10 @@ zoneinfo.ZoneInfo("Europe/London")
 import pyxi.screen.ocr  # Windows OCR: how cue cards find the quoted words to underline
 assert pyxi.screen.ocr.available(), "Windows OCR doesn't load in the bundle"
 md.version("pydantic"), md.version("langgraph"), md.version("anthropic")
+# The office libraries open their own blank files: importing is not proof, making one is.
+import io, docx, openpyxl, pptx
+blank = pptx.Presentation(); blank.slides.add_slide(blank.slide_layouts[0]).notes_slide; blank.save(io.BytesIO())
+docx.Document().save(io.BytesIO()); openpyxl.Workbook().save(io.BytesIO())
 here = Path(sys.executable).parent
 tops = {n.split("/")[0].removesuffix(".pyc") for n in zipfile.ZipFile(here / "python-packages.zip").namelist()}
 bad = []
