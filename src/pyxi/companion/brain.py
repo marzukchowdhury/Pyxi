@@ -2248,7 +2248,7 @@ class Brain:
         from pyxi import cloud
 
         base = self.llm
-        if not isinstance(base, StreamingChat) or base.model != cloud.BETA_MODEL or not cloud.in_beta():
+        if not isinstance(base, StreamingChat) or getattr(base, "model", None) != cloud.BETA_MODEL or not cloud.in_beta():
             return base
         info = getattr(self.account, "info", None) or {}
         if info.get("plan") != "max" or info.get("status") != "active":
