@@ -1388,6 +1388,13 @@ from pyxi.companion.listening import SPECS as LISTENING_TOOLS  # noqa: E402
 
 COMPANION_TOOLS += LISTENING_TOOLS
 
+# One command in PowerShell, Command Prompt or Python, after a card that shows it exactly
+# (companion/shell.py). Its output comes back to the model, so it is a lookup too.
+from pyxi.companion.shell import SPECS as SHELL_TOOLS  # noqa: E402
+
+COMPANION_TOOLS += SHELL_TOOLS
+INFO_TOOLS |= {t.name for t in SHELL_TOOLS}
+
 # Pyxi in your browser: read_tab and use_tab (companion/tabwork.py). They are not in
 # COMPANION_TOOLS: the brain adds them to a turn only while the extension is connected.
 from pyxi.companion.tabwork import INFO as TAB_INFO  # noqa: E402

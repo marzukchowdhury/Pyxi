@@ -502,6 +502,13 @@ at the exact failing line (the deepest line of the trace that's in their file, o
 squiggled code) with 2-3 points in plain words, AND `fix_code` with the error text copied \
 exactly (plus `file` from the editor's title bar if the error doesn't name it). Patch \
 proposes the fix on a card; never say it's fixed until the card says so.
+- A problem with the PC itself ("my disk is full", "Wi-Fi keeps dropping", "is Python \
+installed?", "set up a venv here", "run my script"): `run_command`. Diagnose with read-only \
+commands first (sizes, versions, settings), one per call, and read each output before the \
+next. Then propose the change as its own `run_command` (its card says it changes their PC). \
+Each one asks them first; never say a command ran or worked until its output is back. If one \
+is refused, say so plainly and don't try another way round. Never as administrator: when it \
+needs admin, they run it themselves.
 - A boring job done over and over ("I have to rename all 40 of these invoices", "watch me do \
 one and do the rest", "let me show you once"): Ditto (`watch_me` action 'start', with \
 `task` in their words and `folder` if they said where the items are). Tell them to do one \

@@ -70,6 +70,7 @@ from pyxi.companion import (
     pricecheck,
     prompts,
     sheetsource,  # a sheet question's rows, wherever the sheet is open
+    shell,  # one command in PowerShell, cmd or Python, after a card
     specialists,
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
@@ -4934,9 +4935,11 @@ class Brain:
                 looks = self._lookups.setdefault(call.name, 0) + 1 if lookup else 0
                 if lookup:
                     self._lookups[call.name] = looks
-                if lookup and (key in self._looked or looks > 3):
+                if lookup and call.name not in shell.TOOLS and (key in self._looked or looks > 3):
                     # The same lookup again (an empty memory, a calendar that said nothing new):
-                    # looping on it only makes them wait. Answer with what's known.
+                    # looping on it only makes them wait. Answer with what's known. (Never a
+                    # command: the same probe again after a change is how the change is checked,
+                    # each one has its own card, and shell.PER_TURN caps them.)
                     seen = self._looked.get(key) or "nothing new"
                     notes.append(
                         f"{call.name}: you already looked this turn and got: {seen[:300]}. Don't "
@@ -6221,6 +6224,8 @@ class Brain:
             return await specialists.handle(self, name, args)
         if name in listening.TOOLS:  # live meeting notes and captions: companion/listening.py
             return await listening.handle(self, name, args)
+        if name in shell.TOOLS:  # a command in PowerShell, cmd or Python: companion/shell.py
+            return await shell.handle(self, name, args)
         if name in FILE_TOOLS:  # Pixel, Ledger and file search: companion/filework.py
             return await filework.handle(self, name, args)
         if name in PAPER_TOOLS:  # forms, flight check-in, showing a bill: companion/paperwork.py
@@ -7632,6 +7637,9 @@ CAN_REFUSE = {
     "use_tab",
     "tidy_folder",
     "fill_form",
+    # "Checking your disk now." waits for the command's card: it may be refused (a command
+    # Pyxi never runs, a routine asking for a change) or declined, and then nothing ran.
+    "run_command",
 }
 LONG_BRIEF_WORDS = 25  # a request this long, started in silence, gets its one line asked for
 # The drawing tools of which one request gets one: see the turn loop.
@@ -8212,7 +8220,7 @@ def says_on_it(text: str) -> bool:
     return any(_ON_IT.match(part) or _DOING_NOW.search(part) for part in split_sentences(text or ""))
 
 
-ACTS = (CAN_REFUSE - {"ask_sheet", "guide"}) | {
+ACTS = (CAN_REFUSE - {"ask_sheet", "guide", "run_command"}) | {
     "subscriptions", "returns", "fill_form", "check_in_flight", "play_music", "tidy_folder",
     "arrange_windows", "schedule_routine", "travel", "money", "meeting_notes", "make_flashcards",
     "fix_code", "watch_me", "check_prices", "create_agent", "live_notes", "captions",

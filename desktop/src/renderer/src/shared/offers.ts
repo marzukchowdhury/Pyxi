@@ -194,7 +194,7 @@ export function weekRows(f: WeekFacts, capped = 0): WeekRow[] {
     const atLeast = capped > 0 && turns.length >= capped && turns.every((t) => (ms(t.ts) ?? 0) >= f.since);
     out.push({ figure: `${atLeast ? "at least " : ""}${asked}`, label: asked === 1 ? "question answered" : "questions answered" });
   }
-  const done = rows(f.audit).filter((e) => (ms(e.ts) ?? 0) >= f.since && e.undone !== true && e.kind !== "undid");
+  const done = rows(f.audit).filter((e) => (ms(e.ts) ?? 0) >= f.since && e.undone !== true && e.kind !== "undid" && e.kind !== "refused");
   if (done.length > 0) out.push({ figure: String(done.length), label: done.length === 1 ? "thing done for you" : "things done for you" });
   if (standingOf(accessOf(f.account, "models_3d")) === "spent") out.push({ figure: "1", label: "3D model built" });
   const runs = accessOf(f.account, "routines");

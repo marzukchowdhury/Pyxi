@@ -201,13 +201,17 @@ async def test_the_fix_they_allowed_is_said_when_it_is_in(settings, tmp_path):
         await asyncio.sleep(0.02)
     assert said(rec) == ["Found it: line 2 of report.py.", "Fixed report.py."]
     assert path.read_text(encoding="utf-8") == GOOD.replace(FIND, REPL)
+    # Then it offers to run the script again, on its own card (companion/shell.py): not now.
+    rerun = (await until(rec, "confirm", 2))[1]
+    assert rerun["action"].startswith("Run this PowerShell command?")
+    brain.hub.resolve(rerun["request_id"], False)
     # And when it can't be written (the file changed while the card was up), that is said too.
     other = tmp_path / "other.py"
     other.write_text(GOOD, encoding="utf-8")
     await specialists.handle(brain, "fix_code", {"error": "TypeError", "file": str(other), "line": 2})
-    cards = await until(rec, "confirm", 2)
+    cards = await until(rec, "confirm", 3)
     other.write_text("def total(rows):\n    return 0\n", encoding="utf-8")
-    brain.hub.resolve(cards[1]["request_id"], True)
+    brain.hub.resolve(cards[2]["request_id"], True)
     for _ in range(150):
         if "other.py wasn't changed." in said(rec):
             break

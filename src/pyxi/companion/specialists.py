@@ -16,7 +16,8 @@ the result arrives as a notification and a chip in the task tray.
 * ``find_again``: Trace finds where they saw something (screen history, files, mail) and
   points at the exact place.
 * ``fix_code``: Patch finds the failing line from an error and proposes a small fix; the
-  file is written only after the approval card, with a backup beside it.
+  file is written only after the approval card, with a backup beside it. Then it offers to
+  run the script again (companion/shell.py, its own card) and says whether the error is gone.
 
 :func:`after_job` runs when any specialist's job ends (the brain calls it from ``_job_done``),
 so a job started by a routine or a hand-off gets the same follow-up as one started here.
@@ -178,13 +179,17 @@ FIX_CODE = ToolSpec(
     "backup is kept). `error`: the full error text as it is on screen (stack trace, compiler "
     "message, the squiggle's tooltip), copied exactly. `file`: the script's full path when the "
     "error doesn't include it (from the editor's title bar or search_files), with `line` if "
-    "you know it. Runs in the background: say one short line.",
+    "you know it. `command`: the command that produced the error, when you can see it (the "
+    "line typed in the terminal above the trace, 'python report.py'), so the fix can be "
+    "checked by running it again (on its own card). Runs in the background: say one short line.",
     {
         "type": "object",
         "properties": {
             "error": {"type": "string"},
             "file": {"type": "string"},
             "line": {"type": "integer"},
+            "command": {"type": "string", "description": "The command that showed the error, exactly."},
+            "cwd": {"type": "string", "description": "The folder that command ran in, if shown."},
             "ask": {"type": "string", "description": "What they asked, in their words."},
         },
     },
@@ -967,7 +972,16 @@ async def _fix_code(brain: Brain, args: dict[str, Any]) -> str:
         "patch",
         f"Fix: {path.name}" + (f" line {loc.line}" if loc.line else ""),
         files=[str(path)],
-        params={"error": error[-6000:], "line": loc.line, "ask": str(args.get("ask") or "")},
+        params={
+            "error": error[-6000:],
+            "line": loc.line,
+            "ask": str(args.get("ask") or ""),
+            "command": str(args.get("command") or "").strip()[:1000],
+            "cwd": str(args.get("cwd") or "").strip().strip('"'),
+            # Asked for in their own words: only then is running it again offered (a routine
+            # or a page never starts a command that can change anything).
+            "own": not getattr(brain, "_synthetic", False),
+        },
     )
     return (
         f"Started {job.id}: {job.agent_name} is looking at {path.name} in the background. "
@@ -1001,7 +1015,7 @@ async def after_fix(brain: Brain, job: Job) -> bool:
         return False
     try:
         backup = await asyncio.to_thread(patch.apply, fix)
-        brain.audit.add(
+        entry = brain.audit.add(
             "wrote",
             f"Changed line {fix.line} of {name}",
             agent=job.agent_name,
@@ -1028,7 +1042,77 @@ async def after_fix(brain: Brain, job: Job) -> bool:
             f"(notified: fixed {name}, backup {backup.name})",
         ),
     ]
+    plan = rerun_plan(job, fix)
+    if plan is not None and job.params.get("own"):
+        # Patch used to stop at "Fixed": whether the error had really gone was left to them.
+        # Now it offers to run it again, on its own card, and says what came of it.
+        await recheck(brain, job, fix, plan, entry, backup)
     return True
+
+
+def rerun_plan(job: Job, fix: Any) -> tuple[str, str, str] | None:
+    """How to run it again: the command that showed the error, else the script itself for
+    Python and Node. (shell, script, folder), or None when there is no way to tell."""
+    path = Path(fix.path)
+    command = str(job.params.get("command") or "").strip()
+    cwd = str(job.params.get("cwd") or "").strip()
+    folder = cwd if cwd and Path(cwd).expanduser().is_dir() else str(path.parent)
+    if command:
+        return "powershell", command, folder
+    runner = {".py": "python", ".pyw": "python", ".js": "node", ".mjs": "node", ".cjs": "node"}.get(path.suffix.lower())
+    if runner is None:
+        return None
+    return "powershell", f'{runner} "{path}"', str(path.parent)
+
+
+async def recheck(brain: Brain, job: Job, fix: Any, plan: tuple[str, str, str], entry: dict[str, Any], backup: Path) -> str:
+    """Run it again after the fix (only on Allow) and say whether the error is gone; if not,
+    offer to put the old version back. Returns what happened: "gone", "failing", "restored",
+    or how the run ended ("declined", "denied", "admin"...)."""
+    from pyxi.companion import shell
+
+    name = Path(fix.path).name
+    which, script, folder = plan
+    out = await shell.ask_and_run(
+        brain,
+        which,
+        script,
+        why=f"Runs {name} again, to check the fix worked.",
+        cwd=folder,
+        own_words=True,
+        asked="",
+        agent=job.agent_name,
+        job_id=job.id,
+    )
+    if out.status != "ran" or out.ran is None:
+        return out.status
+    ran = out.ran
+    if ran.code == 0 or (ran.timed_out and not shell.first_error(ran.output)):
+        body = (
+            f"{name} ran again and finished without an error."
+            if ran.code == 0
+            else f"{name} ran for {int(ran.seconds)} seconds without the error, then I stopped it."
+        )
+        await brain._notify(job.id, ok=True, title="The error is gone", body=body, say=True)
+        brain.history = [*brain.history[-11:], (f"(ran {name} again after the fix)", f"(notified: the error is gone. {body})")]
+        return "gone"
+    line = shell.first_error(ran.output) or f"exit code {ran.code}"
+    await brain._notify(job.id, ok=False, title="Still failing", body=f"{name} still fails: {line}", say=True)
+    brain.history = [*brain.history[-11:], (f"(ran {name} again after the fix)", f"(notified: still failing: {line})")]
+    back = await brain.hub.request(
+        "confirm",
+        timeout=1800,
+        job_id=job.id,
+        agent=job.agent_name,
+        action=f"Put the old version of {name} back?",
+        reason=f"Still failing: {line}\n\nThe fix is in the file now. The version from before it is "
+        f"saved as {backup.name}; this puts that back (the fixed one is kept beside it).",
+    )
+    if not back:
+        return "failing"
+    said = await asyncio.to_thread(brain.audit.undo, entry["id"])
+    await brain._notify(job.id, ok=True, title=f"{name} is back as it was", body=said[:200], say=True)
+    return "restored"
 
 
 # ---------------------------------------------------------------------------------- Ditto
