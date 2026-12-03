@@ -680,6 +680,7 @@ export interface BrowserSetup {
   kind: "chromium" | "firefox" | "";
   checked?: boolean; // the guided steps were checked in this browser
   addon?: boolean | null; // Firefox: a signed add-on is published (null: not known yet)
+  store?: boolean; // Chrome, Edge, Brave, Vivaldi: one click from the Chrome Web Store
   notice?: string; // the line about the browser's developer mode notice
   steps?: string[]; // the same thing by hand
   running: boolean;

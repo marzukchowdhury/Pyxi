@@ -1,4 +1,8 @@
-"""Getting Pyxi's browser extension into the user's browser, without a store.
+"""Getting Pyxi's browser extension into the user's browser.
+
+Since 2 December 2026 the extension is on the Chrome Web Store (STORE_URL): Chrome, Edge,
+Brave and Vivaldi open its page there, the user presses Add, then pastes the pairing code
+Pyxi has copied (``_store``). The store-free ways below are kept for Firefox and Opera.
 
 What browsers allow (checked against their documentation, November 2026):
 
@@ -66,6 +70,12 @@ UPDATES_URL = (
     "https://github.com/marzukchowdhury/Pyxi/releases/latest/download/pyxi-firefox-updates.json"
 )
 XPI_HOME = "https://github.com/marzukchowdhury/Pyxi/releases/"
+# The extension on the Chrome Web Store (published 2 December 2026, item hifoenpj...). Chrome,
+# Edge, Brave and Vivaldi install it from there in one click, with no Developer mode: Edge first
+# asks to "Allow extensions from other stores". Opera needs an add-on of its own for that store,
+# so it keeps the Load unpacked steps.
+STORE_ID = "hifoenpjnakmjhbgihbbhgekanekffec"
+STORE_URL = f"https://chromewebstore.google.com/detail/pyxi-in-your-browser/{STORE_ID}"
 
 LOAD_WAIT_S = 420.0  # how long the "Load unpacked" steps may take before Pyxi stops waiting
 PAIR_WAIT_S = 300.0  # a pairing code lasts five minutes
@@ -95,15 +105,16 @@ class Browser:
     kind: str  # "chromium" (Load unpacked) or "firefox" (a signed add-on)
     page: str  # its extensions page: only opens from the browser's own address bar
     checked: bool  # the steps were checked in this browser; the others share its page
+    store: bool = False  # installs from the Chrome Web Store (STORE_URL), no Developer mode
 
 
 # By the program's file name. Brave, Vivaldi and Opera are Chromium with the same extensions
 # page, so they get the same steps, but only Chrome and Edge were checked.
 BROWSERS: dict[str, Browser] = {
-    "chrome.exe": Browser("chrome", "Chrome", "chromium", "chrome://extensions", True),
-    "msedge.exe": Browser("edge", "Edge", "chromium", "edge://extensions", True),
-    "brave.exe": Browser("brave", "Brave", "chromium", "brave://extensions", False),
-    "vivaldi.exe": Browser("vivaldi", "Vivaldi", "chromium", "vivaldi://extensions", False),
+    "chrome.exe": Browser("chrome", "Chrome", "chromium", "chrome://extensions", True, True),
+    "msedge.exe": Browser("edge", "Edge", "chromium", "edge://extensions", True, True),
+    "brave.exe": Browser("brave", "Brave", "chromium", "brave://extensions", False, True),
+    "vivaldi.exe": Browser("vivaldi", "Vivaldi", "chromium", "vivaldi://extensions", False, True),
     "opera.exe": Browser("opera", "Opera", "chromium", "opera://extensions", False),
     "firefox.exe": Browser("firefox", "Firefox", "firefox", "about:addons", True),
 }
@@ -602,6 +613,13 @@ def steps(browser: Browser, addon: bool = False) -> list[str]:
     )
     if browser.kind == "firefox" and addon:
         return ["Press Add to Firefox. Firefox asks if you want to add it: press Add.", pair]
+    if browser.store:
+        return [
+            f"Open {STORE_URL} in {browser.name}"
+            + (", and if Edge asks, press Allow extensions from other stores, then Allow." if browser.key == "edge" else "."),
+            f"Press Add to Chrome, then Add extension when {browser.name} asks.",
+            pair,
+        ]
     if browser.kind == "firefox":
         return [
             "Open about:debugging in Firefox and choose This Firefox.",
@@ -643,7 +661,8 @@ def public(brain: Brain) -> dict[str, Any]:
             "kind": browser.kind,
             "checked": browser.checked,
             "addon": addon,  # Firefox: is "Add to Firefox" a real link? (None: not known yet)
-            "notice": dev_notice(browser) if browser.kind == "chromium" else "",
+            "store": browser.store,  # one click from the Chrome Web Store
+            "notice": dev_notice(browser) if browser.kind == "chromium" and not browser.store else "",
             "steps": steps(browser, bool(addon)),
             "running": bool(getattr(brain, "_browser_setup", False)),
         }
@@ -732,6 +751,41 @@ _ADD_CLICK = (
     "'Add' button in Firefox's question, pointing at the button itself. If the question has "
     "gone because I already pressed Add, give the next step instead: a click on the Pyxi "
     "button in Firefox's toolbar. One short sentence.)"
+)
+# Add from the Chrome Web Store, start to finish in one walk-through, like _ADD: the code is
+# made when the install starts, so it is on the clipboard and on Pyxi's card from step one.
+_STORE_ADD = (
+    "(I asked to add Pyxi to {name}, and its page on the Chrome Web Store is opening in "
+    "{name}. Guide me through all of it with the guide tool, one step at a time, waiting for "
+    "me to do each one. {edge}"
+    "1. A click on the store page's blue button, 'Add to Chrome' (in some browsers it says "
+    "'Get' or 'Add to {name}'): a guide step with action 'click' on the button itself, never "
+    "action 'look'. If the page isn't on screen yet, call look_again with seconds 1 and point "
+    "at the button then. "
+    "2. {name} asks whether to add 'Pyxi in your browser': a click on 'Add extension'. "
+    "3. Adding it is not the end: it still has to be paired. Have me click the Extensions "
+    "button in {name}'s toolbar (the puzzle piece), then 'Pyxi in your browser'. A small panel "
+    "opens with a box for a code, showing ABCD-EFGH in grey. If it says it is not paired yet, "
+    "that is expected: it means the extension is in, so never say you can't tell whether it "
+    "was added. "
+    "4. The code is {code}. It is already on my clipboard and on Pyxi's card on my screen, so "
+    "I never have to look for it and you never send me to Settings for it. Have me click in "
+    "the code box and paste it: a guide step on the box with action 'type' and text 'Ctrl+V', "
+    "and say the code itself in that step's sentence ('Paste the code, {code}'). "
+    "5. A click on 'Connect'. "
+    "Don't call guide with done=true yourself: Pyxi sees the moment {name} connects and ends "
+    "the guide. If the small panel closes, have me open it again the same way: the code is "
+    "still the same. One short sentence per step.)"
+)
+_STORE_EDGE = (
+    "In Edge, the store page may first show a bar at the top about extensions from other "
+    "stores: then the first step is its 'Allow extensions from other stores' button, and "
+    "'Allow' in the question after it, and the steps below come after that. "
+)
+_STORE_CLICK = (
+    "(That step was a 'look'. Give it again as a click: a guide step with action 'click' on the "
+    "store page's 'Add to Chrome' button, pointing at the button itself. If {name} is already "
+    "asking whether to add it, the click is on 'Add extension' instead. One short sentence.)"
 )
 _PAIR = (
     "(Now pair the extension with you. Guide me with the guide tool, one step at a time: "
@@ -869,7 +923,7 @@ async def _setup(brain: Brain, key: str) -> None:
         )
     browser, exe = found
     await announce(brain)
-    how = _firefox if browser.kind == "firefox" else _chromium
+    how = _firefox if browser.kind == "firefox" else _store if browser.store else _chromium
     loaded = await how(brain, browser, exe)
     if link.connected:
         return
@@ -941,6 +995,21 @@ async def _chromium(brain: Brain, browser: Browser, exe: str) -> str:
     return outcome
 
 
+async def _store(brain: Brain, browser: Browser, exe: str) -> str:
+    """Chrome, Edge, Brave, Vivaldi: the extension's page on the Chrome Web Store. A web address
+    opens from the command line (only chrome:// pages don't), in a new tab of their browser."""
+    await asyncio.to_thread(launch, exe, STORE_URL)
+    return await _add_and_pair(
+        brain,
+        browser,
+        _STORE_ADD.replace("{edge}", _STORE_EDGE if browser.key == "edge" else ""),
+        "I've opened Pyxi on the Chrome Web Store. Press Add to Chrome.",
+        _STORE_CLICK.format(name=browser.name),
+        title=f"Adding Pyxi to {browser.name}",
+        panel=f"Click the puzzle piece in {browser.name}'s toolbar, then Pyxi in your browser",
+    )
+
+
 async def _firefox(brain: Brain, browser: Browser, exe: str) -> str:
     addon = await firefox_addon(again=True)
     if addon:
@@ -969,7 +1038,16 @@ async def _firefox(brain: Brain, browser: Browser, exe: str) -> str:
     return ""
 
 
-async def _add_and_pair(brain: Brain, browser: Browser) -> str:
+async def _add_and_pair(
+    brain: Brain,
+    browser: Browser,
+    prompt: str = _ADD,
+    first: str = "Firefox is asking whether to add Pyxi. Press Add.",
+    click_first: str = _ADD_CLICK,
+    *,
+    title: str = "Adding Pyxi to Firefox",
+    panel: str = "Click the Pyxi button in Firefox's toolbar",
+) -> str:
     """Add to Firefox: one walk-through from Firefox's question to connected. They started the
     install themselves, so the pairing code is made now and never has to be looked for: it is
     on the clipboard (what they had copied comes back afterwards), on Pyxi's card on screen
@@ -983,10 +1061,10 @@ async def _add_and_pair(brain: Brain, browser: Browser) -> str:
     good_until = time.monotonic() + PAIR_WAIT_S
     await _lend_clipboard(brain, code)
     await announce(brain, code=code, expires_in=int(PAIR_WAIT_S), card=True)
-    await brain.say_line("Firefox is asking whether to add Pyxi. Press Add.")
-    await asyncio.sleep(1.5)  # let Firefox's question come up before it's looked at
+    await brain.say_line(first)
+    await asyncio.sleep(1.5)  # let the question or the page come up before it's looked at
     await _guide(
-        brain, _ADD.format(code=code), "Adding Pyxi to Firefox", PAIR_WAIT_S, click_first=_ADD_CLICK
+        brain, prompt.format(code=code, name=browser.name), title, PAIR_WAIT_S, click_first=click_first
     )
     if link.connected:
         await _linked(brain, browser)
@@ -999,8 +1077,8 @@ async def _add_and_pair(brain: Brain, browser: Browser) -> str:
         brain._setup_clip = None
         await brain.hub.emit(
             "notice",
-            message=f"Your code is {code}, and it is still copied. Click the Pyxi button in "
-            "Firefox's toolbar, paste it in the box and press Connect.",
+            message=f"Your code is {code}, and it is still copied. {panel}, paste it in the "
+            "box and press Connect.",
         )
         brain._spawn(_when_connected(brain, browser, good_until))
     else:
@@ -1051,6 +1129,12 @@ def _what_happens(browser: Browser) -> str:
     """What the user is saying yes to, on the card."""
     if browser.kind == "firefox" and addon_known():
         return "Pyxi opens the add-on in Firefox, Firefox asks you to add it, then you paste a code Pyxi has copied for you."
+    if browser.store:
+        return (
+            f"Pyxi opens its extension on the Chrome Web Store in {browser.name}. You press Add "
+            "to Chrome, then paste a code Pyxi has copied for you."
+            + (" Edge first asks to allow extensions from other stores: press Allow." if browser.key == "edge" else "")
+        )
     if browser.kind == "firefox":
         return (
             "Pyxi has no Firefox add-on that stays installed to give you right now, so it opens "
