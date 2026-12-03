@@ -2278,7 +2278,9 @@ class Brain:
         system = prompts.system_prompt(pyxi.persona if pyxi else "", self.registry.roster_text())
         system += tabwork.prompt(self)  # only while a browser is connected
         system += tabroute.prompt_note(self.connectors.google)  # connected, but not for mail
-        system += self.connectors.prompt_note()  # LinkedIn and Discord: on offer here, or not
+        link = getattr(self, "browser", None)
+        # LinkedIn and Discord: on offer here, in their browser, or not
+        system += self.connectors.prompt_note(bool(link is not None and link.connected))
         system += self.tastes.prompt_note()  # a plan with tastes: never promise a locked one
         return system
 
@@ -2493,6 +2495,11 @@ class Brain:
         if self.tastes.counted(tastes.INTEGRATIONS):
             out |= set(tastes.INTEGRATION_DID)
         return out
+
+    def _in_their_browser(self) -> bool:
+        """Is Pyxi in their own browser (the extension), so a tab of it can be worked?"""
+        link = getattr(self, "browser", None)
+        return bool(link is not None and link.connected)
 
     async def _integration_gate(self, connector: Any, tool_name: str) -> str:
         """Before Discord or LinkedIn is used (connectors.gate): "" or the sentence to say."""
@@ -4363,6 +4370,7 @@ class Brain:
                 ctx = await self._capture(hwnd=top)
                 self._shown_screen, self._screens_text = self._named_screen, None
             self._ctx = ctx
+            await answers.take_down_if_moved_on(self)  # a pick's card from another page goes
             await self.hub.emit(
                 "capture",
                 app=ctx.window.app,
@@ -5232,6 +5240,7 @@ class Brain:
             # an earlier shop pick. Live, 2 December: after a diagram of free movie sites, "open
             # the best one" opened the headset picked three questions before.
             self._pick = None
+            await answers.take_down(self)  # and its card leaves the screen
         if name in tabwork.FETCHES and (no := await tabwork.before_fetch(self, name, args)):
             return no  # an address the model wrote after reading something: they're asked first
         if name != "say" and (no := await addresscheck.before(self, name, args)):
@@ -5832,6 +5841,8 @@ class Brain:
             else:
                 return "forget: say which key, or everything=true."
             return f"Forgot {n} memor{'y' if n == 1 else 'ies'}."
+        if (cid := self.connectors.asked_for(tool=name)) and self._in_their_browser():
+            return self.connectors.in_tab(cid, name)  # their own signed-in tab instead
         if line := self.connectors.not_yet_tool(name):
             # LinkedIn or Discord, which a customer has no way to connect: one plain line.
             return f'{name}: say exactly this, and nothing about set-up: "{line}"'
@@ -5934,6 +5945,8 @@ class Brain:
             task = str(args.get("task", "")).strip()
             if not task:
                 return "errand: say what to do."
+            if (cid := self.connectors.asked_for(task)) and self._in_their_browser():
+                return self.connectors.in_tab(cid, "errand")  # their own signed-in tab instead
             if line := self.connectors.not_yet(task):
                 # A LinkedIn post or a Discord message, with no way to send one from here.
                 return (

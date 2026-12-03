@@ -602,6 +602,12 @@ brain.on((e: BrainEvent) => {
       // On the main screen, and it survives "clear": opening the shop is what its button is for.
       if (isPrimary && !closedAnswers.has(e.card.id)) useOverlay.setState({ answerCard: e.card });
       break;
+    case "answer_gone": {
+      // They moved on to another page and asked something else: the pick's card goes.
+      closedAnswers.add(e.id);
+      if (useOverlay.getState().answerCard?.id === e.id) useOverlay.setState({ answerCard: null });
+      break;
+    }
     case "places": {
       // On the main screen, like the answer card: it is a card to act on, and it survives
       // "clear". The same card sent again (a picture arrived) keeps what has been said.

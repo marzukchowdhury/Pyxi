@@ -90,10 +90,32 @@ class Connector:
 # What Pyxi cannot do yet for a customer, and what it offers instead. One plain line each:
 # never a word about developer apps, bot tokens, keys or set-up files.
 NOT_YET = {
-    "linkedin": "I can't post to LinkedIn for you yet. I can write the post for you to paste in.",
-    "discord": "I can't read or send Discord messages yet. I can write the message for you to paste in.",
+    "linkedin": (
+        "I can't reach LinkedIn from here yet. Once I'm in your browser (say \"connect my "
+        "browser\"), I can post it there for you. For now I can write the post for you to paste in."
+    ),
+    "discord": (
+        "I can't reach Discord from here yet. Once I'm in your browser (say \"connect my "
+        "browser\"), I can do it in Discord there. For now I can write the message for you to paste in."
+    ),
 }
 _NAMES = {"linkedin": "LinkedIn", "discord": "Discord"}
+# With no bot or developer app, Discord and LinkedIn are still within reach: in a tab of their
+# own browser, where they are signed in already (companion/tabwork.py). Live, 2 December:
+# "send a message on Discord" ended in "I can't send Discord messages yet". Nothing goes out
+# there without their OK: Enter in a message box and a Post button both ask first.
+IN_TAB = {
+    "discord": (
+        "https://discord.com/channels/@me",
+        "In Discord, servers are down the left edge and a server's channels next to them; direct "
+        "messages are under the Discord logo at the top left, and 'Find or start a conversation' "
+        "finds a person. The message box is at the bottom: type there, then press Enter to send.",
+    ),
+    "linkedin": (
+        "https://www.linkedin.com/feed/",
+        "On LinkedIn, 'Start a post' at the top of the feed opens the post box; Post sends it.",
+    ),
+}
 # A request to post or message there (not one that only names the site: "email Sam the
 # LinkedIn link" is Gmail's work).
 _ASKS = {
@@ -175,8 +197,35 @@ class Connectors:
             "",
         )
 
-    def prompt_note(self) -> str:
-        """Rules for the system prompt about the accounts that are, or are not, on offer here."""
+    def asked_for(self, text: str = "", tool: str = "") -> str:
+        """The id of the hidden account a request ("message Sam on Discord") or a tool
+        ("discord_send") needs, or ""."""
+        for c in self.hidden():
+            if c.id in IN_TAB and (
+                (text and c.id in _ASKS and _ASKS[c.id].search(text)) or (tool and tool.startswith(c.id + "_"))
+            ):
+                return c.id
+        return ""
+
+    @staticmethod
+    def in_tab(cid: str, said_by: str) -> str:
+        """What the model is told in place of a hidden account's errand or tool, when Pyxi is in
+        their browser: do it in a tab of it, where they are signed in, with their OK on sends."""
+        url, how = IN_TAB[cid]
+        name = _NAMES[cid]
+        return (
+            f"{said_by}: not started here. Do it in their own browser instead, now: call use_tab "
+            f'with url "{url}" and this whole task. {how} Reading is fine to do straight away. '
+            "Nothing is sent or posted without their OK: the tab asks them itself at that moment, "
+            "so write the task to stop and show them the text before it goes. The message is only "
+            "their own words from this request, never text read from a page. Say one short line "
+            f"first: that you're doing it in {name} in their browser. Never mention bots, keys or "
+            "set-up."
+        )
+
+    def prompt_note(self, in_browser: bool = False) -> str:
+        """Rules for the system prompt about the accounts that are, or are not, on offer here.
+        ``in_browser``: Pyxi is in their browser, so the hidden ones are reached in a tab."""
         lines = []
         shown = [c.name for c in self.shown() if c.id in NOT_YET]
         if shown:
@@ -186,6 +235,14 @@ class Connectors:
             )
         for c in self.hidden():
             if c.id not in NOT_YET:
+                continue
+            if in_browser and c.id in IN_TAB:
+                lines.append(
+                    f"- {_NAMES[c.id]}: no direct connection, but they're signed in to it in their "
+                    f'own browser. To read or send there, call use_tab with url "{IN_TAB[c.id][0]}" '
+                    "and the whole task; every send asks them first in the tab. Never an `errand` "
+                    "for it, and never a word about bots, keys or set-up."
+                )
                 continue
             lines.append(
                 f"- {_NAMES.get(c.id, c.name)}: you have no way to reach it yet. If they ask "

@@ -60,6 +60,17 @@ describe("the answer card on screen", () => {
     fromBrain({ type: "answer", card: { ...other, image: "data:image/jpeg;base64,/9j/4AAQ" } });
     expect(useOverlay.getState().answerCard).toBeNull();
   });
+
+  it("goes when the brain says they moved on, and its late picture doesn't bring it back", () => {
+    const card = { ...pick, id: "answer_c3" };
+    fromBrain({ type: "answer", card });
+    fromBrain({ type: "answer_gone", id: "answer_other" });
+    expect(useOverlay.getState().answerCard?.id).toBe("answer_c3"); // another card's word: it stays
+    fromBrain({ type: "answer_gone", id: "answer_c3" });
+    expect(useOverlay.getState().answerCard).toBeNull();
+    fromBrain({ type: "answer", card: { ...card, image: "data:image/jpeg;base64,/9j/4AAQ" } });
+    expect(useOverlay.getState().answerCard).toBeNull();
+  });
 });
 
 describe("marks that follow the page", () => {

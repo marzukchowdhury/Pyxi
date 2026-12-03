@@ -106,6 +106,7 @@ TOOL = ToolSpec(
 )
 TOOLS = {"show_answer"}
 CARD_KEEPS_S = 15 * 60  # how long "show me" still means the pick on the card
+MOVED_ON_AFTER_S = 8.0  # a card this new stays up when the page changes ("show me" just opened it)
 
 
 # ---------------------------------------------------------------------------------- shops
@@ -701,6 +702,28 @@ async def show(brain: Brain, card: AnswerCard) -> None:
         brain._pick = brain._answer  # type: ignore[attr-defined]
         brain._pick_window = _window(brain)  # type: ignore[attr-defined]  # where they were
     await brain.hub.emit("answer", card=card.model_dump(mode="json"))
+
+
+async def take_down(brain: Brain) -> None:
+    """Take the pick's card off the screen. The pick itself is kept: named later, it is still
+    known ("open the headset from before")."""
+    card, _ = getattr(brain, "_answer", None) or (None, 0.0)
+    if card is None or card.kind != "answer":
+        return
+    brain._answer = None  # type: ignore[attr-defined]
+    await brain.hub.emit("answer_gone", id=card.id)
+
+
+async def take_down_if_moved_on(brain: Brain) -> None:
+    """A new request from another page or app: the pick's card goes. Live, 2 December: a card
+    of free sports streams stayed in the corner for minutes, over other pages, because they
+    kept talking to Pyxi and the card only fades while nobody is."""
+    card, at = getattr(brain, "_answer", None) or (None, 0.0)
+    if card is None or card.kind != "answer" or time.monotonic() - at < MOVED_ON_AFTER_S:
+        return
+    was, now = str(getattr(brain, "_pick_window", "") or ""), _window(brain)
+    if was and now and now != was and not _its_own_page(card, now):
+        await take_down(brain)
 
 
 def current(brain: Brain) -> AnswerCard | None:

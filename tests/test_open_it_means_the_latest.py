@@ -48,6 +48,36 @@ def test_on_another_page_this_means_what_is_on_screen_not_the_pick(settings):
     assert "The pick stays this one" in answers.on_screen(brain)
 
 
+async def test_the_card_leaves_when_they_ask_from_another_page(settings):
+    # Live, 2 December: a card of free sports streams stayed in the corner for minutes, over
+    # other pages, while they kept talking to Pyxi.
+    brain, rec = make_brain(settings)
+    at(brain, "Free sports streams - Google Search - Mozilla Firefox")
+    card = pick("Free sports streams", facts=["Kickoff TV: select matches free"])
+    await answers.show(brain, card)
+    at(brain, "Free sports streams - Google Search - Mozilla Firefox")
+    brain._answer = (card, time.monotonic() - 60)
+    await answers.take_down_if_moved_on(brain)  # the same page: it stays
+    assert not rec.of("answer_gone")
+    at(brain, "Kickoff TV - Mozilla Firefox")
+    brain._answer = (card, time.monotonic() - 2)
+    await answers.take_down_if_moved_on(brain)  # just opened from it: it stays
+    assert not rec.of("answer_gone")
+    at(brain, "(3) Marketplace - Mechanical keyboard - Facebook - Mozilla Firefox")
+    brain._answer = (card, time.monotonic() - 60)
+    await answers.take_down_if_moved_on(brain)
+    assert [e["id"] for e in rec.of("answer_gone")] == [card.id]
+    assert "Earlier you picked Free sports streams" in answers.on_screen(brain)  # still known
+
+
+async def test_a_new_diagram_takes_the_card_down(settings):
+    brain, rec = make_brain(settings)
+    card = pick("Vireo H2", "https://shop.example.com/dp/B0BBBBBBB2")
+    await answers.show(brain, card)
+    await brain._act("draw_diagram", {"title": "Free movie sites", "items": [{"id": "a", "label": "Lumen TV"}], "steps": [{"narration": "Lumen TV is free."}]})
+    assert [e["id"] for e in rec.of("answer_gone")] == [card.id]
+
+
 def test_a_card_with_no_link_says_open_one_means_its_own_options(settings):
     brain, _rec = make_brain(settings)
     brain._pick = (pick("Free sports streams", facts=["Kickoff TV: select matches free"]), time.monotonic())

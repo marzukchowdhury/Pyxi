@@ -749,6 +749,7 @@ export type BrainEvent =
   | { type: "say"; agent: string; index: number; total: number; text: string; audio: string | null; duration_s: number; annotations: Annotation[]; notes?: number[] }
   | { type: "notes"; card: NoteCard }
   | { type: "answer"; card: AnswerCard }
+  | { type: "answer_gone"; id: string }
   | { type: "places"; card: PlacesCard }
   | { type: "action"; kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep"; value: string }
   /** How a dictation ended: typed where the cursor is, copied (no text box had the keyboard),

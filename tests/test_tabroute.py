@@ -58,9 +58,9 @@ async def test_the_errand_tool_sends_mail_work_to_their_tab_when_google_is_not_c
     note = await brain._act("errand", {"task": "Find the email from Sam about the invoice and reply that I'll pay Friday"})
     assert note.startswith("errand: not started, because Google isn't connected to Pyxi.")
     assert 'use_tab with url "https://mail.google.com/mail/"' in note
-    # A task that is not about Google's apps gets the old answer.
+    # A task that is not about Google's apps never goes to Gmail: Discord goes to its own tab.
     other = await brain._act("errand", {"task": "Post a hello in my Discord server"})
-    assert "use_tab" not in (other or "")
+    assert "mail.google.com" not in (other or "") and "https://discord.com/channels/@me" in (other or "")
 
 
 async def test_without_the_browser_it_says_both_ways_forward(settings):
