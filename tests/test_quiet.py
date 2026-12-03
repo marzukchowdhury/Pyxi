@@ -170,3 +170,28 @@ def test_quiet_and_voice_in_one_breath_is_quiet():
     assert not brain_mod.more_than_voice("Okay, you can talk again.")
     assert not brain_mod.more_than_voice("Bro, start talking please.")
     assert brain_mod.more_than_voice("You can talk again. What's on my screen?")
+
+
+async def test_an_edit_done_minutes_ago_is_not_said_out_of_nowhere(settings):
+    """Live, 3 December: sheet and doc edits were done in two seconds each while the founder
+    kept asking for more, and five minutes later Pyxi said "Your new total column is ready on
+    the sales sheet": "Why are you talking? I'm not asking you anything." """
+    import time
+
+    brain, rec = make_brain(settings, llm=Scripted(say("Okay.")))
+    old = time.monotonic() - brain_mod.EDIT_NEWS_S - 5
+    await brain._say_when_free("Your total column is ready.", about="Ledger", ended=old, fresh=brain_mod.EDIT_NEWS_S)
+    assert shown(rec) == []
+    # Fresh, it is said.
+    await brain._say_when_free("Your chart is in.", about="Ledger", ended=time.monotonic(), fresh=brain_mod.EDIT_NEWS_S)
+    assert shown(rec) == ["Your chart is in."]
+
+
+def test_only_an_edit_where_they_look_goes_stale():
+    from types import SimpleNamespace
+
+    edit = SimpleNamespace(data={}, summary="Made the line bold. Edited in Google (File > Version history has the old one): https://docs.google.com/document/d/x/edit")
+    found = SimpleNamespace(data={}, summary="The Razer BlackShark V2 X is the one to buy.")
+    assert brain_mod.fresh_for(edit, ok=True) == brain_mod.EDIT_NEWS_S
+    assert brain_mod.fresh_for(edit, ok=False) == 0.0  # what went wrong is always worth saying
+    assert brain_mod.fresh_for(found, ok=True) == 0.0

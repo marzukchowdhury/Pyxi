@@ -692,7 +692,8 @@ COMPANION_TOOLS += [
     ),
     _tool(
         "quick_action",
-        "Do a small thing for the user right now: open_url (a website), open_app (ANY program on this PC, by the "
+        "Do a small thing for the user right now: open_url (a website; also a website in the "
+        "browser they name, 'open Facebook on Firefox': it opens there), open_app (ANY program on this PC, by the "
         "name they said, even if it sounds a little off: it knows every program in their Start menu and on "
         "their desktop, so try it before saying you can't see one, and never say you can't open or launch "
         "an app: Excel, Word and the rest open this way; also settings pages like 'sound settings', "
@@ -1345,9 +1346,11 @@ from pyxi.companion.answers import TOOL as SHOW_ANSWER  # noqa: E402
 COMPANION_TOOLS.append(SHOW_ANSWER)
 
 # Where to go and what to get there, on one card (companion/places.py).
+from pyxi.companion.places import READ_MENUS  # noqa: E402
 from pyxi.companion.places import TOOL as SHOW_PLACES  # noqa: E402
 
 COMPANION_TOOLS.append(SHOW_PLACES)
+COMPANION_TOOLS.append(READ_MENUS)
 
 # A fare or a room for a date: the dated search page is read, never a snippet (brain._find_fares).
 COMPANION_TOOLS.append(

@@ -14,6 +14,7 @@ The edits are plain functions too, so they're tested without a model.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
 import logging
 import re
@@ -2371,12 +2372,148 @@ def _num(v: Any) -> float | None:
     return None
 
 
+# Deletions by a number from the outline, and the key that number is in. Several in a row
+# are done from the highest number down (bottom_up), so none moves the ones still to go.
+_DELETES = {
+    "delete_paragraph": "i",
+    "delete_rows": "from",
+    "delete_columns": "from",
+    "delete_slide": "slide",
+    "delete_table_row": "row",
+    "delete_table_column": "column",
+    "delete_table": "table",
+    "delete_chart": "chart",
+}
+
+
+def _place(v: Any) -> int | None:
+    """A row, paragraph, slide or table number, or a column letter ("C", "AB"), as a number
+    to sort by. The first of a span ("5:7", "C:D"). None for anything else (a header name,
+    a chart's title)."""
+    s = str(v).strip().split(":", 1)[0].strip() if v is not None else ""
+    if s.isdigit():
+        return int(s)
+    if re.fullmatch(r"[A-Z]{1,3}", s):
+        n = 0
+        for ch in s:
+            n = n * 26 + ord(ch) - 64
+        return n
+    return None
+
+
+def _where_deleted(e: dict[str, Any]) -> int | None:
+    key = _DELETES[str(e.get("op"))]
+    many = e.get(f"{key}s")  # a table's "rows": [2, 5]
+    if isinstance(many, list) and key in ("row", "column"):
+        found = [_place(v) for v in many]
+        return None if not found or None in found else max(n for n in found if n is not None)
+    return _place(e.get(key))
+
+
+def _run_key(e: dict[str, Any]) -> tuple[str, ...] | None:
+    """Deletions that may be reordered among themselves: the same edit on the same file, and
+    on the same sheet, slide or table."""
+    op = str(e.get("op") or "")
+    if op not in _DELETES:
+        return None
+    rest = tuple(str(e.get(k) or "") for k in ("sheet", "slide", "table") if k != _DELETES[op])
+    return (op, str(e.get("file") or 0), *rest)
+
+
+def bottom_up(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The edits in the order to apply them: each run of deletions one after another (the
+    same edit on the same sheet, table or file) goes from its highest number down; everything
+    else keeps its place.
+
+    The numbers in an edit list are the outline's. Live, 3 December: "tidy the whole doc,
+    keep all the wording" was planned as deletions of empty lines 1, 3, 5, 7..., and each one
+    moved the lines below it up, so the later ones took two of the essay's paragraphs.
+    Deleting from the bottom first, every number still means what the outline showed. A run
+    with a number that can't be read (a header name, a chart's title) is left as it came."""
+    out: list[dict[str, Any]] = []
+    i = 0
+    while i < len(edits):
+        key = _run_key(edits[i])
+        j = i + 1
+        while key is not None and j < len(edits) and _run_key(edits[j]) == key:
+            j += 1
+        run = edits[i:j]
+        places = [_where_deleted(e) for e in run] if len(run) > 1 else []
+        if places and None not in places:
+            order = sorted(range(len(run)), key=lambda k: -(places[k] or 0))
+            run = [run[k] for k in order]
+        out.extend(run)
+        i = j
+    return out
+
+
+_PARA_KEYS = ("i", "paragraph", "from", "to", "after")
+_ROW_AFTER = {"add_table_row", "add_table_column"}  # their "after" is a row or a column
+
+
+def renumber(op: dict[str, Any], seen: list[str], now: list[str]) -> dict[str, Any]:
+    """An edit's paragraph numbers, from the outline the model planned with (``seen``, each
+    paragraph's words) to the doc as it is now (``now``), after the edits before it.
+
+    Live, 3 December: "tidy the whole doc, keep all the wording" was planned as five
+    deletions of empty lines and some styling, each by its number in the outline. Every
+    deletion moved the lines below it up one, so the last two deletions took the essay's
+    paragraphs ("Today AI is part of everyday life...", "Looking ahead..."). A number past
+    the outline's end (a line an earlier edit adds) is left as it is; a paragraph an earlier
+    edit took away is not edited at all.
+
+    Only a doc that lost lines since the outline and gained none is renumbered. Once an edit
+    has added lines the model tends to number what follows by the doc as it will be (a
+    heading after 5, then its words after 6), so those numbers are left as they came. The
+    "after" of a spacing edit is points, never a paragraph."""
+    if seen == now:
+        return op
+    no_after = op.get("op") in _ROW_AFTER or "spacing" in str(op.get("op") or "")
+    keys = [k for k in _PARA_KEYS if k in op and not (k == "after" and no_after)]
+    if not keys:
+        return op
+    changes = difflib.SequenceMatcher(None, seen, now, autojunk=False).get_opcodes()
+    grew = any(t == "insert" or (t == "replace" and j2 - j1 > i2 - i1) for t, i1, i2, j1, j2 in changes)
+    lost = any(t == "delete" or (t == "replace" and j2 - j1 < i2 - i1) for t, i1, i2, j1, j2 in changes)
+    if grew or not lost:
+        return op
+    where: dict[int, int] = {}
+    for tag, i1, i2, j1, j2 in changes:
+        if tag == "equal":
+            where.update({i1 + k: j1 + k for k in range(i2 - i1)})
+        elif tag == "replace":
+            # Lines changed in place (a paragraph reworded), perhaps with lines added beside
+            # them: each old line goes to the most alike new one, in order.
+            j = j1
+            for i in range(i1, i2):
+                best, at = 0.0, None
+                for jj in range(j, j2):
+                    r = 1.0 if seen[i] == now[jj] else difflib.SequenceMatcher(None, seen[i], now[jj]).ratio()
+                    if r > best:
+                        best, at = r, jj
+                if at is not None and (best >= 0.5 or (i2 - i1 == j2 - j1)):
+                    where[i], j = at, at + 1
+    out = dict(op)
+    for k in keys:
+        try:
+            n = int(str(op[k]).strip())
+        except (TypeError, ValueError):
+            continue  # "start", "end", "all"
+        if n < 0 or n >= len(seen):
+            continue
+        if n not in where:
+            raise LedgerError(f"Paragraph {n} isn't there any more: an edit before this one took it away.")
+        out[k] = where[n]
+    return out
+
+
 class GoogleDoc(DocExtras):
     kind = "gdoc"
 
     def __init__(self, google: Any, doc_id: str) -> None:
         self.google = google
         self.id = doc_id
+        self.seen: list[str] | None = None  # the paragraphs as the model was shown them
         self.doc: dict[str, Any] = {}
         self.stale = False  # a change went through and the read after it failed
 
@@ -2408,7 +2545,17 @@ class GoogleDoc(DocExtras):
         content = self.doc.get("body", {}).get("content", [])
         return max(1, int(content[-1].get("endIndex", 2)) - 1) if content else 1
 
+    def _texts(self) -> list[str]:
+        """Each paragraph's words, in the outline's order (its numbers)."""
+        return [
+            "".join(e.get("textRun", {}).get("content", "") for e in b["paragraph"].get("elements", [])).strip()
+            for b in self._blocks()
+        ]
+
     def describe(self, max_chars: int = 9000) -> str:
+        # The numbers the model is about to plan with: every edit it sends speaks of the doc
+        # as it is now, however many lines the edits before it add or take away (renumber).
+        self.seen = self._texts()
         out = [f"Google Doc '{self.title}'."]
         size, i, t_no = 0, 0, 0
         for b in self.doc.get("body", {}).get("content", []):
@@ -2510,6 +2657,8 @@ class GoogleDoc(DocExtras):
         started with is below."""
         if self.stale:
             await self.load()
+        if getattr(self, "seen", None) is not None:
+            op = renumber(op, self.seen, self._texts())
         fn = getattr(self, f"x_{op.get('op')}", None)
         return await fn(op) if fn else await self._first_edits(op)
 
@@ -2716,7 +2865,7 @@ class GoogleDoc(DocExtras):
 
 
 # ============================================================================ the job
-_SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a tab and can be left out for the first one; a "range" can name its tab too ('Summary'!A1:B4). Columns are a header name or a letter. Prefer the high-level edits (totals_row, pivot) over hand-written cells, and write formulas, not hard-coded results, so the file stays live:
+_SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a tab and can be left out for the first one; a "range" can name its tab too ('Summary'!A1:B4). Columns are a header name or a letter. Every row, column and chart number in your edits is its number in the outline above, even after edits earlier in your list delete some: to delete several, give each its outline number. Prefer the high-level edits (totals_row, pivot) over hand-written cells, and write formulas, not hard-coded results, so the file stays live:
 - {"op": "set_cells", "sheet"?: name, "cells": {"B5": 120, "C5": "=B5*1.13"}}
 - {"op": "append_row", "sheet"?: name, "values": [..]}
 - {"op": "totals_row", "sheet"?: name, "columns"?: ["B", "Amount"], "function"?: "SUM"|"AVERAGE"|"COUNT"|"MAX"|"MIN", "label"?: "Total"}  (finds the number columns and the last row itself)
@@ -2753,7 +2902,7 @@ _GSHEET_ONLY = """Google Sheets only:
 - {"op": "checkbox", "range": "A2:A20"}, {"op": "banding"}  (alternating row colours), {"op": "rename", "title": ".."}  (the file's name)
 - {"op": "raw", "requests": [..], "did": "<what it did, in a few plain words>"}  (anything else Sheets can do: Google Sheets API batchUpdate requests, such as addProtectedRange, addNamedRange, textToColumns, updateSheetProperties, addSlicer. Write a range as "A1:D5" and a sheetId as the tab's name; they're converted. Only when no edit above fits)"""
 
-_DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line. Tables are numbered from 1 and their cells are named like a spreadsheet's (A1 is the top left):
+_DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line. Tables are numbered from 1 and their cells are named like a spreadsheet's (A1 is the top left). Every paragraph, table, row and column number in your edits is its number in the outline above, even after edits earlier in your list delete some: to delete several, give each its outline number:
 - {"op": "add_heading", "text": "..", "level": 1, "after"?: 3}
 - {"op": "add_paragraph", "text": "..", "after"?: 3}
 - {"op": "add_bullets", "items": [".."], "numbered"?: false, "after"?: 3}
@@ -2783,7 +2932,7 @@ _GDOC_ONLY = """Google Docs only:
 - format_table also takes "border_color", "border_width" (points) and "column_width" (inches)
 - {"op": "raw", "requests": [..], "did": "<what it did, in a few plain words>"}  (anything else Docs can do: Google Docs API batchUpdate requests, such as updateSectionStyle for columns or createNamedRange. They speak in indexes: the outline's last line has each paragraph's start. Requests run in order and each sees the indexes the one before left, so work from the end of the document backwards. Only when no edit above fits)"""
 
-_DECK_EDITS = """Slide decks (PowerPoint .pptx and Google Slides). Slides are numbered from 1. Everything on a slide has an id in the outline. x, y, w and h are inches from the slide's top left; leave them out and a new thing is centred. PowerPoint needs "slide" along with an "id":
+_DECK_EDITS = """Slide decks (PowerPoint .pptx and Google Slides). Slides are numbered from 1. Every slide number in your edits is its number in the outline above, even after edits earlier in your list delete some: to delete several, give each its outline number. Everything on a slide has an id in the outline. x, y, w and h are inches from the slide's top left; leave them out and a new thing is centred. PowerPoint needs "slide" along with an "id":
 - {"op": "add_slide", "title"?: "..", "bullets"?: [".."], "subtitle"?: "..", "layout"?: "title"|"title and body"|"section"|"two columns"|"title only"|"blank", "after"?: 2, "notes"?: ".."}  ("after": 0 puts it first; no "after": last)
 - {"op": "set_title", "slide": 2, "text": ".."}
 - {"op": "set_text", "slide": 2, "which"?: "title"|"subtitle"|"body", "id"?: .., "text"?: "..", "bullets"?: [".."]}  (what the box says, replacing what was there)
@@ -3252,7 +3401,9 @@ async def _run_ledger(
             result.cost_usd += cost
             data = parse_edits(text)
         unread = not data
-        edits = [e for e in data.get("edits") or [] if isinstance(e, dict)]
+        # Several deletions in a row go from the bottom up, so each number stays the outline's.
+        # ``done`` keeps this order, and a file opened again replays it the same way.
+        edits = bottom_up([e for e in data.get("edits") or [] if isinstance(e, dict)])
         if attempt == 1 and not edits:
             break  # nothing more it can do: keep the first round's problems
         if data.get("summary") and attempt == 0:

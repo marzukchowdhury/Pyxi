@@ -39,6 +39,15 @@ APPS: dict[str, str] = {
     "word": "winword.exe",
     "excel": "excel.exe",
     "powerpoint": "powerpnt.exe",
+    # With the maker's name too, so the instant route takes them. Live, 3 December: "can you
+    # open Google Chrome" went to the model, which pointed at the icon and said "Double-click
+    # it to open".
+    "google chrome": "chrome.exe",
+    "mozilla firefox": "firefox.exe",
+    "microsoft edge": "msedge.exe",
+    "microsoft word": "winword.exe",
+    "microsoft excel": "excel.exe",
+    "microsoft powerpoint": "powerpnt.exe",
     "outlook": "outlook.exe",
     "spotify": "spotify:",
     "discord": "discord:",

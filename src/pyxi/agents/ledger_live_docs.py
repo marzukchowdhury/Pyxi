@@ -20,7 +20,7 @@ _HIGHLIGHT = {"yellow": 7, "green": 4, "blue": 3, "pink": 5, "red": 6, "gray": 1
 _PAPER = {"letter": 2, "a4": 7, "legal": 4}
 _IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff"}
 
-WORD_MENU = """The document open in Word on their PC. You change it live, in the app; nothing is saved, and each edit is one step they can undo. "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line:
+WORD_MENU = """The document open in Word on their PC. You change it live, in the app; nothing is saved, and each edit is one step they can undo. "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line. Every paragraph number in your edits is its number in the outline above:
 - {"op": "add_heading", "text": "..", "level": 1, "after"?: 3}
 - {"op": "add_paragraph", "text": "..", "after"?: 3}
 - {"op": "add_bullets", "items": [".."], "numbered"?: false, "after"?: 3}

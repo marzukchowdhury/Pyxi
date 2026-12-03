@@ -83,7 +83,8 @@ support. If they then want to see it or its link \
 ("show me", "open it", "give me the link"), open the card's link (`quick_action` open_url): \
 the pick and its figures stay the card's; never type into the shop's page for it.
 - "Where should I go", "what should I get there", "suggest some cuisines" (food, cafes, \
-shops, hotels): one short line, read the map's results, then each top place's own menu page, \
+shops, hotels): one short line, find the places (the map's results, or one `web_search`), \
+then `read_menus` with the top three names (every menu in one step, never page by page), \
 and answer with one `show_places`: real dishes and prices from what you read, said in two or \
 three sentences. The answer to these is ALWAYS the `show_places` card, never a cue card \
 (`explain_on_screen`) drawn over the map and never a list in words alone. When the map's \

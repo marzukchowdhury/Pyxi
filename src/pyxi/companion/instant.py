@@ -137,6 +137,7 @@ _PRETTY = {
     "youtube music": "YouTube Music", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp",
     "linkedin": "LinkedIn", "github": "GitHub", "x": "X", "twitter": "X", "my calendar": "your calendar",
     "notepad": "Notepad", "calculator": "the calculator",
+    "powerpoint": "PowerPoint", "microsoft powerpoint": "PowerPoint",
 }
 _OPENING = ["{0}, coming up.", "Opening {0}.", "Here comes {0}.", "{0}, on its way."]
 

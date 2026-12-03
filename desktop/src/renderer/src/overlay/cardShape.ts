@@ -107,6 +107,9 @@ export type FactShape =
 export function factShape(text: string): FactShape {
   const rating = text.match(/^\s*(\d(?:\.\d+)?)\s*(?:out of|\/)\s*(5|10)\b\s*(?:stars?)?[\s,]*(.*)$/i);
   if (rating && Number(rating[1]) <= Number(rating[2])) return { kind: "rating", value: Number(rating[1]), of: Number(rating[2]), text: tidy(rating[3]) };
+  // "4.5 stars from 41,200 ratings", "4.7 stars on Google": how a pick's rating is usually said.
+  const stars = text.match(/^\s*(\d(?:\.\d+)?)\s*stars?\b[\s,]*(.*)$/i);
+  if (stars && Number(stars[1]) <= 5) return { kind: "rating", value: Number(stars[1]), of: 5, text: tidy(stars[2]) };
   const pair = text.match(/^([^:]{2,28}):\s+(\S.*)$/);
   if (pair && !/^https?$/i.test(pair[1])) {
     const versus = pair[2].match(/^(.+?)\s+(?:vs\.?|versus)\s+(.+)$/i);

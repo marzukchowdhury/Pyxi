@@ -108,11 +108,26 @@ export function hoursOf(open: Place["open"], now: number): Hours | null {
     const left = until(clockMinutes(open.until));
     const arc = left == null ? null : { from: dial(now), to: dial(now) + Math.min(left, 720) / 720 };
     if (left != null && left <= 60) return { text: left <= 1 ? "Closing now" : `Closes in ${left} min`, state: "closing", arc };
-    return { text: open.until ? `Open until ${open.until.trim()}` : "Open now", state: "open", arc };
+    return { text: openLine(open.until), state: "open", arc };
   }
   const wait = until(clockMinutes(open.opens));
   const arc = wait == null ? null : { from: dial(now), to: dial(now) + Math.min(wait, 720) / 720 };
-  return { text: open.opens ? `Closed, opens ${open.opens.trim()}` : "Closed now", state: "closed", arc };
+  const opens = (open.opens ?? "").trim();
+  return { text: !opens ? "Closed now" : /^(opens|closed)\b/i.test(opens) ? cap(opens) : `Closed, opens ${opens}`, state: "closed", arc };
+}
+
+/** "Open until 2 p.m.", and a page's own words when they are not a time: "Open 24 hours",
+ * never "Open until Open 24 hours". */
+function openLine(until: string | undefined): string {
+  const said = (until ?? "").trim();
+  if (!said) return "Open now";
+  if (/24\s*h|all day|around the clock/i.test(said)) return "Open 24 hours";
+  if (/^(open|closes)\b/i.test(said)) return cap(said);
+  return `Open until ${said}`;
+}
+
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 // ---------------------------------------------------------------- what shows when

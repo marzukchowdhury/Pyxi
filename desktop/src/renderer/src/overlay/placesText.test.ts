@@ -59,6 +59,12 @@ describe("opening hours", () => {
     expect(h.state).toBe("open");
     expect(h.arc!.to - h.arc!.from).toBeCloseTo(3 / 12);
   });
+  it("keeps a page's own words when they are not a time", () => {
+    // Live, 3 December: "Open until Open 24 hours".
+    expect(hoursOf({ now: true, until: "Open 24 hours" }, at8pm)!.text).toBe("Open 24 hours");
+    expect(hoursOf({ now: true, until: "24 hours" }, at8pm)!.text).toBe("Open 24 hours");
+    expect(hoursOf({ now: false, opens: "opens at 7 AM" }, at8pm)!.text).toBe("Opens at 7 AM");
+  });
   it("warns when it closes within the hour", () => {
     expect(hoursOf({ now: true, until: "8:40 PM" }, at8pm)).toMatchObject({ text: "Closes in 40 min", state: "closing" });
   });

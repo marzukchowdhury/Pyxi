@@ -34,6 +34,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, TypedDict
+from urllib.parse import unquote_plus, urlsplit
 
 from langgraph.graph import END, START, StateGraph
 from otto.llm.base import ImagePart, LLMProvider, Message, TextPart
@@ -1007,7 +1008,15 @@ class Brain:
         plain = out.ok and not _RESERVATION.search(out.summary or "")
         line = "Done." if plain or not out.summary else split_sentences(out.summary)[0][:140]
         if not (plain and moved_on):
-            self._spawn(self._say_when_free(line))
+            # Live, 3 December: background lines came minutes late, over other talk. A plain
+            # "Done." is news only for a moment (they watched it happen); what went wrong or
+            # what they need to hear has no time limit.
+            done = line == "Done."
+            self._spawn(
+                self._say_when_free(
+                    line, about="Pyxi", ended=time.monotonic(), fresh=EDIT_NEWS_S if done else 0.0
+                )
+            )
 
     def _screens_note(self) -> str:
         """With two or three monitors, what's on each, so 'my left screen' means something and
@@ -1597,6 +1606,14 @@ class Brain:
             await self.hub.emit("action", kind="open_url", value=url)
             return None
         if action == "open_app":
+            if not getattr(self, "_synthetic", False) and (site := site_in_browser(self._user_text or "", value)):
+                # Live, 3 December: "open Facebook on Mozilla Firefox" opened Firefox on its
+                # new tab page, and Pyxi said "Opening Facebook in Firefox".
+                return (
+                    f"open_app: not opened. They asked for {site} in {value}: call quick_action "
+                    f"open_url with {site}'s web address instead. It opens in the browser they "
+                    "named, starting it if it isn't open."
+                )
             note = await open_app(value)
             if note.startswith("Opened") and "notepad" in value.lower():
                 await self._blank_notepad()
@@ -2401,6 +2418,12 @@ class Brain:
             )
         return self._model_llm
 
+    async def _say_failed_build(self, line: str = "Hmm, that model wouldn't come together. Want me to try again?") -> None:
+        """A 3D build that failed, said once the floor is free, and only while the question
+        still makes sense. Live, 3 December: background lines were said over the founder's
+        next request; "Want me to try again?" a few minutes on is a question about nothing."""
+        await self._say_when_free(line, about="Pyxi", ended=time.monotonic(), fresh=RETRY_NEWS_S)
+
     async def _build_from_brief(self, args: dict[str, Any]) -> None:
         """Build the model with the 3D builder, then show it; the notch says it's being made."""
         subject = str(args.get("subject") or "the model")[:80]
@@ -2449,9 +2472,7 @@ class Brain:
         except Exception:
             log.exception("3D build failed")
             await self.jobs.settle(job, ok=False, summary="The model wouldn't come together.")
-            await self.say_line(
-                "Hmm, that model wouldn't come together. Want me to try again?", record=False
-            )
+            await self._say_failed_build()
             return
         self.turns.add_spend("model_3d", result.cost_usd)
         if result.checks:  # the look before showing (scenes/check.py): what it found and did
@@ -2460,9 +2481,7 @@ class Brain:
             job, ok=result.model is not None, summary=subject, cost=result.cost_usd
         )
         if result.model is None:
-            await self.say_line(
-                "Hmm, that model wouldn't come together. Want me to try again?", record=False
-            )
+            await self._say_failed_build()
             return
         # Let Pyxi finish its opening line first: the model's narration must never talk over it
         # (they can play from different screens).
@@ -3394,6 +3413,8 @@ class Brain:
                 "guide: a walk-through starts when they ask for one, never by itself. Nothing "
                 "was marked. Say one short line at most."
             )
+        if (no := self._open_not_shown("guide")) is not None:
+            return no
         if (bad := notes.garbled_in(args)) is not None:
             return bad
         if action != "scroll":
@@ -3438,6 +3459,21 @@ class Brain:
             going, str(args.get("direction") or ""), shown_again=shown_again, found=found
         )
         return notes.scroll_note(why, going, goal) if why and going is not None else None
+
+    def _open_not_shown(self, tool: str) -> str | None:
+        """They asked for something to be opened ("can you open Google Chrome"), not to be shown
+        where it is: a mark on its icon is not the job. Live, 3 December: the model pointed at
+        Chrome's icon and said "Double-click it to open"."""
+        if getattr(self, "_synthetic", False) or self._guide is not None:
+            return None
+        what = open_request(self._user_text or "")
+        if not what:
+            return None
+        return (
+            f"{tool}: nothing was marked. They asked you to open {what}, not to be shown where it "
+            f"is: call quick_action open_app with '{what}' now (open_url for a website), and "
+            "never tell them to click or double-click it themselves."
+        )
 
     async def _showing_now(self, guide: Guide) -> str:
         """A sentence for the next step's turn when what the walk-through is after is on
@@ -3757,6 +3793,11 @@ class Brain:
                 task.cancel()
                 queued += 1
         self._prefetch = None
+        # Live, 3 December: results waiting for the floor were said after a stop. Their tasks
+        # were cancelled above; what they waited on goes too (the notices and cards stay).
+        for waiting in getattr(self, "_results_waiting", []):
+            waiting["told"] = True
+        self._results_waiting = []
         self.interrupt()
         # Stopped, not talked over: the request that was running is not picked up again.
         self._stopped_turn, self._dropped = (self._turn_id if self._lock.locked() else ""), None
@@ -3858,6 +3899,11 @@ class Brain:
         Once a turn at most, and never past the round limit, so it cannot loop."""
         if self._promise_nudged or round_no >= self.settings.budget.max_tool_rounds:
             return None
+        if not self._synthetic and (gap := unmet_part(self._user_text or "", self._calls, self._said)):
+            # A part they asked for that only opening something did not do (Live, 3 December:
+            # "open Facebook on Chrome" opened Chrome only, and was reported as done).
+            self._promise_nudged = True
+            return gap
         found = undone_promise(self._said, self._calls, self._user_text or "")
         if found is None:
             return None
@@ -4160,7 +4206,9 @@ class Brain:
                     line = random.choice(["Anytime.", "You're welcome.", "Any time."])
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": line}, "instant": True})
                     self._speak(line)
-                elif polite == "heard" and not (self.history and self.history[-1][1].rstrip().endswith("?")):
+                elif polite == "heard" and not (
+                    self.history and without_did_note(self.history[-1][1]).rstrip().endswith("?")
+                ):
                     # "Okay, got it." asks for nothing, so nothing is said (unless it answers a
                     # question of hers: then it is a yes, and the model takes it).
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": ""}, "instant": True})
@@ -4298,6 +4346,11 @@ class Brain:
                     if done
                     else None
                 )
+            if heard is not None and error != "interrupted" and (note := did_note(self._calls)):
+                # What the tools did and refused, in a few words: the history held only what was
+                # said. Live, 3 December: "are you done?" after "Opening Facebook in Firefox"
+                # couldn't tell that only Firefox had opened.
+                heard = f"{heard} {note}".strip()
             if heard is not None:
                 self.history = [*self.history[-11:], (user_text, heard)]
             self._record_turn(turn_id, user_text, started, error)
@@ -4556,7 +4609,7 @@ class Brain:
                     waiting, claim["say"] = claim["say"], None
                     if name in ("explain_on_screen", "explain_on_picture"):
                         rest["say"] = waiting  # a cue card: how much of it is said is settled below
-                    elif name not in CAN_REFUSE:
+                    elif name not in stream_refuse:
                         await speak_early(waiting, wait=False)  # nothing here says no: say it now
                 if rest["say"] is not None and name != "say":
                     if name in ("show_answer", "show_places"):
@@ -4635,6 +4688,15 @@ class Brain:
                             {k: v for k, v in so_far.items() if k not in ("title", "items")},
                         )
 
+            # What can say no, known before the reply streams in, so a claim held for the next
+            # call waits for these too (a card with a price, the plan's tastes), not only for
+            # CAN_REFUSE. Live, 3 December: lines said ahead of work that then said no.
+            stream_refuse = (
+                CAN_REFUSE
+                | ({"show_answer"} if answers.price_bound(self._user_text or "") else set())
+                | {"show_places"}
+                | self._tasted_tools()
+            )
             first_round = state.get("round", 0) == 0
             said_from = len(self._said)  # anything past this was said in this round
             self._round_kind = "answer"
@@ -4733,15 +4795,11 @@ class Brain:
             # when the price was not seen at a shop they can buy at (answers.unchecked_price).
             # And any card that carries a live figure (a price, a fare, a rating, hours): it
             # is sent back when no page read this turn holds the figure (companion/pages.py).
-            can_refuse = (
-                CAN_REFUSE
-                | ({"show_answer"} if answers.price_bound(self._user_text or "") else set())
-                | {c.name for c in calls if c.name == "show_answer" and pages.live_in(c.arguments)}
-                | {"show_places"}
-                # On a plan with tastes, "Coming up" waits for the plan's answer too: a build
-                # or a routine the plan refuses is said as that, in the server's sentence.
-                | self._tasted_tools()
-            )
+            # (On a plan with tastes, "Coming up" waits for the plan's answer too: a build or a
+            # routine the plan refuses is said as that, in the server's sentence.)
+            can_refuse = stream_refuse | {
+                c.name for c in calls if c.name == "show_answer" and pages.live_in(c.arguments)
+            }
             gate = max((i for i, c in enumerate(calls) if c.name in can_refuse), default=-1)
             waits = [c for c in calls[: max(gate, 0)] if c.name == "say" and c.id not in early]
             if waits:
@@ -4807,6 +4865,22 @@ class Brain:
                     continue  # the same thing again, in the same or other words: said once
                 if call.name == "say" and unsaid:
                     continue  # it would claim the job is under way; the model speaks next, knowing
+                if (
+                    call.name == "say"
+                    and not self._promise_nudged
+                    and not self._synthetic
+                    and round_no < self.settings.budget.max_tool_rounds
+                    and not any(c.name != "say" for c in calls[next(i for i, c in enumerate(calls) if c is call) + 1 :])
+                    and (gap := unmet_part(self._user_text or "", self._calls, [*self._said, str(call.arguments.get("text", ""))]))
+                ):
+                    # Live, 3 December: "open Facebook on Chrome" opened Chrome only, and Pyxi
+                    # said it was done. This round's work has run and a part they asked for is
+                    # not done: the line is not said, and the model does that part (or says
+                    # plainly why it can't).
+                    self._promise_nudged = True
+                    unsaid = needs_more = True
+                    notes.append(gap)
+                    continue
                 if call.name in ONE_DRAWING and any(
                     k.get("tool") == call.name and k.get("round", 0) < round_no and not k.get("outcome")
                     for k in self._calls
@@ -5259,6 +5333,8 @@ class Brain:
             self._speak(text)
             return None
         if name in {"point", "circle", "highlight"}:
+            if name == "point" and (no := self._open_not_shown("point")) is not None:
+                return no  # "open Chrome" is done, not pointed at (Live, 3 December)
             if name == "point":
                 at = resolve_point(
                     ctx,
@@ -6658,7 +6734,14 @@ class Brain:
         ref = next((r for r in data.get("live") or [] if isinstance(r, dict)), {})
         label = ledger_live.APPS.get(str(ref.get("app")), {}).get("label", "the app")
         log.info("ledger: handing %s to the hands: %s", job.id, str(data["handover"])[:160])
-        await self.say_line(f"I can't do that one straight in {label}, so I'll use the mouse and keyboard.")
+        # Live, 3 December: background lines were said over the founder's next request. This
+        # one waits for the floor like any other, and is not said once the work has moved on.
+        self._spawn(
+            self._say_when_free(
+                f"I can't do that one straight in {label}, so I'll use the mouse and keyboard.",
+                about="Pyxi", ended=time.monotonic(), fresh=EDIT_NEWS_S,
+            )
+        )
         self._spawn(self._drive(f"In {label}: {job.task}"[:600], int(ref.get("hwnd") or 0) or None))
         return True
 
@@ -7002,11 +7085,18 @@ class Brain:
         if not hasattr(self, "_results_waiting"):
             self._results_waiting = []
         since = self._turn_id
+        ended = time.monotonic()
+        fresh = fresh_for(job, ok=ok)
 
         async def tell() -> None:
             said = await self._result_in_words(job, line) if ok else line
-            self._results_waiting.append({"line": said, "agent": job.agent_name, "ok": ok})
-            await self._say_when_free(said, about=job.agent_name, since=since, result=f"{title} {body} {job.summary}")
+            # Its own entry, so a batch that tells it marks it told (_say_when_free).
+            entry = {"line": said, "agent": job.agent_name, "ok": ok, "ended": ended, "fresh": fresh, "told": False}
+            self._results_waiting.append(entry)
+            await self._say_when_free(
+                said, about=job.agent_name, since=since, result=f"{title} {body} {job.summary}",
+                ended=ended, fresh=fresh, entry=entry,
+            )
 
         self._spawn(tell())
 
@@ -7056,7 +7146,15 @@ class Brain:
     QUIET_BEFORE_SPEAKING_S = 2.5
 
     async def _say_when_free(
-        self, line: str, about: str = "", since: str = "", result: str = ""
+        self,
+        line: str,
+        about: str = "",
+        since: str = "",
+        result: str = "",
+        *,
+        ended: float = 0.0,
+        fresh: float = 0.0,
+        entry: dict[str, Any] | None = None,
     ) -> None:
         """Say a background line once the floor is free. If they press talk while it is being
         voiced it is cut off unheard, so it waits its turn once more (two tries, then the
@@ -7068,9 +7166,42 @@ class Brain:
 
         After anyone has been talking it waits for a real silence, not the first gap. Live:
         the founder pressed talk as a job's line began, paused mid-sentence, and the line came
-        back in the pause, and again: "Just when I'm talking, don't talk." """
+        back in the pause, and again: "Just when I'm talking, don't talk."
+
+        ``ended`` and ``fresh``: when the job ended, and for how long its line is still news
+        (fresh_for). A line that waited longer is not said: the notice and the card have it.
+        Live, 3 December: the founder kept asking for sheet and doc edits, each done in two
+        seconds, and five minutes later Pyxi said "Your new total column is ready on the
+        sales sheet" out of nowhere: "Why are you talking? I'm not asking you anything."
+
+        ``entry``: a finished job's place in ``_results_waiting`` (_announce). Results that
+        wait together are said together, once, and every entry so told is marked told."""
+        try:
+            await self._say_when_free_once(line, about, since, result, ended=ended, fresh=fresh, entry=entry)
+        finally:
+            # Told, old news, quiet, timed out or cancelled: it no longer waits. Live, 3
+            # December: an entry left behind (or taken by a batch) let its task say its own
+            # line after the batch's.
+            if entry is not None:
+                waiting = getattr(self, "_results_waiting", [])
+                self._results_waiting = [w for w in waiting if w is not entry]
+
+    async def _say_when_free_once(
+        self,
+        line: str,
+        about: str,
+        since: str,
+        result: str,
+        *,
+        ended: float,
+        fresh: float,
+        entry: dict[str, Any] | None,
+    ) -> None:
+        """_say_when_free's work; the caller takes ``entry`` off the waiting list after."""
         if self._quiet():
             return  # they asked her not to talk: the notice and the card carry it
+        batch: list[dict[str, Any]] = []
+        voiced_in = ""  # the turn that was the latest when the line was cut off
         for attempt in range(2):
             quiet, talked = 0.0, attempt > 0
             for _ in range(2400):  # ten minutes at most
@@ -7083,26 +7214,42 @@ class Brain:
                 await asyncio.sleep(0.25)
             else:
                 return  # they never stopped: the card and the notification have to do
+            if entry is not None and entry.get("told") and not batch:
+                return  # told with the others, while this one waited
+            if attempt and (self._quiet() or (self._turn_id != voiced_in and stops_talk(self._user_text or ""))):
+                return  # what cut it off was "stop" or "be quiet": not said again
+            now = time.monotonic()
+            if len(batch) < 2 and fresh and now - ended > fresh:
+                log.info("not saying %s's result: it waited %.0fs, it's old news", about, now - ended)
+                return
             if (
-                about
+                len(batch) < 2
+                and about
                 and self._turn_id != since
                 and told_already(" ".join(self._said), about, result)
             ):
-                self._results_waiting = [w for w in getattr(self, "_results_waiting", []) if w["line"] != line]
                 return
-            # Results that waited together are told together. Live, 1 December: three sheet
-            # jobs ended while they were asking about dinner, and when the floor was free
-            # Pyxi read out three results in a row ("Formatted A1:F1 on Sheet1. The pivot is
-            # on the Pivot tab. Set two cells on Sheet1 and one more change.").
-            waiting = getattr(self, "_results_waiting", None)
-            if waiting and result:
-                mine = [w for w in waiting if w["line"] == line]
-                if not mine:
-                    return  # told with the others, a moment ago
-                batch, self._results_waiting = list(waiting), []
+            if batch:
+                # Said once and cut off: said again only for the results that are still news.
+                batch = [w for w in batch if still_news(w, now)]
+                if not batch:
+                    return
+                line = batch[0]["line"] if len(batch) == 1 else results_together(batch)
+            elif entry is not None:
+                # Results that waited together are told together. Live, 1 December: three
+                # sheet jobs ended while they were asking about dinner, and when the floor was
+                # free Pyxi read out three results in a row. Live, 3 December: the batch said
+                # "Ledger finished both. They're on the cards." and then each job said its own
+                # line as well: every entry in the batch is marked told, and its task stops.
+                waiting = getattr(self, "_results_waiting", [])
+                batch = [entry] + [
+                    w for w in waiting if w is not entry and not w.get("told") and still_news(w, now)
+                ]
+                for w in batch:
+                    w["told"] = True
                 if len(batch) > 1:
                     line = results_together(batch)
-            gen = self._speech_gen
+            gen, voiced_in = self._speech_gen, self._turn_id
             await self.say_line(line, record=False)
             if gen == self._speech_gen:
                 return
@@ -7479,6 +7626,12 @@ CAN_REFUSE = {
     # "Scroll up inside the menu." waits for its step to be accepted: live, it was said of a
     # step that was refused, with the words it was hunting for in plain view.
     "guide",
+    # Live, 3 December: lines said ahead of work that then said no. Each of these answers
+    # "<name>: ..." when it can't (no browser connected, an unknown folder, nothing to fill
+    # the form from).
+    "use_tab",
+    "tidy_folder",
+    "fill_form",
 }
 LONG_BRIEF_WORDS = 25  # a request this long, started in silence, gets its one line asked for
 # The drawing tools of which one request gets one: see the turn loop.
@@ -7842,12 +7995,34 @@ _STARTED = re.compile(
 )
 
 
+# Saying it is already done: "Here's Facebook.", "Chrome is open.", "Done.", "All set.",
+# "Sure, Facebook in Chrome." Live, 3 December: such a first sentence was voiced before any
+# tool had arrived, and only Firefox opened. Short "here's" lines only: "Here's what I found:
+# ..." is an answer.
+_HERE = re.compile(
+    r"(?i)^\W*(?:(?:okay|ok|sure|alright|all right|right|yep|yes)[,.!]?\s+)?"
+    r"(?:here'?s|here (?:is|are|comes|you go)|there you go)\b(?!\s+(?:what|how|why|where|who|when)\b)[^:]*$"
+)
+_SAYS_DONE = re.compile(
+    r"(?i)^\W*(?:(?:okay|ok|alright|all right|right|yep|yes)[,.!]?\s+)?(?:all\s+)?(?:done|all set)\b"
+    r"|^\W*sure[,!]?\s+[\w.'-]+(?:\s+[\w.'-]+)?\s+(?:in|on)\s+[\w.'-]+(?:\s+[\w.'-]+)?[\s.!]*$"
+    r"|\b(?:is|are)\s+(?:now\s+)?(?:open|up)(?:\s+(?:now|for you|(?:in|on)\s+[\w.'-]+(?:\s+[\w.'-]+)?))?[\s.!]*$"
+    r"|'s\s+(?:now\s+)?(?:open|up)(?:\s+(?:now|for you|(?:in|on)\s+[\w.'-]+(?:\s+[\w.'-]+)?))?[\s.!]*$"
+)
+
+
 def claims_work(text: str) -> bool:
-    """Does this line say a job has started or is about to ("Putting the table in now.",
-    "Scout's on the flights.", "A new doc, coming up.")? Said with a tool that can refuse, such
-    a line waits for the tool's answer. A plain answer ("Real. Only the B version hovers.")
-    does not, and starts being spoken as it arrives."""
-    return any(_UNDERWAY.search(s) or _STARTED.search(s) for s in split_sentences(text))
+    """Does this line say a job has started, is about to, or is done ("Putting the table in
+    now.", "Scout's on the flights.", "A new doc, coming up.", "Here's Facebook.")? Said with
+    a tool that can refuse, such a line waits for the tool's answer. A plain answer ("Real.
+    Only the B version hovers.") does not, and starts being spoken as it arrives."""
+    return any(
+        _UNDERWAY.search(s)
+        or _STARTED.search(s)
+        or _SAYS_DONE.search(s)
+        or (_HERE.search(s) and len(s.split()) <= 8)
+        for s in split_sentences(text)
+    )
 
 
 def _verb_forms(verbs: str, *, doing_only: bool = False) -> str:
@@ -7959,14 +8134,21 @@ def undone_promise(
             return None  # something was opened, or it said no and the model has been told
         line = next((found for text in said if (found := says_opening(text))), "")
         return (line, False) if line else None
+    # A new tab, a media key or a shortcut gets somewhere too, and is no more the job than
+    # opening an app is (Live, 3 December: "open a new tab and search cheap flights", and only
+    # the tab opened).
     if any(
         c.get("tool") != "quick_action"
-        or (c.get("arguments") or {}).get("action") not in ("open_url", "open_app")
+        or (c.get("arguments") or {}).get("action") not in _OPENING_ACTIONS
         for c in did
     ):
         return None
     if opened and _JUST_OPEN.match(user_text):
         return None  # opening it was the whole request
+    if did and all((c.get("arguments") or {}).get("action") in ("media", "keys") for c in did) and not re.search(
+        r"(?i)\b(?:and|then)\b", user_text
+    ):
+        return None  # "zoom in", "pause it": the key was the whole request
     if not opened and (not _ASKED_TO_DO.search(user_text) or _ASKS_A_QUESTION.match(user_text)):
         return None  # a chat, not a job: "I'll be honest" promises nothing
     for line in (s for text in said for s in split_sentences(text)):
@@ -8343,6 +8525,80 @@ def result_words_ok(said: str, record: str) -> bool:
     return all(w in known or w.casefold() in low for w in names)
 
 
+_BROWSER_WORDS = r"(?:mozilla\s+)?firefox|(?:google\s+)?chrome|(?:microsoft\s+)?edge|brave|opera|vivaldi"
+_SITE_IN_BROWSER = re.compile(
+    rf"(?i)\b(?:open|go\s+to|visit|pull\s+up|bring\s+up|load)\s+(?:up\s+)?(?P<site>[\w.\- ]{{2,40}}?)\s+"
+    rf"(?:on|in|with|using)\s+(?:my\s+|the\s+)?(?P<browser>{_BROWSER_WORDS})\b"
+)
+# Live, 3 December: "open Firefox and go to Facebook" said the other way round.
+_BROWSER_THEN_SITE = re.compile(
+    rf"(?i)\b(?:open|launch|start|pull\s+up|bring\s+up)\s+(?:up\s+)?(?:my\s+|the\s+)?(?P<browser>{_BROWSER_WORDS})"
+    r"(?:\s+browser)?\s*,?\s+(?:and|then)\s+(?:then\s+)?(?:go\s+to|open(?:\s+up)?|visit|load|pull\s+up|"
+    r"bring\s+up|navigate\s+to|head\s+to)\s+(?P<site>[\w.\- ]{2,40}?)"
+    r"(?=\s+(?:and|then|for me|please|on it|in it)\b|[\s.!?,]*$)"
+)
+_NOT_A_SITE = re.compile(
+    rf"(?i)^(?:a\s+|the\s+|my\s+)?(?:new\s+)?(?:tab|window|browser|private window|incognito|it|that|this|{_BROWSER_WORDS})$"
+)
+
+
+def _site_and_browser(words: str) -> tuple[str, str]:
+    """The website and the browser it was asked for in ("open Facebook on Chrome", "open
+    Chrome and go to Facebook"), or ('', '')."""
+    for pattern in (_SITE_IN_BROWSER, _BROWSER_THEN_SITE):
+        m = pattern.search(words or "")
+        if m and not _NOT_A_SITE.match(site := m.group("site").strip()):
+            return site, m.group("browser")
+    return "", ""
+
+
+def site_in_browser(words: str, app: str) -> str:
+    """The website they asked to have opened in a browser, when ``app`` is that browser:
+    "open Facebook on Mozilla Firefox" (or "open Firefox and go to Facebook", "Facebook in
+    Firefox browser") gives "Facebook". Empty when it's the browser itself they asked for
+    ("open Firefox", "open a new window in Chrome")."""
+    if not re.fullmatch(rf"(?i)\s*(?:{_BROWSER_WORDS})(?:\.exe)?\s*", app or ""):
+        return ""
+    return _site_and_browser(words)[0]
+
+
+EDIT_NEWS_S = 20.0  # how long "your edit is done" is worth saying out loud (fresh_for)
+RESULT_NEWS_S = 600.0  # a result with no limit of its own, when it joins another's line
+RETRY_NEWS_S = 60.0  # how long "that didn't work, want me to try again?" still makes sense
+
+
+def still_news(entry: dict[str, Any], now: float) -> bool:
+    """Is a waiting result (an _announce entry) still worth saying out loud? One with a limit
+    of its own (fresh_for) within it; any other ended under ten minutes ago."""
+    age = now - float(entry.get("ended") or 0.0)
+    fresh = float(entry.get("fresh") or 0.0)
+    return age <= fresh if fresh > 0 else age < RESULT_NEWS_S
+
+
+def stops_talk(words: str) -> bool:
+    """Do these words ask Pyxi to stop or to be quiet? A background line they cut off with
+    them is not said again (_say_when_free)."""
+    return bool(_HANDS_OFF.match((words or "").strip())) or asks_quiet(words or "")
+
+
+def fresh_for(job: Any, *, ok: bool) -> float:
+    """For how many seconds a finished job's spoken line is still news (0: no limit).
+
+    An edit made where they are looking (a Google file changed in place, a document open on
+    screen) shows for itself in a second or two: said straight away it confirms, said
+    minutes later it is Pyxi talking out of nowhere. A finding, a booking, a new file and
+    anything that went wrong is worth saying whenever the floor is free."""
+    data = getattr(job, "data", None)
+    data = data if isinstance(data, dict) else {}
+    in_place = bool(data.get("edited")) or "Edited in Google" in str(getattr(job, "summary", "") or "")
+    # Live, 3 December: a file on the PC changed in the file itself (Ledger's in-place route,
+    # jobs.py: data["same_file"], each record's "in_place" "yes") is the same kind of edit.
+    in_place = in_place or any(
+        isinstance(s, dict) and s.get("in_place") == "yes" for s in data.get("same_file") or []
+    )
+    return EDIT_NEWS_S if ok and in_place else 0.0
+
+
 def results_together(batch: list[dict[str, Any]]) -> str:
     """One spoken line for several background results that waited for the floor together.
     The cards carry each one's details; the voice says how it went, once."""
@@ -8356,6 +8612,169 @@ def results_together(batch: list[dict[str, Any]]) -> str:
     done = n - failed
     start = f"{who} finished {done} of {n}" if who else f"{done} of those {n} are done"
     return f"{start}, and {'one' if failed == 1 else failed} didn't go through. The cards say which."
+
+
+# ---------------------------------------------------------------- said versus done
+DID_NOTE_CHARS = 200  # the note of a turn's tool calls kept in the history (did_note)
+_DID_KEYS = ("action", "value", "app", "url", "what", "where", "query", "task", "name", "path")
+_DID_NOTE = re.compile(r"\s*\((?:did|refused): .*\)\s*$", re.S)
+
+
+def _did_one(call: dict[str, Any]) -> str:
+    """One tool call in a few words: its name and its key values ("quick_action open_app Firefox")."""
+    args = call.get("arguments") or {}
+    vals = [" ".join(str(args[k]).split())[:40] for k in _DID_KEYS if args.get(k) not in (None, "", [])]
+    return " ".join([str(call.get("tool")), *vals[:2]])
+
+
+def did_note(calls: list[dict[str, Any]]) -> str:
+    """'(did: quick_action open_app Firefox; refused: quick_action open_url)': what a turn's
+    tools did and refused, kept short, for the history. Words and lookups are left out."""
+    did = [_did_one(c) for c in calls if c.get("tool") not in ("say", "quiet") and c.get("tool") not in INFO_TOOLS and not c.get("outcome")]
+    refused = [_did_one(c) for c in calls if c.get("tool") != "say" and c.get("tool") not in INFO_TOOLS and c.get("outcome")]
+    parts = [f"{label}: {'; '.join(dict.fromkeys(items))}" for label, items in (("did", did), ("refused", refused)) if items]
+    if not parts:
+        return ""
+    note = " | ".join(parts)
+    return f"({note[: DID_NOTE_CHARS - 5].rstrip()}...)" if len(note) > DID_NOTE_CHARS - 2 else f"({note})"
+
+
+def without_did_note(answer: str) -> str:
+    """A history answer without its did_note: the words that were said."""
+    return _DID_NOTE.sub("", answer or "")
+
+
+# "Can you open Google Chrome": a thing to open, not a thing to be shown. (Not "how do I open",
+# "show me where", "open this one", "open a new doc".)
+_OPEN_REQUEST = re.compile(
+    r"(?i)^\W*(?:(?:hey|hi|okay|ok|so)\W+)?(?:pyxi\W+)?"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+|just\s+|go\s+ahead\s+and\s+)*"
+    r"(?:open|launch|start)\s+(?:up\s+)?(?P<what>[\w.'&+ -]{2,40}?)"
+    r"(?:\s+(?:for me|please|now|real quick))*[\s.!?]*$"
+)
+_SHOW_WHERE = re.compile(r"(?i)\b(?:how|show me|where(?:'s)?|walk me|guide me|teach me|find)\b")
+_NOT_NAMED = re.compile(
+    r"(?i)^(?:it|this|that|these|those|here|there)$|^(?:this|that|these|those|the|a|an|new|another)\s|\band\b"
+)
+
+
+def open_request(words: str) -> str:
+    """What they asked to have opened, when the request is only that ("can you open Google
+    Chrome" gives "Google Chrome"); '' for anything else."""
+    if _SHOW_WHERE.search(words or ""):
+        return ""
+    m = _OPEN_REQUEST.match((words or "").strip())
+    what = m.group("what").strip() if m else ""
+    return "" if not what or _NOT_NAMED.search(what) else what
+
+
+# The parts of a request that opening something does not do. Each is matched against the
+# opening calls that ran (unmet_part).
+_TAIL_STOP = r"(?=\s+(?:on|in|from|into|and|then|for me|please|with)\b|[\s.!?,]*$)"
+_ASKED_PLAY = re.compile(
+    rf"(?i)\bplay(?:\s+me)?\s+(?:some\s+|a\s+|the\s+|my\s+)?(?P<what>[\w'&.\- ]{{2,50}}?){_TAIL_STOP}"
+)
+_ASKED_SEARCH = re.compile(
+    rf"(?i)\b(?:search(?:\s+for)?|look\s+up)\s+(?P<what>[\w'&.$\- ]{{2,60}}?){_TAIL_STOP}"
+)
+_ASKED_WRITE = re.compile(
+    rf"(?i)\b(?:write|type|draft|jot\s+down)\s+(?:me\s+)?(?P<what>[\w'&.,\- ]{{2,60}}?){_TAIL_STOP}"
+)
+_NEW_TAB_SITE = re.compile(
+    r"(?i)\bnew\s+tab\s*,?\s+(?:and|then)\s+(?:then\s+)?(?:go\s+to|open|visit|load|pull\s+up)\s+"
+    r"(?P<site>[\w.\- ]{2,40}?)(?=\s+(?:and|then|for me|please)\b|[\s.!?,]*$)"
+)
+_ANY_PLAY = re.compile(r"(?i)^(?:it|that|this|music|something|anything|a song|songs?|the music|the song|the video|again)$")
+_OPENING_ACTIONS = ("open_app", "open_url", "tabs", "media", "keys")
+_SAYS_CANT = re.compile(r"(?i)\b(?:can'?t|cannot|couldn'?t|unable|won'?t|not able)\b")
+
+
+def _opened_words(c: dict[str, Any]) -> str:
+    """What an opening call did, for the note: "Chrome opened", "a new tab opened"."""
+    args = c.get("arguments") or {}
+    action, value = str(args.get("action") or ""), " ".join(str(args.get("value") or "").split())[:60]
+    if action == "open_app":
+        return f"{value} opened"
+    if action == "open_url":
+        return f"{urlsplit(value).netloc or value} opened"
+    if action == "tabs":
+        return "a new tab opened" if value.lower().startswith("new") else f"the tabs key '{value}' was pressed"
+    return f"the {action} key '{value}' was pressed"
+
+
+def _key(words: str) -> list[str]:
+    """The words of a name or a query worth finding in an address ("Facebook" gives facebook)."""
+    flat = words.lower().removeprefix("www.")
+    flat = flat.split(".")[0] if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", flat) else flat
+    return [w for w in re.findall(r"[a-z0-9]+", flat) if len(w) >= 3] or [re.sub(r"\W", "", flat)]
+
+
+def _in_urls(words: str, urls: list[str]) -> bool:
+    keys = _key(words)
+    joined = re.sub(r"[^a-z0-9]", "", "".join(keys))
+    for url in urls:
+        flat = unquote_plus(url).lower()
+        if joined and joined in re.sub(r"[^a-z0-9]", "", flat):
+            return True
+        if keys and keys[0] and keys[0] in flat:
+            return True
+    return False
+
+
+def unmet_part(user_text: str, calls: list[dict[str, Any]], said: list[str]) -> str:
+    """The note for a request only half done: a part they asked for that the opening calls of
+    this turn did not do (only Chrome opened for "open Facebook on Chrome"); '' when all of it
+    was done, or it is not plainly so.
+
+    Live, 3 December, in the founder's words: "sometimes it says it does the work but it
+    didn't, e.g. open Facebook on Chrome opens Chrome but not Facebook." Judged only when
+    every call that did something was an opening one (an app, a page, a tab, a media or
+    shortcut key): any other tool (a teammate, the mouse, an edit) is taken as doing the work.
+    Never when a tool said no (its note already told the model), or when Pyxi asked them a
+    question or said it can't."""
+    words = " ".join((user_text or "").split())
+    if not words or _ASKS_A_QUESTION.match(words):
+        return ""
+    acted = [c for c in calls if c.get("tool") not in ("say",) and c.get("tool") not in INFO_TOOLS and c.get("tool") not in QUIET_NOTES]
+    if not acted or any(c.get("outcome") for c in acted):
+        return ""
+    if any(
+        c.get("tool") != "quick_action" or (c.get("arguments") or {}).get("action") not in _OPENING_ACTIONS
+        for c in acted
+    ):
+        return ""
+    lines = [s for text in said for s in split_sentences(text or "")]
+    if any(s.rstrip().endswith("?") or _SAYS_CANT.search(s) for s in lines):
+        return ""
+    urls = [str((c.get("arguments") or {}).get("value") or "") for c in acted if (c.get("arguments") or {}).get("action") == "open_url"]
+    media = any((c.get("arguments") or {}).get("action") == "media" for c in acted)
+    did = " and ".join(dict.fromkeys(_opened_words(c) for c in acted))
+    missing, fix = "", ""
+    site, browser = _site_and_browser(words)
+    site = site or ((m := _NEW_TAB_SITE.search(words)) and m.group("site").strip()) or ""
+    if site and not _NOT_A_SITE.match(site) and not _in_urls(site, urls):
+        missing = f"{site} in {browser}" if browser else site
+        fix = f"Call quick_action open_url with {site}'s web address now"
+    elif (m := _ASKED_PLAY.search(words)) and not (_ANY_PLAY.match(m.group("what").strip()) and media):
+        what = m.group("what").strip()
+        if not _in_urls(what, urls) and not _ANY_PLAY.match(what):
+            missing = f'"{what}" playing'
+            fix = (
+                "Play it now: play_music, or quick_action open_url with a search for it on the app "
+                "or site they named, then use_computer to start it"
+            )
+    elif (m := _ASKED_SEARCH.search(words)) and not urls:  # (any page opened may be the search)
+        missing = f'a search for "{m.group("what").strip()}"'
+        fix = "Call quick_action open_url with a search page for it now (in the tab they asked for)"
+    elif (m := _ASKED_WRITE.search(words)) and not urls:
+        missing = f'"{m.group("what").strip()}" written'
+        fix = "Write it now: quick_action insert with the text (it types into the app in front), or edit_document for a file"
+    if not missing:
+        return ""
+    return (
+        f"They asked for {missing}; only {did} so far. {fix}. Don't say it is done until a tool "
+        "has done it, and don't repeat what you have already said."
+    )
 
 
 def make_chat_llm(settings: PyxiSettings) -> LLMProvider:

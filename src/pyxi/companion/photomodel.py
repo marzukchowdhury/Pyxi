@@ -305,9 +305,9 @@ async def _run(brain: Brain, picture: photo.Picture, want: str, show: str, key: 
         known = plainwords.explain(exc)
         why = f"I couldn't build that model. {known.line}" if known else ""
         await brain.jobs.settle(job, ok=False, summary=why or "The model wouldn't come together.")
-        await brain.say_line(
-            why or "Hmm, that model wouldn't come together. Want me to try again?", record=False
-        )
+        # Live, 3 December: said at once, over whatever was being said. It waits for the
+        # floor now, and only while "try again?" still means something (Brain._say_failed_build).
+        await brain._say_failed_build(why) if why else await brain._say_failed_build()
         return
     finally:
         if asked.building == key:
@@ -333,7 +333,7 @@ async def _run(brain: Brain, picture: photo.Picture, want: str, show: str, key: 
         cost=result.cost_usd,
     )
     if result.model is None:
-        await brain.say_line("Hmm, that model wouldn't come together. Want me to try again?", record=False)
+        await brain._say_failed_build()  # when the floor is free (Live, 3 December)
         return
     brain.tastes.done("models_3d")  # it was built: that was the build the taste was asked for
     if shown_partial and brain._object is not None and brain._object.id != result.model.id:

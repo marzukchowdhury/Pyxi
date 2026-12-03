@@ -112,7 +112,8 @@ export function PlacesCard() {
         onLeave={life.onLeave}
       >
         <div ref={cardEl}>
-          <CardTab label={places.length > 1 ? `${saidCount(tones)} of ${places.length}` : undefined} live={live} />
+          {/* "2 of 3" once Pyxi is naming them; before that, how many there are ("0 of 3" read as none). */}
+          <CardTab label={places.length > 1 ? (saidCount(tones) > 0 ? `${saidCount(tones)} of ${places.length}` : `${places.length} places`) : undefined} live={live} />
           <button className="pc-close" onClick={close} aria-label="Close"><Close /></button>
           <div className="pc-title">{card.title}</div>
           {card.subtitle && <div className="pl-sub">{card.subtitle}</div>}
@@ -261,7 +262,7 @@ function PickRow({ pick, budget, tint }: { pick: PlacePick; budget: Card["budget
   const source = pickSource(pick.from);
   return (
     <div className="pl-pick">
-      <Picture src={pick.photo} name={pick.name} tint={tint} className="pl-pick-photo" />
+      <Picture src={pick.photo} name={pick.name} tint={tint} className="pl-pick-photo" dish />
       <div className="pl-pick-body">
         <div className="pl-pick-top">
           <b>{pick.name}</b>
@@ -286,11 +287,19 @@ function PickRow({ pick, budget, tint }: { pick: PlacePick; budget: Card["budget
 }
 
 /** A picture, or (when there is none, it is not one the card may load, or it fails to load) a
- * tile with the name's initials. Never an empty frame or a broken-image box. */
-function Picture({ src, name, tint, className }: { src: string | undefined; name: string; tint: number; className: string }) {
+ * tile with the name's initials, or for a dish a fork and knife: initials on a dish ("RV" for
+ * Red Velvet Pancakes) read as a person. Never an empty frame or a broken-image box. */
+function Picture({ src, name, tint, className, dish = false }: { src: string | undefined; name: string; tint: number; className: string; dish?: boolean }) {
   const ok = photoSrc(src, backendUrl);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [ok]);
+  if ((!ok || failed) && dish) {
+    return (
+      <span className={`${className} pl-tile pl-dish tint-${tint % 4}`} aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M16 3c-1.7 0-3 2.2-3 5.5S14.3 13 16 13v8M16 3v18" /></svg>
+      </span>
+    );
+  }
   if (!ok || failed) return <span className={`${className} pl-tile tint-${tint % 4}`} aria-hidden="true">{initials(name)}</span>;
   return <img className={className} src={ok} alt="" draggable={false} onError={() => setFailed(true)} />;
 }

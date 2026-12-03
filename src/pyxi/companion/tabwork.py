@@ -1579,7 +1579,17 @@ async def _work(
         (f"(you worked in their browser tab: {task[:200]})", f"({_quoted(out.summary, 200)})"),
     ]
     log.info("use_tab: %s in %d steps ($%.4f)", "ok" if out.ok else "stopped", len(out.steps), cost)
-    await brain.say_line(_spoken(out.summary))
+    # Live, 3 December: background lines were said over the founder's next request. The
+    # result waits for the floor; a plain "done" is news only for a moment (they can see the
+    # tab), while a finding or what went wrong is worth saying whenever it can be.
+    from pyxi.companion.brain import _RESERVATION, _WANTS_ANSWER, EDIT_NEWS_S
+    from pyxi.logscrub import hide_secrets  # said with record=False, which skips the scrub
+
+    plain = out.ok and not _RESERVATION.search(out.summary or "") and not _WANTS_ANSWER.search(task)
+    await brain._say_when_free(
+        hide_secrets(_spoken(out.summary)), about="Pyxi", ended=time.monotonic(),
+        fresh=EDIT_NEWS_S if plain else 0.0,
+    )
 
 
 def _spoken(summary: str) -> str:

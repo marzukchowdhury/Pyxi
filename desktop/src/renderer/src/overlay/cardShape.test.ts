@@ -133,6 +133,8 @@ describe("rankingOf: lines to compare by a bar", () => {
 describe("factShape: a fact drawn as what it is", () => {
   it("knows a rating", () => {
     expect(factShape("4.8 out of 5 stars from 412 ratings")).toEqual({ kind: "rating", value: 4.8, of: 5, text: "from 412 ratings" });
+    expect(factShape("4.5 stars from 41,200 ratings")).toEqual({ kind: "rating", value: 4.5, of: 5, text: "from 41,200 ratings" });
+    expect(factShape("7 stars hotel")?.kind).not.toBe("rating");
   });
   it("knows a name and its value", () => {
     expect(factShape("Reviews checked: Soundbench, Quiet Guide")).toEqual({ kind: "pair", label: "Reviews checked", value: "Soundbench, Quiet Guide" });
