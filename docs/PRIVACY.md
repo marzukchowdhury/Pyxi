@@ -81,6 +81,8 @@ Results are saved as new files beside the original, or in `Documents\Pyxi`. Orig
 
 **A document open in Excel, Word or PowerPoint.** When you ask for a change to the workbook, document or deck you have open in the app, Ledger makes it right there, through the app itself, instead of with your mouse. The same outline as for a file goes to the AI model, and nothing else: no copy is made, nothing new is stored, and Pyxi never saves, closes or deletes the document. You save it, or not. Before a change would replace or remove more than a few filled cells, a card asks you first. Word and PowerPoint can undo these changes with Ctrl+Z; Excel usually cannot, so the card says so.
 
+**Commands on your PC.** When you ask something a command can answer or do ("what's filling my disk", "why does my Wi-Fi drop", "run my script"), Pyxi can run one PowerShell, cmd or Python command, only after you press Allow on a card that shows it. What the command prints goes to the AI model so Pyxi can tell you what it means, with keys and tokens taken out. The command, where it ran and the end of what it printed are kept in the Activity tab on your computer for 30 days. A command that runs long finishes in the background, and its result is kept in this conversation's history so you can ask about it.
+
 **LibreOffice (optional).** For exact Office layouts and old .doc, .xls and .ppt files, Pyxi can download LibreOffice from The Document Foundation, after a card asks you first. It's installed in Pyxi's own folder and changes nothing else on your PC.
 
 ## Your email and accounts

@@ -72,9 +72,10 @@ Everything is on your PC. Pyxi has no server of its own except the beta server, 
 - a final booking or a purchase (Pyxi never pays; you do);
 - overwriting a file or applying a code fix (with a backup);
 - using your mouse and keyboard;
+- running a PowerShell, cmd or Python command (each one on its own card, with the exact command, never as administrator and never with an "always");
 - opening a cancel page.
 
-Pyxi moves files but never deletes them, and every tidy can be undone.
+Pyxi's own tidies move files but never delete them, and every tidy can be undone. A command you allow can change or delete things, so its card says when it changes your PC; some commands are never run, even with your Allow (wiping a drive or Windows, turning off Defender, the firewall or UAC, downloading and running code in one step, and anything needing administrator rights).
 
 **Cards you can trust:**
 
