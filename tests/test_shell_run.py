@@ -229,3 +229,59 @@ async def test_too_many_commands_in_one_request(monkeypatch):
     brain._calls = [{"tool": "run_command"}] * (shell.PER_TURN + 1)
     out = await shell.handle(brain, "run_command", {"shell": "powershell", "script": "dir", "why": ""})
     assert out.startswith("run_command:") and not brain.hub.cards
+
+
+# ----------------------------------------------------------------- a long one, in the background
+def slow_runner(gate, output="Installed Python 3.12", code=0):
+    def run(which, script, folder, seconds):
+        gate.wait(5)
+        return Ran(code=code, output=output, timed_out=False, seconds=30.0)
+
+    return run
+
+
+async def test_a_long_command_lets_the_turn_go_on_and_tells_them_when_done(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+
+    monkeypatch.setattr(shell, "_pyxi_elevated", lambda: False)
+    monkeypatch.setattr(shell, "HOLD_S", 0.05)
+    brain, gate = FakeBrain(), threading.Event()
+    brain.history = []
+    out = await shell.ask_and_run(
+        brain, "powershell", "winget install Python.Python.3.12", why="", cwd=str(tmp_path),
+        timeout=200, runner=slow_runner(gate),
+    )  # fmt: skip
+    assert out.status == "running" and "still running" in out.note and "you don't know yet" in out.note
+    assert not brain.notified and not any(k == "ran" for k, *_ in brain.audit.entries)
+    gate.set()
+    for _ in range(100):
+        if brain.notified:
+            break
+        await asyncio.sleep(0.02)
+    [note] = brain.notified
+    assert note["title"] == "Your PowerShell command finished" and note["ok"] and note["say"]
+    assert "Installed Python 3.12" in note["body"]
+    assert any(k == "ran" for k, *_ in brain.audit.entries)
+    assert "Installed Python 3.12" in brain.history[-1][1]  # "what did it say?" has an answer
+
+
+async def test_a_quick_command_is_still_answered_in_the_turn(tmp_path, monkeypatch):
+    monkeypatch.setattr(shell, "_pyxi_elevated", lambda: False)
+    brain, (run, _) = FakeBrain(), fake_runner("done")
+    out = await shell.ask_and_run(brain, "powershell", "Get-Date", why="", cwd=str(tmp_path), timeout=200, runner=run)
+    assert out.status == "ran" and not brain.notified
+
+
+async def test_patch_waits_for_its_re_run(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(shell, "_pyxi_elevated", lambda: False)
+    monkeypatch.setattr(shell, "HOLD_S", 0.05)
+    gate = threading.Event()
+    threading.Timer(0.3, gate.set).start()
+    out = await shell.ask_and_run(
+        FakeBrain(), "python", "print(1)", why="", cwd=str(tmp_path), timeout=200,
+        runner=slow_runner(gate, "1"), background=False,
+    )  # fmt: skip
+    assert out.status == "ran" and out.ran is not None

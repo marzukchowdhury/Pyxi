@@ -1083,6 +1083,7 @@ async def recheck(brain: Brain, job: Job, fix: Any, plan: tuple[str, str, str], 
         asked="",
         agent=job.agent_name,
         job_id=job.id,
+        background=False,  # Patch is a job already, and needs the answer to judge its fix
     )
     if out.status != "ran" or out.ran is None:
         return out.status

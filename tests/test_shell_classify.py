@@ -232,3 +232,23 @@ def test_python_replace_counts_as_a_change():
     # the card says it may change their PC rather than promise it only looks.
     assert kind("from pathlib import Path\nPath('a').replace('b')", "python") == "changes"
     assert kind("print('a_b'.replace('_', ' '))", "python") == "changes"
+
+
+def test_emptying_a_temp_folder_is_a_change_not_refused():
+    # Live, emptying Windows' Temp was refused as "Windows' own files".
+    for script, shell in [
+        ("Remove-Item C:/Windows/Temp/* -Recurse -Force -ErrorAction SilentlyContinue", "powershell"),
+        ("rm -r -fo $env:TEMP/*", "powershell"),
+        ("Get-ChildItem $env:TEMP | Remove-Item -Recurse -Force", "powershell"),
+        ("del /s /q %TEMP%/*", "cmd"),
+        ("Remove-Item C:/Users/alex/AppData/Local/Temp/old-setup -Recurse", "powershell"),
+        ("Remove-Item C:/Windows/SoftwareDistribution/Download/* -Recurse -Force", "powershell"),
+    ]:
+        assert kind(script, shell) == "changes", script
+
+
+def test_a_temp_folder_itself_and_the_rest_of_windows_stay_refused():
+    assert kind("Remove-Item $env:TEMP -Recurse -Force") == "denied"
+    assert kind("Remove-Item C:/Windows/Temp -Recurse -Force") == "denied"
+    assert kind("Remove-Item C:/Windows/System32/drivers/* -Recurse -Force") == "denied"
+    assert kind("Remove-Item C:/Windows/Temp/../System32/* -Recurse -Force") == "denied"

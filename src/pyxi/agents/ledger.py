@@ -2657,8 +2657,8 @@ class GoogleDoc(DocExtras):
         started with is below."""
         if self.stale:
             await self.load()
-        if getattr(self, "seen", None) is not None:
-            op = renumber(op, self.seen, self._texts())
+        # Its numbers were turned into the doc's as it is now before it came here (Places,
+        # which falls back on renumber by the words when it can't follow a change).
         fn = getattr(self, f"x_{op.get('op')}", None)
         return await fn(op) if fn else await self._first_edits(op)
 
@@ -2865,7 +2865,7 @@ class GoogleDoc(DocExtras):
 
 
 # ============================================================================ the job
-_SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a tab and can be left out for the first one; a "range" can name its tab too ('Summary'!A1:B4). Columns are a header name or a letter. Every row, column and chart number in your edits is its number in the outline above, even after edits earlier in your list delete some: to delete several, give each its outline number. Prefer the high-level edits (totals_row, pivot) over hand-written cells, and write formulas, not hard-coded results, so the file stays live:
+_SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a tab and can be left out for the first one; a "range" can name its tab too ('Summary'!A1:B4). Columns are a header name or a letter. Every row, column and chart number in your edits is its number in the outline above, even after edits earlier in your list add or delete some: to delete several, give each its outline number, and to name something below a place you added to, still give its outline number. Things added after the same number go in the order you list them (a heading after 5, then its words after 5 too), and a new thing's content goes in the edit that adds it. Prefer the high-level edits (totals_row, pivot) over hand-written cells, and write formulas, not hard-coded results, so the file stays live:
 - {"op": "set_cells", "sheet"?: name, "cells": {"B5": 120, "C5": "=B5*1.13"}}
 - {"op": "append_row", "sheet"?: name, "values": [..]}
 - {"op": "totals_row", "sheet"?: name, "columns"?: ["B", "Amount"], "function"?: "SUM"|"AVERAGE"|"COUNT"|"MAX"|"MIN", "label"?: "Total"}  (finds the number columns and the last row itself)
@@ -2902,7 +2902,7 @@ _GSHEET_ONLY = """Google Sheets only:
 - {"op": "checkbox", "range": "A2:A20"}, {"op": "banding"}  (alternating row colours), {"op": "rename", "title": ".."}  (the file's name)
 - {"op": "raw", "requests": [..], "did": "<what it did, in a few plain words>"}  (anything else Sheets can do: Google Sheets API batchUpdate requests, such as addProtectedRange, addNamedRange, textToColumns, updateSheetProperties, addSlicer. Write a range as "A1:D5" and a sheetId as the tab's name; they're converted. Only when no edit above fits)"""
 
-_DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line. Tables are numbered from 1 and their cells are named like a spreadsheet's (A1 is the top left). Every paragraph, table, row and column number in your edits is its number in the outline above, even after edits earlier in your list delete some: to delete several, give each its outline number:
+_DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line. Tables are numbered from 1 and their cells are named like a spreadsheet's (A1 is the top left). Every paragraph, table, row and column number in your edits is its number in the outline above, even after edits earlier in your list add or delete some: to delete several, give each its outline number, and to name something below a place you added to, still give its outline number. Things added after the same number go in the order you list them (a heading after 5, then its words after 5 too), and a new thing's content goes in the edit that adds it:
 - {"op": "add_heading", "text": "..", "level": 1, "after"?: 3}
 - {"op": "add_paragraph", "text": "..", "after"?: 3}
 - {"op": "add_bullets", "items": [".."], "numbered"?: false, "after"?: 3}
@@ -2932,8 +2932,9 @@ _GDOC_ONLY = """Google Docs only:
 - format_table also takes "border_color", "border_width" (points) and "column_width" (inches)
 - {"op": "raw", "requests": [..], "did": "<what it did, in a few plain words>"}  (anything else Docs can do: Google Docs API batchUpdate requests, such as updateSectionStyle for columns or createNamedRange. They speak in indexes: the outline's last line has each paragraph's start. Requests run in order and each sees the indexes the one before left, so work from the end of the document backwards. Only when no edit above fits)"""
 
-_DECK_EDITS = """Slide decks (PowerPoint .pptx and Google Slides). Slides are numbered from 1. Every slide number in your edits is its number in the outline above, even after edits earlier in your list delete some: to delete several, give each its outline number. Everything on a slide has an id in the outline. x, y, w and h are inches from the slide's top left; leave them out and a new thing is centred. PowerPoint needs "slide" along with an "id":
+_DECK_EDITS = """Slide decks (PowerPoint .pptx and Google Slides). Slides are numbered from 1. Every slide number in your edits is its number in the outline above, even after edits earlier in your list add or delete some: to delete several, give each its outline number, and to name something below a place you added to, still give its outline number. Things added after the same number go in the order you list them (a heading after 5, then its words after 5 too), and a new thing's content goes in the edit that adds it. Everything on a slide has an id in the outline. x, y, w and h are inches from the slide's top left; leave them out and a new thing is centred. PowerPoint needs "slide" along with an "id":
 - {"op": "add_slide", "title"?: "..", "bullets"?: [".."], "subtitle"?: "..", "layout"?: "title"|"title and body"|"section"|"two columns"|"title only"|"blank", "after"?: 2, "notes"?: ".."}  ("after": 0 puts it first; no "after": last)
+  A slide added by an edit before has no outline number: name it "slide": "new" (the newest one added).
 - {"op": "set_title", "slide": 2, "text": ".."}
 - {"op": "set_text", "slide": 2, "which"?: "title"|"subtitle"|"body", "id"?: .., "text"?: "..", "bullets"?: [".."]}  (what the box says, replacing what was there)
 - {"op": "add_bullets", "slide": 2, "items": [".."], "replace"?: false}
@@ -3288,6 +3289,9 @@ async def _run_ledger(
     done: list[tuple[int, dict[str, Any], str]] = []  # edits that worked: file, edit, what it said
     done_keys: set[str] = set()
     half_done: set[int] = set()  # local files an edit died on: reopened before they're used again
+    from pyxi.agents.ledger_places import Places
+
+    places = Places()
     first: list[tuple[int, dict[str, Any], str]] = []  # the first pass's failures: file, edit, why
     tried = False
     pending = prompt
@@ -3404,6 +3408,7 @@ async def _run_ledger(
         # Several deletions in a row go from the bottom up, so each number stays the outline's.
         # ``done`` keeps this order, and a file opened again replays it the same way.
         edits = bottom_up([e for e in data.get("edits") or [] if isinstance(e, dict)])
+        places.reset()  # this reply's numbers are the outline it was just shown
         if attempt == 1 and not edits:
             break  # nothing more it can do: keep the first round's problems
         if data.get("summary") and attempt == 0:
@@ -3440,10 +3445,15 @@ async def _run_ledger(
                 if index in sources:
                     await clean(index)
                     target = targets[index]
-                said = await _apply(target, e)
+                # Its numbers are the outline's; these are where those things are now, after
+                # what the edits before it added or took away (ledger_places.py).
+                placed = places.place(index, target, e)
+                count_before = await places.count(target)
+                said = await _apply(target, placed)
+                places.noted(index, target, e, count_before, await places.count(target))
                 result.changes.append(said)
                 changed.add(index)
-                done.append((index, e, said))
+                done.append((index, placed, said))  # a file opened again replays these, in order
                 done_keys.add(key)
             except LedgerError as exc:
                 failed.append(f"{json.dumps(e)[:200]}: {exc}")
