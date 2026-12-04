@@ -227,9 +227,11 @@ class CloudEars:
         )
         if language not in ("bn", "auto"):
             names = hotwords(hints)
+            # No Bengali here: told how Pyxi is written in Bengali, a stronger model wrote
+            # Bengali for English it could not make out (4 December).
             return (
-                f"{who}. Transcribe exactly what they say, word for word, in the language they "
-                "speak. They may say the names of programs, sites and people. This list is "
+                "Someone is talking to Pyxi, an assistant on their computer. Transcribe exactly "
+                "what they say, word for word, in the language they speak. They may say the names of programs, sites and people. This list is "
                 "only for spelling: when a word they say sounds like a word in it, spell that "
                 f"word as it is here, and never add a word they did not say: {names}. 'Pyxi' is "
                 "only the assistant's name, said to call it: a thing they ask for is never 'a "

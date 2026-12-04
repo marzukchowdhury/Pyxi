@@ -117,6 +117,12 @@ describe("listening (Bengali speech to text)", () => {
     ],
   });
 
+  it("allows the stronger listening model, and the one older installed apps ask for", () => {
+    const cfg = configFromEnv({ OPENROUTER_API_KEY: "sk-or-test", INVITE_CODES: "FIREFLY" });
+    expect(cfg.earsModels.has("google/gemini-3.8-flash")).toBe(true);
+    expect(cfg.earsModels.has("google/gemini-3.1-flash-lite")).toBe(true);
+  });
+
   it("transcribes within the allowance, with a short answer and the exact cost counted", async () => {
     const store = new MemoryStore();
     const token = await tokenFor(store);

@@ -64,9 +64,11 @@ class VoiceConfig(BaseModel):
         description="faster-whisper model used when the language is Automatic or not English.",
     )
     stt_cloud_model: str = Field(
-        "google/gemini-3.1-flash-lite",
+        "google/gemini-3.8-flash",
         description="OpenRouter model that transcribes Bengali (and speech the local model can't "
-        "place). Goes through the beta server in the beta. About $0.001 per minute of speech.",
+        "place). Goes through the beta server in the beta. About $0.002 per minute of speech. "
+        "Gemini 3.1 Flash Lite was faster, but wrote a name from the screen for words it "
+        "could not make out ('open a blank spreadsheet' heard as 'open Google Chrome').",
     )
     stt_bengali_model: str = Field(
         "IamSanjid/tugstugi_bengaliai-regional-asr_whisper-medium-ct2",

@@ -80,8 +80,11 @@ const DEFAULT_MODELS = [
   "anthropic/claude-haiku-5.5",
   "anthropic/claude-sonnet-5.5",
 ];
-// Hears Bengali far better than any Whisper model on the PC, for about $0.001 a minute.
-const DEFAULT_EARS_MODELS = ["google/gemini-3.1-flash-lite"];
+// Hears Bengali far better than any Whisper model on the PC, for about $0.002 a minute.
+// 3.8 Flash from 0.1.27: 3.1 Flash Lite wrote a name from the screen for words it could not
+// make out ("open a blank spreadsheet" heard as "open Google Chrome"). 3.1 stays allowed
+// for the installed apps that still ask for it.
+const DEFAULT_EARS_MODELS = ["google/gemini-3.8-flash", "google/gemini-3.1-flash-lite"];
 // The voice people can choose instead of the one on their PC: Google's fast speech model.
 const DEFAULT_VOICE_MODEL = "google/gemini-3.8-flash-lite-tts";
 const EARS_MAX_TOKENS = 600; // a transcript of a spoken question, never an essay
