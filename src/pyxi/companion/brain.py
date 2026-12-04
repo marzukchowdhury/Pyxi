@@ -1618,7 +1618,7 @@ class Brain:
             note = await open_app(value)
             if note.startswith("Opened") and "notepad" in value.lower():
                 await self._blank_notepad()
-            return None if note.startswith("Opened") else note
+            return None if note.startswith(("Opened", "Brought")) else note
         if action == "copy":
             await self.hub.emit("action", kind="copy", value=value)
             return None

@@ -213,6 +213,15 @@ def _no_real_google_revoke(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_open_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opening an app first looks for its open window; in tests no real window is found or
+    brought to the front."""
+    from pyxi.companion import actions
+
+    monkeypatch.setattr(actions, "running_window", lambda name, target: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_libreoffice_on_save(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts the real LibreOffice to work a workbook's formulas out as Ledger saves
     it (agents/ledger.py, Workbook._keep_results): that is seconds a save, on a PC that has

@@ -220,6 +220,33 @@ async def test_opening_a_program_pyxi_has_no_word_for(monkeypatch):
     assert note.startswith("open_app: there's no program called 'Blorbo'") and len(started) == 1
 
 
+async def test_an_app_already_open_is_brought_forward_not_started_again(monkeypatch):
+    """Live, 4 December: "open Google Chrome", said three times with Chrome open on Google
+    Sheets, opened three new empty Chrome windows over it."""
+    from pyxi import windows
+    from pyxi.companion import actions
+
+    monkeypatch.undo()  # the real running_window, with made-up windows below
+    started, fronted = [], []
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    shown = [
+        (1, "Pyxi", r"C:\Program Files\Pyxi\Pyxi.exe"),
+        (2, "Google Sheets - Google Chrome", chrome),
+        (3, "Untitled - Notepad", r"C:\Windows\notepad.exe"),
+    ]
+    monkeypatch.setattr(windows, "available", lambda: True)
+    monkeypatch.setattr(windows, "open_windows", lambda minimized=False: shown)
+    monkeypatch.setattr(windows, "focus", lambda hwnd: fronted.append(hwnd) or True)
+    monkeypatch.setattr(actions.os, "startfile", started.append, raising=False)
+    note = await actions.open_app("Google Chrome")
+    assert note.startswith("Brought Google Chrome to the front") and fronted == [2] and started == []
+    # A program with no window open is started as before.
+    monkeypatch.setattr(windows, "open_windows", lambda minimized=False: shown[:1])
+    assert await actions.open_app("chrome") == "Opened chrome." and started == ["chrome.exe"]
+    # Pyxi's own window is never taken for the app asked for.
+    assert actions.running_window("pyxi", "Pyxi.exe") is None
+
+
 async def test_an_address_that_does_not_exist_is_not_opened(settings, monkeypatch):
     """Live: "on techlandbd.com, find earphones" was written down as "ontechlandbd.com", and
     Pyxi opened it: "Server Not Found". The word stuck to the front is taken off when that

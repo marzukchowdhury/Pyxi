@@ -200,6 +200,14 @@ def hotwords(hints: list[str] | None) -> str:
     return out
 
 
+def _reasoning(model: str) -> dict[str, object]:
+    """Listening needs no thinking. Gemini up to 3.1 can turn it off; the later ones refuse a
+    request without any, so they get the least there is."""
+    if re.search(r"gemini-(?:[12](?:\.\d)?|3(?:\.[01])?)(?:-|$)", model):
+        return {"enabled": False}
+    return {"effort": "minimal"}
+
+
 class CloudEars:
     """Speech to text with a model that listens (Gemini on OpenRouter). In the beta, the beta
     server stands in for OpenRouter, so testers need no key and it counts against their
@@ -256,7 +264,7 @@ class CloudEars:
             "model": self.model,
             "temperature": 0,
             "max_tokens": 600,
-            "reasoning": {"enabled": False},
+            "reasoning": _reasoning(self.model),
             "messages": [
                 {
                     "role": "user",

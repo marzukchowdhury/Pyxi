@@ -140,3 +140,12 @@ def test_the_switch_is_one_of_the_voice_settings():
 
     panel = (Path(__file__).parents[1] / "desktop/src/renderer/src/panel/VoiceStudio.tsx").read_text(encoding="utf-8")
     assert "Turn my speech into text on this PC only" in panel and 'set("listen_here"' in panel
+
+
+def test_newer_listening_models_get_the_least_reasoning_older_ones_none():
+    # Gemini after 3.1 refuses a request with reasoning turned off (HTTP 400).
+    assert stt._reasoning("google/gemini-3.1-flash-lite") == {"enabled": False}
+    assert stt._reasoning("google/gemini-2.5-flash-lite") == {"enabled": False}
+    assert stt._reasoning("google/gemini-3-flash-preview") == {"enabled": False}
+    assert stt._reasoning("google/gemini-3.5-flash-lite") == {"effort": "minimal"}
+    assert stt._reasoning("google/gemini-3.8-flash") == {"effort": "minimal"}

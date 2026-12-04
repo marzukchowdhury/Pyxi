@@ -319,6 +319,29 @@ def _initials(name: str) -> str:
     return (words[0][0] + words[1][0] + "".join(words[2:])).lower() if len(words) >= 3 else ""
 
 
+_OWN_EXES = {"pyxi.exe", "electron.exe"}
+
+
+def running_window(name: str, target: str) -> int | None:
+    """A window of this program that is open now (minimized counts), topmost first, or None.
+    A program target ("chrome.exe") is matched by the program that owns the window; anything
+    else (a Start menu entry, a shortcut) by the app's name in the window's program or title.
+    Pyxi's own windows and the desktop itself never count."""
+    from pyxi import windows
+
+    if not windows.available():
+        return None
+    open_now = [
+        (h, t, exe)
+        for h, t, exe in windows.open_windows(minimized=True)
+        if Path(exe).name.lower() not in _OWN_EXES and t != "Program Manager"
+    ]
+    if target.lower().endswith(".exe"):
+        want = Path(target).name.lower()
+        return next((h for h, _t, exe in open_now if Path(exe).name.lower() == want), None)
+    return windows.named_window(name, open_now)
+
+
 async def open_app(name: str) -> str:
     target = app_target(name)
     if target == "spotify:":
@@ -341,6 +364,15 @@ async def open_app(name: str) -> str:
                 "what it's called there if the name may have been misheard."
             )
         name, target = found
+    # Already open: bring it to the front, and start nothing. Live, 4 December: "open Google
+    # Chrome", said three times with Chrome already open on Google Sheets, opened three new
+    # empty Chrome windows over it.
+    hwnd = await asyncio.to_thread(running_window, name, target)
+    if hwnd is not None:
+        from pyxi import windows
+
+        if await asyncio.to_thread(windows.focus, hwnd):
+            return f"Brought {name} to the front: it was already open, so nothing new was started."
     try:
         await asyncio.to_thread(os.startfile, target)  # type: ignore[attr-defined]
     except (OSError, AttributeError):
