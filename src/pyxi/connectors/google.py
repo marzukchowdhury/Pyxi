@@ -599,7 +599,11 @@ class GoogleConnector(Connector):
 
     def wanted_scopes(self) -> list[str]:
         """What a sign-in asks Google for: the audited permissions too, on a developer's own
-        Google client, or for a Pyxi account the founder has let have them (see AUDITED)."""
+        Google client, or for a Pyxi account the founder has let have them (see AUDITED).
+        PYXI_GOOGLE_REVIEW=1 asks for exactly the scopes under Google's review, so the consent
+        screen recorded for the review shows what the shipped app asks for."""
+        if os.environ.get("PYXI_GOOGLE_REVIEW") == "1":
+            return list(SCOPES)
         return [*AUDITED, *SCOPES] if self.own_client() or self._let_in() else list(SCOPES)
 
     def _let_in(self) -> bool:

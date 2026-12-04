@@ -39,6 +39,15 @@ def test_the_shipped_app_asks_for_nothing_google_audits(google):
     assert {MAIL_SCOPE, NAMES_SCOPE} <= set(google.wanted_scopes())
 
 
+def test_recording_for_google_review_asks_for_exactly_the_reviewed_scopes(google, monkeypatch):
+    # The review video's consent screen must match the scopes under review, also when it is
+    # recorded in the dev app on a developer's own client.
+    google.client_path.write_text("{}", encoding="utf-8")
+    google.mail_allowed = lambda: True
+    monkeypatch.setenv("PYXI_GOOGLE_REVIEW", "1")
+    assert google.wanted_scopes() == list(SCOPES)
+
+
 def test_connected_without_mail_offers_everything_but_gmail(google):
     assert google.mail_gap() == NOT_CONNECTED and google.tools() != []
     connect(google, list(SCOPES))
