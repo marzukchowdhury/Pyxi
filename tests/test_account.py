@@ -986,8 +986,30 @@ async def test_a_trial_out_of_allowance_gets_choose_a_plan(world):
     assert cards(world.rec)[0]["body"] == said
 
 
-def test_the_sign_in_uses_the_shipped_desktop_clients_secret_only_for_that_client(monkeypatch):
+def test_the_dev_app_signs_in_with_the_shipped_client_beside_its_own(monkeypatch, tmp_path):
+    # Live, 3 December: the dev app connects Google on the developer's own client, and the
+    # server names the shipped one, so every sign-in to Pyxi failed at Google's token page.
+    from pyxi.connectors import google as google_mod
+
     monkeypatch.delenv("PYXI_SIGNIN_CLIENT_SECRET", raising=False)
+    shipped = tmp_path / "google_client.json"
+    shipped.write_text(json.dumps({"installed": {"client_id": CLIENT_ID, "client_secret": "made-up-shipped"}}), encoding="utf-8")
+    monkeypatch.setattr(google_mod, "shipped_client_paths", lambda: [shipped])
+
+    class Own:
+        def client_config(self):
+            return {"installed": {"client_id": "dev-own.apps.googleusercontent.com", "client_secret": "made-up-own"}}
+
+    assert account.desktop_client_secret(Own(), CLIENT_ID) == "made-up-shipped"
+    assert account.desktop_client_secret(Own(), "dev-own.apps.googleusercontent.com") == "made-up-own"
+    assert account.desktop_client_secret(Own(), "another-client.apps.googleusercontent.com") == ""
+
+
+def test_the_sign_in_uses_the_shipped_desktop_clients_secret_only_for_that_client(monkeypatch):
+    from pyxi.connectors import google as google_mod
+
+    monkeypatch.delenv("PYXI_SIGNIN_CLIENT_SECRET", raising=False)
+    monkeypatch.setattr(google_mod, "shipped_client_paths", lambda: [])
 
     class Shipped:
         def client_config(self):

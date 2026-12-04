@@ -324,12 +324,25 @@ def desktop_client_secret(connector: Any, client_id: str) -> str:
     env = os.environ.get("PYXI_SIGNIN_CLIENT_SECRET", "")
     if env:
         return env
+    # Live, 3 December: the dev app connects Google on the developer's own client, so the
+    # server's client (the shipped one) was never found and every sign-in to Pyxi failed.
+    from pyxi.connectors.google import shipped_client_paths
+
+    configs: list[Any] = []
     try:
-        config = connector.client_config() or {}
+        configs.append(connector.client_config() or {})
     except Exception:
-        return ""
-    client = config.get("installed") or config.get("web") or {}
-    return str(client.get("client_secret") or "") if client.get("client_id") == client_id else ""
+        pass
+    for path in shipped_client_paths():
+        try:
+            configs.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    for config in configs:
+        client = (config.get("installed") or config.get("web") or {}) if isinstance(config, dict) else {}
+        if client.get("client_id") == client_id:
+            return str(client.get("client_secret") or "")
+    return ""
 
 
 class Account:

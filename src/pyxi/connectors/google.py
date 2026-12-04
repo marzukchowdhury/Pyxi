@@ -440,6 +440,17 @@ def bundled_client() -> Path | None:
     return path if path.is_file() else None
 
 
+def shipped_client_paths() -> list[Path]:
+    """Where the client the installer ships can be: inside the installed Python, or, run from
+    the repository (the dev app), where the build takes it from. Signing in to Pyxi uses it
+    when the server names it, even when a developer's own client connects the Google apps."""
+    found = [p for p in (bundled_client(),) if p is not None]
+    repo = Path(__file__).resolve().parents[3] / "desktop" / "build-secrets" / BUNDLED_CLIENT
+    if repo.is_file() and repo not in found:
+        found.append(repo)
+    return found
+
+
 # Links in an email. Both run in time proportional to the email: the old text pattern
 # ("([^\n]{0,60}?)\s*(https?://...)") backtracked on long runs of spaces, and one newsletter
 # froze Penny's receipt check for minutes.
