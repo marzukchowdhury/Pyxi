@@ -3749,10 +3749,10 @@ class Brain:
             action="Wipe everything Pyxi remembers?",
             reason=(
                 f"This forgets {len(mems)} memor{'y' if len(mems) == 1 else 'ies'}, your Memory "
-                "Palace history, your conversations with Pyxi (with their screenshots), and "
-                "the details you saved for forms and bookings (name, email, date of birth and the rest). It"
-                "can't be undone. Your settings, connected accounts, files and the activity log "
-                "stay."
+                "Palace history, your conversations with Pyxi (with their screenshots), the "
+                "copies of Google Sheets Pyxi read, and the details you saved for forms and "
+                "bookings (name, email, date of birth and the rest). It can't be undone. Your "
+                "settings, connected accounts, files and the activity log stay."
             ),
         )
         if not ok:
@@ -3769,6 +3769,11 @@ class Brain:
         addresscheck.Book(self.settings.data_dir).clear()  # addresses confirmed on the check card
         self.turns.prune(0)
         self.history = []
+        # The copy of each Google Sheet read to answer about it (companion/sheetsource.py):
+        # Google user data, which the privacy policy says this deletes.
+        import shutil
+
+        shutil.rmtree(Path(self.settings.data_dir) / "sheet-reads", ignore_errors=True)
         self.audit.add(
             "wrote", "Wiped every memory, the Memory Palace and the conversations", agent="You"
         )

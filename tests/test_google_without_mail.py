@@ -49,6 +49,31 @@ def test_connected_without_mail_offers_everything_but_gmail(google):
     assert google.missing_scopes() == []  # nothing to nag about: no "Allow" button in Settings
 
 
+def test_calendar_asks_only_for_events_on_calendars_they_own(google):
+    # Google's verification asks for least privilege: Pyxi reads and adds events on their
+    # primary calendar, so events on shared calendars are never asked for.
+    owned = "https://www.googleapis.com/auth/calendar.events.owned"
+    assert owned in SCOPES
+    assert not {"https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"} & set(SCOPES)
+    # Someone who connected when the wider permission was asked for isn't asked to connect again.
+    connect(google, [s if s != owned else "https://www.googleapis.com/auth/calendar.events" for s in SCOPES])
+    assert google.missing_scopes() == [] and google.needs_ok() == ""
+    connect(google, [s for s in SCOPES if s != owned])
+    assert google.missing_scopes() == [owned]
+
+
+def test_disconnecting_withdraws_the_access_at_google_too(google, _no_real_google_revoke):
+    import time
+
+    secretstore.write_json(google.token_path, {"token": "t", "refresh_token": "r", "scopes": list(SCOPES)})
+    google.disconnect()
+    for _ in range(50):
+        if _no_real_google_revoke:
+            break
+        time.sleep(0.01)
+    assert _no_real_google_revoke == ["r"] and not google.connected()
+
+
 def test_someone_who_granted_mail_before_keeps_it(google):
     connect(google, [*SCOPES, *AUDITED])
     assert google.has_mail() and google.has_names() and google.mail_gap() == ""

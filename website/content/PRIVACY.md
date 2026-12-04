@@ -81,13 +81,15 @@ Results are saved as new files beside the original, or in `Documents\Pyxi`. Orig
 
 **A document open in Excel, Word or PowerPoint.** When you ask for a change to the workbook, document or deck you have open in the app, Ledger makes it right there, through the app itself, instead of with your mouse. The same outline as for a file goes to the AI model, and nothing else: no copy is made, nothing new is stored, and Pyxi never saves, closes or deletes the document. You save it, or not. Before a change would replace or remove more than a few filled cells, a card asks you first. Word and PowerPoint can undo these changes with Ctrl+Z; Excel usually cannot, so the card says so.
 
+**Commands on your PC.** When you ask something a command can answer or do ("what's filling my disk", "why does my Wi-Fi drop", "run my script"), Pyxi can run one PowerShell, cmd or Python command, only after you press Allow on a card that shows it. What the command prints goes to the AI model so Pyxi can tell you what it means, with keys and tokens taken out. The command, where it ran and the end of what it printed are kept in the Activity tab on your computer for 30 days. A command that runs long finishes in the background, and its result is kept in this conversation's history so you can ask about it.
+
 **LibreOffice (optional).** For exact Office layouts and old .doc, .xls and .ppt files, Pyxi can download LibreOffice from The Document Foundation, after a card asks you first. It's installed in Pyxi's own folder and changes nothing else on your PC.
 
 ## Your email and accounts
 
 Connecting an account is optional. Until you connect one, Pyxi can't see it. You can connect Google Calendar, Google Docs, Google Sheets, Google Slides, Discord and LinkedIn. Google and LinkedIn sign you in on their own websites; Pyxi never sees your password.
 
-**What Pyxi asks Google for:** your email address, so it knows which account is connected; your calendar events, to show what's coming up and add events you ask for; your Google Docs, Sheets and Slides, to read and edit the ones you ask about; and the Drive files Pyxi creates or you open with it.
+**What Pyxi asks Google for:** your email address, so it knows which account is connected; the events on calendars you own, to show what's coming up and add events you ask for (never calendars others share with you); your Google Docs, Sheets and Slides, to read and edit the ones you ask about; and the Drive files Pyxi creates or you open with it.
 
 **Email today.** Pyxi does not ask Google for access to your Gmail mailbox, unless you are one of a small number of testers we have invited by email. If you are, Google's own screen lists Gmail when you connect, and you can leave it unticked. For everyone else: When you ask for something with your email, Pyxi does it in a Gmail tab of your own browser, through the Pyxi browser extension, if you have added it: it reads the page that is open and clicks and types the way you would, and it asks before anything is sent.
 
@@ -100,7 +102,14 @@ Connecting an account is optional. Until you connect one, Pyxi can't see it. You
 
 Pyxi never sends an email, posts, messages, invites someone or cancels anything without showing you an approval card first.
 
-**Google user data.** Pyxi's use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We use Google data only to do what you ask Pyxi to do. We don't sell it, use it for advertising or use it to train models, and it isn't stored on our servers.
+**Google user data.** Pyxi's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. The use of raw or derived user data received from Google Workspace APIs adheres to the Google User Data Policy, including the Limited Use requirements. In detail:
+
+- **What is accessed:** only what is listed above, and only the parts a request needs: the events in the days you ask about, the document, sheet or deck you ask Pyxi to read or change.
+- **How it is used:** only to do what you asked (answer about it, change it, add the event) and to show you the result. Never for advertising, credit or lending decisions, or anything else, and no person at Pyxi reads it.
+- **AI models:** to answer you, the parts a request needs go to the AI model working on it (Anthropic's Claude, through OpenRouter), and when Pyxi speaks its reply aloud with a Google voice, that reply goes to Google's Gemini to be spoken. Raw or derived Google Workspace data is never used to develop, improve or train AI or machine-learning models, Pyxi's or anyone else's, and it is not sent to any AI service that uses it for training.
+- **Who it is shared with:** no one else. It is never sold, and never given to advertisers, data brokers or other third parties. Pyxi's server passes a request on to the AI model and keeps none of it.
+- **How it is protected:** everything goes over encrypted connections (HTTPS). Your Google sign-in stays on your computer, encrypted with Windows' own data protection (DPAPI). Pyxi's server stores no Google data.
+- **How long it is kept, and deleting it:** Google data is kept only on your computer: in your conversations (deleted after 30 days), in the activity log (30 days), and as the copy of a Google Sheet Pyxi last read to answer a question (replaced at the next read). "Wipe everything" in Settings deletes the conversations and the sheet copies at once; the activity log, a record of what Pyxi did for you, is deleted after 30 days. Disconnecting Google in Settings deletes the sign-in from your computer and asks Google to withdraw Pyxi's access; you can also remove Pyxi at any time from your Google account's list of connected apps (myaccount.google.com, Security, Your connections to third-party apps).
 
 **Sign-in tokens** for connected accounts, and your Pyxi sign-in, are stored on your computer, encrypted with Windows' own data protection (DPAPI), so they can't be used if the files are copied to another PC or Windows account.
 

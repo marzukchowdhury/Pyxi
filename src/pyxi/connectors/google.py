@@ -75,7 +75,10 @@ _OFFICE_REFUSAL = re.compile(r"(?i)not supported for this document|must not be a
 # What everyone is asked for. None of these is one of Google's "restricted" permissions, so
 # Google's ordinary review is all the app needs to offer them to the public.
 SCOPES = [
-    "https://www.googleapis.com/auth/calendar.events",
+    # Events on calendars they own, no more: Pyxi reads and adds events on their primary
+    # calendar only. The narrowest scope that does both (Google's verification asks for least
+    # privilege); calendar.events reached every calendar they can see, shared ones too.
+    "https://www.googleapis.com/auth/calendar.events.owned",
     "https://www.googleapis.com/auth/documents",
     "https://www.googleapis.com/auth/drive.file",
     # Ledger edits Google Sheets.
@@ -105,9 +108,31 @@ DOCS = "https://docs.googleapis.com/v1/documents"
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 SLIDES = "https://slides.googleapis.com/v1/presentations"
+# A wider permission someone granted before a narrower one replaced it: it still covers what
+# the narrow one does, so they aren't asked to connect again for it.
+COVERED_BY = {
+    "https://www.googleapis.com/auth/calendar.events.owned": {
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar",
+    },
+}
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 SLIDES_SCOPE = "https://www.googleapis.com/auth/presentations"
 DOCS_SCOPE = "https://www.googleapis.com/auth/documents"
+
+
+REVOKE = "https://oauth2.googleapis.com/revoke"
+
+
+def _revoke(token: str) -> None:
+    """Withdraw a Google token (a refresh token takes its access tokens with it)."""
+    try:
+        import httpx
+
+        r = httpx.post(REVOKE, data={"token": token}, timeout=10)
+        log.info("google: access withdrawn at Google (%s)", r.status_code)
+    except Exception as exc:
+        log.info("google: couldn't reach Google to withdraw access: %s", type(exc).__name__)
 
 
 # A Google API that is switched off in the Google Cloud project behind the Google client the
@@ -566,7 +591,11 @@ class GoogleConnector(Connector):
         granted = self.granted_scopes()
         if not granted:
             return []  # an old token that didn't record its scopes: let Google decide
-        return [s for s in self.wanted_scopes() if s not in granted and s != "openid"]
+        return [
+            s
+            for s in self.wanted_scopes()
+            if s not in granted and s != "openid" and not (COVERED_BY.get(s, set()) & granted)
+        ]
 
     def wanted_scopes(self) -> list[str]:
         """What a sign-in asks Google for: the audited permissions too, on a developer's own
@@ -656,9 +685,18 @@ class GoogleConnector(Connector):
         return email or "your Google account"
 
     def disconnect(self) -> None:
+        """Forget the sign-in here, and ask Google to withdraw Pyxi's access too, so the
+        permission leaves their Google account's list of connected apps. That call is best
+        effort and off this thread: offline, the token on this PC is gone all the same."""
+        saved = self._saved() or {}
+        token = str(saved.get("refresh_token") or saved.get("token") or "")
         self.token_path.unlink(missing_ok=True)
         self._creds = None
         self.expired = False
+        if token:
+            import threading
+
+            threading.Thread(target=_revoke, args=(token,), daemon=True).start()
 
     async def _token(self) -> str:
         from google.auth.transport.requests import Request

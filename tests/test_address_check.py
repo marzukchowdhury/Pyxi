@@ -381,8 +381,12 @@ async def test_wipe_everything_clears_the_confirmed_addresses(brain):
         return True
 
     brain.hub.request = request  # type: ignore[method-assign]
+    sheets = brain.settings.data_dir / "sheet-reads"  # a Google Sheet's copy: Google user data
+    sheets.mkdir(parents=True)
+    (sheets / "budget.xlsx").write_bytes(b"x")
     await brain.wipe_everything()
     assert book.all() == set() and not book.path.exists()
+    assert not sheets.exists()
 
 
 def test_the_file_is_small_and_survives_being_damaged(tmp_path):

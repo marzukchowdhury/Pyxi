@@ -203,6 +203,16 @@ def _no_real_files_of_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_google_revoke(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Disconnecting Google asks Google to withdraw the token; in tests nothing is sent."""
+    from pyxi.connectors import google
+
+    withdrawn: list[str] = []
+    monkeypatch.setattr(google, "_revoke", withdrawn.append)
+    return withdrawn
+
+
+@pytest.fixture(autouse=True)
 def _no_real_libreoffice_on_save(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts the real LibreOffice to work a workbook's formulas out as Ledger saves
     it (agents/ledger.py, Workbook._keep_results): that is seconds a save, on a PC that has
