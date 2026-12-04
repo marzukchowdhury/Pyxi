@@ -26,6 +26,18 @@ def test_a_sentence_with_nothing_the_record_lacks_is_kept():
     assert not brain_mod.result_words_ok("It's at https://docs.google.com/presentation/d/x/edit.", record)
 
 
+async def test_a_chart_that_was_made_as_a_table_is_not_called_a_chart(settings):
+    """Live, 3 December: a chart asked for in a Google Doc became a table, and Pyxi said
+    "Your chart is in the doc" because the request held the word."""
+    brain, _rec = make_brain(settings)
+    asked = SimpleNamespace(role="documents", agent_name="Ledger", task="Add a chart of the sales by month to the doc",
+                            summary="Added 2 paragraphs; added a 8 x 2 table.")
+    brain.llm = Writes("Your sales chart is in the doc.")
+    assert await brain._result_in_words(asked, "Added 2 paragraphs, and 1 more change.") == "Added 2 paragraphs, and 1 more change."
+    brain.llm = Writes("Your sales table is in the doc.")
+    assert await brain._result_in_words(asked, "Added 2 paragraphs, and 1 more change.") == "Your sales table is in the doc."
+
+
 class Writes(StreamingChat):
     def __init__(self, text: str):
         self.text_out, self.model, self.cache_ttl = text, "anthropic/claude-haiku-5.5", ""

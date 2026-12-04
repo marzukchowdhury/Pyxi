@@ -1351,6 +1351,10 @@ from pyxi.companion.places import TOOL as SHOW_PLACES  # noqa: E402
 
 COMPANION_TOOLS.append(SHOW_PLACES)
 COMPANION_TOOLS.append(READ_MENUS)
+# The menus come back as text the model has to read before it can name a dish. Live, 3
+# December (evening): it wasn't in this set, so the turn ended on "Reading the menus..." with
+# the menus thrown away, and "are you done?" got "the menu reads haven't come back".
+INFO_TOOLS.add(READ_MENUS.name)
 
 # A fare or a room for a date: the dated search page is read, never a snippet (brain._find_fares).
 COMPANION_TOOLS.append(

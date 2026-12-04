@@ -506,11 +506,41 @@ async def locate(brain: Any, card: dict[str, Any]) -> None:
         card["place"] = [int(spot[0]), int(spot[1])]
 
 
+_WANTS_DISHES = re.compile(
+    r"(?i)\b(order|dish(es)?|menu|what (to|should i|can i) (get|eat|try|have)|cuisines? to try|"
+    r"best thing|recommend(ed)? (food|items?)|must[- ]try|to try (from|there))\b"
+)
+
+
+def _menus_first(brain: Any, args: dict[str, Any]) -> str:
+    """When they asked what to order and no menu was read this turn, the card goes back: read
+    the menus first. Live, 3 December (evening): "...and tell me the best thing to order" got a
+    card of three names and "want me to read the top three menus?", a question about work it
+    should simply have done."""
+    asked = str(getattr(brain, "_user_text", "") or "")
+    if not _WANTS_DISHES.search(asked):
+        return ""
+    places = [p for p in args.get("places") or [] if isinstance(p, dict)]
+    if not places or any(p.get("picks") for p in places):
+        return ""
+    calls = getattr(brain, "_calls", None) or []
+    if any(c.get("tool") in ("read_menus", "read_page") for c in calls):
+        return ""  # read and came to nothing: the card may go without picks, said so
+    return (
+        "show_places: not shown, and your line with it was not said. They asked what to order, "
+        "so read the menus first: call read_menus with these places' names (one step, all of "
+        "them together), then show_places once with each place's picks from the menus. Don't "
+        "ask whether to read them."
+    )
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name == "read_menus":
         return await read_menus(brain, args)
     if name != "show_places":
         return None
+    if no := _menus_first(brain, args):
+        return no
     card, no = build(brain, args, getattr(brain, "_user_text", "") or "")
     if card is None:
         return no

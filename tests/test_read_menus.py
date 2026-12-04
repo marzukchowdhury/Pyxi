@@ -69,3 +69,28 @@ def test_the_own_site_menu_page_is_tried_first():
         Hit("Menu | Jam Cafe", "https://jamcafes.com/vancouver/menu", ""),
     ]
     assert places._menu_pages("Jam Cafe", hits) == ["https://jamcafes.com/vancouver/menu", "https://jamcafes.com/"]
+
+
+def test_what_the_menus_say_comes_back_to_the_model():
+    # Live, 3 December (evening): read_menus was not a lookup, so the turn ended on "Reading
+    # the menus..." and what they said was never read.
+    from pyxi.companion.tools import INFO_TOOLS
+
+    assert "read_menus" in INFO_TOOLS and "show_places" not in INFO_TOOLS
+
+
+def test_a_card_without_dishes_goes_back_when_they_asked_what_to_order():
+    from types import SimpleNamespace
+
+    from pyxi.companion.places import _menus_first
+
+    args = {"places": [{"name": "Henry's Kitchen"}, {"name": "Spacca Napoli"}]}
+    asked = "Suggest places for dinner and tell me the best thing to order from their menu."
+    brain = SimpleNamespace(_user_text=asked, _calls=[{"tool": "web_search"}])
+    assert "read_menus" in _menus_first(brain, args)
+    brain._calls.append({"tool": "read_menus"})  # read, and nothing came of it: may go as it is
+    assert _menus_first(brain, args) == ""
+    plain = SimpleNamespace(_user_text="Find me a cafe nearby", _calls=[])
+    assert _menus_first(plain, args) == ""
+    picked = {"places": [{"name": "Henry's Kitchen", "picks": [{"name": "Lasagna"}]}]}
+    assert _menus_first(SimpleNamespace(_user_text=asked, _calls=[]), picked) == ""

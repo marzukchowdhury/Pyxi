@@ -2916,7 +2916,7 @@ _DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph n
 - {"op": "spacing", "i"?: 4, "from"?: 2, "to"?: 5, "line"?: 1.5, "before"?: 6, "after"?: 6, "indent"?: 0.5, "first_line"?: 0.5}  (no paragraph given: the whole document; before and after are points, indents inches)
 - {"op": "make_bullets", "from": 3, "to": 6, "numbered"?: true}  and  {"op": "remove_bullets", "from": 3, "to": 6}  (lines already there)
 - {"op": "page_break", "after"?: 3}
-- {"op": "add_table", "rows": [["Header", ".."], ["..", ".."]], "after"?: 3}  (or "n_rows" and "n_cols" for an empty table of that size)
+- {"op": "add_table", "rows": [["Header", ".."], ["..", ".."]], "after"?: 3}  (or "n_rows" and "n_cols" for an empty table of that size). There is no chart edit in a document: for a chart or graph, add a table of the numbers, and your reply says it is a table, not a chart
 - {"op": "set_table_cells", "table"?: 1, "cells": {"A1": "Saturday", "B1": "Sunday"}}  (or "row": 1, "values": [..] for one row, or "rows": [[..], [..]] with "start"?: "A1" for a block. This fills a table that's already there, and it grows if it needs more rows)
 - {"op": "add_table_row", "table"?: 1, "after"?: 2, "count"?: 1, "values"?: [..]}  (no "after": at the bottom; 0: at the top)
 - {"op": "add_table_column", "table"?: 1, "after"?: "B", "values"?: [..]}

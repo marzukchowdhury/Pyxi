@@ -7127,7 +7127,9 @@ class Brain:
             "Write the one sentence Pyxi says out loud now, the way a sharp, warm friend would "
             "tell them: what is ready and where to find it. Under 18 words. Plain words: no cell "
             "ranges, no counts of edits, no 'Done', 'Okay' or 'I', no file paths, no web "
-            "addresses, no em dashes. Only facts from the lines above. Reply with the sentence alone."
+            "addresses, no em dashes. Only facts from the lines above. Name only what the job "
+            "reports was made: when it made something other than what they asked (a table for a "
+            "chart, say), name what it made. Reply with the sentence alone."
         )
         try:
             response = await asyncio.wait_for(
@@ -7139,7 +7141,8 @@ class Brain:
             return plain
         self.turns.add_spend("result_line", getattr(response.usage, "cost_usd", 0.0) or 0.0)
         said = " ".join(str(getattr(response, "text", "") or "").split()).strip().strip('"')
-        return said if result_words_ok(said, record) else plain
+        made = " ".join(str(x) for x in (job.summary, plain) if x)
+        return said if result_words_ok(said, record, made) else plain
 
     def _talking(self) -> bool:
         """Is anyone mid-sentence: a turn under way, the user speaking, or Pyxi's voice still
@@ -8522,9 +8525,24 @@ def same_page(a: str | None, b: str | None) -> bool:
 RESULT_WORDS_S = 4.0  # how long a finished job's sentence may take to write (_result_in_words)
 
 
-def result_words_ok(said: str, record: str) -> bool:
+# Kinds of thing a job makes. Live, 3 December: a chart asked for in a Google Doc was made
+# as a table, the job said so, and the spoken line still said "Your chart is in the doc"
+# because the request held the word.
+_MADE_THINGS = re.compile(
+    r"(?i)\b(chart|graph|table|pivot|formula|image|picture)s?\b"
+)
+
+
+def result_words_ok(said: str, record: str, made: str | None = None) -> bool:
     """Is this sentence fit to say for that job: short, one or two sentences, no address or
-    range or em dash, and every number and capitalised name in it found in the job's record?"""
+    range or em dash, every number and capitalised name in it found in the job's record, and
+    every kind of thing it names (chart, table) found in what the job reports it ``made``,
+    not only in what was asked?"""
+    if made is not None:
+        done = made.casefold()
+        for thing in {m.casefold() for m in _MADE_THINGS.findall(said)}:
+            if thing not in done:
+                return False
     if not said or len(said) > 160 or "—" in said or re.search(r"https?://|[A-Z]{1,2}\d+:[A-Z]{1,2}\d+|\\", said):
         return False
     if re.match(r"(?i)(okay|ok|done|i\b|i'm|i've)", said) or len(re.findall(r"[.!?](?:\s|$)", said)) > 2:
