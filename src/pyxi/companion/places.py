@@ -385,6 +385,92 @@ async def add_pictures(brain: Brain, card: dict[str, Any], pages_for: dict[str, 
         await brain.hub.emit("places", card=card)
 
 
+_IMG = re.compile(r"<img\b[^>]*>", re.I)
+DISH_PAGE_BYTES = 1_500_000
+
+
+def _attr(tag: str, name: str) -> str:
+    m = re.search(rf"""\b{name}\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag, re.I)
+    return (m.group(1) if m.group(1) is not None else m.group(2)) if m else ""
+
+
+def dish_images(page: str, url: str, dishes: list[str]) -> dict[str, str]:
+    """Each dish's picture on its own menu page: an image whose alt text or title names it, or
+    failing that whose file name does ("red-velvet-pancakes.jpg"). Only the restaurant's own
+    page, never a search: a stranger's photo of "the same dish" is not this place's food."""
+    from html import unescape
+    from urllib.parse import unquote, urljoin
+
+    found: dict[str, str] = {}
+    by_file: dict[str, str] = {}
+    for tag in _IMG.findall(page[:DISH_PAGE_BYTES]):
+        src = _attr(tag, "data-src") or _attr(tag, "src") or _attr(tag, "data-lazy-src")
+        if not src:
+            srcset = _attr(tag, "srcset") or _attr(tag, "data-srcset")
+            src = srcset.split(",")[0].strip().split(" ")[0] if srcset else ""
+        if not src or src.startswith("data:"):
+            continue
+        image = urljoin(url, unescape(src))
+        if not image.startswith("https://") or answers._NOT_A_PHOTO.search(image):
+            continue
+        said = unescape(f"{_attr(tag, 'alt')} {_attr(tag, 'title')}")
+        file = re.sub(r"[-_+.]+", " ", unquote(image.rsplit("/", 1)[-1].split("?")[0]))
+        for dish in dishes:
+            if dish in found:
+                continue
+            if said.strip() and _names(said, dish):
+                found[dish] = image
+            elif dish not in by_file and _names(file, dish):
+                by_file[dish] = image
+    return {**by_file, **found}
+
+
+async def _dish_pictures(menu_url: str, dishes: list[str], get: Any = None) -> dict[str, str]:
+    """The dishes' pictures from their menu page, as small data: addresses for the card."""
+    get = get or answers._get
+    try:
+        raw, kind = await get(menu_url, DISH_PAGE_BYTES)
+    except Exception:
+        return {}
+    if not raw or "html" not in (kind or "html"):
+        return {}
+    images = await asyncio.to_thread(dish_images, raw.decode("utf-8", "replace"), menu_url, dishes)
+
+    async def one(dish: str, image: str) -> tuple[str, str | None]:
+        try:
+            data, what = await get(image, 4_000_000)
+        except Exception:
+            return dish, None
+        if not data or not str(what).startswith("image/"):
+            return dish, None
+        return dish, await asyncio.to_thread(answers.thumbnail, data)
+
+    got = await asyncio.gather(*(one(d, i) for d, i in images.items()))
+    return {d: p for d, p in got if p}
+
+
+async def add_dish_pictures(brain: Brain, card: dict[str, Any], menus: dict[str, str], get: Any = None) -> None:
+    """After the card is up: each pick's picture from its place's menu page, and the card once
+    more if any turned up and it is still the one showing. A pick with none keeps its fork and
+    knife."""
+    wanted = [(p, menus[p["id"]]) for p in card["places"] if p["id"] in menus and p.get("picks")]
+    try:
+        got = await asyncio.wait_for(
+            asyncio.gather(*(_dish_pictures(url, [k["name"] for k in p["picks"]], get) for p, url in wanted)),
+            PICTURES_S,
+        )
+    except Exception:
+        return
+    changed = False
+    for (place, _), photos in zip(wanted, got, strict=True):
+        for pick in place["picks"]:
+            if photo := photos.get(pick["name"]):
+                pick["photo"] = photo
+                changed = True
+    if changed and getattr(brain, "_places_card", None) is card:
+        await brain.hub.emit("places", card=card)
+
+
 async def locate(brain: Any, card: dict[str, Any]) -> None:
     """Where each place's ``quote`` is on screen (``rect``, physical pixels, as a mark's is),
     found the way marks find their words and read once more to see it is still there; and
@@ -438,4 +524,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     }
     if wanted:
         brain._spawn(add_pictures(brain, card, wanted))
+    menus = {
+        p["id"]: p["menu_url"]
+        for p in card["places"]
+        if p.get("picks") and p.get("menu_url") and pages.known_link(brain, p["menu_url"])
+    }
+    if menus:
+        brain._spawn(add_dish_pictures(brain, card, menus))
     return None

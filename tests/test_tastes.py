@@ -310,8 +310,13 @@ async def test_nobody_is_asked_for_pro_max_testers_and_accounts_with_no_features
 
 
 # ------------------------------------------------------------------ once per use
-async def test_a_build_that_fell_over_does_not_cost_the_taste(settings):
+async def test_a_build_that_fell_over_does_not_cost_the_taste(settings, monkeypatch):
     """The same id goes with the build until a model is up: the retry is the same use."""
+    from pyxi.companion.brain import Brain
+
+    # The failure is said once the floor has been quiet a while (2.5 s), longer than settle
+    # waits: whether the line was heard in time depended on the PC's speed.
+    monkeypatch.setattr(Brain, "QUIET_BEFORE_SPEAKING_S", 0.0)
     settings.model_3d = "anthropic/claude-sonnet-5.5"
     chat = Script([("build_3d_model", BRIEF)], [("build_3d_model", BRIEF)])
     brain, rec, server = await a_brain(settings, llm=chat)
