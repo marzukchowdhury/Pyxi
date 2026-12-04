@@ -472,9 +472,41 @@ def read_foreground(
     hwnd: int | None = None,
 ) -> tuple[RawWindow | None, list[RawElement]]:
     """Walk the foreground window's UIA tree within a time budget (or ``hwnd``'s, when the
-    request names a window). Never raises."""
+    request names a window). Never raises, and never takes much longer than the budget.
+
+    Live, 4 December: the budget was only checked between controls, and one call into a very
+    large window (the Claude app, with a long conversation open) blocked for 92 seconds while
+    Pyxi showed "Got it". The read now runs on a thread of its own: when it is not back within
+    the budget and a few seconds more, the look goes on with the window alone, marked as not
+    read. A read still stuck is not started again on top of itself."""
+    global _stuck_read
     if not available():
         return None, []
+    if _stuck_read is not None and _stuck_read.is_alive():
+        log.info("the last screen read is still stuck: looking at the window alone")
+        return unread_window(follow_mouse, hwnd), []
+    got: dict[str, Any] = {}
+
+    def work() -> None:
+        got["out"] = _read_foreground(budget_s, max_elements, max_depth, follow_mouse, hwnd)
+
+    worker = threading.Thread(target=work, daemon=True, name="pyxi-uia-look")
+    worker.start()
+    worker.join(budget_s + READ_GRACE_S)
+    if "out" in got:
+        return got["out"]
+    _stuck_read = worker
+    log.warning("reading the screen took over %.1f s: looking at the window alone", budget_s + READ_GRACE_S)
+    return unread_window(follow_mouse, hwnd), []
+
+
+READ_GRACE_S = 3.0  # past the budget, before a look goes on without the window's controls
+_stuck_read: threading.Thread | None = None
+
+
+def _read_foreground(
+    budget_s: float, max_elements: int, max_depth: int, follow_mouse: bool, hwnd: int | None
+) -> tuple[RawWindow | None, list[RawElement]]:
     try:
         auto = _auto()
     except ImportError:
