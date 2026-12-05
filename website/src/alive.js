@@ -88,3 +88,83 @@ export function initRace(race, reduced) {
     return id;
   }
 }
+
+// Say this, see that (home): the spoken lines are tabs, and the card shows what Pyxi does for the
+// one picked. With animations on it steps to the next line every few seconds while on screen, and
+// holds while the pointer or focus is on it. Once someone picks a line it stops stepping for good.
+// Arrow keys, Home and End move between lines (the usual tabs pattern).
+export function initSee(root, reduced) {
+  const list = root.querySelector('[role="tablist"]');
+  const tabs = [...list.querySelectorAll('[role="tab"]')];
+  let at = 0;
+  let timer = 0;
+  let picked = false;
+  let seen = false;
+  let held = false;
+
+  function show(n, { focus = false, user = false } = {}) {
+    at = (n + tabs.length) % tabs.length;
+    tabs.forEach((t, k) => {
+      const on = k === at;
+      const panel = document.getElementById(t.getAttribute("aria-controls"));
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+      panel.hidden = !on;
+      if (on && !reduced) {
+        panel.classList.remove("in");
+        void panel.offsetWidth; // restart the fade
+        panel.classList.add("in");
+      }
+    });
+    // on a phone the lines are one sideways row: bring the picked one into view, without moving the page
+    if (list.scrollWidth > list.clientWidth) {
+      const t = tabs[at];
+      const left = t.offsetLeft - (list.clientWidth - t.offsetWidth) / 2;
+      list.scrollTo({ left, behavior: reduced || user ? "auto" : "smooth" });
+    }
+    if (focus) tabs[at].focus();
+  }
+
+  function pick(n, focus) {
+    picked = true;
+    stop();
+    show(n, { focus, user: true });
+  }
+  function stop() {
+    clearInterval(timer);
+    timer = 0;
+  }
+  function run() {
+    stop();
+    if (reduced || picked || !seen || held) return;
+    timer = setInterval(() => show(at + 1), 4200);
+  }
+
+  tabs.forEach((t, k) => t.addEventListener("click", () => pick(k)));
+  list.addEventListener("keydown", (e) => {
+    const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    pick(to, true);
+  });
+  if (reduced) return;
+  const hold = (on) => () => {
+    held = on;
+    run();
+  };
+  root.addEventListener("pointerenter", hold(true));
+  root.addEventListener("pointerleave", hold(false));
+  root.addEventListener("focusin", hold(true));
+  root.addEventListener("focusout", (e) => {
+    if (!root.contains(e.relatedTarget)) hold(false)();
+  });
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(([e]) => {
+      seen = e.isIntersecting;
+      run();
+    }, { threshold: 0.5 }).observe(root);
+  } else {
+    seen = true;
+    run();
+  }
+}

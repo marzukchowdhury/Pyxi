@@ -1253,22 +1253,67 @@ html[data-lights="off"] .cl-latest { --shade: #c9a52e; }
 .clip-note { margin-top: 14px; font-size: 14px; color: var(--soft, #5b5852); text-align: center; }
 .sound-clip video::cue { font: 600 18px/1.35 "Inter Variable", system-ui, sans-serif; background: rgba(17, 17, 17, .86); color: #fff; }
 
-/* ---------------------------------------------------------------- the band of things people ask (home)
-   Two rows of spoken lines drifting opposite ways, full width. Hover holds them. */
-.asks { width: 100vw; margin-left: calc(50% - 50vw); margin-top: clamp(70px, 9vw, 120px); display: grid; gap: 18px; overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
-.asks-row { display: flex; width: max-content; }
-.asks-track { display: flex; gap: 18px; padding: 4px 9px 8px; list-style: none; margin: 0; flex: none; }
-.asks-track .said { white-space: nowrap; }
-.asks-row.left { animation: asks-left 70s linear infinite; }
-.asks-row.right { animation: asks-right 80s linear infinite; }
-.asks:hover .asks-row { animation-play-state: paused; }
-.asks-row.right .said:nth-child(3n + 1) { background: var(--t-butter); }
-.asks-row.left .said:nth-child(4n + 2) { background: var(--t-mint); }
-.asks-row.left .said:nth-child(4n + 4) { background: var(--t-lilac); }
-.asks-row.right .said:nth-child(3n + 2) { background: var(--t-peach); }
-@keyframes asks-left { to { transform: translateX(-50%); } }
-@keyframes asks-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
+/* ---------------------------------------------------------------- say this, see that (home)
+   Spoken lines on the left are tabs; the card on the right shows what Pyxi does for the one picked.
+   alive.js steps through them until someone picks one. Every panel sits in the same grid cell, so
+   the card is as tall as the tallest and nothing jumps. The little screens stay light at night. */
+.see { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: clamp(20px, 3vw, 44px); align-items: center;
+  max-width: 1040px; margin: clamp(70px, 9vw, 120px) auto 0; }
+.see-list { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.see-list .said { font: inherit; font-size: 15.5px; font-weight: 620; cursor: pointer; text-align: left; transition: transform .12s ease, box-shadow .12s ease; }
+.see-list .said:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--shade); }
+.see-list .said[aria-selected="true"] { background: var(--butter); color: #111; box-shadow: 5px 5px 0 var(--shade); }
+.see-list .said[aria-selected="true"] .wave i { background: #111; }
+.see-list .said[aria-selected="false"] .wave i { animation: none; }
+.see-list .said:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+.see-stage { border: 2px solid var(--edge); border-radius: 26px; background: var(--paper); box-shadow: 8px 8px 0 var(--shade); padding: 18px 20px 20px; }
+.see-bar { display: flex; gap: 6px; margin-bottom: 14px; }
+.see-bar i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--edge); }
+.see-panels { display: grid; }
+.see-panel { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 16px; }
+.see-panel[hidden] { display: flex; visibility: hidden; }
+.see-panel.in { animation: see-in .35s ease both; }
+@keyframes see-in { from { opacity: 0; transform: translateY(8px); } }
+.see-note { display: flex; gap: 10px; align-items: baseline; margin-top: auto; font-size: 15.5px; line-height: 1.45; color: var(--body); }
+.see-note .mode { flex: none; }
+.see-screen { flex: 1; border: 2px solid #e4dfd3; border-radius: 14px; padding: 14px 16px; background: #fff; color: #111; font-size: 14px; line-height: 1.4; }
+.see-screen p { margin: 0; }
+.see-screen .k { color: #625e56; margin-right: 6px; }
+.sheet-s .fx { font-family: ui-monospace, Consolas, monospace; font-size: 13px; margin-bottom: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.sheet-s .fx s { color: #8a857a; }
+.sheet-s .fx b { background: #fff1b8; padding: 1px 4px; border-radius: 4px; }
+.sheet { display: grid; grid-template-columns: 30px repeat(3, minmax(0, 1fr)); border-top: 1px solid #e4dfd3; border-left: 1px solid #e4dfd3; font-variant-numeric: tabular-nums; }
+.sheet span { border-right: 1px solid #e4dfd3; border-bottom: 1px solid #e4dfd3; padding: 4px 8px; white-space: nowrap; overflow: hidden; }
+.sheet .h { color: #625e56; background: #f3efe6; font-weight: 600; }
+.sheet .hit { outline: 2.5px solid var(--ring); outline-offset: -2px; background: #fff1b8; font-weight: 700; }
+.set-s .path { margin-bottom: 6px; color: #625e56; }
+.set-s .path b { color: #111; }
+.set-s .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 2px; border-bottom: 1px solid #e4dfd3; }
+.set-s .row:last-child { border-bottom: 0; }
+.tog { flex: none; width: 38px; height: 22px; border-radius: 99px; background: #d9d4c8; position: relative; }
+.tog::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+.tog.on { background: #111; } .tog.on::after { left: 19px; }
+.tog.mark { outline: 3px solid var(--ring); outline-offset: 5px; }
+.mail-s p { margin-bottom: 6px; }
+.mail-s .body { margin-top: 12px; }
+.mail-s .ask { display: flex; gap: 8px; margin-top: 14px; }
+.mail-s .ask span { border: 2px solid #111; border-radius: 10px; padding: 4px 12px; font-weight: 650; }
+.mail-s .ask .send { background: #111; color: #fff; }
+.err-s .err { border-left: 4px solid var(--ring); padding-left: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.err-s .pts { margin: 14px 0 0; padding-left: 18px; }
+.err-s .pts li { margin: 4px 0; }
+.file-s { display: flex; align-items: center; }
+.file-s .files { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.file-s i { font-style: normal; border: 2px solid #111; border-radius: 8px; padding: 8px 10px; font-size: 13px; font-weight: 600; }
+.file-s i.one { background: #ffd84d; font-weight: 700; }
+.file-s .to { font-size: 18px; }
+@media (max-width: 820px) {
+  .see { grid-template-columns: minmax(0, 1fr); }
+  /* the lines become one row you can swipe, above the card */
+  .see-list { flex-direction: row; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 10px 12px 2px; margin: 0 calc(var(--pad) * -1); padding-inline: var(--pad); scrollbar-width: none; }
+  .see-list::-webkit-scrollbar { display: none; }
+  .see-list .said { flex: none; white-space: nowrap; scroll-snap-align: center; }
+}
 
 /* ---------------------------------------------------------------- the race (home) */
 .race { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(18px, 2.4vw, 32px); }
@@ -1319,6 +1364,6 @@ html[data-lights="off"] .cl-latest { --shade: #c9a52e; }
 .race.answered .rcard { opacity: 1; transform: none; }
 @media (max-width: 860px) { .race { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) {
-  html:not(.force-motion) .asks-row { animation: none; }
-  html:not(.force-motion) .asks { overflow-x: auto; }
+  html:not(.force-motion) .see-panel.in { animation: none; }
+  html:not(.force-motion) .see-list .said { transition: none; }
 }

@@ -6,7 +6,7 @@
 import "@fontsource-variable/inter";
 import "./say.css";
 import { savePick } from "./pick.js";
-import { initRace } from "./alive.js";
+import { initRace, initSee } from "./alive.js";
 
 // Animations play for every visitor by default: the site is its demos, and a still page shows
 // none of them. A PC with animations turned off (Windows: Settings, Accessibility, Visual
@@ -885,3 +885,6 @@ if (ty) {
 
 // ---------------------------------------------------------------- the race (home): the usual way against one question
 document.querySelectorAll("[data-race]").forEach((r) => initRace(r, reduced));
+
+// ---------------------------------------------------------------- say this, see that (home)
+document.querySelectorAll("[data-see]").forEach((s) => initSee(s, reduced));

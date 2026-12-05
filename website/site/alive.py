@@ -1,46 +1,93 @@
-"""Two home page pieces: the band of things people ask, and the race (the old way against one question).
+"""Two home page pieces: "say this, see that" (a few things people ask, each with what Pyxi does on
+the screen), and the race (the old way against one question).
 Imported by build.py as {{asks}} and {{race}}. Everything named here is made up."""
 import html
 
 WAVE = '<span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>'
 
-# Things Pyxi does today, said the way people say them. Two rows, drifting opposite ways.
-ASKS = [
-    [
-        "What's this post actually saying?",
-        "Find ramen near me that's open now.",
-        "Email Sam I'm ten minutes late.",
-        "Turn these notes into slides.",
-        "How does a Mars rover work? Show me in 3D.",
-        "Where's the setting for dark mode?",
-        "Merge these three PDFs into one.",
-        "What does this error mean?",
-    ],
-    [
-        "Make a pivot table of sales by region.",
-        "Which of these plans is cheaper for me?",
-        "Reply yes to this and ask about parking.",
-        "Explain this chart like I'm new here.",
-        "How do I put RAM in my PC?",
+# Say this, see that: a few things Pyxi does today, said the way people say them, each with the
+# little screen it answers on, its mode and one line. The screens are plain HTML (.see-* in
+# src/say.css); src/alive.js steps through them. The screens stay light in night mode, like the race's.
+SEE = [
+    (
         "Fix the formula in C7.",
-        "Translate this paragraph to Spanish.",
-        "Put these photos into one PDF.",
-    ],
+        "sheet-s",
+        '<p class="fx"><span>C7</span> <s>=SUM(C2:C5)</s> <span aria-hidden="true">&#8594;</span> <b>=SUM(C2:C6)</b></p>'
+        '<div class="sheet">'
+        '<span class="h"></span><span class="h">A</span><span class="h">B</span><span class="h">C</span>'
+        '<span class="h">2</span><span>Rent</span><span>Apr</span><span>1,200</span>'
+        '<span class="h">3</span><span>Power</span><span>Apr</span><span>84</span>'
+        '<span class="h">4</span><span>Food</span><span>Apr</span><span>410</span>'
+        '<span class="h">5</span><span>Phone</span><span>Apr</span><span>16</span>'
+        '<span class="h">6</span><span>Travel</span><span>Apr</span><span>95</span>'
+        '<span class="h">7</span><span><b>Total</b></span><span></span><span class="hit">1,805</span></div>',
+        "does",
+        "The total stopped one row short. It's fixed, and the old formula is one undo away.",
+    ),
+    (
+        "Where's the setting for dark mode?",
+        "set-s",
+        '<p class="path"><b>Settings</b> <span aria-hidden="true">&#8250;</span> Personalisation '
+        '<span aria-hidden="true">&#8250;</span> Colours</p>'
+        '<p class="row"><span>Transparency effects</span><i class="tog on"></i></p>'
+        '<p class="row"><span>Choose your mode: Light</span><i class="tog mark"></i></p>'
+        '<p class="row"><span>Accent colour</span><span class="k">Automatic</span></p>',
+        "shows",
+        "A ring on the one switch to click. Click it, and it's dark.",
+    ),
+    (
+        "Email Sam I'm ten minutes late.",
+        "mail-s",
+        '<p><span class="k">To</span> Sam Okafor</p><p><span class="k">Subject</span> Running ten minutes late</p>'
+        "<p class=\"body\">Hi Sam, I'm running about ten minutes late. Start without me and I'll catch up. Sorry!</p>"
+        '<p class="ask"><span class="send">Send</span><span>Change it</span></p>',
+        "does",
+        "Drafted in your mail, in your voice. Nothing goes until you say send.",
+    ),
+    (
+        "What does this error mean?",
+        "err-s",
+        '<p class="err">0x80070005: Access is denied.</p>'
+        "<ul class=\"pts\"><li>The installer can't write to that folder.</li><li>Your account isn't the one that owns it.</li>"
+        '<li>Right-click the installer and pick "Run as administrator".</li></ul>',
+        "tells",
+        "What it means in plain words, and the one thing to try.",
+    ),
+    (
+        "Merge these three PDFs into one.",
+        "file-s",
+        '<p class="files"><i>lease.pdf</i><i>id-scan.pdf</i><i>payslip.pdf</i>'
+        '<span class="to" aria-hidden="true">&#8594;</span><i class="one">application.pdf</i></p>',
+        "does",
+        "One file, in the order you picked, saved next to the others.",
+    ),
 ]
+MODE = {"shows": "Shows", "tells": "Tells", "does": "Does"}
 
 
-def _row(asks, cls):
-    items = "".join(f'<li class="said small">{WAVE}<span class="q">“{html.escape(a)}”</span></li>' for a in asks)
-    # the row is written twice so it can drift forever; the copy is hidden from screen readers
-    return f'<div class="asks-row {cls}"><ul class="asks-track">{items}</ul><ul class="asks-track" aria-hidden="true">{items}</ul></div>'
+def _see():
+    tabs, panels = [], []
+    for n, (ask, kind, screen, mode, line) in enumerate(SEE, 1):
+        on = n == 1
+        rest = ' aria-selected="true"' if on else ' aria-selected="false" tabindex="-1"'
+        tabs.append(
+            f'<button type="button" class="said small" role="tab" id="see-t{n}" aria-controls="see-p{n}"{rest}>'
+            f'{WAVE}<span class="q">“{html.escape(ask)}”</span></button>'
+        )
+        panels.append(
+            f'<div class="see-panel" role="tabpanel" id="see-p{n}" aria-labelledby="see-t{n}"{"" if on else " hidden"}>'
+            f'<div class="see-screen {kind}">{screen}</div>'
+            f'<p class="see-note"><b class="mode {mode}">{MODE[mode]}</b><span>{html.escape(line)}</span></p></div>'
+        )
+    return (
+        '<section class="see" data-see aria-label="Things people ask Pyxi">'
+        '<div class="see-list" role="tablist" aria-label="Things you can ask">' + "".join(tabs) + "</div>"
+        '<div class="see-stage"><div class="see-bar" aria-hidden="true"><i></i><i></i><i></i></div>'
+        '<div class="see-panels">' + "".join(panels) + "</div></div></section>"
+    )
 
 
-ASKS_BAND = (
-    '<section class="asks" aria-label="Things people ask Pyxi">'
-    + _row(ASKS[0], "left")
-    + _row(ASKS[1], "right")
-    + "</section>"
-)
+ASKS_BAND = _see()
 
 # The race: the same question, two ways. Left is sped up; right runs at real speed.
 RACE = f"""<div class="race" data-race>
