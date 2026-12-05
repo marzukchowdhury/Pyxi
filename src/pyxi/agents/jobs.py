@@ -1327,6 +1327,7 @@ class JobManager:
                 ask_quick=ask_quick if quick is not None else None,
                 in_place=bool(same_file),
                 backups=ledger_inplace.backup_dir(self.settings.data_dir),
+                asked=str(job.params.get("asked") or ""),
             )
         except ledger_live.Unreachable as exc:
             # The app went away or got busy between the look and the job. Nothing was changed,

@@ -1352,8 +1352,11 @@ class GoogleConnector(Connector):
                 f"{DOCS}/{doc['documentId']}:batchUpdate",
                 json={"requests": [{"insertText": {"location": {"index": 1}, "text": text}}]},
             )
+        # "link: <address>" is what an errand reads as the link for its card (errands.LINK):
+        # said any other way, the new Doc had no Open button and never came up on screen.
         return (
-            f"Created the Google Doc: https://docs.google.com/document/d/{doc['documentId']}/edit"
+            "Created the Google Doc, link: "
+            f"https://docs.google.com/document/d/{doc['documentId']}/edit"
         )
 
     # ------------------------------------------------------------------ sheets (Ledger)

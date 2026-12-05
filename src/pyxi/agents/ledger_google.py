@@ -1716,6 +1716,17 @@ def slide_text_style(op: dict[str, Any]) -> dict[str, Any]:
     return style
 
 
+def _no_list_in(kind: str, is_list: Any) -> None:
+    """A list of points never goes in a title or subtitle. Live, 5 December: asked for a
+    presentation, Ledger put five bullets in the subtitle of the title slide, centred and
+    crammed, and made no other slide."""
+    if is_list and kind in ("title", "subtitle", "center title"):
+        raise LedgerError(
+            f"A list of points doesn't go in a slide's {kind}: add a slide for it, "
+            '{"op": "add_slide", "title": "..", "bullets": [..]}, which puts them in the body.'
+        )
+
+
 class GoogleSlides:
     """A Google Slides deck, edited through the Slides API. Positions and sizes are in inches
     from the slide's top left, the way the ruler shows them."""
@@ -1963,12 +1974,44 @@ class GoogleSlides:
             if "shape" in el:
                 boxes.setdefault(self._kind(el), el["objectId"])
         reqs: list[dict[str, Any]] = []
-        missing = []
+        page_w, page_h = self._page()
+        # Where a box goes when the deck's theme has no such placeholder on that layout.
+        spots = {
+            "title": (0.5, 0.3, page_w - 1.0, 0.9, 28),
+            "subtitle": (0.5, page_h * 0.55, page_w - 1.0, 0.8, 18),
+            "body": (0.5, 1.3, page_w - 1.0, page_h - 1.8, 18),
+        }
         for kind, text in (("title", title), ("subtitle", subtitle), ("body", "\n".join(bullets))):
             if not text:
                 continue
             if kind not in boxes:
-                missing.append(kind)
+                x, y, w, h, size = spots[kind]
+                boxes[kind] = self._new_id()
+                reqs.append(
+                    {
+                        "createShape": {
+                            "objectId": boxes[kind],
+                            "shapeType": "TEXT_BOX",
+                            "elementProperties": self._props(slide, {"x": x, "y": y}, w, h),
+                        }
+                    }
+                )
+                reqs.append(
+                    {"insertText": {"objectId": boxes[kind], "insertionIndex": 0, "text": text}}
+                )
+                reqs += self._style_requests(
+                    boxes[kind], {"size": size, "bold": kind == "title"}, {"type": "ALL"}
+                )
+                if kind == "body":
+                    reqs.append(
+                        {
+                            "createParagraphBullets": {
+                                "objectId": boxes[kind],
+                                "textRange": {"type": "ALL"},
+                                "bulletPreset": "BULLET_DISC_CIRCLE_SQUARE",
+                            }
+                        }
+                    )
                 continue
             reqs.append(
                 {"insertText": {"objectId": boxes[kind], "insertionIndex": 0, "text": text}}
@@ -1997,11 +2040,6 @@ class GoogleSlides:
                 )
         if reqs:
             await self._send(*reqs)
-        if missing:
-            raise LedgerError(
-                f"Added the slide, but its layout has no {' or '.join(missing)} box. Use "
-                "add_text_box on it instead."
-            )
         return f"Added slide '{title[:50]}'" + (
             f" with {_plural(len(bullets), 'bullet')}" if bullets else ""
         )
@@ -2011,6 +2049,7 @@ class GoogleSlides:
         if "shape" not in el:
             raise LedgerError("That isn't a text box. For a table, use set_table_cells.")
         items = [str(b) for b in op.get("bullets") or [] if str(b).strip()]
+        _no_list_in(self._kind(el), items or str(op.get("text") or "").count("\n") >= 2)
         text = "\n".join(items) if items else str(op.get("text") or "")
         reqs = self._write(el["objectId"], text, _text_end(el["shape"].get("text")))
         if items:
@@ -2039,6 +2078,7 @@ class GoogleSlides:
         if not items:
             raise LedgerError("add_bullets needs items.")
         el = self._element({**op, "which": op.get("which") or "body"})
+        _no_list_in(self._kind(el), True)
         end = _text_end(el["shape"].get("text"))
         if op.get("replace") or end == 0:
             return await self.x_set_text(

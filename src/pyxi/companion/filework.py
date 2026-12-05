@@ -833,6 +833,10 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             google = [f"{_NEW[kind]}: {title}" if g in out_of_reach else g for g in google]
             made_instead = True
         params = {"google": google}  # (typed above: dict[str, Any])
+        if said := str(getattr(brain, "_user_text", "") or "").strip():
+            # Their own words, beside the task the model wrote: "make a presentation about X"
+            # is a whole deck to build even when the task came out as edits of slide 1.
+            params["asked"] = said[:2000]
         if files and same is not None:
             params["in_place"] = same
         job = await brain.jobs.start(

@@ -53,6 +53,7 @@ class Theme:
     body: str  # body font
     dark: bool = False
     words: tuple[str, ...] = ()  # words in a request that pick it
+    head_bold: bool = False  # headings set in the bold of ``head`` (a Google theme's)
 
     @property
     def colours(self) -> set[str]:
@@ -126,6 +127,25 @@ def pick_theme(task: str, said: str = "") -> Theme:
     return THEMES[best if score[best] else DEFAULT_THEME]
 
 
+# Google Slides has none of the Segoe UI family: a deck drawn in Google is designed in fonts it
+# has (and that this PC has, to measure with). Heading font, and whether headings are bold.
+_GOOGLE_HEADS = {
+    "slate": ("Trebuchet MS", True),
+    "paper": ("Georgia", False),
+    "signal": ("Verdana", True),
+    "forest": ("Trebuchet MS", False),
+    "dusk": ("Georgia", False),
+}
+
+
+def for_google(theme: Theme) -> Theme:
+    """The theme in fonts Google Slides has: the same colours, Arial for the words."""
+    from dataclasses import replace
+
+    head, bold = _GOOGLE_HEADS.get(theme.key, ("Georgia", False))
+    return replace(theme, head=head, body="Arial", head_bold=bold)
+
+
 # ---------------------------------------------------------------------------- measuring text
 _FONT_FILES = {
     "segoe ui": "segoeui.ttf",
@@ -136,8 +156,12 @@ _FONT_FILES = {
     "trebuchet ms": "trebuc.ttf",
     "arial": "arial.ttf",
     "calibri": "calibri.ttf",
+    "verdana": "verdana.ttf",
 }
-_BOLD_FILES = {"segoe ui": "segoeuib.ttf", "georgia": "georgiab.ttf", "trebuchet ms": "trebucbd.ttf"}
+_BOLD_FILES = {
+    "segoe ui": "segoeuib.ttf", "georgia": "georgiab.ttf", "trebuchet ms": "trebucbd.ttf",
+    "arial": "arialbd.ttf", "verdana": "verdanab.ttf",
+}  # fmt: skip
 _UNIT = 200  # the size fonts are loaded at; widths scale from it
 
 
@@ -338,6 +362,7 @@ class DeckWriter:
         from pptx.util import Inches, Pt
 
         font = font or self.theme.body
+        bold = bold or (self.theme.head_bold and font == self.theme.head)
         paras = [p for p in (_clean(p) for p in paras) if p]
         if not paras:
             return 0.0

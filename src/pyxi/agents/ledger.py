@@ -2936,6 +2936,7 @@ _GDOC_ONLY = """Google Docs only:
 _DECK_EDITS = """Slide decks (PowerPoint .pptx and Google Slides). Slides are numbered from 1. Every slide number in your edits is its number in the outline above, even after edits earlier in your list add or delete some: to delete several, give each its outline number, and to name something below a place you added to, still give its outline number. Things added after the same number go in the order you list them (a heading after 5, then its words after 5 too), and a new thing's content goes in the edit that adds it. Everything on a slide has an id in the outline. x, y, w and h are inches from the slide's top left; leave them out and a new thing is centred. PowerPoint needs "slide" along with an "id":
 - {"op": "add_slide", "title"?: "..", "bullets"?: [".."], "subtitle"?: "..", "layout"?: "title"|"title and body"|"section"|"two columns"|"title only"|"blank", "after"?: 2, "notes"?: ".."}  ("after": 0 puts it first; no "after": last)
   A slide added by an edit before has no outline number: name it "slide": "new" (the newest one added).
+  A list of points goes in a slide's body (add_slide with "bullets"), never in a title or a title slide's subtitle. Asked for N slides, add N slides, one point each, with real words on them (never "Click to add text").
 - {"op": "set_title", "slide": 2, "text": ".."}
 - {"op": "set_text", "slide": 2, "which"?: "title"|"subtitle"|"body", "id"?: .., "text"?: "..", "bullets"?: [".."]}  (what the box says, replacing what was there)
 - {"op": "add_bullets", "slide": 2, "items": [".."], "replace"?: false}
@@ -3218,6 +3219,50 @@ async def _new_deck(
     )
 
 
+async def _google_deck(
+    target: Any,
+    task: str,
+    ask: Ask,
+    *,
+    name: str,
+    context: str,
+    progress: Callable[[str], Awaitable[None]] | None,
+) -> LedgerResult:
+    """A whole presentation in an empty Google deck: built by deck_build.py in fonts Google
+    has, then drawn into the deck as native slides (gslides_build.py)."""
+    import tempfile
+
+    from pyxi.agents import deck_build, gslides_build
+
+    working = "" if re.match(r"(?i)untitled", target.title or "") else target.title
+    with tempfile.TemporaryDirectory(prefix="pyxi-deck-") as tmp:
+        try:
+            deck = await deck_build.build(
+                task, working, ask=ask, folder=Path(tmp), name=name,
+                context=context, progress=progress, google=True,
+            )  # fmt: skip
+        except deck_build.DeckError as exc:
+            raise LedgerError(str(exc)) from None
+        specs = await asyncio.to_thread(gslides_build.read_pptx, deck.path)
+    if progress:
+        await progress("drawing the slides in Google Slides")
+    notes = await gslides_build.draw(target, specs, deck.look)
+    if not working and deck.title:
+        try:  # an Untitled deck takes the deck's title (Google allows it only for Pyxi's own)
+            await target.google.drive_rename(target.id, deck.title)
+        except Exception:
+            log.info("ledger: the new deck's name was left as it was")
+    return LedgerResult(
+        links=[target.url],
+        changes=deck.changes(),
+        problems=list(dict.fromkeys([*deck.problems, *notes])),
+        headline=deck.headline(),
+        built={"done": [s.title for s in deck.kept], "not_done": []},
+        cost_usd=deck.cost_usd,
+        kind="deck",
+    )
+
+
 async def _run_ledger(
     task: str,
     *,
@@ -3235,6 +3280,7 @@ async def _run_ledger(
     ask_quick: Ask | None = None,
     in_place: bool = False,
     backups: Path | None = None,
+    asked: str = "",
 ) -> LedgerResult:
     began = time.perf_counter()
     deck = next((n for n in new or [] if str(n.get("kind") or "") == "pptx"), None)
@@ -3292,6 +3338,20 @@ async def _run_ledger(
         if hasattr(t, "load"):
             await t.load()
     log.info("ledger: opened and read %d file(s) in %.1fs", len(targets), time.perf_counter() - began)
+    if len(targets) == 1 and getattr(targets[0], "kind", "") == "gslides":
+        from pyxi.agents import gslides_build
+
+        # "Make a presentation on X" in an empty Google deck: planned, written and designed
+        # like a PowerPoint deck, then drawn into it (gslides_build.py). Their own words are
+        # read too: the task the brain wrote may already be a list of edits for slide 1.
+        if gslides_build.empty(targets[0].slides) and (
+            gslides_build.wants_deck(asked) or gslides_build.wants_deck(task)
+        ):
+            brief = task if not asked or asked.strip() in task else f"{asked}\n\nFrom Pyxi: {task}"
+            more = "\n\n".join(filter(None, [context, *to_use]))
+            return await _google_deck(
+                targets[0], brief, ask_quick or ask, name=name, context=more, progress=progress
+            )
     outline = "\n\n".join(f"# File {i}\n{t.describe()}" for i, t in enumerate(targets))
     prompt = f"Task: {task}\n\n{outline}"
     if to_use:

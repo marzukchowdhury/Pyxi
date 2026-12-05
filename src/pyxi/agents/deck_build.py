@@ -537,6 +537,7 @@ class Deck:
     cost_usd: float = 0.0
     asked: int | None = None
     source: str = ""
+    look: design.Theme | None = None  # the theme as drawn (a Google deck's has Google's fonts)
 
     @property
     def kept(self) -> list[Slide]:
@@ -575,7 +576,9 @@ class Builder:
         name: str = "Ledger",
         context: str = "",
         progress: Callable[[str], Awaitable[None]] | None = None,
+        google: bool = False,
     ) -> None:
+        self.google = google  # drawn into Google Slides (gslides_build.py): its fonts, no pictures
         self.task = task
         self.title = title
         self._ask = ask
@@ -620,7 +623,8 @@ class Builder:
 
     def brief(self, chars: int) -> str:
         head = f"Context from your teammates:\n{self.context[:3000]}\n\n" if self.context else ""
-        text = f"{head}The request:\n{self.task}\n\nThe deck's working title: {self.title}"
+        named = f"The deck's working title: {self.title}" if self.title else "The deck has no title yet: give it one."
+        text = f"{head}The request:\n{self.task}\n\n{named}"
         if self.src.kind == "topic":
             return text
         shown = self.src.text[:chars]
@@ -635,7 +639,7 @@ class Builder:
         out = [k for k in design.LAYOUTS if k not in ("chart", "picture")]
         if self.chartable():
             out.append("chart")
-        if self.src.pictures:
+        if self.src.pictures and not self.google:  # Google takes a picture only from a web address
             out.append("picture")
         return out
 
@@ -677,7 +681,7 @@ class Builder:
             raise DeckError(
                 "I couldn't plan the deck: the plan came back unreadable, twice. Ask again, or for fewer slides."
             )
-        title = design._clean(data.get("title")) or self.title
+        title = design._clean(data.get("title")) or self.title or "Presentation"
         slides = self.put_right(data["slides"], want)
         return title[:120], design._clean(data.get("subtitle"))[:160], str(data.get("theme") or ""), slides
 
@@ -706,7 +710,7 @@ class Builder:
             for s in body:
                 if s.layout == "section":
                     s.layout = "statement"
-        slides = [Slide(0, "title", self.title, ""), *body, closing or Slide(0, "closing", "Thank you", "What to remember.")]
+        slides = [Slide(0, "title", self.title or "Title slide", ""), *body, closing or Slide(0, "closing", "Thank you", "What to remember.")]
         for n, s in enumerate(slides, 1):
             s.n = n
         return slides
@@ -909,6 +913,8 @@ class Builder:
                 )
         title, subtitle, theme_said, slides = await self.plan()
         theme = design.pick_theme(self.task, theme_said)
+        if self.google:
+            theme = design.for_google(theme)
         await self.say(f"writing {len(slides)} slides")
         todo = [s for s in slides if s.layout not in ("title", "section")]
         batches = [todo[i : i + BATCH] for i in range(0, len(todo), BATCH)]
@@ -940,7 +946,7 @@ class Builder:
             for s in todo:
                 if s.n in wrong and (bad := self.strays(s)):
                     self.strip(s, bad)
-        deck = Deck(title=title, theme=theme.key, slides=slides, asked=slides_asked(self.task))
+        deck = Deck(title=title, theme=theme.key, slides=slides, asked=slides_asked(self.task), look=theme)
         deck.source = ", ".join(self.src.names)
         await self.say("laying out the slides")
         writer, path = await asyncio.to_thread(self.draw, deck, title, subtitle, theme)
@@ -1027,9 +1033,12 @@ async def build(
     name: str = "Ledger",
     context: str = "",
     progress: Callable[[str], Awaitable[None]] | None = None,
+    google: bool = False,
 ) -> Deck:
     """Plan, write, check and save a deck. Raises :class:`DeckError` (with why) when no deck
-    could be made; nothing is saved then."""
+    could be made; nothing is saved then. ``google``: designed to be drawn into Google Slides
+    (gslides_build.py), in fonts Google has."""
     return await Builder(
-        task, title, ask=ask, sources=sources, folder=folder, name=name, context=context, progress=progress
-    ).run()
+        task, title, ask=ask, sources=sources, folder=folder, name=name, context=context,
+        progress=progress, google=google,
+    ).run()  # fmt: skip

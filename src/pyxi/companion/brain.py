@@ -2711,6 +2711,10 @@ class Brain:
         await self._notify(
             job.id, ok=result.ok, title=result.title, body=result.summary, link=link
         )
+        if link and result.ok and any(s.startswith("docs_create(") and ") -> " in s for s in result.steps):
+            # A Doc the errand made goes on their screen, the way a file Ledger makes does.
+            # Live, 5 December: the card said it was made, and they had to ask "open the link".
+            await self._quick_action("open_url", link)
         self._announce(job, ok=result.ok, title=result.title, body=result.summary, own_card=True)
 
     # ------------------------------------------------------------------ money in their mail

@@ -90,3 +90,19 @@ async def test_the_doc_in_front_is_named_for_ledger_when_quill_starts(monkeypatc
     assert (await filework.google_for_next(brain, Handoff(agent="quill", task="x"))).params == {}
     brain._ctx.window.title = "Inbox - Mozilla Firefox"
     assert (await filework.google_for_next(brain, Handoff(agent="ledger", task="x"))).params == {}
+
+
+async def test_a_doc_an_errand_makes_has_a_link_for_its_card(tmp_path) -> None:
+    """The card's Open button and the Doc coming up on screen both need the link read out of
+    what docs_create said (errands.LINK)."""
+    from pyxi.companion.errands import LINK
+    from pyxi.connectors.google import GoogleConnector
+
+    g = GoogleConnector(tmp_path / "c", tmp_path / "d")
+
+    async def api(method, url, **kw):
+        return {"documentId": "abc123"}
+
+    g._api = api
+    said = await g.docs_create({"title": "Notes"})
+    assert LINK.findall(said) == [("link", "https://docs.google.com/document/d/abc123/edit")]
