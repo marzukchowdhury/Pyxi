@@ -238,3 +238,19 @@ async def test_with_their_switch_on_nothing_they_say_is_sent(monkeypatch):
     t.on_this_pc = True
     await t.transcribe(b"clip", "auto")
     assert sent == []  # the cloud was reachable, and was not asked
+
+
+async def test_a_cloud_voice_sample_that_fails_says_why_and_a_working_one_clears_it(studio, monkeypatch):
+    # Live, 4 December: every Gemini voice pressed played the same voice of this PC (the key
+    # had no credit left), and the reason sat at the top of the tab, scrolled away.
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    async def no_credit(*a, **k):
+        raise RuntimeError("HTTP 402: Your prepayment credits are depleted.")
+
+    monkeypatch.setattr(studio, "_gemini", no_credit)
+    await studio.preview("gemini", "Puck")
+    assert "Google AI Studio" in (studio.last_error or "") and "On this PC" in studio.last_error
+    # A sample that speaks is not shown an older failure.
+    await studio.preview("kokoro", "af_heart")
+    assert studio.last_error is None

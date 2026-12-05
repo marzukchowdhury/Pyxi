@@ -2704,8 +2704,12 @@ class Brain:
                 f"(notified the user: {result.title}. {result.summary} {result.link or ''})",
             ),
         ]
+        link = result.link
+        if link:  # opened in the account Pyxi made it in, not the browser's first one
+            g = self.connectors.google
+            link = in_account(link, g._saved_email() if g.connected() else None)
         await self._notify(
-            job.id, ok=result.ok, title=result.title, body=result.summary, link=result.link
+            job.id, ok=result.ok, title=result.title, body=result.summary, link=link
         )
         self._announce(job, ok=result.ok, title=result.title, body=result.summary, own_card=True)
 
@@ -5792,6 +5796,7 @@ class Brain:
             )
             if note:
                 return note
+            then = await filework.google_for_next(self, then)
             job = await self.jobs.start(
                 str(args["agent"]),
                 str(args["task"]),

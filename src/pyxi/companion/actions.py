@@ -409,7 +409,10 @@ def in_account(url: str, email: str | None) -> str:
     if host in _NEW_GOOGLE_FILE and parsed.path in ("", "/"):
         url, host = _NEW_GOOGLE_FILE[host], "docs.google.com"
         parsed = urlparse(url)
-    if host not in _GOOGLE_HOSTS or "authuser=" in parsed.query:
+    # A new event's own link is google.com/calendar/event?eid=...: live, 5 December, opened
+    # without the account it was "Could not find the requested event" in the first one.
+    calendar_link = host == "google.com" and parsed.path.startswith("/calendar")
+    if (host not in _GOOGLE_HOSTS and not calendar_link) or "authuser=" in parsed.query:
         return url
     if host == "mail.google.com" and parsed.path in ("", "/"):
         url, parsed = "https://mail.google.com/mail/", urlparse("https://mail.google.com/mail/")

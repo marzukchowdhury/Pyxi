@@ -82,7 +82,9 @@ def test_a_cloud_voice_that_fails_says_why_and_what_to_check():
     assert studio._why(refused) == "its key was turned down"
     assert studio._next("ElevenLabs", refused) == "Check the ElevenLabs key."
     spent = RuntimeError('HTTP 429: {"error": {"message": "Quota exceeded"}}')
-    assert studio._why(spent) == "its allowance is used up" and "pick another voice" in studio._next("Gemini", spent)
+    # Gemini: where the credit goes, or a voice that needs none (live, 4 December).
+    assert studio._why(spent) == "its allowance is used up"
+    assert "Google AI Studio" in studio._next("Gemini", spent) and "On this PC" in studio._next("Gemini", spent)
     offline = httpx.ConnectError("[Errno 11001] getaddrinfo failed")
     assert studio._why(offline) == "it can't be reached"
     assert studio._next("Gemini", offline) == "Check the internet connection."

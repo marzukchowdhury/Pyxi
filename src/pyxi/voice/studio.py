@@ -838,6 +838,10 @@ class VoiceStudio:
         """A voice's sample line, or (``text``) a sentence the app gives, said in that voice
         without changing the setting."""
         said = " ".join(str(text or "").split())[:PREVIEW_MAX]
+        # This sample's own failure, not one left from an earlier line: the panel plays no
+        # other voice in its place, and says why (live, 4 December: every Gemini voice
+        # pressed played the same voice of this PC, because the key had no credit left).
+        self.last_error = None
         if said:
             tone, said = split_tone(said)
             return await self.speak_as(engine, voice, said, tone=tone, speed=speed)
@@ -915,7 +919,9 @@ def _why(exc: Exception) -> str:
 def _next(name: str, exc: Exception) -> str:
     return {
         "key": f"Check the {name} key.",
-        "quota": f"Top up the {name} account, or pick another voice.",
+        "quota": "Add credit to your Google AI Studio account (Billing), or pick a voice On this PC."
+        if name == "Gemini"
+        else f"Top up the {name} account, or pick another voice.",
         "net": "Check the internet connection.",
     }.get(_kind(exc), "Try again in a minute, or pick another voice.")
 

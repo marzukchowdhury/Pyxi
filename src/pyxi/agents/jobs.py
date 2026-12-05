@@ -64,6 +64,9 @@ def _answers_at_once(llm: Any) -> Any:
 class Handoff(BaseModel):
     agent: str
     task: str
+    # What the next teammate works on, known when the first one starts: the Google Doc open
+    # in front for "write an essay below the heading" (Quill drafts, Ledger puts it there).
+    params: dict[str, Any] = {}
 
 
 # ------------------------------------------------------------------ a job's own title
@@ -677,6 +680,11 @@ class JobManager:
                 instruction=job.then.task,
             )
             files, params = self._handed_on(job)
+            for key, value in job.then.params.items():
+                if isinstance(value, list) and isinstance(params.get(key), list):
+                    params[key] = [*params[key], *(v for v in value if v not in params[key])]
+                else:
+                    params[key] = value
             try:
                 await self.start(
                     job.then.agent,
@@ -713,6 +721,12 @@ class JobManager:
             from pyxi.agents.pixel_common import pyxi_folder
 
             return [str(draft)], {"save_in": str(pyxi_folder())}
+        if nxt is not None and nxt.role == "documents" and job.role == "writer" and not job.files:
+            # Quill's draft, whole, for Ledger to put in the document (the context below cuts
+            # it at 4,000 characters).
+            from pyxi.agents.ledger import MATERIAL_EXTS
+
+            return [o for o in job.outputs if Path(o).is_file() and Path(o).suffix.lower() in MATERIAL_EXTS], {}
         document_work = job.role in ("files", "documents") or (job.role == "writer" and job.files)
         if nxt is None or not document_work:
             return [], {}

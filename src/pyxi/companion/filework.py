@@ -114,6 +114,28 @@ def _google_windows(brain: Brain) -> list[tuple[int, str]]:
     return found
 
 
+async def google_for_next(brain: Brain, then: Any) -> Any:
+    """The Google Sheet, Doc or deck in front, for the documents teammate that comes second.
+
+    Live, 5 December: "write a 250 word essay below it" with a Google Doc open. Quill wrote
+    the essay and Ledger, handed only words, asked "Which file?". The file is the one on
+    screen when they asked, so it is found now, while it is still in front."""
+    if then is None or then.params.get("google") or getattr(brain, "registry", None) is None:
+        return then
+    agent = brain.registry.get(then.agent)
+    if agent is None or agent.role != "documents":
+        return then
+    w = brain._ctx.window if getattr(brain, "_ctx", None) else None
+    m = _GOOGLE_TITLE.search(str(getattr(w, "title", "") or ""))
+    if not m:
+        return then
+    ref = {"sheets": "this sheet", "docs": "this doc", "slides": "this deck"}[m.group(1).lower()]
+    link = await _open_google_file(brain, ref)
+    if link and _GOOGLE_LINK.search(link):
+        then.params = {**then.params, "google": [link]}
+    return then
+
+
 async def _open_google_file(brain: Brain, ref: str) -> str:
     """'this sheet', 'Untitled spreadsheet': the Sheet or Doc open in their browser, by its real
     link from the address bar. A name alone fails for a new file (they're all called Untitled:
@@ -457,6 +479,11 @@ _BLANK_ASKED = re.compile(
     r"|\b(?:make|create|get|give|need|want)\b(?: me| us)? (?:an?|one)(?: google)? "
     r"(?:docs?|document|sheets?|spreadsheet|slides|deck|presentation)\b(?! (?:of|with|for|about|that|called|titled))"
 )
+# The file's own name ("a new Google Doc called Meeting Notes"), not a heading's in it.
+_NAMED = re.compile(
+    r"(?i)\b(?:docs?|document|sheets?|spreadsheet|slides|deck|presentation|file)\s+"
+    r"(?:called|named|titled)\s+[\"']?([^\"'.,?!]{1,80})"
+)
 _WORK_ASKED = re.compile(
     r"(?i)\b(make|create|add|write|put|insert|type|fill|draft|build|total|sum|chart|format|list)\b"
 )
@@ -476,9 +503,21 @@ def blank_for_work(url: str, asked: str) -> str | None:
     stopped at "opening a blank Google Doc"). Ledger makes the file, does the work in it and
     puts it on screen, in one call. Their own "open a new doc" opens one as it always did."""
     m = _BLANK_FILE.match(url.strip())
-    if not m or not asked.strip() or _BLANK_ASKED.search(asked) or not _WORK_ASKED.search(asked):
+    if not m or not asked.strip():
         return None
     kind = _BLANK_KIND[(m.group(1) or m.group(2)).lower().rstrip("s")]
+    if named := _NAMED.search(asked):
+        # Live, 5 December: "make a new Google Doc called Meeting Notes" opened docs.new, and
+        # the rename after it failed: Google lets Pyxi rename only the files it made itself.
+        title = named.group(1).strip(" .\"'")[:80]
+        return (
+            f"open_url: not opened. A blank tab would be an Untitled {kind} that Pyxi can't name. "
+            f'Call edit_document now with google ["new {kind}: {title}"] and their request as '
+            "the task: that makes the file under that name in their Drive and opens it. Say "
+            "one short line that names it."
+        )
+    if _BLANK_ASKED.search(asked) or not _WORK_ASKED.search(asked):
+        return None
     return (
         f"open_url: not opened. They asked for work in a Google {kind} file, not for a blank "
         "one, and an empty tab would only leave that work to the mouse. Call edit_document "

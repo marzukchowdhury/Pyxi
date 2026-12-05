@@ -58,6 +58,7 @@ __all__ = ["GoogleDoc", "GoogleSheet", "GoogleSlides", "LedgerError", "run_ledge
 log = logging.getLogger(__name__)
 
 LOCAL_EXTS = {".xlsx", ".xlsm", ".docx", ".pptx"}
+MATERIAL_EXTS = {".md", ".txt"}  # words to put in a document, never a document to change
 
 
 # ============================================================================ Excel
@@ -3249,6 +3250,19 @@ async def _run_ledger(
     # built from nothing, how to make an empty one again.
     sources: dict[int, Any] = {}
     fresh: set[int] = set()
+    # A text file beside the documents (Quill's essay for a Google Doc) is what goes in, not a
+    # file to change. Live, 5 December: "Ledger works on Excel, Word and PowerPoint files,
+    # not .md", and the essay never reached the Doc.
+    to_use: list[str] = []
+    material = [Path(f) for f in files if Path(f).suffix.lower() in MATERIAL_EXTS]
+    if material:
+        files = [f for f in files if Path(f).suffix.lower() not in MATERIAL_EXTS]
+        for m in material:
+            try:
+                text = await asyncio.to_thread(m.read_text, encoding="utf-8")
+            except (OSError, ValueError):
+                raise LedgerError(f"I can't read {m.name}.") from None
+            to_use.append(f"Text to use, from {m.name}:\n{text[:12000]}")
     for f in files:
         sources[len(targets)] = Path(f)
         targets.append(await asyncio.to_thread(open_local, Path(f)))
@@ -3280,6 +3294,8 @@ async def _run_ledger(
     log.info("ledger: opened and read %d file(s) in %.1fs", len(targets), time.perf_counter() - began)
     outline = "\n\n".join(f"# File {i}\n{t.describe()}" for i, t in enumerate(targets))
     prompt = f"Task: {task}\n\n{outline}"
+    if to_use:
+        prompt = "\n\n".join([*to_use, prompt])
     if context:
         prompt = f"Context from your teammates:\n{context[:4000]}\n\n{prompt}"
     system = system_for({t.kind for t in targets}).replace("{name}", name).replace("{persona}", persona)

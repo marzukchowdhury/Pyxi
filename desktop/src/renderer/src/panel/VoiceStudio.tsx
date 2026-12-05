@@ -90,6 +90,12 @@ export function VoiceStudio() {
     if (!preview || !previewToPlay(preview, opened.current, played.current)) return;
     played.current = preview.at;
     player.stop();
+    if (preview.failed) {
+      // That voice could not speak (the note above the voices says why). Another voice
+      // saying its line made every voice sound the same (live, 4 December).
+      setPlaying(null);
+      return;
+    }
     player.enqueue({ b64: preview.audio, text: preview.text, onEnd: () => setPlaying(null) });
   }, [preview]);
   useEffect(() => () => player.stop(), []);
@@ -131,8 +137,6 @@ export function VoiceStudio() {
           </button>
         )}
       </section>
-      {live.error && <div className="studio-note warn">{live.error}</div>}
-
       <div className="segmented">
         {ENGINES.map((e) => (
           <button key={e.id} className={engine === e.id ? "on" : ""} onClick={() => setEngine(e.id)}>
@@ -143,6 +147,8 @@ export function VoiceStudio() {
         ))}
       </div>
       <p className="studio-blurb">{info.blurb}</p>
+      {/* Right above the voices pressed, not at the top of the tab, which is scrolled away. */}
+      {live.error && <div className="studio-note warn">{live.error}</div>}
 
       {!ready && info.site ? (
         <KeyBox engine={engine} name={info.name} site={info.site} />
