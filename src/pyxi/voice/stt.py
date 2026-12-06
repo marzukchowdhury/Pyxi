@@ -208,6 +208,13 @@ def _reasoning(model: str) -> dict[str, object]:
     return {"effort": "minimal"}
 
 
+_SAFETY_BLOCK = re.compile(r"(?i)\bSAFETY\b|content_filter|PROHIBITED_CONTENT|blocked due to safety|BLOCKLIST|SPII")
+
+
+class Blocked(RuntimeError):
+    """The model's safety filter turned the request back."""
+
+
 class CloudEars:
     """Speech to text with a model that listens (Gemini on OpenRouter). In the beta, the beta
     server stands in for OpenRouter, so testers need no key and it counts against their
@@ -258,10 +265,26 @@ class CloudEars:
         )
 
     async def transcribe(self, samples, language: str, hints: list[str] | None = None) -> str:
-        import httpx
+        """What they said. A request the model's safety filter turns back is asked again once
+        without the names from their screen (window titles: a video's or a post's title can
+        carry words the filter stops on), before the PC takes over.
 
+        Live, 6 December: "HTTP 403: Gemini blocked the request: SAFETY" on a question about
+        a football sheet; the PC's model then heard "I want the correct stats" as "I won the
+        correct stats". The words spoken were harmless: what else went with them was not."""
         samples = samples[: MAX_CLOUD_SECONDS * 16000]
         audio = base64.b64encode(await asyncio.to_thread(_wav, samples)).decode()
+        try:
+            return await self._ask(samples, audio, language, hints)
+        except Blocked:
+            if not hints:
+                raise
+            log.warning("cloud listening: the safety filter turned it back; asked again without the names on screen")
+            return await self._ask(samples, audio, language, None)
+
+    async def _ask(self, samples, audio: str, language: str, hints: list[str] | None) -> str:
+        import httpx
+
         body = {
             "model": self.model,
             "temperature": 0,
@@ -295,11 +318,17 @@ class CloudEars:
                 detail = r.json().get("error", {}).get("message", "")
             except (ValueError, AttributeError):
                 detail = r.text
-            raise RuntimeError(f"HTTP {r.status_code}: {str(detail)[:160]}")
+            cls = Blocked if _SAFETY_BLOCK.search(str(detail)) else RuntimeError
+            raise cls(f"HTTP {r.status_code}: {str(detail)[:160]}")
         data = r.json()
         if cost := (data.get("usage") or {}).get("cost"):
             log.info("cloud transcription: %.1fs of audio, $%.5f", len(samples) / 16000, cost)
-        text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        choice = (data.get("choices") or [{}])[0]
+        text = (choice.get("message") or {}).get("content") or ""
+        # Stopped by the filter partway, with a 200: the same as turned back.
+        stop = f"{choice.get('finish_reason') or ''} {choice.get('native_finish_reason') or ''}"
+        if not text.strip() and _SAFETY_BLOCK.search(stop):
+            raise Blocked(f"stopped: {stop.strip()}")
         return _tidy(text)
 
 
