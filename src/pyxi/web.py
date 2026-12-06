@@ -177,13 +177,38 @@ def title_of(page: str, url: str = "") -> str:
     return _text((re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I) or [None, url])[1])
 
 
+_ROW = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.S | re.I)
+_CELL = re.compile(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", re.S | re.I)
+_ROW_MARK = "\x00"  # a table row made into one line: kept whole, however short
+
+
+def _flat_rows(page: str) -> str:
+    """Each table row as one line, its cells joined by " | ". Live, 6 December: a leaderboard
+    held each model's name in a <div> of its own inside the row's first cell, so the page
+    came apart at that <div>, the two-word name was thrown away as a button, and the scores
+    came through without their names: the sheet got "Unnamed model (90.9)" ten times."""
+
+    def one(m: re.Match[str]) -> str:
+        cells = [_text(c) for c in _CELL.findall(m.group(1))]
+        cells = [c for c in cells if c]
+        if len(cells) < 2:
+            return m.group(0)
+        return f"<p>{_ROW_MARK}{html.escape(' | '.join(cells))}</p>"
+
+    return _ROW.sub(one, page)
+
+
 def prose(page: str, max_chars: int = 5000) -> str:
-    """The page's sentences: lines of a few words or more, not menus and buttons."""
+    """The page's sentences: lines of a few words or more, not menus and buttons. A table's
+    rows are kept whole, one line each."""
     body = re.search(r"<(article|main)\b.*?</\1>", page, re.S | re.I)
-    page = _DROP.sub(" ", body.group(0) if body else page)
+    page = _flat_rows(_DROP.sub(" ", body.group(0) if body else page))
     blocks = re.split(r"</?(?:p|div|li|h[1-6]|br|tr|section)\b[^>]*>", page, flags=re.I)
     lines = [_text(b) for b in blocks]
-    return "\n".join(ln for ln in lines if len(ln.split()) >= 6)[:max_chars]
+    kept = [
+        ln.lstrip(_ROW_MARK) for ln in lines if ln.startswith(_ROW_MARK) or len(ln.split()) >= 6
+    ]
+    return "\n".join(ln for ln in kept if ln.strip())[:max_chars]
 
 
 async def read(url: str, max_chars: int = 5000) -> tuple[str, str]:
@@ -209,13 +234,16 @@ def listing(page: str, max_chars: int = 6000) -> str:
     inner = _DROP.sub(" ", page)
     if len(_text(inner)) >= 600:
         page = inner
+    page = _flat_rows(page)  # a row's name stays with its figures
     seen: set[str] = set()
     out: list[str] = []
     size = 0
     for block in _BLOCK.split(page):
         line = _text(block)
+        row = line.startswith(_ROW_MARK)
+        line = line.lstrip(_ROW_MARK).strip()
         key = line.casefold()
-        if not line or len(line) > 300 or key in seen or not re.search(r"[A-Za-z0-9]", line):
+        if not line or len(line) > (600 if row else 300) or key in seen or not re.search(r"[A-Za-z0-9]", line):
             continue
         seen.add(key)
         out.append(line)
