@@ -37,6 +37,15 @@ def _text(v: Any) -> str:
     return str(v if v is not None else "").strip()
 
 
+def number_pattern(column: list[str]) -> str:
+    """Thousands separators, and as many decimals as the figures were given with (up to 4).
+    Live, 6 December: "#,##0.0#" showed a $0.065 price as 0.07 and $1.475 as 1.48."""
+    places = max((len(m.group(1)) for c in column if (m := re.search(r"\.(\d+)\s*$", str(c)))), default=0)
+    if not places:
+        return "#,##0"
+    return "#,##0.0" + "#" * (min(places, 4) - 1)
+
+
 def is_number(v: Any) -> bool:
     return bool(_NUMBER.match(_text(v).replace(" ", "")))
 
@@ -156,8 +165,7 @@ def plan(
                 fmt: dict[str, Any] = {"horizontalAlignment": "RIGHT"}
                 fields = "userEnteredFormat.horizontalAlignment"
                 if look and not _hits(marked, b.top + data[0], b.top + data[-1] + 1, j, j + 1) and not any(_KEEP_LOOK.search(c) for c in column):
-                    whole = all("." not in c for c in column)
-                    fmt["numberFormat"] = {"type": "NUMBER", "pattern": "#,##0" if whole else "#,##0.0#"}
+                    fmt["numberFormat"] = {"type": "NUMBER", "pattern": number_pattern(column)}
                     fields += ",userEnteredFormat.numberFormat"
                 reqs.append(_cells(data_rng, fmt, fields))
                 chars = max(len(c) + (len(c) // 3 if "numberFormat" in fmt else 0) for c in column)

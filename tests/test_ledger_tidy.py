@@ -105,3 +105,13 @@ def test_an_excel_file_gets_the_same_layout(tmp_path: Path) -> None:
     assert ws["B2"].number_format == "#,##0" and ws["B2"].alignment.horizontal == "right"
     assert ws.freeze_panes == "A2"
     assert ws.column_dimensions["E"].width == pytest.approx(tidy.LONG_PX / 7, abs=0.2)
+
+
+def test_prices_keep_the_decimals_they_were_given():
+    from pyxi.agents.ledger_tidy import number_pattern
+
+    # Live, 6 December: $0.065 showed as 0.07 and $1.475 as 1.48.
+    assert number_pattern(["1.475", "0.39", "0.065"]) == "#,##0.0##"
+    assert number_pattern(["93.7", "92.5"]) == "#,##0.0"
+    assert number_pattern(["12", "300"]) == "#,##0"
+    assert number_pattern(["0.123456"]) == "#,##0.0###"
