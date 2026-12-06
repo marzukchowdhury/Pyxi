@@ -6866,9 +6866,10 @@ class Brain:
         fixed = data.get("fixed") or []
         files = [str(f) for f in (fixed or job.outputs)]
         if job.role == "writer" and job.status == "done" and files and all(f.lower().endswith(".md") for f in files):
-            # Quill's working draft is Markdown; they get a Word or plain-text copy under the
-            # draft's own name, which opens on any PC (agents/draft_copy.py).
-            from pyxi.agents.draft_copy import reader_copy
+            # Quill's working draft is Markdown; they get a copy under the draft's own name
+            # that opens on their PC: Word, or a Google Doc when they have no Word app and
+            # Google is connected, or plain text (agents/draft_copy.py).
+            from pyxi.agents.draft_copy import hand_over
             from pyxi.agents.jobs import draft_title
 
             md = Path(files[0])
@@ -6876,12 +6877,15 @@ class Brain:
                 name = draft_title(md.read_text(encoding="utf-8"), job.task)
             except OSError:
                 name = "Draft"
-            files = [str(await asyncio.to_thread(reader_copy, md, name))]
+            files, draft_doc = await hand_over(md, name, getattr(self.connectors, "google", None))
+        else:
+            draft_doc = ""
         retry = ""  # what Try again on the card would run (only for a job that did nothing)
         # A Google file Ledger edited: its address is a button on the notice, not part of the
         # sentence. Live, the address in the sentence made the notice "too long", so the same
         # words came up a second time on a card beside it.
         link = data.get("link") if job.role in specialists.ROLES else None
+        link = draft_doc or link
         if not link and job.role == "browser" and job.status == "done" and getattr(job, "last_url", ""):
             # Where Scout ended up, as a button: "which seats are free?" is answered, and the
             # seat map is one press away. Live: the result was read out with no way to get there.
@@ -6953,6 +6957,8 @@ class Brain:
             body = clip(" ".join(whole_sentences(shown)[:2]), 320) if shown.strip() else "Done."
             if job.role == "writer":
                 title, body = "Your draft is ready", clip(job.summary or "", 220)
+                if draft_doc:
+                    body = clip(f"It's a new Google Doc in your Drive. {job.summary or ''}", 220)
             elif job.role == "documents" and data.get("slides"):
                 title = "Your deck is ready"  # a deck Ledger built (agents/deck_build.py)
             actions = (["open"] if files else []) + (

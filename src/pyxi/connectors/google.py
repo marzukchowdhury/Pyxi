@@ -772,6 +772,34 @@ class GoogleConnector(Connector):
             raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
         return r.content
 
+    async def docx_to_doc(self, path: Path | str, title: str) -> str:
+        """A Word file uploaded to Drive as a new Google Doc (Google converts it, keeping its
+        headings, lists and bold). Returns the Doc's link. drive.file covers it: the Doc is
+        one Pyxi made."""
+        import json as _json
+
+        data = Path(path).read_bytes()
+        boundary = "pyxi" + uuid.uuid4().hex
+        meta = _json.dumps({"name": title, "mimeType": "application/vnd.google-apps.document"})
+        body = (
+            f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n"
+            f"--{boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n"
+        ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        headers = {
+            "Authorization": f"Bearer {await self._token()}",
+            "Content-Type": f"multipart/related; boundary={boundary}",
+        }
+        r = await self._client().request(
+            "POST",
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={"uploadType": "multipart", "fields": "id"},
+            headers=headers,
+            content=body,
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
+        return f"https://docs.google.com/document/d/{r.json()['id']}/edit"
+
     # ------------------------------------------------------------------ gmail
     async def _now(self) -> datetime:
         return datetime.now(zone(await self.time_zone()))

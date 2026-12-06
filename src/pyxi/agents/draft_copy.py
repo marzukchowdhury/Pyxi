@@ -13,6 +13,7 @@ import logging
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +95,28 @@ def _docx(md: str, path: Path) -> None:
         else:
             runs(doc.add_paragraph(), line.strip())
     doc.save(str(path))
+
+
+async def hand_over(md_path: Path, title: str, google: Any = None) -> tuple[list[str], str]:
+    """(the files for the card, a link for it). A PC with an app for Word documents gets the
+    Word copy. One without, with Google connected, gets the draft as a new Google Doc in their
+    Drive (opened in the browser, where they already work), and the plain-text copy kept on
+    the PC. Otherwise the plain-text copy alone."""
+    import asyncio
+
+    word_app = await asyncio.to_thread(can_open, ".docx")
+    if word_app:
+        return [str(await asyncio.to_thread(reader_copy, md_path, title, word=True))], ""
+    if google is not None and google.connected() and not getattr(google, "expired", False):
+        try:
+            docx = await asyncio.to_thread(reader_copy, md_path, title, word=True)
+            if docx.suffix == ".docx":
+                link = await google.docx_to_doc(docx, title)
+                txt = await asyncio.to_thread(reader_copy, md_path, title, word=False)
+                return [str(txt)], link
+        except Exception as exc:
+            log.info("draft copy: no Google Doc (%s); the text copy instead", type(exc).__name__)
+    return [str(await asyncio.to_thread(reader_copy, md_path, title, word=False))], ""
 
 
 def reader_copy(md_path: Path, title: str, *, word: bool | None = None) -> Path:
