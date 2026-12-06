@@ -803,11 +803,23 @@ class JobManager:
 
         controls = RunControls(confirm_policy="ask", confirm_handler=confirm, ask_handler=ask)
         controls.want_frames = True
+        # After a click they approved (the send, the booking): the screens and tool reports
+        # that follow, to check the result against the page itself (sent_check.py).
+        after: dict[str, Any] = {"approved": False, "screens": [], "reports": []}
 
         async def relay(event: AgentEvent) -> None:
             if event.type == "frame":
                 await self.hub.emit("job_frame", job_id=job.id, image=event.data["image"])
                 return
+            try:
+                if event.type == "warning" and str(event.data.get("message") or "").startswith("Approved:"):
+                    after.update(approved=True, screens=[], reports=[])
+                elif after["approved"] and event.type == "observation" and event.data.get("screenshot"):
+                    after["screens"].append(Path(str(event.data["screenshot"])))
+                elif after["approved"] and event.type == "action":
+                    after["reports"].append(str(event.data.get("message") or ""))
+            except Exception:
+                pass  # only the check after the run depends on it
             if event.type == "run_started":
                 job.run_id = event.run_id
             if event.type == "observation":
@@ -841,6 +853,18 @@ class JobManager:
             if booking or checkin
             else honest_result(result.summary, result.success)
         )
+        data = dict(result.data or {})
+        if not found and after["approved"] and result.status.value != "stopped":
+            from pyxi.agents.sent_check import went_in
+
+            if said := await went_in(after["screens"], after["reports"]):
+                log.info("job %s: the page confirmed the approved send; the model said it failed", job.id)
+                found = True
+                data.update(requested=True, booked=False, confirmation=said)
+                summary = (
+                    f"It went in. After the send you approved, the page said: \"{said}\". "
+                    "They will contact you to confirm. Don't send it again, or it goes in twice."
+                )
         extra = 0.0
         if not found and not (booking or checkin) and result.status.value != "stopped":
             # A site that shut this browser out (its bot check, a refused connection) is not
@@ -854,7 +878,7 @@ class JobManager:
                 job.last_url = ""  # the page it stopped on is the one that shut it out
             else:
                 summary = (summary or "").rstrip() + own_tab_hint(summary)
-        job.run_id, job.summary, job.data = result.run_id, summary, result.data
+        job.run_id, job.summary, job.data = result.run_id, summary, data
         job.outputs, job.cost_usd, job.steps = result.outputs, result.usage.cost_usd + extra, result.steps
         job.status = "done" if found else ("stopped" if result.status.value == "stopped" else "failed")
 

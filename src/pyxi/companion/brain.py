@@ -1845,6 +1845,28 @@ class Brain:
                     f"turn took in outside content ({', '.join(read)}) and a formula from there "
                     "is never run. Tell them so in one short line."
                 )
+        google = self.connectors.google
+        kind = re.search(r" - Google (Sheets|Docs)\b", title)
+        if kind and rows and google.connected() and not getattr(google, "expired", False):
+            # A Google Sheet or Doc in front goes in through Google itself, never a paste.
+            # Live, 6 December: "make a sample" in a new Google Sheet was pasted, missed the
+            # grid, and Pyxi asked them to click A1. Ledger writes it in a few seconds, lays it
+            # out, and needs no cursor.
+            from pyxi.companion import filework
+
+            if kind.group(1) == "Sheets":
+                which = "this sheet"
+                task = (
+                    "Put this table into the open tab exactly as given, from A1 if the tab is "
+                    "empty, else below what is there with one blank row between (a cell that "
+                    f"starts with = is a formula): {json.dumps(rows, ensure_ascii=False)}"
+                )
+            else:
+                which = "this doc"
+                task = f"Add this as a table at the end of the document, exactly as given: {json.dumps(rows, ensure_ascii=False)}"
+            said = await filework.handle(self, "edit_document", {"google": [which], "task": task})
+            if said and not said.startswith("edit_document:"):
+                return said + (f" {changed}" if changed else "")
         try:
             clip = table_clip(rows, bordered=not looks_like_a_sheet(title))
             message = clip_message(clip)
@@ -6851,6 +6873,17 @@ class Brain:
                 or (job.summary or "Done.")[:220]
             )
             actions = ["calendar"]
+        elif job.status == "done" and data.get("requested"):
+            # A request form (a clinic that calls back), not a booking: it went in, but
+            # nothing is fixed until they confirm. Said so, and not to send it twice.
+            what = str(data.get("what") or "")
+            title = (f"Request sent: {what}" if what else "Your request went in")[:70]
+            said = str(data.get("confirmation") or "")
+            body = (
+                (f'The page said: "{said}" ' if said else "")
+                + "They will contact you to confirm. No need to send it again."
+            )[:240]
+            actions = []
         elif job.status == "done" and fixed:
             names = ", ".join(Path(f).name for f in fixed)
             n = int(data.get("count") or len(data.get("changes") or []))

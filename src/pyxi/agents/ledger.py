@@ -367,6 +367,50 @@ class Workbook(WorkbookExtras):
             return fn(op)
         finally:
             self._edits += 1  # what LibreOffice worked out was for the workbook before this
+            try:
+                self._note_for_tidy(op)
+            except Exception:
+                pass  # only the layout afterwards depends on it
+
+    def _note_for_tidy(self, op: dict[str, Any]) -> None:
+        """As GoogleSheet._note_for_tidy: the tabs this job filled, and what it styled itself."""
+        name = str(op.get("op") or "")
+        if (name not in _FILLS and name not in _STYLES) or (name == "add_sheet" and not op.get("rows")):
+            return
+        if not hasattr(self, "filled"):
+            self.filled, self.styled, self.formatted, self.unplaced = {}, {}, {}, set()
+        title = str(op.get("name")) if name == "add_sheet" else self.sheet(op.get("sheet")).title
+        if name in _STYLES:
+            self.styled.setdefault(title, set()).add(name)
+            if name == "format":
+                from pyxi.agents.ledger_tidy import box
+
+                where = box(str(op.get("range") or op.get("cell") or ""))
+                if where is None:
+                    self.unplaced.add(title)
+                else:
+                    self.formatted.setdefault(title, []).append(where)
+        else:
+            self.filled[title] = self.filled.get(title, 0) + _filled_by(name, op)
+
+    def tidy(self) -> list[str]:
+        """Every tab this job wrote a table into, laid out before the file is saved."""
+        from pyxi.agents import ledger_tidy
+
+        done = []
+        for title, count in (getattr(self, "filled", None) or {}).items():
+            if count < 4 or title not in self.wb.sheetnames:
+                continue
+            styled = set(self.styled.get(title) or set())
+            if title not in self.unplaced:
+                styled.discard("format")
+            try:
+                ledger_tidy.lay_out(self.wb[title], styled=styled, formatted=self.formatted.get(title))
+                done.append(title)
+            except Exception as exc:
+                log.info("ledger: laying out %s failed: %s", title, type(exc).__name__)
+        self.filled = {}
+        return done
 
     def op_set_cells(self, op: dict[str, Any]) -> str:
         ws = self.sheet(op.get("sheet"))
@@ -1421,6 +1465,22 @@ _NEEDS_TABS = frozenset({"move_chart", "delete_chart", "edit_chart", "delete_she
 # After one of these the tabs are read again before the next edit, whatever it is: the tab an
 # edit means when it names none may have a new name, or be gone.
 _RESHAPES = frozenset({"rename_sheet", "delete_sheet", "duplicate_sheet", "raw"})
+# Edits that put a table's cells in (laid out afterwards, ledger_tidy.py), and the styling
+# the model can give a tab itself, which that layout then leaves alone.
+_FILLS = frozenset({"set_cells", "append_row", "add_column", "add_sheet", "totals_row", "copy"})
+_STYLES = frozenset({"format", "resize", "freeze", "banding", "make_table", "merge"})
+
+
+def _filled_by(name: str, op: dict[str, Any]) -> int:
+    """How much of a table an edit wrote, toward the four cells that get a tab laid out. A row
+    or a column added to a table that was there before counts as one: their own sheet, styled
+    their way, isn't restyled because a totals row went under it."""
+    if name == "set_cells":
+        return len(op.get("cells") or {})
+    if name in {"append_row", "add_column", "totals_row"}:
+        return 1
+    rows = op.get("rows") or op.get("values") or [1, 1, 1, 1]
+    return max(4, len(rows))
 # Edits that change the list of charts (or a tab's look), and none of the cells.
 _NO_CELLS = frozenset(
     {
@@ -1500,6 +1560,73 @@ class GoogleSheet(SheetExtras):
         # cells each covers and its title. And whether one was moved or removed since.
         self.drawn: dict[str, list[tuple[tuple[int, int, int, int], str]]] = {}
         self.charts_moved = False
+        # For the layout after a job (ledger_tidy.py): the tabs it wrote a table into, and
+        # the kinds of styling the model gave each tab itself, which the layout leaves be.
+        self.filled: dict[str, int] = {}
+        self.styled: dict[str, set[str]] = {}
+        self.formatted: dict[str, list[tuple[int, int, int, int]]] = {}  # the cells it styled
+        self.unplaced: set[str] = set()  # tabs styled where it couldn't be told
+
+    def _note_for_tidy(self, op: dict[str, Any]) -> None:
+        name = str(op.get("op") or "")
+        if (name not in _FILLS and name not in _STYLES) or (name == "add_sheet" and not op.get("rows")):
+            return
+        titles = [op.get("name")] if name == "add_sheet" else self._works_on(op)
+        for t in titles:
+            title = self._title(t) if t else None
+            if not title:
+                continue
+            if name in _STYLES:
+                self.styled.setdefault(title, set()).add(name)
+                if name == "format":
+                    from pyxi.agents.ledger_tidy import box
+
+                    where = box(str(op.get("range") or op.get("cell") or ""))
+                    if where is None:
+                        self.unplaced.add(title)  # styled somewhere: the layout keeps off its looks
+                    else:
+                        self.formatted.setdefault(title, []).append(where)
+            else:
+                self.filled[title] = self.filled.get(title, 0) + _filled_by(name, op)
+
+    async def tidy(self) -> list[str]:
+        """Lay out every tab this job wrote a table into (four cells or more), as one batch
+        per tab. Returns the tabs laid out. Never fails the job: a layout that won't go in
+        leaves the cells as they are."""
+        from pyxi.agents import ledger_tidy
+
+        done = []
+        for title, count in self.filled.items():
+            if count < 4:
+                continue
+            try:
+                def known(name: str) -> dict | None:
+                    return next(
+                        (s["properties"] for s in self.meta.get("sheets", []) if s["properties"]["title"] == name),
+                        None,
+                    )
+
+                props = known(title)
+                if props is None:  # a tab this job added: the tabs again, once
+                    await self._tabs()
+                    props = known(title)
+                if props is None:
+                    continue
+                values = await self.google.sheets_values(self.id, f"{a1_tab(title)}!A1:Z300")
+                frozen = int((props.get("gridProperties") or {}).get("frozenRowCount") or 0)
+                styled = set(self.styled.get(title) or set())
+                if title not in self.unplaced:
+                    styled.discard("format")  # where it was is known: only those cells are kept
+                reqs = ledger_tidy.plan(
+                    values, props["sheetId"], styled=styled, formatted=self.formatted.get(title), frozen=frozen
+                )
+                if reqs:
+                    await self.google.sheets_batch(self.id, reqs)
+                    done.append(title)
+            except Exception as exc:
+                log.info("ledger: laying out %s failed: %s", title, type(exc).__name__)
+        self.filled = {}
+        return done
 
     async def load(self) -> None:
         """The tabs, their charts, and the top of the first six tabs (plus the open one and any
@@ -1815,6 +1942,10 @@ class GoogleSheet(SheetExtras):
     def _mark(self, op: dict[str, Any]) -> None:
         """What an edit that just ran (or died part-way) leaves to be read again."""
         name = str(op.get("op") or "")
+        try:
+            self._note_for_tidy(op)
+        except Exception:
+            pass  # only the layout afterwards depends on it
         self.stale = True
         if name in _RESHAPES:
             self.reread = self.tabs_stale = True
@@ -3638,6 +3769,11 @@ async def _run_ledger(
         if i in sources:
             await clean(i)
         t = targets[i]
+        if hasattr(t, "tidy") and getattr(t, "filled", None):
+            # A table that went into a sheet is laid out before it is saved (ledger_tidy.py).
+            if progress:
+                await progress("laying out the sheet")
+            await (t.tidy() if asyncio.iscoroutinefunction(t.tidy) else asyncio.to_thread(t.tidy))
         if getattr(t, "live", False):
             result.live.append(t.title)  # changed where it's open; saving is theirs to do
         elif in_place and backups is not None and i in sources and i not in fresh:

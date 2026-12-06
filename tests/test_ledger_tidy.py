@@ -1,0 +1,107 @@
+"""Whatever Pyxi puts in a sheet is laid out at once (agents/ledger_tidy.py), and a table for a
+Google Sheet on screen goes in through Google, never a paste that can miss the grid."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pyxi.agents import ledger_tidy as tidy
+
+STATS = [
+    ["Player", "Club apps", "Club goals", "Career assists", "Notes"],
+    ["Lionel Messi", "1011", "822", "409", "Assists per MessiStats; o1000goals.com gives 350 for the same span"],
+    ["Cristiano Ronaldo", "1113", "842", "306", "Assists per o1000goals.com"],
+    [],
+    ["Comparison"],
+    ["Metric", "Messi", "Ronaldo", "Difference"],
+    ["Club goals", "822", "842", "-20"],
+    ["Share", "48.9%", "51.1%", "-2.2%"],
+    [],
+    ["Sources: Wikipedia (Lionel Messi, Cristiano Ronaldo), MessiStats, o1000goals.com, and a long tail of sites"],
+]
+
+
+def _formats(reqs: list[dict[str, Any]]) -> list[tuple[dict[str, int], dict[str, Any]]]:
+    return [(r["repeatCell"]["range"], r["repeatCell"]["cell"]["userEnteredFormat"]) for r in reqs if "repeatCell" in r]
+
+
+def _at(reqs: list[dict[str, Any]], row: int, col: int) -> dict[str, Any]:
+    """Everything the requests set on one cell, later ones over earlier ones."""
+    out: dict[str, Any] = {}
+    for rng, fmt in _formats(reqs):
+        if rng["startRowIndex"] <= row < rng["endRowIndex"] and rng["startColumnIndex"] <= col < rng["endColumnIndex"]:
+            out.update(fmt)
+    return out
+
+
+def _widths(reqs: list[dict[str, Any]]) -> dict[int, int]:
+    return {
+        r["updateDimensionProperties"]["range"]["startIndex"]: r["updateDimensionProperties"]["properties"]["pixelSize"]
+        for r in reqs
+        if "updateDimensionProperties" in r
+    }
+
+
+def test_tables_titles_and_sources_are_found() -> None:
+    found = tidy.blocks(STATS)
+    assert [(b.top, b.bottom) for b in found] == [(0, 3), (4, 8), (9, 10)]
+
+
+def test_a_table_gets_a_header_numbers_and_short_rows() -> None:
+    reqs = tidy.plan(STATS, 7)
+    head = _at(reqs, 0, 1)
+    assert head["textFormat"]["bold"] and head["backgroundColor"] == tidy.HEADER_FILL and head["wrapStrategy"] == "WRAP"
+    figure = _at(reqs, 1, 1)
+    assert figure["horizontalAlignment"] == "RIGHT" and figure["numberFormat"]["pattern"] == "#,##0"
+    assert figure["verticalAlignment"] == "MIDDLE"
+    # Percentages keep the look they were given: right-aligned, no number format put on them.
+    share = _at(reqs, 7, 1)
+    assert share["horizontalAlignment"] == "RIGHT" and "numberFormat" not in share
+    # The long notes wrap at a set width; the rest are as wide as their cells.
+    assert _at(reqs, 1, 4)["wrapStrategy"] == "WRAP"
+    widths = _widths(reqs)
+    assert widths[4] == tidy.LONG_PX and widths[0] < 200 and widths[1] < 120
+    # "Comparison" is a title; the sources line is small and grey, and never sizes column A.
+    assert _at(reqs, 4, 0)["textFormat"]["bold"]
+    assert _at(reqs, 9, 0)["textFormat"]["italic"] and _at(reqs, 9, 0)["wrapStrategy"] == "OVERFLOW_CELL"
+    # The top row is frozen, and row heights are fitted after the widths are set.
+    assert any("updateSheetProperties" in r for r in reqs)
+    kinds = ["rows" if r.get("autoResizeDimensions", {}).get("dimensions", {}).get("dimension") == "ROWS" else "width" if "updateDimensionProperties" in r else "" for r in reqs]
+    assert kinds.index("rows") > max(i for i, k in enumerate(kinds) if k == "width")
+
+
+def test_what_the_model_styled_itself_is_left_alone() -> None:
+    # It made its own header (A1:E1) and set its own widths: no fill over it, no widths.
+    reqs = tidy.plan(STATS, 7, styled={"resize"}, formatted=[tidy.box("A1:E1")])
+    head = _at(reqs, 0, 1)
+    assert "backgroundColor" not in head and head["wrapStrategy"] == "WRAP"  # still wrapped
+    assert _at(reqs, 1, 1)["numberFormat"]["pattern"] == "#,##0"  # its figures still formatted
+    assert _widths(reqs) == {}
+    # Already frozen: left as it is.
+    assert not any("updateSheetProperties" in r for r in tidy.plan(STATS, 7, frozen=1))
+
+
+def test_a_range_reads_as_rows_and_columns() -> None:
+    assert tidy.box("A1:E1") == (0, 1, 0, 5)
+    assert tidy.box("'Sheet 1'!B3") == (2, 3, 1, 2)
+    assert tidy.box("not a range") is None
+
+
+def test_an_excel_file_gets_the_same_layout(tmp_path: Path) -> None:
+    from openpyxl import Workbook, load_workbook
+
+    wb = Workbook()
+    ws = wb.active
+    for row in STATS:
+        ws.append([int(c) if c.lstrip("-").isdigit() else c for c in row] if row else [None])
+    ws["D7"] = "=B7-C7"
+    assert tidy.lay_out(ws) > 0
+    wb.save(tmp_path / "t.xlsx")
+    ws = load_workbook(tmp_path / "t.xlsx").active
+    assert ws["A1"].font.bold and ws["A1"].fill.fgColor.rgb.endswith("E8EDF7")
+    assert ws["B2"].number_format == "#,##0" and ws["B2"].alignment.horizontal == "right"
+    assert ws.freeze_panes == "A2"
+    assert ws.column_dimensions["E"].width == pytest.approx(tidy.LONG_PX / 7, abs=0.2)
