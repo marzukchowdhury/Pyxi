@@ -354,6 +354,46 @@ _ASKS_FIGURE = re.compile(
 )
 _RESULT_URL = re.compile(r"(?m)^- .*\) (https?://\S+)$")
 SEARCH_READ_S = 5.0  # how long the first results are given to be read with the search
+# A list or a ranking of things with figures: the table on a page is the answer.
+_ASKS_TABLE = re.compile(
+    r"(?i)\b(top \d+|top (?:five|ten|twenty|fifty|hundred)|leaderboards?|rankings?|ranked|benchmarks?|"
+    r"compar(?:e|ison|ing)|\bvs\.?|versus|table of|list of|all the \w+|data (?:on|of|for|about)|"
+    r"statistics|stats|specs|specifications|standings|league table|"
+    r"(?:biggest|largest|richest|tallest|fastest|highest|lowest|cheapest|most \w+|best[- ]selling)"
+    r" \w+(?: \w+)? (?:in|of|by|on)|by (?:revenue|population|sales|market cap|gdp|price|score|size))\b"
+)
+
+
+def table_rows(text: str) -> list[str]:
+    """The lines of a read page that are table rows (web.py writes a row as cells joined by
+    " | "), header included."""
+    return [ln for ln in text.splitlines() if ln.count(" | ") >= 2]
+
+
+async def _tables(urls: list[str], *, fetch: Any = None) -> tuple[str, str]:
+    """The first results' pages read together; the one with the most table rows, as rows.
+
+    Live, 6 December: "detailed data on the top 10 AI models" was searched, no page was read,
+    and the sheet went to Ledger with no figures at all: ten rows of "not stated in the
+    sources". The leaderboard's own page held every model, score and price as a table."""
+
+    async def one(url: str) -> tuple[str, str]:
+        try:
+            return url, await asyncio.wait_for(read(url, fetch=fetch), SEARCH_READ_S + 3)
+        except Exception:
+            return url, ""
+
+    got = await asyncio.gather(*(one(u) for u in urls))
+    best = max(got, key=lambda g: len(table_rows(g[1])))
+    rows = table_rows(best[1])
+    if len(rows) < 4:
+        return best[0], ""
+    return best[0], (
+        f"\n\nThe table on a first result's page, read for you now ({best[0]}), one row a line, "
+        f"cells split by |:\n" + "\n".join(rows)[:7000] + "\n(These are the figures: a sheet or "
+        "doc gets them written out in its task, row by row, with this page as the source. Never "
+        "a row left blank or 'not stated' when it is here. Don't search again for this.)"
+    )
 
 
 async def search_and_read(brain: Any, query: str, found: str, *, city: str = "", fetch: Any = None) -> str:
@@ -383,7 +423,17 @@ async def search_and_read(brain: Any, query: str, found: str, *, city: str = "",
                 "the other. Every figure goes to the teammate in the task, with its source; none "
                 "of these is 'not found'. Don't search again for what is here.)"
             )
-    urls = [u for u in _RESULT_URL.findall(found) if not re.search(r"(?i)youtube\.com|facebook\.com|reddit\.com|\.pdf$", u)][:2]
+    every = [u for u in _RESULT_URL.findall(found) if not re.search(r"(?i)youtube\.com|facebook\.com|reddit\.com|\.pdf$", u)]
+    urls = every[:2]
+    # The web results, not the news above them: a ranking's table is on a list page, not in
+    # an article. Live: "biggest companies by revenue" read three news stories and no table.
+    web_part = found.split("\nWeb:\n", 1)[1] if "\nWeb:\n" in found else found
+    listed = [u for u in _RESULT_URL.findall(web_part) if u in every] or every
+    if _ASKS_TABLE.search(asked) and listed:
+        where, rows = await _tables(listed[:3], fetch=fetch)
+        if rows:
+            record(brain, where, rows)
+            return found + rows
     if not _ASKS_FIGURE.search(asked) or not urls:
         return found
 

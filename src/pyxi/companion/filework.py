@@ -592,6 +592,41 @@ _EDIT_ASKED = re.compile(
 )
 
 
+_SITE = re.compile(r"(?i)\b(?:https?://)?((?:[a-z0-9-]+\.)+(?:com|ai|org|net|io|co|dev|info|gov|edu))\b")
+_FIGURE = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?![\w])")
+_FROM_THE_WEB = re.compile(
+    r"(?i)\b(?:from|per|according to|based on|using) (?:these |the |this )?(?:sources?|sites?|websites?|pages?)\b|"
+    r"\bsources?\b|\bleaderboard|\brankings?\b|\bstandings\b|\bas of \d|\b(?:from|per|according to|on) [\w-]+\.(?:com|ai|org|net|io)\b"
+)
+
+
+def _no_figures_from_the_web(brain: Brain, task: str) -> str | None:
+    """A sheet or doc of figures from websites, with the figures left out of the task: sent
+    back once a turn to read the page first. Ledger can't search or open pages.
+
+    Live, 6 December: "detailed data on the top 10 AI models". One search, no page read, and
+    a task naming four leaderboards with not one score or price in it. Ledger left every
+    figure blank, wrote "not stated in the sources provided" in ten rows, and four rows had
+    no model at all."""
+    sites = [m.group(1) for m in _SITE.finditer(task) if not m.group(1).lower().startswith("docs.google")]
+    if not sites or not _FROM_THE_WEB.search(task):
+        return None
+    figures = [f for f in _FIGURE.findall(task) if not re.fullmatch(r"(?:19|20)\d\d|[0-3]?\d", f)]
+    if len(figures) >= 8:
+        return None
+    calls = getattr(brain, "_calls", None)
+    if calls is not None and getattr(brain, "_figures_sent_back", None) is calls:
+        return None  # said once this turn: it goes ahead as it is
+    brain._figures_sent_back = calls
+    return (
+        "edit_document: not started. Ledger can't search or open pages, and this task names "
+        f"{', '.join(dict.fromkeys(sites))} without their figures, so every cell would be blank. "
+        f"read_page the source's own list now ({sites[0]}), then call edit_document again with "
+        "each row and its figures written out in task. Rows you can't fill from what you read "
+        "are left out, never written as blank rows. No new line of your own first."
+    )
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name == "convert_files":
         op = str(args.get("operation") or "")
@@ -674,6 +709,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             return note
         if not task:
             return "edit_document: say what to change."
+        if note := _no_figures_from_the_web(brain, task):
+            return note
         if missing:
             return (
                 f"edit_document: I can't find {', '.join(Path(f).name for f in missing)}. Find the "

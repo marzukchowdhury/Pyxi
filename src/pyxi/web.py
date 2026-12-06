@@ -195,7 +195,38 @@ def _flat_rows(page: str) -> str:
             return m.group(0)
         return f"<p>{_ROW_MARK}{html.escape(' | '.join(cells))}</p>"
 
-    return _ROW.sub(one, page)
+    return _ROW.sub(one, _join_side_by_side(page))
+
+
+_TABLE = re.compile(r"<table\b.*?</table>", re.S | re.I)
+
+
+def _join_side_by_side(page: str) -> str:
+    """Two tables drawn as one: a narrow table of names right beside a table of figures with
+    the same number of rows, made into one table, row by row. Live, 6 December: ESPN's
+    league standings came through as "13 | 9 | 3 | 1 | 20 | 10 | +10 | 30" with no team: the
+    teams are a one-column table of their own, the figures the table beside it (sports and
+    finance sites often split a table so its names stay put while the figures scroll)."""
+    tables = list(_TABLE.finditer(page))
+    if len(tables) < 2:
+        return page
+    out, pos, i = [], 0, 0
+    while i < len(tables) - 1:
+        a, b = tables[i], tables[i + 1]
+        gap = page[a.end() : b.start()]
+        left, right = _ROW.findall(a.group(0)), _ROW.findall(b.group(0))
+        if (
+            len(gap) < 3000
+            and len(_text(gap)) < 40
+            and len(left) == len(right) >= 3
+            and max(len(_CELL.findall(r)) for r in left) <= 2
+        ):
+            out += [page[pos : a.start()], "<table>", *(f"<tr>{x}{y}</tr>" for x, y in zip(left, right, strict=True)), "</table>"]
+            pos, i = b.end(), i + 2
+        else:
+            i += 1
+    out.append(page[pos:])
+    return "".join(out)
 
 
 def prose(page: str, max_chars: int = 5000) -> str:
