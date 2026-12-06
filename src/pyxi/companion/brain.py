@@ -1812,6 +1812,28 @@ class Brain:
             return windows.foreground() == target
         return True
 
+    def _front_title(self) -> str:
+        """The title of the window they were working in (where a paste would go)."""
+        target = self._paste_target()
+        title = ""
+        if target and windows.available():
+            title = next((t for h, t, _ in windows.open_windows() if h == target), "")
+        if not title and self._ctx:
+            title = self._ctx.window.title or ""
+        return title
+
+    def _google_ready(self) -> bool:
+        google = self.connectors.google
+        return bool(google.connected()) and not getattr(google, "expired", False)
+
+    def _google_in_front(self) -> str | None:
+        """ "this sheet" or "this doc" when a Google Sheet or Doc is the window they were in
+        and Google is connected, else None."""
+        kind = re.search(r" - Google (Sheets|Docs)\b", self._front_title())
+        if not kind or not self._google_ready():
+            return None
+        return "this sheet" if kind.group(1) == "Sheets" else "this doc"
+
     async def _paste_table(self, args: dict[str, Any]) -> str | None:
         """A whole table into whatever is open in front of them, at the cursor or selected
         cell, in one paste: any app, any browser tab, any account. (Seen in a competitor's demo:
@@ -1827,11 +1849,7 @@ class Brain:
         )
 
         target = self._paste_target()
-        title = ""
-        if target and windows.available():
-            title = next((t for h, t, _ in windows.open_windows() if h == target), "")
-        if not title and self._ctx:
-            title = self._ctx.window.title or ""
+        title = self._front_title()
         rows, changed = args.get("rows"), ""
         read = sorted({label for label, _ in getattr(self, "_turn_reads", [])})
         if read:
@@ -1845,9 +1863,8 @@ class Brain:
                     f"turn took in outside content ({', '.join(read)}) and a formula from there "
                     "is never run. Tell them so in one short line."
                 )
-        google = self.connectors.google
         kind = re.search(r" - Google (Sheets|Docs)\b", title)
-        if kind and rows and google.connected() and not getattr(google, "expired", False):
+        if kind and rows and self._google_ready():
             # A Google Sheet or Doc in front goes in through Google itself, never a paste.
             # Live, 6 December: "make a sample" in a new Google Sheet was pasted, missed the
             # grid, and Pyxi asked them to click A1. Ledger writes it in a few seconds, lays it
@@ -5817,6 +5834,17 @@ class Brain:
             # The teammate after this one (then_agent), or the call sent back once when the
             # line being said promises one and the call names none (companion/filework.py).
             starting = self.registry.get(str(args["agent"]))
+            if (
+                starting is not None
+                and starting.role == "documents"
+                and not files
+                and not args.get("then_agent")
+                and (which := self._google_in_front())
+            ):
+                # Ledger handed a job in words while a Google Sheet or Doc is in front: that
+                # file is the one. Live, 6 December: "add the top 50 AI models" with the sheet
+                # open went to Ledger with no file, and it asked "Which file?" and stopped.
+                return await filework.handle(self, "edit_document", {"google": [which], "task": str(args["task"])})
             then, note = filework.handoff(
                 self, "delegate", starting.name if starting else str(args["agent"]), args
             )
