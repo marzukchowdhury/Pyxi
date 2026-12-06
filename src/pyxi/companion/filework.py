@@ -593,11 +593,55 @@ _EDIT_ASKED = re.compile(
 
 
 _SITE = re.compile(r"(?i)\b(?:https?://)?((?:[a-z0-9-]+\.)+(?:com|ai|org|net|io|co|dev|info|gov|edu))\b")
+# A source named, not addressed: "use the club tables from Wikipedia", "per ESPN's standings".
+_NAMED_SOURCE = re.compile(
+    r"\b(?:from|per|according to|via|using|off|on)\s+(?:the\s+)?"
+    r"(Wikipedia|[A-Z][\w&.-]+(?:\s[A-Z][\w&.-]+)?)(?:'s)?\s+"
+    r"(?:tables?|pages?|site|website|list|data|figures|stats|statistics|leaderboard|rankings|article|standings)\b"
+    r"|\b(?:from|per|according to|via|on)\s+(Wikipedia)\b"
+)
 _FIGURE = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?![\w])")
 _FROM_THE_WEB = re.compile(
     r"(?i)\b(?:from|per|according to|based on|using) (?:these |the |this )?(?:sources?|sites?|websites?|pages?)\b|"
     r"\bsources?\b|\bleaderboard|\brankings?\b|\bstandings\b|\bas of \d|\b(?:from|per|according to|on) [\w-]+\.(?:com|ai|org|net|io)\b"
 )
+
+
+SOURCES_CHARS = 48000  # two players' whole careers on Wikipedia: about 34,000
+
+
+_ADDS_CONTENT = re.compile(
+    r"(?i)\b(?:add|adds|adding|fill|build|create|write|put|insert|paste|table|list|data|figures?|"
+    r"stats|statistics|report|summar\w*|rows? (?:for|of|with)|from (?:the|that|this|it))\b"
+)
+
+
+def _read_this_turn(brain: Brain, task: str = "") -> str:
+    """What Pyxi read for this, word for word, for Ledger: web pages, Wikipedia's tables,
+    their own browser tab, a shop's listing, the screen. This turn's first, then the last
+    turns' while still fresh (the question is often one turn, "put that in a sheet" the next).
+
+    Live, 6 December: Messi's and Ronaldo's careers. Wikipedia's season-by-season tables were
+    read in full, but the task told Ledger to "use the club tables from Wikipedia", which
+    Ledger can't open: every season came out as zeros. What was read now goes with the task,
+    so the figures come from the source, not from the model's retelling of it."""
+    from pyxi.companion import pages
+
+    got = [r for r in pages.reads(brain) if r.text.strip()]
+    if not got and _ADDS_CONTENT.search(task):
+        # Nothing read this turn: the last turns' reads, for a task that adds content (never
+        # for "make the header bold", which they would only clutter).
+        got = [r for r in pages.recent_reads(brain) if r.text.strip()]
+    if not got:
+        return ""
+    # Tables first (they hold the figures), then newest first.
+    got.sort(key=lambda r: r.how != "tables")
+    parts = [f"From {r.url or r.how}:\n{r.text.strip()}" for r in got]
+    return (
+        "\n\nWhat Pyxi read for this, word for word (every figure comes from here, row by row "
+        "and season by season as it is given; a figure that is here is never left blank or 0, "
+        "and one that isn't here is left out, never invented):\n" + "\n\n".join(parts)
+    )[:SOURCES_CHARS]
 
 
 def _no_figures_from_the_web(brain: Brain, task: str) -> str | None:
@@ -609,8 +653,10 @@ def _no_figures_from_the_web(brain: Brain, task: str) -> str | None:
     figure blank, wrote "not stated in the sources provided" in ten rows, and four rows had
     no model at all."""
     sites = [m.group(1) for m in _SITE.finditer(task) if not m.group(1).lower().startswith("docs.google")]
-    if not sites or not _FROM_THE_WEB.search(task):
+    named = [m.group(1) or m.group(2) for m in _NAMED_SOURCE.finditer(task)]
+    if not named and (not sites or not _FROM_THE_WEB.search(task)):
         return None
+    sites += named
     figures = [f for f in _FIGURE.findall(task) if not re.fullmatch(r"(?:19|20)\d\d|[0-3]?\d", f)]
     if len(figures) >= 8:
         return None
@@ -709,8 +755,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             return note
         if not task:
             return "edit_document: say what to change."
-        if note := _no_figures_from_the_web(brain, task):
+        read_now = _read_this_turn(brain, task)
+        if not read_now and (note := _no_figures_from_the_web(brain, task)):
             return note
+        if read_now:
+            task += read_now
         if missing:
             return (
                 f"edit_document: I can't find {', '.join(Path(f).name for f in missing)}. Find the "

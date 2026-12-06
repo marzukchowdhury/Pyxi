@@ -67,6 +67,52 @@ def test_any_sheet_from_websites_without_figures_goes_back():
         assert filework._no_figures_from_the_web(brain, task), task
 
 
+def test_what_was_read_goes_to_ledger_word_for_word():
+    # Live: "use the club tables from Wikipedia" reached Ledger instead of the tables.
+    brain: Any = SimpleNamespace(_calls=[])
+    pages.record(brain, "https://example.org/stats", "Season | Club | Apps | Goals\n2004-05 | Example FC | 9 | 1", how="tables")
+    pages.record(brain, "https://example.com/page", "Some page text with a figure of 12.")
+    extra = filework._read_this_turn(brain)
+    assert extra.index("example.org/stats") < extra.index("example.com/page")  # tables first
+    assert "2004-05 | Example FC | 9 | 1" in extra and "never left blank or 0" in extra
+    assert filework._read_this_turn(SimpleNamespace()) == ""
+
+
+def test_a_follow_up_turn_still_carries_what_was_read(monkeypatch):
+    # Asked in one turn, "put that in a sheet" in the next: the reads of the last turn go too.
+    brain: Any = SimpleNamespace(_calls=[])
+    pages.record(brain, "https://example.org/phones", "Phone | Price | Battery\nAlpha 1 | 799 | 5000 mAh\nBeta 2 | 699 | 4500 mAh", how="page")
+    brain._pages = []  # a new turn
+    assert "Alpha 1 | 799 | 5000 mAh" in filework._read_this_turn(brain, "Put that table in this sheet")
+    assert filework._read_this_turn(brain, "Make the header row bold") == ""  # no clutter for a style edit
+    later = pages.time.time() + pages.RECENT_S + 5
+    monkeypatch.setattr(pages.time, "time", lambda: later)
+    assert filework._read_this_turn(brain, "Put that table in this sheet") == ""  # long ago
+
+
+def test_their_own_tab_and_screen_reads_go_too():
+    brain: Any = SimpleNamespace(_calls=[])
+    pages.record(brain, "https://shop.example.com/cart", "Item | Qty | Price\nLamp | 2 | 40.00", how="tab")
+    assert "Lamp | 2 | 40.00" in filework._read_this_turn(brain)
+
+
+def test_a_source_named_not_addressed_also_goes_back_without_figures():
+    for task in (
+        "Fill the club career sheet. Use the club tables from Wikipedia for every season.",
+        "Add the standings per ESPN's standings page, with points.",
+    ):
+        brain: Any = SimpleNamespace(_calls=[])
+        assert filework._no_figures_from_the_web(brain, task), task
+    assert filework._no_figures_from_the_web(SimpleNamespace(_calls=[]), "Make row 1 bold and freeze it") is None
+
+
+def test_another_persons_search_is_not_a_rewording():
+    brain: Any = SimpleNamespace()
+    assert pages.reworded(brain, "Lionel Messi complete career statistics clubs goals assists trophies total") == ""
+    assert pages.reworded(brain, "Cristiano Ronaldo complete career statistics clubs goals assists trophies total") == ""
+    assert pages.reworded(brain, "Lionel Messi career statistics clubs goals assists trophies totals") != ""
+
+
 async def test_a_plain_search_is_left_alone():
     brain = SimpleNamespace(_user_text="who wrote this song")
     assert await pages.search_and_read(brain, "who wrote this song", FOUND, fetch=fake_fetch) == FOUND

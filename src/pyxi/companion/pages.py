@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -65,9 +66,26 @@ def reads(brain: Any) -> list[Read]:
     return list(getattr(brain, "_pages", None) or [])
 
 
+RECENT_S = 20 * 60  # what was read stays at hand this long for a follow-up ("put that in a sheet")
+RECENT_N = 12
+
+
 def record(brain: Any, url: str, text: str, how: str = "page") -> None:
     if text and not text.startswith(("read_page:", "read_tab:", "use_tab:")):
         brain._pages = [*reads(brain), Read(url, text, how)]
+        # Kept across turns too: the question is often one turn, "put that in a sheet" the next.
+        kept = [(t, r) for t, r in getattr(brain, "_recent_reads", None) or [] if r.url != url]
+        brain._recent_reads = [*kept, (time.time(), Read(url, text, how))][-RECENT_N:]
+
+
+def recent_reads(brain: Any) -> list[Read]:
+    """This turn's reads, then the ones of the last turns still fresh, newest first, each once."""
+    now = time.time()
+    older = [r for t, r in reversed(getattr(brain, "_recent_reads", None) or []) if now - t <= RECENT_S]
+    out: dict[str, Read] = {}
+    for r in [*reversed(reads(brain)), *older]:
+        out.setdefault(r.url or r.text[:80], r)
+    return list(out.values())
 
 
 def note_read(brain: Any, name: str, args: dict[str, Any], note: str | None) -> None:
@@ -415,6 +433,7 @@ async def search_and_read(brain: Any, query: str, found: str, *, city: str = "",
         # said "not found" for half of them, and took five follow-ups. Their tables are read.
         wiki = await wikifacts.figures(query)
         if wiki:
+            record(brain, f"https://en.wikipedia.org/w/index.php?search={quote(query)}", wiki, how="tables")
             return (
                 f"{found}\n\nWikipedia's figure sections for this, read whole for you now:\n{wiki}\n"
                 "(Take totals, counts and records from these tables: a 'Career total' or 'Total' "
@@ -473,11 +492,25 @@ def _content(query: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", query.casefold()) if w not in _FILLER and len(w) > 1}
 
 
+def _names_in(query: str) -> set[str]:
+    """The names in a search: its capitalised words, and brands with digits (iPhone 17,
+    GPT-6), lower-cased."""
+    caps = {w.lower() for w in re.findall(r"\b[A-Z][\w'.-]*", query)}
+    caps |= {w.lower() for w in re.findall(r"\b[A-Za-z]+-?\d[\w.]*\b", query)}
+    return caps - {"the", "a", "an", "and", "or", "of", "in", "for", "vs"}
+
+
 def reworded(brain: Any, query: str) -> str:
-    """An earlier search of this turn that this one only rewords ('' when it is a new one)."""
+    """An earlier search of this turn that this one only rewords ('' when it is a new one).
+    A search about someone or something else is new, however alike the rest of its words:
+    live, 6 December, "Cristiano Ronaldo complete career statistics ..." was turned back as
+    a rewording of the same search for Lionel Messi, and Ronaldo's figures were never read."""
     new = _content(query)
+    names = _names_in(query)
     for old in getattr(brain, "_queries", None) or []:
         was = _content(old)
+        if names and _names_in(old) and not (names & _names_in(old)):
+            continue  # another subject
         if new and was and len(new & was) / len(new | was) >= 0.6:
             return old
     brain._queries = [*(getattr(brain, "_queries", None) or []), query]
