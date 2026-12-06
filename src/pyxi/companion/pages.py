@@ -368,6 +368,21 @@ async def search_and_read(brain: Any, query: str, found: str, *, city: str = "",
     The first two results are read together; the first that holds a live figure is given.
     Nothing is added when they asked for no figure, or no page can be read in time."""
     asked = f"{getattr(brain, '_user_text', '') or ''} {query}"
+    from pyxi.companion import wikifacts
+
+    if wikifacts.ASKS_FIGURES.search(asked) and not _ASKS_FIGURE.search(asked):
+        # Live, 6 December: a sheet of two players' career figures was filled from snippets,
+        # said "not found" for half of them, and took five follow-ups. Their tables are read.
+        wiki = await wikifacts.figures(query)
+        if wiki:
+            return (
+                f"{found}\n\nWikipedia's figure sections for this, read whole for you now:\n{wiki}\n"
+                "(Take totals, counts and records from these tables: a 'Career total' or 'Total' "
+                "row is the figure. What they don't hold, such as assists, comes from the search "
+                "results above. Where sources differ, use the one with the fuller record and name "
+                "the other. Every figure goes to the teammate in the task, with its source; none "
+                "of these is 'not found'. Don't search again for what is here.)"
+            )
     urls = [u for u in _RESULT_URL.findall(found) if not re.search(r"(?i)youtube\.com|facebook\.com|reddit\.com|\.pdf$", u)][:2]
     if not _ASKS_FIGURE.search(asked) or not urls:
         return found
