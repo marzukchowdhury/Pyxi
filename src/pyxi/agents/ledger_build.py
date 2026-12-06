@@ -237,10 +237,10 @@ def read_json(text: str) -> dict[str, Any] | None:
     if not m:
         return None
     try:
-        data = json.loads(m.group(0))
+        data = json.loads(m.group(0), strict=False)
     except ValueError:
         try:
-            data = json.loads(_no_stray_brackets(m.group(0)))
+            data = json.loads(_no_stray_brackets(m.group(0)), strict=False)
         except ValueError:
             return None
     return data if isinstance(data, dict) else None

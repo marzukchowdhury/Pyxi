@@ -272,7 +272,7 @@ async def test_with_no_place_named_they_choose_first_and_scout_waits(booker, mon
     assert card["title"] == "Where to book a haircut" and card["changes"][0].startswith("1. Blue Door Hair")
     # They choose: the booking starts on that page, with no second search.
     monkeypatch.setattr(booking_find, "find", None)  # calling it now would fail
-    assert await brain._book({"what": "a haircut", "when": "Saturday morning", "url": "https://cornerbarbers.example/"}) is None
+    assert (await brain._book({"what": "a haircut", "when": "Saturday morning", "url": "https://cornerbarbers.example/"}) or "").startswith("Started job_1: Scout is booking")
     assert started == [{"agent": "scout", "start_url": "https://cornerbarbers.example/", "kind": "booking"}]
 
 
@@ -283,7 +283,7 @@ async def test_a_named_place_starts_at_once_on_its_own_site(booker, monkeypatch)
         return booking_find.pick(RESULTS, where)
 
     monkeypatch.setattr(booking_find, "find", search)
-    assert await brain._book({"what": "a haircut", "where": "Corner Barbers"}) is None
+    assert (await brain._book({"what": "a haircut", "where": "Corner Barbers"}) or "").startswith("Started job_1: Scout is booking")
     assert started == [{"agent": "scout", "start_url": "https://cornerbarbers.example/", "kind": "booking"}]
 
 
@@ -294,7 +294,7 @@ async def test_a_search_that_finds_nothing_books_the_old_way(booker, monkeypatch
         return booking_find.Found()
 
     monkeypatch.setattr(booking_find, "find", search)
-    assert await brain._book({"what": "a haircut"}) is None
+    assert (await brain._book({"what": "a haircut"}) or "").startswith("Started job_1: Scout is booking")
     assert started == [{"agent": "scout", "start_url": None, "kind": "booking"}]
 
 

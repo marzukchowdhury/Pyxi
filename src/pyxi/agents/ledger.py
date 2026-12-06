@@ -3201,7 +3201,10 @@ def parse_edits(text: str) -> dict[str, Any]:
     if not m:
         return {}
     try:
-        data = json.loads(m.group(0))
+        # strict=False: a line break typed straight into a text (an essay's paragraphs, an
+        # address) is read as one. Live, 6 December: "write a 500-word essay under the
+        # heading" ended "my plan came out unreadable, twice"; the 200-word one went in.
+        data = json.loads(m.group(0), strict=False)
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}

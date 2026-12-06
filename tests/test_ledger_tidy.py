@@ -115,3 +115,13 @@ def test_prices_keep_the_decimals_they_were_given():
     assert number_pattern(["93.7", "92.5"]) == "#,##0.0"
     assert number_pattern(["12", "300"]) == "#,##0"
     assert number_pattern(["0.123456"]) == "#,##0.0###"
+
+
+def test_a_reply_with_line_breaks_typed_inside_a_text_is_still_read():
+    """Live, 6 December: an essay's paragraphs, with real line breaks inside the JSON string,
+    made the whole plan "unreadable, twice"."""
+    from pyxi.agents.ledger import parse_edits
+
+    reply = '{"edits": [{"op": "insert_text", "text": "First paragraph.\n\nSecond one."}], "summary": "Added it"}'
+    got = parse_edits(reply)
+    assert got["edits"][0]["text"] == "First paragraph.\n\nSecond one."

@@ -1203,13 +1203,14 @@ class Brain:
             f"Started booking {what}{place} (Scout asks before the final click)",
             detail=url,
         )
-        await self.jobs.start(
+        job = await self.jobs.start(
             "scout",
             booking.brief(args, profile, await self._now()),
             start_url=url if url.startswith(("http://", "https://")) else None,
             kind="booking",
         )
-        return None
+        # Said back, so a later round knows it is under way and doesn't book it again.
+        return f"Started {job.id}: Scout is booking {what}{place}, and asks before the final click."
 
     async def _play_music(self, args: dict[str, Any]) -> str | None:
         """Play a song behind the window they're in, and set the volume. The volume is instant;
@@ -4170,6 +4171,8 @@ class Brain:
             self._price_nudged = False  # ... and it was told once more to go and look
             self._claim_nudged = False  # said it was on it with nothing started: told once
             self._card_sent_back = False  # an explaining call with nothing in it: asked again once
+            self._started: dict[str, int] = {}  # teammate tools started this turn, and in which round
+            self._started_sent_back: set[str] = set()  # ... a second start was sent back once
             self._round_kind = "answer"  # what the model is doing this round: see _note_kind
             self._answer_before_round = 0
             from pyxi import onboarding as _tour
@@ -4769,6 +4772,7 @@ class Brain:
             self._mark("model answered")
             self._usage = self._usage + response.usage
             round_no = state.get("round", 0) + 1
+            self._round_now = round_no  # for a teammate started twice in one turn (_started_again)
             if self._speech_gen != self._turn_gen:
                 # They pressed talk while this was thinking: drop it, the new question wins.
                 self._cut_short = True
@@ -5030,6 +5034,7 @@ class Brain:
                 try:
                     note = await self._act(call.name, args)
                     pages.note_read(self, call.name, args, note)
+                    self._note_started(call.name, args, note)
                 except Exception as exc:
                     log.exception("tool %s failed", call.name)
                     note = await self._tool_failed(call.name, exc)
@@ -5359,11 +5364,42 @@ class Brain:
             self._spoken["answer"] = self._answer_before_round
 
     # ================================================================== tools
+    def _started_again(self, name: str, args: dict[str, Any]) -> str | None:
+        """A teammate started in an earlier round of this same turn, started again: sent back
+        once. Live, 6 December: one "book me a dentist" became two bookings six seconds
+        apart, in two rounds; the first one's browser closing ended the second. Calls in the
+        same round are two things asked for at once and both go; a second try after the
+        note goes too (they may really want two)."""
+        key = _start_key(name, args)
+        started = getattr(self, "_started", None)
+        if key is None or started is None or key not in started:
+            return None
+        if started[key] == getattr(self, "_round_now", 0) or key in self._started_sent_back:
+            return None
+        self._started_sent_back.add(key)
+        return (
+            f"{name}: that was already started earlier in this turn and is running now; don't "
+            "start it again. Tell them in a few words that it's under way. Only if they asked "
+            "for a second, different one, call it again."
+        )
+
+    def _note_started(self, name: str, args: dict[str, Any], note: str | None) -> None:
+        """A teammate that really started (not refused) is remembered for _started_again."""
+        key = _start_key(name, args)
+        started = getattr(self, "_started", None)
+        if key is None or started is None or key in started:
+            return
+        if note and note.startswith((f"{name}:", f"{name} failed:")):
+            return
+        started[key] = getattr(self, "_round_now", 0)
+
     async def _act(self, name: str, args: dict[str, Any]) -> str | None:
         ctx = self._ctx
         if name in TOOL_ALIASES:  # a name the model made up for a real tool
             name, extra = TOOL_ALIASES[name]
             args = {**extra, **args}
+        if (again := self._started_again(name, args)) is not None:
+            return again
         if name in ANOTHER_ANSWER:
             # A new answer of another kind: "open it" / "the best one" now means this one, not
             # an earlier shop pick. Live, 2 December: after a diagram of free movie sites, "open
@@ -7756,6 +7792,19 @@ _WANTS_ANSWER = re.compile(
     re.I,
 )
 # Names models sometimes invent for a real tool (from its options), and what they mean.
+# Tools that start a teammate's job in the background (see Brain._started_again).
+STARTS_A_TEAMMATE = frozenset({"book", "delegate", "find_fares", "errand", "paste_table"})
+
+
+def _start_key(name: str, args: dict[str, Any]) -> str | None:
+    """Which teammate job a call starts: one per tool, and per teammate for delegate."""
+    if name not in STARTS_A_TEAMMATE:
+        return None
+    if name == "delegate":
+        return f"delegate:{str(args.get('agent') or '').strip().lower()}"
+    return name
+
+
 TOOL_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
     "explain_on_picture": ("explain_on_screen", {"style": "on_picture"}),
     "explain_picture": ("explain_on_screen", {"style": "on_picture"}),

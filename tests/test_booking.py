@@ -42,6 +42,7 @@ async def test_booking_asks_first_and_starts_a_booking_job(settings):
 
     async def fake_start(agent, task, **kw):
         started.update(agent=agent, task=task, **kw)
+        return type("J", (), {"id": "job_1"})()
 
     brain.jobs.start = fake_start  # type: ignore[method-assign]
 
@@ -64,8 +65,8 @@ async def test_booking_asks_first_and_starts_a_booking_job(settings):
                 "url": "https://maplegrove.example/book",
             }
         )
-        is None
-    )
+        or ""
+    ).startswith("Started job_1: Scout is booking a cleaning at Maple Grove Dental")
     card = [e for e in rec.events if e["type"] == "confirm"][-1]
     assert card["action"] == "Book a cleaning at Maple Grove Dental"
     assert "never pays" in card["reason"] and "name, email and phone" in card["reason"]
@@ -97,3 +98,21 @@ def test_the_practice_sites_book_and_show_tickets_after_paying():
         assert (
             "Enjoy the show" in c.get(f"/cinema/pay?hold={hold}").text
         )  # a reload shows the tickets
+
+
+async def test_a_teammate_started_in_an_earlier_round_is_sent_back_once(settings):
+    """Live, 6 December: one dentist request became two bookings in two rounds of one turn."""
+    brain, _ = make_brain(settings)
+    brain._started, brain._started_sent_back = {}, set()
+    brain._round_now = 1
+    brain._note_started("book", {"what": "a dentist"}, "Started job_1: Scout is booking a dentist")
+    brain._note_started("delegate", {"agent": "Ledger"}, "Started job_2: Ledger is on it.")
+    assert brain._started_again("book", {"what": "a dentist"}) is None  # same round: both go
+    brain._round_now = 2
+    note = brain._started_again("book", {"what": "an emergency dentist"}) or ""
+    assert note.startswith("book: that was already started")
+    assert brain._started_again("book", {"what": "a dentist"}) is None  # asked for twice: it goes
+    assert brain._started_again("delegate", {"agent": "scout"}) is None  # another teammate
+    assert brain._started_again("delegate", {"agent": "ledger"})
+    brain._note_started("errand", {}, "errand: no accounts are connected yet")  # refused
+    assert brain._started_again("errand", {}) is None
