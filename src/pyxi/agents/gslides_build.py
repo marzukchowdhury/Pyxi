@@ -63,6 +63,7 @@ class Element:
     alpha: float | None = None
     text: Text | None = None
     chart: dict[str, Any] = field(default_factory=dict)
+    url: str = ""  # a picture's address on the web, when it has one
 
 
 @dataclass
@@ -101,7 +102,9 @@ def read_pptx(path: Path) -> list[SlideSpec]:
                 elements.append(Element("chart", *box, chart=_chart_data(shape.chart)))
                 continue
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                elements.append(Element("picture", *box))
+                # A found photo's web address rides in the picture's description (deck_design).
+                url = str(shape._element.nvPicPr.cNvPr.get("descr") or "")
+                elements.append(Element("picture", *box, url=url if url.startswith("https://") else ""))
                 continue
             text = _text_of(shape) if shape.has_text_frame else None
             if shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE:
@@ -195,6 +198,7 @@ class Plan:
         self._n = 0
         self._tag = tag
         self.skipped: list[str] = []
+        self.images: list[tuple[int, dict[str, Any]]] = []  # slide number, its createImage
         src_w, src_h = specs[0].page if specs else (13.333, 7.5)
         self.scale = min(page[0] / src_w, page[1] / src_h)
         self.ox = (page[0] - src_w * self.scale) / 2
@@ -255,6 +259,10 @@ class Plan:
                     reqs += self._shape(sid, el)
                 elif el.kind == "chart":
                     reqs += self._chart(sid, el)
+                elif el.kind == "picture" and el.url:
+                    # Placed after the rest, each on its own: Google fetches it then, and one it
+                    # can't fetch must not sink the whole deck (pictures()).
+                    self.images.append((self.start + i + 1, {"createImage": {"objectId": self._id(), "url": el.url, "elementProperties": self._props(sid, el.x, el.y, el.w, el.h)}}))
                 elif el.kind == "picture":
                     self.skipped.append(f"slide {self.start + i + 1}")
         return reqs
@@ -562,8 +570,17 @@ async def draw(slides: Any, specs: list[SlideSpec], theme: Any) -> list[str]:
         then += [{"deleteObject": {"objectId": oid}} for oid in old if oid]
     if then:
         await slides.google.slides_batch(slides.id, then)
-    await slides.load()
     notes: list[str] = []
+    missed: list[str] = []
+    for n, req in plan.images:
+        try:
+            await slides.google.slides_batch(slides.id, [req])
+        except Exception as exc:
+            log.info("gslides: Google couldn't place the picture on slide %d: %s", n, str(exc)[:200])
+            missed.append(f"slide {n}")
+    if missed:
+        notes.append(f"Google couldn't fetch the photo for {', '.join(missed)}, so it was left out.")
+    await slides.load()
     if plan.skipped:
         notes.append(f"Pictures were left out ({', '.join(plan.skipped)}): Google Slides takes a picture only from a web address.")
     return notes

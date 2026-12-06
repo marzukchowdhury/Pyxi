@@ -1905,6 +1905,21 @@ class GoogleSlides:
             },
         }
 
+    def _on_page(self, op: dict[str, Any], w: float, h: float) -> dict[str, Any]:
+        """The edit with its box moved and shrunk to sit wholly on the slide. Live, a photo
+        asked for "on the right side" was given an x past the page and was cut off."""
+        page_w, page_h = self._page()
+        edge = 0.2
+        out = dict(op)
+        w = min(_n(op.get("w", w), "w"), page_w - 2 * edge)
+        h = min(_n(op.get("h", h), "h"), page_h - 2 * edge)
+        out["w"], out["h"] = w, h
+        if op.get("x") is not None:
+            out["x"] = max(edge, min(_n(op["x"], "x"), page_w - w - edge))
+        if op.get("y") is not None:
+            out["y"] = max(edge, min(_n(op["y"], "y"), page_h - h - edge))
+        return out
+
     @staticmethod
     def _new_id() -> str:
         return "pyxi_" + uuid.uuid4().hex[:14]
@@ -2161,7 +2176,7 @@ class GoogleSlides:
                 "anyone can open."
             )
         await self._send(
-            {"createImage": {"url": url, "elementProperties": self._props(slide, op, 4.0, 3.0)}}
+            {"createImage": {"url": url, "elementProperties": self._props(slide, self._on_page(op, 4.0, 3.0), 4.0, 3.0)}}
         )
         return f"Added the picture to slide {op.get('slide')}"
 

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pyxi.agents import pictures
 from pyxi.agents.ledger_common import (
     CHART_PX,
     LedgerError,
@@ -2924,7 +2925,7 @@ _DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph n
 - {"op": "delete_table_row", "table"?: 1, "row": 3}, {"op": "delete_table_column", "table"?: 1, "column": "B"}, {"op": "delete_table", "table"?: 1}
 - {"op": "format_table", "table"?: 1, "range"?: "A1:E1", "fill"?: "light gray", "bold"?: true, "italic"?: true, "color"?: "red", "size"?: 11, "font"?: "Arial", "align"?: "center"}  (no range: the whole table)
 - {"op": "merge_cells", "table"?: 1, "range": "A1:B1"}
-- {"op": "add_image", "url": "https://..", "after"?: 3, "width"?: inches}  (Word: "path", a picture file on this PC, in place of "url")
+- {"op": "add_image", "find": "what it shows", "after"?: 3, "width"?: inches}  (a free-to-use photo is found for you: "find": "Lionel Messi", "find": "sourdough bread". Or "url": an https address the user gave you, or in Word "path", a picture file on this PC. Never write a picture's address yourself)
 - {"op": "page_setup", "margin"?: 1.0, "margins"?: {"top": 1, "bottom": 1, "left": 1.25, "right": 1.25}, "orientation"?: "landscape"|"portrait", "size"?: "letter"|"a4"|"legal"}  (inches)
 - {"op": "header", "text": "..", "align"?: "center"}  and  {"op": "footer", "text": ".."}"""
 
@@ -2942,7 +2943,7 @@ _DECK_EDITS = """Slide decks (PowerPoint .pptx and Google Slides). Slides are nu
 - {"op": "add_bullets", "slide": 2, "items": [".."], "replace"?: false}
 - {"op": "add_text_box", "slide": 2, "text": "..", "x"?: 1, "y"?: 1, "w"?: 4, "h"?: 1, "size"?: 18, "bold"?: true, "color"?: "red", "align"?: "center"}
 - {"op": "add_shape", "slide": 2, "shape": "rectangle"|"rounded rectangle"|"ellipse"|"triangle"|"diamond"|"arrow"|"star"|"heart"|"cloud", "fill"?: "blue", "text"?: "..", "x"?: 1, "y"?: 1, "w"?: 2, "h"?: 2}
-- {"op": "add_image", "slide": 2, "url": "https://..", "x"?: 1, "y"?: 1, "w"?: 4, "h"?: 3}  (PowerPoint: "path", a picture file on this PC, in place of "url")
+- {"op": "add_image", "slide": 2, "find": "what it shows", "x"?: 1, "y"?: 1, "w"?: 4, "h"?: 3}  (a free-to-use photo is found for you: "find": "Cristiano Ronaldo". Or "url": an https address the user gave you, or in PowerPoint "path", a picture file on this PC. Never write a picture's address yourself. Put it where it doesn't cover words: give x, y, w and h in the slide's free space)
 - {"op": "add_table", "slide": 2, "rows": [["Header", ".."], ["..", ".."]], "x"?: 1, "y"?: 2}  (or "n_rows" and "n_cols")
 - {"op": "set_table_cells", "slide": 2, "id"?: .., "cells": {"A1": ".."}}  (a table that's already there)
 - {"op": "format_text", "slide"?: 2, "id"?: .., "which"?: "title", "find"?: "exact words", "bold"?: true, "italic"?: true, "underline"?: true, "size"?: 24, "color"?: "#1A73E8", "font"?: "Arial", "link"?: "https://..", "align"?: "center"}  (find: those words wherever they are; otherwise the whole box)
@@ -2957,7 +2958,8 @@ _PPTX_ONLY = """PowerPoint only:
 - {"op": "add_chart", "slide": 2, "type": "bar"|"horizontal bar"|"line"|"pie"|"area", "categories": ["Q1", "Q2"], "series": {"Sales": [10, 20]}, "title"?: "..", "x"?: 1, "y"?: 1.5, "w"?: 8, "h"?: 4}"""
 
 _GSLIDES_ONLY = """Google Slides only:
-- {"op": "background", "slide"?: 2, "image": "https://.."}, {"op": "rename", "title": ".."}  (the file's name)
+- {"op": "background", "slide"?: 2, "find": "what it shows"} (a photo found for you) or "image": an https address the user gave you
+- {"op": "rename", "title": ".."}  (the file's name)
 - {"op": "raw", "requests": [..], "did": "<what it did, in a few plain words>"}  (anything else Slides can do: Google Slides API batchUpdate requests using the ids from the outline, such as createSheetsChart, createLine, createVideo, updateShapeProperties, groupObjects, updatePageElementsZOrder. Only when no edit above fits)"""
 
 _MENUS = (
@@ -3361,6 +3363,31 @@ async def _run_ledger(
     system = system_for({t.kind for t in targets}).replace("{name}", name).replace("{persona}", persona)
     result = LedgerResult()
     allowed = f"{task}\n{context}".lower()  # the only web addresses an edit may load from
+    credits: dict[int, str] = {}  # a found picture's edit: its credit (pictures.py)
+
+    async def pictured(target: Any, e: dict[str, Any]) -> dict[str, Any]:
+        """An edit that asks for a picture by what it shows, with a real one found for it. Its
+        address is the only new one let through: the model never names one of its own."""
+        nonlocal allowed
+        if not pictures.wants(e):
+            return e
+        if progress:
+            await progress("finding a picture")
+        try:
+            filled, pic = await pictures.fill(e, local=target.kind not in ("gdoc", "gslides", "gsheet"))
+        except pictures.PictureError as exc:
+            raise LedgerError(str(exc)) from None
+        except Exception as exc:
+            log.info("ledger: fetching a picture failed: %s", type(exc).__name__)
+            raise LedgerError("I found a picture but couldn't fetch it.") from None
+        if pic is not None:
+            allowed += f"\n{pic.host}"
+            credits[id(filled)] = pic.credit
+        return filled
+
+    def credited(e: dict[str, Any], said: str) -> str:
+        credit = credits.get(id(e))
+        return f"{said} ({credit})" if credit else said
     changed: set[int] = set()
     done: list[tuple[int, dict[str, Any], str]] = []  # edits that worked: file, edit, what it said
     done_keys: set[str] = set()
@@ -3387,12 +3414,13 @@ async def _run_ledger(
         loads nothing from a web address the task didn't name, and a local file an edit died
         on is opened afresh before it is used again."""
         try:
+            e = await pictured(targets[0], e)
             if stray := fetched_from(e, allowed):
                 raise LedgerError(
                     f"I only load things from web addresses you gave me, and {stray} isn't one."
                 )
             await clean(0)
-            said = await _apply(targets[0], e)
+            said = credited(e, await _apply(targets[0], e))
         except LedgerError as exc:
             why, wrote = str(exc), _may_have_written(targets[0], e, exc)
         except Exception as exc:
@@ -3514,6 +3542,7 @@ async def _run_ledger(
             retried.append((index, e))
             why, wrote = "", False
             try:
+                e = await pictured(target, e)
                 if stray := fetched_from(e, allowed):
                     raise LedgerError(
                         f"I only load things from web addresses you gave me, and {stray} isn't one."
@@ -3525,7 +3554,7 @@ async def _run_ledger(
                 # what the edits before it added or took away (ledger_places.py).
                 placed = places.place(index, target, e)
                 count_before = await places.count(target)
-                said = await _apply(target, placed)
+                said = credited(e, await _apply(target, placed))
                 places.noted(index, target, e, count_before, await places.count(target))
                 result.changes.append(said)
                 changed.add(index)

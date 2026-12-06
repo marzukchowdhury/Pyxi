@@ -730,7 +730,11 @@ class DeckWriter:
         box_w, box_h = 7.4, 4.35
         w, h = (box_w, box_w / ratio) if box_w / ratio <= box_h else (box_h * ratio, box_h)
         self._box(slide, MX, BODY_Y + 0.1, box_w, box_h, t.surface, shape="round", radius=0.03)
-        slide.shapes.add_picture(io.BytesIO(raw), Inches(MX + (box_w - w) / 2), Inches(BODY_Y + 0.1 + (box_h - h) / 2), Inches(w), Inches(h))
+        pic = slide.shapes.add_picture(io.BytesIO(raw), Inches(MX + (box_w - w) / 2), Inches(BODY_Y + 0.1 + (box_h - h) / 2), Inches(w), Inches(h))
+        if s.get("image_url"):  # where a found photo is on the web: Google places it from there
+            pic._element.nvPicPr.cNvPr.set("descr", str(s["image_url"]))
+        if s.get("credit"):  # a free photo's licence asks for its credit, under it
+            self._text(slide, "credit", [str(s["credit"])], MX, BODY_Y + 0.1 + box_h + 0.08, box_w, 0.35, big=9, small=8, colour=t.muted)
         x = MX + box_w + 0.45
         self._box(slide, x, BODY_Y + 0.3, 0.9, 0.07, t.accent)
         self._text(slide, "caption", [s.get("caption") or s.get("point") or ""], x, BODY_Y + 0.55, CW - box_w - 0.45, 3.7, big=20, small=13)

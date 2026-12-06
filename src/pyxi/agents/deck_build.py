@@ -448,7 +448,7 @@ _LAYOUT_NOTES = {
     "timeline": "three to six steps or dates in order",
     "big_number": "one figure that matters, with what it is",
     "chart": "a native chart of figures from one of the source's tables",
-    "picture": "one of the source's pictures with a caption",
+    "picture": "a photo with a caption: one of the source's pictures, or a photo of a real person, place or thing, found for you by what it shows",
     "closing": "the last slide: what to remember and what happens next (always the last slide)",
 }
 
@@ -461,7 +461,7 @@ PLANNER = (
     '"title": "<the slide\'s title, 9 words at most, said as the point and not as a topic>", '
     '"point": "<the ONE thing this slide says, in a sentence>", '
     '"visual": "<what it shows: chart: the table\'s name, its label column against its value '
-    'column; or picture: P1; or none>"}]}\n'
+    'column; or picture: P1, or what the photo shows; or none>"}]}\n'
     "Layouts:\n{layouts}\n"
     "Themes: {theme_notes}. Pick the one that suits the subject, or the one they named.\n"
     "Rules: one point a slide. Slide 1 is the title slide and the last is the closing slide. "
@@ -469,6 +469,15 @@ PLANNER = (
     "more than half the slides. Tell a story in order: where things stand, what was found, what "
     "it means, what to do. {source_rule} A chart only where a table below holds the figures "
     "(name the table and the columns in \"visual\"){picture_rule}. No em dashes."
+)
+
+# What a slide's spec holds that isn't words on the slide: never checked for figures.
+_NOT_TEXT = ("chart", "n", "picture", "find", "_image", "_url", "_credit")
+
+PICTURE_RULE = (
+    ". A picture slide where a photo of a real person, place or thing helps the story (a "
+    "deck about people, places, products or food usually has one or two), never more than two, "
+    "and never for an idea a photo can't show"
 )
 
 SOURCE_RULE = (
@@ -498,7 +507,7 @@ WRITER = (
     '- timeline: "steps": [{"label": "<a date, or Step 1>", "text": "<9 words at most>"}], 3 to 6 of them, in order.\n'
     '- big_number: "number" (the figure as it should be read, like 42% or 7,286), "label" (what it is, 8 words at most), "context" (one line).\n'
     '- chart: "chart": {"type": "column|bar|line|pie", "table": "<the table\'s name>", "labels": "<the header of the column of names or dates>", "values": ["<the header of a column of figures>", ..]}, "takeaway" (one line: what the chart shows), "bullets" (0 to 2 short points). Never type the figures: they are read from the table.\n'
-    '- picture: "picture" (its id, like P1), "caption" (one or two lines).\n'
+    '- picture: "picture" (a source picture\'s id, like P1) or "find" (the subject of the photo in 1 to 3 words, as you would search a photo library: a named person, place or thing, like "Lionel Messi", "Camp Nou" or "sourdough loaf", never a scene described), "caption" (one or two lines; with "find", the photo is chosen after you write, so the caption speaks about the subject and never says what the photo shows: no kit, place, year or action).\n'
     '- closing: "takeaways" (3 at most, each 12 words at most), "next" (one line: the ask, or the next step).\n'
     "Every slide may also give \"title\" to sharpen the planned one (9 words at most). Plain "
     "words, no markdown, no em dashes, no emoji, nothing in brackets for someone to fill in. "
@@ -639,8 +648,9 @@ class Builder:
         out = [k for k in design.LAYOUTS if k not in ("chart", "picture")]
         if self.chartable():
             out.append("chart")
-        if self.src.pictures and not self.google:  # Google takes a picture only from a web address
-            out.append("picture")
+        # A source's own picture, or a photo found by what it shows (pictures.py). Google takes
+        # a picture only from a web address, so in a Google deck only found photos are placed.
+        out.append("picture")
         return out
 
     def chartable(self) -> bool:
@@ -662,7 +672,7 @@ class Builder:
             .replace("{theme_notes}", "; ".join(f"{t.key} ({t.suits})" for t in design.THEMES.values()))
             .replace("{count}", count)
             .replace("{source_rule}", TOPIC_RULE if self.src.kind == "topic" else SOURCE_RULE)
-            .replace("{picture_rule}", ", a picture only from the list of pictures" if self.src.pictures else "")
+            .replace("{picture_rule}", PICTURE_RULE + (". A picture is from the list of pictures, or found by what it shows" if self.src.pictures else ""))
         )
         prompt = self.brief(PLAN_CHARS)
         await self.say("planning the slides")
@@ -780,7 +790,7 @@ class Builder:
             if isinstance(value, list):
                 return [c for c in (clean(v) for v in value) if c not in ("", None, {}, [])]
             if isinstance(value, dict):
-                return {k: (v if k in ("chart", "n", "picture") else clean(v)) for k, v in value.items()}
+                return {k: (v if k in _NOT_TEXT else clean(v)) for k, v in value.items()}
             return value
 
         s.spec = clean(s.spec)
@@ -860,13 +870,18 @@ class Builder:
                 return {**out, "layout": "bullets", "bullets": side}
             return {**out, **found, "takeaway": spec.get("takeaway"), "bullets": spec.get("bullets") or []}
         if s.layout == "picture":
-            image = next((img for pid, img, _ in self.src.pictures if pid.lower() == str(spec.get("picture") or "").strip().lower()), None)
+            found = spec.get("_image")
+            image = found or (None if self.google else self.source_picture(s))
             if image is None:
-                s.notes.append("no picture (it named none of the source's)")
+                if self.google and self.source_picture(s) is not None:
+                    s.notes.append("no picture (Google Slides takes only a picture from the web, not one from the file)")
+                elif not spec.get("find") and not s.notes:
+                    s.notes.append("no picture (it named none of the source's)")
                 if not design._clean(spec.get("caption")):
                     return None
                 return {**out, "layout": "statement", "statement": spec.get("caption"), "title": spec.get("caption")}
-            return {**out, "image": image, "caption": spec.get("caption")}
+            extra = {"image_url": spec.get("_url"), "credit": spec.get("_credit")} if found else {}
+            return {**out, "image": image, "caption": spec.get("caption"), **extra}
         if s.layout == "statement":
             statement = design._clean(spec.get("statement")) or s.point
             return {**out, "statement": statement, "title": statement, "support": spec.get("support")}
@@ -900,6 +915,43 @@ class Builder:
         return {**out, "layout": "bullets", "bullets": bullets}
 
     # ------------------------------------------------------------------ all of it
+    def source_picture(self, s: Slide) -> bytes | None:
+        said = str(s.spec.get("picture") or "").strip().lower()
+        return next((img for pid, img, _ in self.src.pictures if pid.lower() == said), None)
+
+    async def find_pictures(self, slides: list[Slide]) -> None:
+        """A real photo for each picture slide that asked for one by what it shows (pictures.py),
+        all at once. Its address goes with it, for Google, and its credit goes on the slide."""
+        from pyxi.agents import pictures
+
+        want = [
+            s
+            for s in slides
+            if s.layout == "picture" and s.state != "dropped" and str(s.spec.get("find") or "").strip()
+            and (self.google or self.source_picture(s) is None)
+        ]
+        if not want:
+            return
+        await self.say("finding pictures")
+        taken: set[str] = set()
+
+        async def one(s: Slide) -> None:
+            what = str(s.spec["find"]).strip()
+            for pic in await pictures.find(what, n=4, wide=True):
+                if pic.url in taken:
+                    continue
+                try:
+                    raw = await pictures.fetch(pic)
+                except Exception as exc:
+                    log.info("deck build: a picture of %r didn't come: %s", what, type(exc).__name__)
+                    continue
+                taken.add(pic.url)
+                s.spec.update({"_image": raw, "_url": pic.url, "_credit": pic.credit})
+                return
+            s.notes.append(f"no picture (none free to use was found of {pictures._query(what)})")
+
+        await asyncio.gather(*(one(s) for s in want))
+
     async def run(self) -> Deck:
         if self.paths:
             await self.say("reading " + ", ".join(p.name for p in self.paths[:2]))
@@ -946,6 +998,7 @@ class Builder:
             for s in todo:
                 if s.n in wrong and (bad := self.strays(s)):
                     self.strip(s, bad)
+        await self.find_pictures(todo)
         deck = Deck(title=title, theme=theme.key, slides=slides, asked=slides_asked(self.task), look=theme)
         deck.source = ", ".join(self.src.names)
         await self.say("laying out the slides")
@@ -1008,7 +1061,7 @@ def _texts(value: Any) -> list[str]:
     if isinstance(value, list):
         return [t for v in value for t in _texts(v)]
     if isinstance(value, dict):
-        return [t for k, v in value.items() if k not in ("chart", "n", "picture") for t in _texts(v)]
+        return [t for k, v in value.items() if k not in _NOT_TEXT for t in _texts(v)]
     return []
 
 
