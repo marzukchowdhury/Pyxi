@@ -5851,9 +5851,12 @@ class Brain:
             if note:
                 return note
             then = await filework.google_for_next(self, then)
+            task = str(args["task"])
+            if starting is not None and starting.role == "writer" and not files:
+                task, then = await filework.writer_with_google(self, task, then)
             job = await self.jobs.start(
                 str(args["agent"]),
-                str(args["task"]),
+                task,
                 start_url=args.get("start_url"),
                 then=then,
                 files=files,
@@ -6862,6 +6865,18 @@ class Brain:
             return
         fixed = data.get("fixed") or []
         files = [str(f) for f in (fixed or job.outputs)]
+        if job.role == "writer" and job.status == "done" and files and all(f.lower().endswith(".md") for f in files):
+            # Quill's working draft is Markdown; they get a Word or plain-text copy under the
+            # draft's own name, which opens on any PC (agents/draft_copy.py).
+            from pyxi.agents.draft_copy import reader_copy
+            from pyxi.agents.jobs import draft_title
+
+            md = Path(files[0])
+            try:
+                name = draft_title(md.read_text(encoding="utf-8"), job.task)
+            except OSError:
+                name = "Draft"
+            files = [str(await asyncio.to_thread(reader_copy, md, name))]
         retry = ""  # what Try again on the card would run (only for a job that did nothing)
         # A Google file Ledger edited: its address is a button on the notice, not part of the
         # sentence. Live, the address in the sentence made the notice "too long", so the same

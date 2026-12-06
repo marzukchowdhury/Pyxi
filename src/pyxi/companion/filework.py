@@ -8,6 +8,7 @@ moves the user's mouse.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from pathlib import Path
@@ -18,6 +19,8 @@ from pyxi.agents.pixel import NEEDS_PASSWORD, OPERATIONS
 
 if TYPE_CHECKING:
     from pyxi.companion.brain import Brain
+
+log = logging.getLogger(__name__)
 
 FILE_TOOLS = {"convert_files", "edit_document", "search_files", "read_file"}
 
@@ -134,6 +137,57 @@ async def google_for_next(brain: Brain, then: Any) -> Any:
     if link and _GOOGLE_LINK.search(link):
         then.params = {**then.params, "google": [link]}
     return then
+
+
+_WANTS_DOC = re.compile(r"(?i)\bgoogle docs?\b|docs\.new|\bin (?:a|the|this) (?:new )?doc\b")
+_SHEET_ID = re.compile(r"/spreadsheets/d/([\w-]+)")
+
+
+async def writer_with_google(brain: Brain, task: str, then: Any) -> tuple[str, Any]:
+    """Quill (who reads and writes only files) given a Google Sheet to write from, or asked
+    for the writing in a Google Doc: the sheet's cells go into its task, and Ledger takes the
+    draft into the Doc.
+
+    Live, 6 December: "open a Google Doc and write a report on the top five models in this
+    data". Pyxi opened docs.new and handed Quill the sheet's link; Quill can't open links,
+    said so, and wrote a text file from the task alone. The new Doc stayed empty, twice."""
+    google = getattr(getattr(brain, "connectors", None), "google", None)
+    if google is None or not google.connected() or getattr(google, "expired", False):
+        return task, then
+    if m := _SHEET_ID.search(task):
+        try:
+            meta = await google.sheets_meta(m.group(1))
+            tabs = [s["properties"]["title"] for s in meta.get("sheets", [])][:3]
+            ranges = [f"'{t}'!A1:Z200" for t in tabs]
+            got = await google.sheets_values_batch(m.group(1), ranges)
+            parts = []
+            for t, rows in zip(tabs, got, strict=False):
+                lines = [" | ".join(str(c) for c in row) for row in rows if any(str(c).strip() for c in row)]
+                if lines:
+                    parts.append(f"Tab '{t}':\n" + "\n".join(lines))
+            if parts:
+                task += (
+                    "\n\nThe sheet's cells, read just now (use these figures exactly; this is "
+                    "the data, there is nothing else to open):\n" + "\n\n".join(parts)
+                )[:12000]
+        except Exception as exc:
+            log.info("writer: couldn't read the sheet for Quill: %s", type(exc).__name__)
+    wants_doc = _WANTS_DOC.search(task) or _WANTS_DOC.search(str(getattr(brain, "_user_text", "") or ""))
+    if then is None and wants_doc and getattr(brain, "registry", None) is not None:
+        from pyxi.agents.jobs import Handoff
+
+        ledger = next((a for a in brain.registry.all() if a.role == "documents"), None)
+        if ledger is not None:
+            link = await _open_google_file(brain, "Untitled document")
+            then = Handoff(
+                agent=ledger.name,
+                task=(
+                    "Put the draft into the Google Doc as written: its title as the title, its "
+                    "headings as headings, every paragraph and list, nothing added or left out."
+                ),
+                params={"google": [link if link and _GOOGLE_LINK.search(link) else "new doc"]},
+            )
+    return task, then
 
 
 async def _open_google_file(brain: Brain, ref: str) -> str:

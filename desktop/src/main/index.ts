@@ -978,9 +978,25 @@ ipcMain.on("drag-file", (e, path: unknown) => {
 // Opening runs whatever Windows associates with the file, so programs and scripts are never
 // opened, even inside Pyxi's folders (a downloaded attachment could be one): shown in Explorer.
 const RUNNABLE = /\.(exe|com|bat|cmd|scr|pif|cpl|msi|msp|msc|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|url|reg|jar|appx|appref-ms|application|gadget|scf|inf|chm|dll|sys)$/i;
+// Text Pyxi writes (Quill's drafts are .md) that Windows may have no app for.
+const PLAIN_TEXT = /\.(md|markdown|txt|csv|tsv|json|log)$/i;
 function openSafe(file: string): void {
-  if (RUNNABLE.test(file)) shell.showItemInFolder(file);
-  else void shell.openPath(file);
+  if (RUNNABLE.test(file)) {
+    shell.showItemInFolder(file);
+    return;
+  }
+  // Live, 6 December: "Open file" on Quill's .md draft did nothing at all. No app on the PC
+  // opens .md, and openPath's error was dropped. Text opens in Notepad; anything else is shown
+  // in its folder, so the button always does something.
+  void shell.openPath(file).then((err) => {
+    if (!err) return;
+    if (PLAIN_TEXT.test(file)) {
+      const pad = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "notepad.exe");
+      const child = spawn(pad, [file], { detached: true, stdio: "ignore" });
+      child.on("error", () => shell.showItemInFolder(file));
+      child.unref();
+    } else shell.showItemInFolder(file);
+  });
 }
 ipcMain.on("open-file", (_e, path: unknown) => {
   const file = pyxiFile(path);
