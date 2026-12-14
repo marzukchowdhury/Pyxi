@@ -1,0 +1,39 @@
+name: Bug report
+description: Pyxi did something wrong, or didn't finish
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository is public. Don't include API keys, passwords, real names, emails,
+        addresses or phone numbers. Use made-up ones if an example helps.
+  - type: textarea
+    id: asked
+    attributes:
+      label: What you asked or did
+      placeholder: '"Book me a dental cleaning on Saturday morning", with a Google Sheet open'
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What Pyxi said or did. The exact words of any message help most.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Pyxi version
+      placeholder: "0.1.9, or dev (from source)"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots or a recording (check them for personal details first), and how often it happens.

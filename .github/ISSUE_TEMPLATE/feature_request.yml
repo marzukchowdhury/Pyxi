@@ -1,0 +1,23 @@
+name: Feature idea
+description: Something Pyxi should be able to do
+labels: [feature]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What someone is trying to get done, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: How Pyxi could help. A sentence or two is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: How we'll know it works, for example "asking X gives Y, in under 10 seconds".
