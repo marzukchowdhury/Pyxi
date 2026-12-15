@@ -2640,9 +2640,9 @@ winrt-windows-foundation==4!10.0.28000.2957 ; sys_platform == "win32" \
     #   winrt-windows-graphics-imaging
     #   winrt-windows-media-ocr
     #   winrt-windows-storage-streams
-winrt-windows-foundation-collections==4!10.0.28000.2957 ; sys_platform == "win32" \
-    --hash=sha256:0401c1b6ed512d1fdad8ba1571698e9000ebee6a69781db9a01994ffcc54a503 \
-    --hash=sha256:38989873bbdace2346d24168ceb66359800b7429128ea2ef1a36da55b255af1e
+winrt-windows-foundation-collections==4!10.0.28000.3231 ; sys_platform == "win32" \
+    --hash=sha256:17a3e919d23d6ad35fd2ecb81b2a0ef54e52a1095b4e80b364ef9b98a2f48510 \
+    --hash=sha256:a4bf6ec4f714c7feb00edb2bb3bd04231828eb81ae7a21ae50c19e3ad703f5a7
     # via
     #   -c (the last full build)
     #   -r requirements/installer.wanted
