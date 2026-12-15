@@ -443,6 +443,8 @@ export interface VoicePublic {
   captions: boolean;
   /** Speech is turned into text on this PC only (less accurate; nothing of the voice is sent). */
   listen_here?: boolean;
+  /** After a spoken answer the microphone stays open a few seconds for a follow-up. */
+  keep_listening?: boolean;
   available: Record<"kokoro" | "elevenlabs" | "gemini", boolean> & { bengali?: boolean };
   /** Whether a key of theirs is kept on this PC for each cloud voice. Never the key itself. */
   own_keys?: Partial<Record<"elevenlabs" | "gemini", boolean>>;

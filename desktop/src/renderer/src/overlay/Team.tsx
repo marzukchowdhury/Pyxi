@@ -17,12 +17,14 @@ import { trusted } from "../shared/trusted";
 import { Interactive } from "./Interactive";
 import { useNotchEdges } from "./notchEdges";
 import { shortTask, stripJobs } from "./resultText";
+import { type PlanStep, progress } from "./jobPlan";
 import { useOverlay } from "./store";
 
 export function Team() {
   const jobs = useOverlay((s) => s.jobs);
   const status = useOverlay((s) => s.jobStatus);
   const frames = useOverlay((s) => s.jobFrames);
+  const plans = useOverlay((s) => s.jobPlans);
   const results = useOverlay((s) => [...s.toasts.map((t) => t.job_id), s.worked?.job_id ?? ""].join("|"));
   const edges = useNotchEdges();
   const [now, setNow] = useState(Date.now() / 1000);
@@ -44,11 +46,13 @@ export function Team() {
         {visible.map((j) => {
           const live = j.status === "running" || j.status === "queued";
           const doing = live ? (status[j.id] ?? (j.steps ? `step ${j.steps}` : "starting")) : j.status === "done" ? "done" : j.status;
+          const tally = live ? progress(plans[j.id]) : "";
           return (
             <span key={j.id} role="listitem" className={`job-pill ${live ? "working" : j.status} ${open === j.id ? "open" : ""}`}>
               <button className="job-pill-main" aria-expanded={open === j.id} title={shortTask(chipTitle(j.task), 120)} onClick={() => setOpen(open === j.id ? null : j.id)}>
                 <i className="job-dot" aria-hidden="true" />
                 <b>{j.agent_name}</b>
+                {tally && <em className="job-tally">{tally}</em>}
                 <span>{doing}</span>
               </button>
               {live && (
@@ -60,6 +64,11 @@ export function Team() {
           );
         })}
       </div>
+      {!shown && (() => {
+        const working = visible.filter((j) => (j.status === "running" || j.status === "queued") && plans[j.id]?.length);
+        const newest = working[working.length - 1];
+        return newest ? <PlanList steps={plans[newest.id]} label={`${newest.agent_name}'s plan`} /> : null;
+      })()}
       {shown && (
         <div className={`pc-card job-card ${shown.status}`}>
           <div className="job-title">{shortTask(chipTitle(shown.task))}</div>
@@ -68,6 +77,7 @@ export function Team() {
               ? (status[shown.id] ?? (shown.steps ? `Step ${shown.steps}` : "Starting"))
               : shown.status === "done" ? "Finished" : shown.status === "failed" ? "Could not finish" : "Stopped"}
           </div>
+          {plans[shown.id]?.length ? <PlanList steps={plans[shown.id]} label={`${shown.agent_name}'s plan`} inCard /> : null}
           {shown.status === "done" && card(shown.data) ? (
             <SpecialistCard card={card(shown.data)!} />
           ) : frames[shown.id] ? (
@@ -137,5 +147,19 @@ function SpecialistCard({ card }: { card: Card }) {
         </section>
       ))}
     </div>
+  );
+}
+
+/** The plan as a short checklist: done steps ticked, the one in hand marked, the rest plain. */
+function PlanList({ steps, label, inCard = false }: { steps: PlanStep[]; label: string; inCard?: boolean }) {
+  return (
+    <ol className={`job-plan ${inCard ? "in-card" : ""}`} aria-label={label}>
+      {steps.map((s, i) => (
+        <li key={`${i}-${s.text}`} className={s.status}>
+          <i aria-hidden="true">{s.status === "done" ? "\u2713" : s.status === "skipped" ? "\u2013" : ""}</i>
+          <span>{s.text}</span>
+        </li>
+      ))}
+    </ol>
   );
 }

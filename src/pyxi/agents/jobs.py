@@ -365,6 +365,16 @@ def named_draft(job: Any) -> Path | None:
     return path
 
 
+def _ours_to_retry(exc: BaseException) -> bool:
+    """A break on our side that a second start can get past: the browser closing under the run,
+    or a fault Pyxi has no words for (a crash). Not the internet being down, a model refusing,
+    or a site shutting the browser out: those come out the same way twice."""
+    from pyxi.plainwords import BROWSER_CLOSED, explain
+
+    known = explain(exc, job=True)
+    return known is None or known.line == BROWSER_CLOSED
+
+
 def describe_failure(exc: BaseException) -> str:
     """What went wrong, the way you'd tell a person (the notch shows this, never a stack)."""
     text = str(exc)
@@ -549,6 +559,21 @@ class JobManager:
 
     def recent(self, n: int = 8) -> list[Job]:
         return sorted(self.jobs.values(), key=lambda j: j.created_at)[-n:]
+
+    def running_one(self, ref: str) -> Job | None:
+        """A running job by its id, or by its teammate's name (the newest of theirs)."""
+        ref = ref.strip()
+        if (job := self.jobs.get(ref)) is not None:
+            return job if job.status in {"queued", "running"} else None
+        name = ref.lower()
+        mine = [j for j in self.active() if j.agent_name.lower() == name or j.role.lower() == name]
+        if not mine and len(self.active()) == 1 and name in {"", "it", "that", "the job"}:
+            mine = self.active()
+        return max(mine, key=lambda j: j.created_at) if mine else None
+
+    def steerable(self, job_id: str) -> bool:
+        """A job that reads new instructions while it runs (a browser job, through Otto)."""
+        return job_id in self._controls
 
     def control(self, job_id: str, action: str, text: str = "") -> bool:
         c = self._controls.get(job_id)
@@ -743,6 +768,61 @@ class JobManager:
             return [o for o in made if Path(o).suffix.lower() in LOCAL_EXTS], params
         return [], {}
 
+    async def _run_otto_again_once(
+        self,
+        job: Job,
+        agent: AgentProfile,
+        s: Any,
+        controls: RunControls,
+        task: str,
+        after: dict[str, Any],
+    ) -> Any:
+        """Otto's run, started once more from where it was when it broke on our side (a crash,
+        the browser closing under it) rather than ending the job. Live, 6 December: one odd
+        link crashed a dentist booking at step 5 and the job said "Ask me again". Skydive's
+        launch made the same point: it missed, looked again and carried on.
+
+        Never after a click they approved (a send, a booking): doing it again could do it twice.
+        Never when they stopped it, or when the run ended for a reason of the task's own (the
+        site said no, the budget ran out)."""
+        for attempt in (1, 2):
+            again = attempt == 2
+            otto = Otto(s, llm=self.otto_llm, controls=controls)
+            try:
+                result = await otto.run(
+                    task + (self._carry_on_note(job) if again else ""),
+                    start_url=(job.last_url or job.start_url) if again else job.start_url,
+                    workflow=f"pyxi:{agent.id}",
+                    tags=["pyxi", agent.id],
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if again or after["approved"] or not _ours_to_retry(exc):
+                    raise
+                log.warning("job %s: the run broke (%s); starting it again once", job.id, exc)
+            else:
+                broke = getattr(result, "failure_category", None) == "crash" and result.status.value != "stopped"
+                if again or not broke or after["approved"]:
+                    return result
+                log.warning("job %s: the run crashed (%s); starting it again once", job.id, result.error)
+            await self.hub.emit(
+                "job_event",
+                job_id=job.id,
+                agent=agent.name,
+                event="status",
+                data={"message": "Hit a snag, picking up where I was"},
+            )
+        raise AssertionError("unreachable")
+
+    @staticmethod
+    def _carry_on_note(job: Job) -> str:
+        return (
+            "\n\nA first attempt at this broke on Pyxi's side after "
+            f"{job.steps} step(s){f', on {job.last_url}' if job.last_url else ''}. Nothing was "
+            "submitted. Carry on from where it was, without repeating what is already done."
+        )
+
     async def _run_browser(self, job: Job, agent: AgentProfile) -> None:
         booking = job.kind == "booking"
         safety: dict[str, Any] = {"confirm_policy": "ask"}
@@ -840,11 +920,8 @@ class JobManager:
         task = f"{job.task}\n\nYou are {agent.name}: {agent.persona}{rules}"
         if job.context:
             task += f"\n\nContext from your teammates:\n{job.context}"
-        otto = Otto(s, llm=self.otto_llm, controls=controls)
         try:
-            result = await otto.run(
-                task, start_url=job.start_url, workflow=f"pyxi:{agent.id}", tags=["pyxi", agent.id]
-            )
+            result = await self._run_otto_again_once(job, agent, s, controls, task, after)
         finally:
             self._controls.pop(job.id, None)
         # Bookings and check-ins answer for themselves (a confirmation, a card to approve).

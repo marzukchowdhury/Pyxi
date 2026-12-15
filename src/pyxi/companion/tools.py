@@ -567,6 +567,29 @@ COMPANION_TOOLS: list[ToolSpec] = [
         ["agent", "task"],
     ),
     _tool(
+        "tell_job",
+        "Steer a teammate's job that is running now (its line in the notes says [running]): what "
+        "they say while it works is meant for that job, not a new task. 'Take the 7:10 show', "
+        "'skip that clinic', 'only under $50', 'go faster', 'wait', 'carry on', 'stop that'. "
+        "Never start the job again with delegate or book to change it: tell it.",
+        {
+            "job": {
+                "type": "string",
+                "description": "The job's id from the notes (job_...), or the teammate's name when one of theirs is running.",
+            },
+            "message": {
+                "type": "string",
+                "description": "What to tell it, in their words made clear ('Take the 7:10 PM show instead').",
+            },
+            "action": {
+                "type": "string",
+                "enum": ["message", "pause", "resume", "stop"],
+                "description": "message (default) to steer it; pause or resume it; stop to end it.",
+            },
+        },
+        ["job"],
+    ),
+    _tool(
         "weather",
         "The forecast from a weather service, with real numbers: now, and each day for a week (high, "
         "low, sky, chance of rain). Use it for ANY weather question (today, tomorrow, the weekend, "

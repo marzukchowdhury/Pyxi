@@ -624,3 +624,17 @@
   .overlay .pc-card .sk-text text { clip-path: none !important; }
   .overlay .ring-wave, .overlay .click-pulse, .overlay .cheer-ring, .overlay .cheer-spark { display: none; }
 }
+
+/* A teammate's plan, ticked off as it goes (Team.tsx PlanList). */
+.overlay .job-tally { flex: none; font: 700 11.5px/1 var(--pc-font); font-style: normal; color: #ffd27a; }
+.overlay .job-plan { display: grid; gap: 4px; width: 300px; max-width: calc(100vw - 24px); margin: 0; padding: 9px 12px; list-style: none; border-radius: 12px; background: rgba(11, 11, 13, 0.88); color: #f6f1e5; font: 500 12.5px/1.3 var(--pc-font); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28); animation: pc-rise 0.2s ease both; }
+.overlay .job-plan.in-card { width: auto; margin-top: 10px; background: none; color: var(--pc-body); box-shadow: none; padding: 0; }
+.overlay .job-plan li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.overlay .job-plan li span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.overlay .job-plan li i { flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: 4px; font: 700 10px/1 var(--pc-font); font-style: normal; opacity: 0.55; }
+.overlay .job-plan li.done { opacity: 0.6; }
+.overlay .job-plan li.done i { border-color: #6ad8a2; background: #6ad8a2; color: #0b0b0d; opacity: 1; }
+.overlay .job-plan li.done span { text-decoration: line-through; }
+.overlay .job-plan li.in_progress { font-weight: 700; }
+.overlay .job-plan li.in_progress i { border-color: #ffd27a; box-shadow: 0 0 6px 1px rgba(255, 200, 80, 0.7); opacity: 1; }
+.overlay .job-plan li.skipped { opacity: 0.45; }
