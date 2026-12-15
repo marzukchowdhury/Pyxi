@@ -2,7 +2,7 @@
 # scripts/security_check.py, then rebuild the installer (python scripts/release.py ... --full).
 version: 2
 updates:
-  # The installer's Python: requirements/installer.in -> installer.txt (pip-compile, with hashes)
+  # The installer's Python: requirements/installer.wanted -> installer.txt (pip-compile, with hashes)
   - package-ecosystem: pip
     directory: /requirements
     schedule:

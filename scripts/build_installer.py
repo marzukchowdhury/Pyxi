@@ -155,7 +155,7 @@ def check_lock() -> None:
     if not LOCK.exists():
         raise SystemExit("STOP: no requirements/installer.txt. Run: python scripts/lock_installer_deps.py")
     otto = tomllib.loads((OTTO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
-    locked_in = (LOCK.with_suffix(".in")).read_text(encoding="utf-8").splitlines()
+    locked_in = (LOCK.with_suffix(".wanted")).read_text(encoding="utf-8").splitlines()
     missing = [d for d in [*requirements(), *otto] if d not in locked_in]
     if missing:
         raise SystemExit(

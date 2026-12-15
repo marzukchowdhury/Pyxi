@@ -33,7 +33,7 @@ def test_the_lock_covers_what_pyxi_and_otto_ask_for():
         pytest.skip("Otto's checkout isn't beside this one")
     build_installer.check_lock()  # raises SystemExit if a dependency isn't locked
     deps = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
-    locked_in = (LOCK.with_suffix(".in")).read_text(encoding="utf-8").splitlines()
+    locked_in = (LOCK.with_suffix(".wanted")).read_text(encoding="utf-8").splitlines()
     assert all(d in locked_in for d in deps if not d.startswith("otto-browser-buddy"))
 
 
@@ -57,3 +57,27 @@ def test_a_dependency_added_without_relocking_stops_the_build(monkeypatch):
     monkeypatch.setattr(build_installer, "requirements", lambda: ["left-pad>=1.0"])
     with pytest.raises(SystemExit, match="aren't in the lock"):
         build_installer.check_lock()
+
+
+def test_dependabot_bumps_pins_and_never_re_resolves_the_lock_off_windows():
+    # A .in beside the lock, or pip-compile's header in it, makes Dependabot recompile the whole
+    # lock on Linux: Windows-only packages drop out and other platforms' ones come in.
+    folder = LOCK.parent
+    assert not list(folder.glob("*.in")), "name the wanted list anything but .in"
+    assert "pip-compile" not in LOCK.read_text(encoding="utf-8").split("\n", 1)[0]
+    assert (folder / "installer.wanted").exists()
+
+
+def test_dependabot_is_told_the_installers_python():
+    import lock_installer_deps
+
+    said = (LOCK.parent / ".python-version").read_text(encoding="utf-8").strip()
+    assert re.fullmatch(r"3\.\d+", said), said
+    if lock_installer_deps.FULL.exists():
+        import subprocess
+
+        real = subprocess.run(
+            [str(lock_installer_deps.FULL), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()  # fmt: skip
+        assert said == real
