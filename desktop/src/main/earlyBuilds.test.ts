@@ -143,6 +143,9 @@ function app(version: string, releases: Release[], early: boolean) {
   updater.logger = null;
   updater.autoDownload = false;
   (updater as unknown as { httpExecutor: unknown }).httpExecutor = hub.executor;
+  // The Windows updater, on whatever machine runs the tests: on a Mac electron-updater would
+  // otherwise ask for latest-mac.yml (Mac updates are a separate thing, and off for now).
+  (updater as unknown as { _testOnlyOptions: unknown })._testOnlyOptions = { platform: "win32" };
   updater.setFeedURL(options); // again, now that it has the network above
   updater.on("error", () => {});
   const state = { early };
