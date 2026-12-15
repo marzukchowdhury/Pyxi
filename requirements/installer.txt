@@ -2669,9 +2669,9 @@ winrt-windows-media-ocr==4!10.0.28000.2957 ; sys_platform == "win32" \
     # via
     #   -c (the last full build)
     #   -r requirements/installer.wanted
-winrt-windows-storage-streams==4!10.0.28000.2957 ; sys_platform == "win32" \
-    --hash=sha256:6284341b4b01ab872007def0b8d29bf30d84d46f6922f6e42be1d738d6bf2ff7 \
-    --hash=sha256:e113832320f2e7f8b09cedfb400cb7eaf0ac769ad1f2038ddbe88801497916c4
+winrt-windows-storage-streams==4!10.0.28000.3231 ; sys_platform == "win32" \
+    --hash=sha256:b6ac387a83520ee3c4f27ee728612c108751fcbeaa1af7cddc75e786ec8fe7c3 \
+    --hash=sha256:e50fe31d3e4613ebacb1247e6f9b26483ed0220a7fe900fa363c908066707fbc
     # via
     #   -c (the last full build)
     #   -r requirements/installer.wanted
