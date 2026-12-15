@@ -52,6 +52,9 @@ export function SceneView({ scene, step, hologram, viewport, cropsBase, onHover,
   return (
     <Canvas
       frameloop="demand"
+      // Measured without CSS transforms: a panel that grows in (scale .86 to 1) was measured
+      // mid-animation, and the drawing stayed that small and off-centre.
+      resize={{ offsetSize: true }}
       gl={{ alpha: true, antialias: true, premultipliedAlpha: false }}
       dpr={[1, 2]}
       camera={{ fov: FOV, near: 0.05, far: 400, position: [0, 0, 14] }}
