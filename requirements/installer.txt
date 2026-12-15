@@ -16,7 +16,7 @@ anthropic==2.6.0 \
     --hash=sha256:a38d8698258a4cb33a9bc9d2f0ced1d96b71010870e5ed703807d21021a0da24
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 anyio==4.16.0 \
     --hash=sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb \
     --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
@@ -438,7 +438,7 @@ cryptography==50.0.2 \
     --hash=sha256:fdd28f912fccfec1846a94e2e1e8f9b0012f557f0c46fe4f3eb0d7a87afcf90b
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   google-auth
 ctranslate2==4.8.5 \
     --hash=sha256:0413ce473dcc9ff6c69ea9320b06e5192a81992e89e4e3b54241f914594f78f5 \
@@ -528,12 +528,12 @@ fastapi==0.162.2 \
     --hash=sha256:d0584f9662317e01140df94c64f4bed1d8b059fe35496e30c9c92f70e6e5ff15
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 faster-whisper==1.2.1 \
     --hash=sha256:79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 filelock==4.2.9 \
     --hash=sha256:96530b7c538d4ea08493ab067247aab7948c54d8cd622cce711c97cccc5d9896 \
     --hash=sha256:a379c50a729e5b68c8519a4d26489f755d9769960a236ecd838190e2a78db2e9
@@ -562,7 +562,7 @@ google-auth-oauthlib==1.5.0 \
     --hash=sha256:b351107c7dd9017f426cbb0272ea1bc04f469020fd18f4443c7d40362e0b1510
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 greenlet==3.5.6 \
     --hash=sha256:0616b8f878098c5681fd8f0dc92d887551717402342a70f0abcbfea5f5ad8a44 \
     --hash=sha256:06c0e933290fba8ffe53ead4ae1b8044b0e9754b75cebf381aa2bc3e50d82fac \
@@ -814,7 +814,7 @@ httpx==0.28.1 \
     --hash=sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   langchain-core
     #   langgraph-sdk
 httpx2==2.16.0 \
@@ -975,7 +975,7 @@ kokoro-onnx==0.6.1 \
     --hash=sha256:7bbdb66dd53775f71088a99999a9aefdad240740daf54cb09410d8bb1e294e35
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 langchain-core==1.7.6 \
     --hash=sha256:0833781e3a8e6fe83073c8412c21180a0545d5ccdf3437889951caf9589ece6c \
     --hash=sha256:f61908be526fbeb5da8cc1ffd9d24bce3b50cf45b3a2f1737c1a7a2958046ce6
@@ -997,7 +997,7 @@ langgraph==1.2.20 \
     --hash=sha256:79f86df92f2dd17d5ec464cab68dbb685439ab102ca39f0b1b7b198025a2414c
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 langgraph-checkpoint==4.3.1 \
     --hash=sha256:215a826935c8db4d9676e79fd95943e5b3847d78604390898e1d98581cc594e5 \
     --hash=sha256:625e7c78a72b33e7c47f7e87ca051060fb90aa66f5fd551c472c08376fb669cb
@@ -1221,7 +1221,7 @@ mss==10.2.0 \
     --hash=sha256:e79f428899280e7e64e38365b5bfed683851ebea807eeaeadaf06eb8e0d67197
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 numpy==2.5.4 \
     --hash=sha256:067374eb538c34c745436365cf7b0112595c1d326f21ce4ff340f61230239fbb \
     --hash=sha256:0b4724a19de67bea8cfc4970798efa78bcbbe2ac2613cfac16721a42d44de2a5 \
@@ -1291,7 +1291,7 @@ numpy==2.5.4 \
     --hash=sha256:ffa6ce09a1c6a08e9667dd9c97aa0b14184e8d18f2a14b78b2a2328c9147f076
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   ctranslate2
     #   kokoro-onnx
     #   onnxruntime
@@ -1340,7 +1340,7 @@ openai==3.46.0 \
     --hash=sha256:fb34cd8cab6809ad0aa8dc42493fa622aaa87c814fd8e67a6fb3fa1f1e5d952d
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 opencv-python==5.0.0.93 \
     --hash=sha256:08d5d91d967b58d6db86073b2ad3eaef88ca4ebdfd45c9059bf59f5ded0c7ad2 \
     --hash=sha256:198a75138241810206a17c829dbcc40a7cb1841cda538ca86cbbfc6c7d95f898 \
@@ -1359,7 +1359,7 @@ openpyxl==3.1.5 \
     --hash=sha256:cf0e3cf56142039133628b5acffe8ef0c12bc902d2aadd3e0fe5878dc08d1050
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
     --hash=sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4
@@ -1585,7 +1585,7 @@ pillow==13.0.0 \
     --hash=sha256:ffea6b2986a797c84b6d1d27d4f43e0b83c73fc16281a930891cd237cf0d08fe
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   pillow-heif
     #   python-pptx
     #   rapidocr-onnxruntime
@@ -1663,7 +1663,7 @@ pillow-heif==1.8.1 \
     --hash=sha256:fd17029b8d7583011b1c16d932407145f26639b015878d5c4ee1093444530452
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 playwright==1.64.1 \
     --hash=sha256:29453ff76e25c17d0b45658cacd6b92e9eec46e8db21e134fb3b7143df50f013 \
     --hash=sha256:577b8d88778c245cfbd145ae17cf53044f084b1b46c55c69081d4069d56057e2 \
@@ -1675,7 +1675,7 @@ playwright==1.64.1 \
     --hash=sha256:d3c48b31da426c2f3562d0919cb9ea4e5415f6dbd29d7211fa4d66cca24fbd2f
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 protobuf==7.36.2 \
     --hash=sha256:497d0463ff3316681da6c0b9e8d06cb465d61abce00b613ab42226175644d1bb \
     --hash=sha256:89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2 \
@@ -1730,7 +1730,7 @@ pycaw==20260927 ; sys_platform == "win32" \
     --hash=sha256:d5b162a87536956af8dfa0fc53b1c77870a30706445ffd7f92a2ed184f65ddf4
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 pyclipper==1.4.0 \
     --hash=sha256:0a4d2736fb3c42e8eb1d38bf27a720d1015526c11e476bded55138a977c17d9d \
     --hash=sha256:0b74a9dd44b22a7fd35d65fb1ceeba57f3817f34a97a28c3255556362e491447 \
@@ -1782,7 +1782,7 @@ pydantic==2.14.3 \
     --hash=sha256:3f7b347782ab7e4cf4c798496ae3a82787d9f21ec12676a9c564355eeef8daa8
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   anthropic
     #   fastapi
     #   langchain-core
@@ -1939,7 +1939,7 @@ pydantic-settings==2.16.2 \
     --hash=sha256:8d523e5c129b097686bde019bd6109bff53f4c8c3f63f1ddf9933ffa42e5ab4f
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 pyee==14.0.0 \
     --hash=sha256:3ac2d3229a9677f7de2c33d7f52fe25b638a46b19c413fea2edc8c6d0a644e4d \
     --hash=sha256:76dd0f4314ecd27f02dc73589dea7fd3853f9b6176d8ef9b122860657e3602de
@@ -1957,7 +1957,7 @@ pypdf==7.0.0 \
     --hash=sha256:112a2c7cbabefd8dfe498f7a13977e575e762d58cdb0d832acb8886922602c6f
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 pypdfium2==5.15.1 \
     --hash=sha256:0369e796ce18863df3530caf3dc3034ccd7064007a18df39e6cfd8304dea7f9a \
     --hash=sha256:1ea50ab4636a89807f872f322016c669662f3f5a90f99015fbce62d079a850a8 \
@@ -1982,13 +1982,13 @@ pypdfium2==5.15.1 \
     --hash=sha256:e479df7f9260865554f301889bf1afcdf9aaf5e2ad98c69797a2ebaa1c5e3a3b \
     --hash=sha256:f024cc6ccbc7cf94216856c3be6a63ea9e2b2a4c4e50653334ed6aa4d0ebab1d \
     --hash=sha256:f711092ba714959c6bc04eb747cbf9d188875b842e1fe8ecd3aa61b201572737
-    # via -r requirements/installer.in
+    # via -r requirements/installer.wanted
 python-docx==1.2.0 \
     --hash=sha256:3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7 \
     --hash=sha256:7bc9d7b7d8a69c9c02ca09216118c86552704edc23bac179283f2e38f86220ce
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 python-dotenv==1.2.4 \
     --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc \
     --hash=sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0
@@ -2001,7 +2001,7 @@ python-pptx==1.0.2 \
     --hash=sha256:479a8af0eaf0f0d76b6f00b0887732874ad2e3188230315290cd1f9dd9cc7095
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 pyyaml==6.0.3 \
     --hash=sha256:00c4bdeba853cc34e7dd471f16b4114f4162dc03e6b7afcc2128711f0eca823c \
     --hash=sha256:0150219816b6a1fa26fb4699fb7daa9caf09eb1999f3b70fb6e786805e80375a \
@@ -2078,7 +2078,7 @@ pyyaml==6.0.3 \
     --hash=sha256:fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   ctranslate2
     #   huggingface-hub
     #   langchain-core
@@ -2088,13 +2088,13 @@ rapidocr-onnxruntime==1.4.4 \
     --hash=sha256:971d7d5f223a7a808662229df1ef69893809d8457d834e6373d3854bc1782cbf
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 reportlab==5.1.0 \
     --hash=sha256:59fdbaec5efe437095ad1d7292ec9a271c8ca2d3ec75e889c6e61400929b90df \
     --hash=sha256:6878200464527e87672d19e9f7cfc6bb890e3a6931e74ac6a1a8d1754aa55671
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
@@ -2120,7 +2120,7 @@ rich==15.0.0 \
     --hash=sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   typer
 shapely==2.2.0 \
     --hash=sha256:000c0ce2a3ba49427e6288b7add9de5d8525d4e65d6ebc8840103040d4d57b86 \
@@ -2222,7 +2222,7 @@ soundfile==0.14.0 \
     --hash=sha256:e85724a90bc99a6e8062c0b4ddf725f53b2a3b70afd4da875e9d2cfc4e92f377
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 starlette==1.10.0 \
     --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4 \
     --hash=sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b
@@ -2283,7 +2283,7 @@ typer==0.28.0 \
     --hash=sha256:afd18929180b706c5e9a239f53c3c8136903553c0c2d460598bbaa924191d4ab
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
@@ -2323,13 +2323,13 @@ tzdata==2026.6 \
     --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 uiautomation==2.0.29 ; sys_platform == "win32" \
     --hash=sha256:3c169112043ce21065aead1d79c3baebdafc9cf03bd24ded02b2db11d423d88d \
     --hash=sha256:5dd51c9e77e70470142a13d903be67f256c445e7cf20b47ada0ece2bdaff9f32
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
@@ -2399,7 +2399,7 @@ uvicorn==0.54.0 \
     --hash=sha256:a2e33cbfaa0306f8e6b0c13e0cb89d7d7a2da3e62b90c66e18c33d9807b28620
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 watchfiles==1.3.0 \
     --hash=sha256:000b9688fc8133037a8b075c8ebf98f32844ff8964dda61e85c1db547dafc441 \
     --hash=sha256:025b108f2d5cc2799cb941f79380df3e8b22bfb589c218e801767fe78d598c95 \
@@ -2622,7 +2622,7 @@ winrt-runtime==4.1.0 ; sys_platform == "win32" \
     --hash=sha256:f86b52d8c82bfda0a96620a17d6b5362a15d1dc6c0fdf9a80b65c254f39adbaf
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   winrt-windows-foundation
     #   winrt-windows-foundation-collections
     #   winrt-windows-globalization
@@ -2634,7 +2634,7 @@ winrt-windows-foundation==4!10.0.28000.2957 ; sys_platform == "win32" \
     --hash=sha256:6f7d8e932e283991cd931741f84dc7c2e8bc595b4df09de73d16c1d580fc678a
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   winrt-windows-foundation-collections
     #   winrt-windows-globalization
     #   winrt-windows-graphics-imaging
@@ -2645,7 +2645,7 @@ winrt-windows-foundation-collections==4!10.0.28000.2957 ; sys_platform == "win32
     --hash=sha256:38989873bbdace2346d24168ceb66359800b7429128ea2ef1a36da55b255af1e
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   winrt-windows-foundation
     #   winrt-windows-globalization
     #   winrt-windows-graphics-imaging
@@ -2656,25 +2656,25 @@ winrt-windows-globalization==4!10.0.28000.2957 ; sys_platform == "win32" \
     --hash=sha256:9d0b63b245b351310a8b23211860a8a5958be547fa88656a883bcab42be3ef3f
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 winrt-windows-graphics-imaging==4!10.0.28000.2957 ; sys_platform == "win32" \
     --hash=sha256:af6f0b463cb0588b014e0a0c82d76e27c73be372d06d6cb2c25b63c573b204ac \
     --hash=sha256:c73b020093a2bfaa42fee0fa1f92a3b72ef363452a9a3cb147b44ad07bcc5a11
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 winrt-windows-media-ocr==4!10.0.28000.2957 ; sys_platform == "win32" \
     --hash=sha256:945140b8964e0583018e69968cfbcbfee336ec2940542009cd861ab5a51af8ec \
     --hash=sha256:9502c925ed3b371fae097e59a72783fec32eee85c44e233517b984d3e1fbc758
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
 winrt-windows-storage-streams==4!10.0.28000.2957 ; sys_platform == "win32" \
     --hash=sha256:6284341b4b01ab872007def0b8d29bf30d84d46f6922f6e42be1d738d6bf2ff7 \
     --hash=sha256:e113832320f2e7f8b09cedfb400cb7eaf0ac769ad1f2038ddbe88801497916c4
     # via
     #   -c (the last full build)
-    #   -r requirements/installer.in
+    #   -r requirements/installer.wanted
     #   winrt-windows-graphics-imaging
 xlsxwriter==3.3.1 \
     --hash=sha256:0867761912cceac76f97ffa76eeda18c623ae9217f601be8512f55b1af4bdb6e \
@@ -3019,4 +3019,4 @@ zstandard==0.25.0 \
 pip==26.3 \
     --hash=sha256:6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c \
     --hash=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
-    # via -r requirements/installer.in
+    # via -r requirements/installer.wanted
