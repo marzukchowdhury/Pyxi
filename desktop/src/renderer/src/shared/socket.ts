@@ -2,6 +2,7 @@
 import "./bridge";
 import { brainUrl } from "./bridge";
 import type { BrainEvent, ClientMessage } from "./protocol";
+import { retryDelay } from "./waking";
 
 type Handler = (e: BrainEvent) => void;
 
@@ -9,7 +10,8 @@ class BrainSocket {
   private ws: WebSocket | null = null;
   private handlers = new Set<Handler>();
   private queue: string[] = [];
-  private retry = 500;
+  /** When it was last seen to be away (0: it is up, or was never tried). */
+  private awaySince = 0;
   connected = false;
   private statusHandlers = new Set<(up: boolean) => void>();
 
@@ -19,7 +21,7 @@ class BrainSocket {
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
-      this.retry = 500;
+      this.awaySince = 0;
       this.statusHandlers.forEach((fn) => fn(true));
       this.queue.splice(0).forEach((m) => ws.send(m));
     };
@@ -33,8 +35,11 @@ class BrainSocket {
       // settings changes.
       this.queue = this.queue.filter((m) => m.startsWith('{"type":"set"'));
       this.statusHandlers.forEach((fn) => fn(false));
-      setTimeout(() => this.connect(), this.retry);
-      this.retry = Math.min(this.retry * 2, 8000);
+      // Asked for again soon while it is starting, less often once it has stayed away (waking.ts).
+      const now = Date.now();
+      const away = this.awaySince ? now - this.awaySince : 0;
+      this.awaySince ||= now;
+      setTimeout(() => this.connect(), retryDelay(away));
     };
   }
 

@@ -28,6 +28,22 @@ export function labelSpot(r: Box, gap: number, size: { w: number; h: number }, v
   return { x, y };
 }
 
+/** A walk-through step nobody has touched for this long no longer looks live... */
+export const GUIDE_QUIET_MS = 90_000;
+/** ...and after this long it is taken away, and the walk-through with it. */
+export const GUIDE_GONE_MS = 10 * 60_000;
+
+/**
+ * How a walk-through's step should look, from how long it has been waiting. Live, a step pill
+ * ("2/3 Scroll down to Menu panel [Done]") sat on screen for minutes, across another site and
+ * another task, looking as if it still wanted something. A step that has waited a while goes
+ * quiet (no pulse, no arrow, dimmed); one that has waited far too long is removed.
+ */
+export function guideAge(bornAt: number, now: number): "live" | "quiet" | "gone" {
+  const waited = now - bornAt;
+  return waited >= GUIDE_GONE_MS ? "gone" : waited >= GUIDE_QUIET_MS ? "quiet" : "live";
+}
+
 /** About how big a label pill is (12 px text, ~7 px a character), with its Done button or not. */
 export function labelSize(text: string, done = false): { w: number; h: number } {
   return { w: text.length * 7 + 44 + (done ? 64 : 0), h: 30 };

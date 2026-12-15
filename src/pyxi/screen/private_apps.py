@@ -19,7 +19,8 @@ FILE = "private_apps.json"
 # What the built-in list covers, in words, for Settings.
 BUILT_IN = [
     "Password managers: 1Password, Bitwarden, KeePass, LastPass, Dashlane",
-    "Banking apps and pages with 'bank' or 'banking' in the title",
+    "Banking apps and pages: any title with 'bank' or 'banking' in it, credit unions, and the "
+    "well-known banks, brokers and wallets by name (PayPal, Wealthsimple, Fidelity and others)",
     "Windows Security, credential and sign-in prompts",
     "The Windows lock screen and sign-in screen",
     "User Account Control (\"Do you want to allow this app...\") prompts",

@@ -107,6 +107,28 @@ async def test_the_brain_starts_no_errand_and_gives_the_line(settings, customer)
     assert NOT_YET["discord"] in note and not rec.of("confirm")
 
 
+async def test_in_their_browser_discord_is_done_in_their_own_tab(settings, customer):
+    # Live, 2 December: "send a message on Discord" ended in "I can't send Discord messages
+    # yet". With Pyxi in their browser, it goes to their signed-in Discord tab instead.
+    from types import SimpleNamespace
+
+    brain, rec = make_brain(settings)
+    brain.browser = SimpleNamespace(connected=True)
+    note = await brain._act("errand", {"task": "Send a message to Sam on Discord saying I'm running late"})
+    assert "use_tab" in note and "https://discord.com/channels/@me" in note and "their OK" in note
+    assert NOT_YET["discord"] not in note and not DEV_WORDS.search(note)
+    assert not rec.of("job") and not brain.jobs.recent(5)
+    note = await brain._act("discord_send", {"channel": "general", "text": "hello"})
+    assert "use_tab" in note and not rec.of("confirm")
+    note = await brain._act("errand", {"task": "Post on LinkedIn: we are hiring a designer."})
+    assert "https://www.linkedin.com/feed/" in note
+    assert 'url "https://discord.com/channels/@me"' in brain.connectors.prompt_note(True)
+    # Not in their browser: the plain line, which says how to get there.
+    brain.browser = SimpleNamespace(connected=False)
+    note = await brain._act("errand", {"task": "Send a message to Sam on Discord saying hi"})
+    assert NOT_YET["discord"] in note and "connect my browser" in note
+
+
 def test_settings_cannot_start_a_hidden_sign_in(tmp_path, customer):
     # server.py only connects what `shown` lists, so a stray "connect linkedin" does nothing.
     assert {c.id for c in _hub(tmp_path).shown()} & {"google", "linkedin"} == {"google"}

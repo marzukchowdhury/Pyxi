@@ -22,8 +22,17 @@ DEFAULT_EXCLUDED = [
     r"keepass",
     r"lastpass",
     r"dashlane",
-    r"\bbank\b",
+    # A bank's own name ends in "bank" as often as it stands alone. Live, 1 December, "what
+    # is on my screen?" on a page titled "Accounts | <Name>bank" was read out, balances and
+    # all: only the word on its own was matched.
+    r"(?<!bur)bank\b",
     r"banking",
+    r"credit union",
+    # Banks, brokers and wallets whose names have no "bank" in them.
+    r"\broyal bank\b|\brbc (online|royal)|\beasyweb\b|td canada trust|\bbmo\b|\bcibc\b|desjardins",
+    r"wells fargo|capital one|\bhsbc\b|barclays|natwest|santander|\bmonzo\b|revolut|jpmorgan",
+    r"american express|\bamex\b|paypal|wealthsimple|questrade|fidelity|charles schwab|vanguard",
+    r"robinhood|coinbase|interactive brokers",
     r"credential",
     r"windows security",
     # The lock and sign-in screens, and User Account Control prompts
@@ -55,9 +64,11 @@ class VoiceConfig(BaseModel):
         description="faster-whisper model used when the language is Automatic or not English.",
     )
     stt_cloud_model: str = Field(
-        "google/gemini-3.1-flash-lite",
+        "google/gemini-3.8-flash",
         description="OpenRouter model that transcribes Bengali (and speech the local model can't "
-        "place). Goes through the beta server in the beta. About $0.001 per minute of speech.",
+        "place). Goes through the beta server in the beta. About $0.002 per minute of speech. "
+        "Gemini 3.1 Flash Lite was faster, but wrote a name from the screen for words it "
+        "could not make out ('open a blank spreadsheet' heard as 'open Google Chrome').",
     )
     stt_bengali_model: str = Field(
         "IamSanjid/tugstugi_bengaliai-regional-asr_whisper-medium-ct2",
@@ -175,6 +186,15 @@ class PyxiSettings(BaseSettings):
         "empty means the chat model builds them itself.",
     )
     effort_3d: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    thinking: Literal["off", "low", "medium", "high", "default"] = Field(
+        "off",
+        description="How much the chat model thinks to itself before it answers (PYXI_THINKING). "
+        "Thinking is written out before the first word of the reply, and it was most of what a "
+        "reply cost in time: on the founder's PC, replies whose words and actions came to 60 "
+        "tokens wrote 300 to 2,500 more in thought, at about 5 ms each. Off, the same 63 "
+        "routing cases all still pass and a reply comes a third sooner. Teammates (longer work, "
+        "done in the background) think as they always did. 'default' leaves it to the model.",
+    )
     model_hands: str | None = Field(
         None,
         description="Model that drives the mouse and keyboard (PYXI_MODEL_HANDS); empty = the chat model.",

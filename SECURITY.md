@@ -9,7 +9,7 @@ For builders: the [threat model](docs/THREAT_MODEL.md) and the [pre-release chec
 **Please don't open a public issue for a security problem.** Report it privately instead:
 
 - on GitHub: the repository's **Security** tab, then **Report a vulnerability**; or
-- by email: **[security contact email]**.
+- by email: **support@heypyxi.com**.
 
 Tell us what you found, how to reproduce it, the Pyxi version (Settings, or `pyxi --version`), and what someone could do with it. A short video or a proof of concept helps. Please don't include anyone's real data.
 
@@ -72,9 +72,10 @@ Everything is on your PC. Pyxi has no server of its own except the beta server, 
 - a final booking or a purchase (Pyxi never pays; you do);
 - overwriting a file or applying a code fix (with a backup);
 - using your mouse and keyboard;
+- running a PowerShell, cmd or Python command (each one on its own card, with the exact command, never as administrator and never with an "always");
 - opening a cancel page.
 
-Pyxi moves files but never deletes them, and every tidy can be undone.
+Pyxi's own tidies move files but never delete them, and every tidy can be undone. A command you allow can change or delete things, so its card says when it changes your PC; some commands are never run, even with your Allow (wiping a drive or Windows, turning off Defender, the firewall or UAC, downloading and running code in one step, and anything needing administrator rights).
 
 **Cards you can trust:**
 

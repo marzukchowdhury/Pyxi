@@ -53,6 +53,7 @@ class Theme:
     body: str  # body font
     dark: bool = False
     words: tuple[str, ...] = ()  # words in a request that pick it
+    head_bold: bool = False  # headings set in the bold of ``head`` (a Google theme's)
 
     @property
     def colours(self) -> set[str]:
@@ -126,6 +127,25 @@ def pick_theme(task: str, said: str = "") -> Theme:
     return THEMES[best if score[best] else DEFAULT_THEME]
 
 
+# Google Slides has none of the Segoe UI family: a deck drawn in Google is designed in fonts it
+# has (and that this PC has, to measure with). Heading font, and whether headings are bold.
+_GOOGLE_HEADS = {
+    "slate": ("Trebuchet MS", True),
+    "paper": ("Georgia", False),
+    "signal": ("Verdana", True),
+    "forest": ("Trebuchet MS", False),
+    "dusk": ("Georgia", False),
+}
+
+
+def for_google(theme: Theme) -> Theme:
+    """The theme in fonts Google Slides has: the same colours, Arial for the words."""
+    from dataclasses import replace
+
+    head, bold = _GOOGLE_HEADS.get(theme.key, ("Georgia", False))
+    return replace(theme, head=head, body="Arial", head_bold=bold)
+
+
 # ---------------------------------------------------------------------------- measuring text
 _FONT_FILES = {
     "segoe ui": "segoeui.ttf",
@@ -136,8 +156,12 @@ _FONT_FILES = {
     "trebuchet ms": "trebuc.ttf",
     "arial": "arial.ttf",
     "calibri": "calibri.ttf",
+    "verdana": "verdana.ttf",
 }
-_BOLD_FILES = {"segoe ui": "segoeuib.ttf", "georgia": "georgiab.ttf", "trebuchet ms": "trebucbd.ttf"}
+_BOLD_FILES = {
+    "segoe ui": "segoeuib.ttf", "georgia": "georgiab.ttf", "trebuchet ms": "trebucbd.ttf",
+    "arial": "arialbd.ttf", "verdana": "verdanab.ttf",
+}  # fmt: skip
 _UNIT = 200  # the size fonts are loaded at; widths scale from it
 
 
@@ -338,6 +362,7 @@ class DeckWriter:
         from pptx.util import Inches, Pt
 
         font = font or self.theme.body
+        bold = bold or (self.theme.head_bold and font == self.theme.head)
         paras = [p for p in (_clean(p) for p in paras) if p]
         if not paras:
             return 0.0
@@ -705,7 +730,11 @@ class DeckWriter:
         box_w, box_h = 7.4, 4.35
         w, h = (box_w, box_w / ratio) if box_w / ratio <= box_h else (box_h * ratio, box_h)
         self._box(slide, MX, BODY_Y + 0.1, box_w, box_h, t.surface, shape="round", radius=0.03)
-        slide.shapes.add_picture(io.BytesIO(raw), Inches(MX + (box_w - w) / 2), Inches(BODY_Y + 0.1 + (box_h - h) / 2), Inches(w), Inches(h))
+        pic = slide.shapes.add_picture(io.BytesIO(raw), Inches(MX + (box_w - w) / 2), Inches(BODY_Y + 0.1 + (box_h - h) / 2), Inches(w), Inches(h))
+        if s.get("image_url"):  # where a found photo is on the web: Google places it from there
+            pic._element.nvPicPr.cNvPr.set("descr", str(s["image_url"]))
+        if s.get("credit"):  # a free photo's licence asks for its credit, under it
+            self._text(slide, "credit", [str(s["credit"])], MX, BODY_Y + 0.1 + box_h + 0.08, box_w, 0.35, big=9, small=8, colour=t.muted)
         x = MX + box_w + 0.45
         self._box(slide, x, BODY_Y + 0.3, 0.9, 0.07, t.accent)
         self._text(slide, "caption", [s.get("caption") or s.get("point") or ""], x, BODY_Y + 0.55, CW - box_w - 0.45, 3.7, big=20, small=13)

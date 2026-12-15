@@ -30,11 +30,14 @@ export function PriceTag() {
   const [x, y] = tag.at ? toLocal(tag.at[0], tag.at[1]) : [window.innerWidth - 360, 140];
   const left = Math.max(8, Math.min(x, window.innerWidth - 330));
   const top = Math.max(8, Math.min(y, window.innerHeight - 120));
+  // Pinned to the price itself when the tag sits where it was asked to (not pushed in from an edge).
+  const pinned = !!tag.at && left === x && top === y;
   return (
-    <Interactive className={`price-tag ${tag.verdict}`} style={{ left, top }}>
+    <Interactive className={`pc-tag price-tag ${tag.verdict}`} style={{ left, top }}>
+      {pinned && <i className="price-tag-pin" aria-hidden="true" />}
       <i className="price-tag-dot" />
       <div className="price-tag-body">
-        <b>{tag.headline}</b>
+        <b><span>{tag.headline}</span></b>
         <small>{tag.detail}</small>
         {tag.url && (
           <button className="price-tag-open" onClick={() => bridge.openExternal(tag.url!)}>

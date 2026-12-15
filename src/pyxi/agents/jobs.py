@@ -31,8 +31,9 @@ from otto.core.controls import RunControls
 from otto.llm.base import LLMProvider, Message
 from otto.storage import MemoryStore
 from otto.types import AgentEvent
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
+from pyxi import plainwords
 from pyxi.agents.registry import AgentProfile, AgentRegistry
 from pyxi.booking import CHECKIN_PATTERNS, CHECKIN_SAFE, CONFIRM_PATTERNS, HANDOVER
 from pyxi.config import PyxiSettings
@@ -63,6 +64,89 @@ def _answers_at_once(llm: Any) -> Any:
 class Handoff(BaseModel):
     agent: str
     task: str
+    # What the next teammate works on, known when the first one starts: the Google Doc open
+    # in front for "write an essay below the heading" (Quill drafts, Ledger puts it there).
+    params: dict[str, Any] = {}
+
+
+# ------------------------------------------------------------------ a job's own title
+# Live, 1 December: the task tray showed the instruction Pyxi wrote for Ledger, word for
+# word ("Do not change anything. Read-only answer needed...", "(The user is in Canada:
+# prices are in Canadian dollars...)"). A job has a short title of its own, made here from
+# the instruction with no model call; the instruction is the teammate's and the log's.
+_BRACKETS = re.compile(r"\s*\([^()]*(?:\([^()]*\)[^()]*)*\)")
+_OPEN_NOTE = re.compile(r"\s*\((?:The user is in|Note\b|For the teammate)[^)]*$")
+# What Pyxi tells a teammate before saying what it wants: never what the job is called.
+_ORDERS = re.compile(
+    r"(?i)^\W*(?:(?:please\s+)?(?:do not|don't|never)\b[^.!?:;]*|read[- ]only\b[^.!?:;,]*|"
+    r"no changes?\b[^.!?:;,]*|(?:just |only )?answer(?: only| needed)?|important|note)"
+    r"\s*[.!?:;,]+\s*(?=\S)"
+)
+_SOMEWHERE = re.compile(r"(?i)^(?:on|in|at|from|using|with|for)\b[^,:;]{1,60},\s*(?=\S+\s+\S)")
+def _words(words: str) -> frozenset[str]:
+    return frozenset(words.split())
+
+
+_DOES = _words(
+    "add answer apply bold book build calculate change chart check clean color colour compare "
+    "compress compute convert copy count create delete design determine draft draw email "
+    "explain export fill filter find fix format freeze get group highlight insert list look "
+    "make merge move open pivot plan plot put read remove rename replace reply report "
+    "research resize rewrite save search send set sort split sum summarise summarize tell "
+    "tidy total translate turn update work write"
+)
+_SMALL = _words("a an the this that these those")
+_DANGLES = _words(
+    "a an the this that these those of on in at to for with by from as and or but so then "
+    "under over beside into is are it its"
+)
+_TURNS = _words("placed using so where when which then starting based")
+_OWN_LINE = re.compile(r"^(?:Book|Fill|Check in): ")
+TITLE_WORDS = 7
+
+
+def job_title(task: str) -> str:
+    """A job's title for the tray, from the instruction it was started with: "Add bar chart
+    of sample sales data". Bracketed notes and orders for the teammate ("Do not change
+    anything.") are dropped, then the first sentence that says what is being made is cut to
+    about seven words. Words that are already a title ("Explaining your Maplewave bill",
+    "Check in: Skyward Air SK 482") stay as they are."""
+    lines = [ln.strip() for ln in str(task or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    if own := next((ln for ln in lines if _OWN_LINE.match(ln)), ""):
+        return own[:80]  # the tray words these itself ("Booking ...", "Checking in ...")
+    first = lines[0]
+    short = len(first.split()) <= TITLE_WORDS + 1 and len(first) <= 60 and "(" not in first
+    if short and not _ORDERS.match(first):
+        return first.rstrip(".")
+    text = _OPEN_NOTE.sub("", " ".join(lines))
+    for _ in range(3):  # a bracket inside a bracket inside a bracket
+        text = _BRACKETS.sub("", text)
+    text = " ".join(text.split())
+    for _ in range(4):
+        text = _ORDERS.sub("", text, count=1)
+    picked = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        clause = _SOMEWHERE.sub("", sentence.strip(), count=1)
+        if not picked:
+            picked = clause
+        if clause.split() and clause.split()[0].lower().strip(",:;") in _DOES:
+            picked = clause
+            break
+    picked = re.split(r"[:;]\s|\s[-–]\s", picked, maxsplit=1)[0]
+    words = [w for w in picked.split() if w.lower() not in _SMALL]
+    for i, w in enumerate(words):
+        if i >= 4 and w.lower() in _TURNS:
+            words = words[:i]
+            break
+    words = words[:TITLE_WORDS]
+    while len(words) > 1 and words[-1].lower().strip(",.") in _DANGLES:
+        words.pop()
+    title = " ".join(words).strip(" ,.;:!?")
+    if len(title) > 60:
+        title = title[:60].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return title[:1].upper() + title[1:]
 
 
 class Job(BaseModel):
@@ -71,6 +155,9 @@ class Job(BaseModel):
     agent_name: str
     role: str
     task: str
+    # What the tray, the notch and the panel show for this job (job_title). ``task`` stays
+    # the instruction the teammate works from.
+    title: str = ""
     context: str = ""
     start_url: str | None = None
     files: list[str] = Field(default_factory=list)  # documents to work on (writers fix them)
@@ -86,8 +173,26 @@ class Job(BaseModel):
     steps: int = 0
     then: Handoff | None = None
     parent: str | None = None
+    # The page a browser job was on when it ended: the result card's Open button goes there,
+    # so they can carry on by hand (pick the seats, press Book) from where Scout stopped.
+    last_url: str = ""
     created_at: float = Field(default_factory=time.time)
     ended_at: float | None = None
+
+    def shown(self) -> str:
+        """The job's title as a person sees it."""
+        return self.title or job_title(self.task)
+
+    @model_serializer(mode="wrap")
+    def _public(self, handler: Any) -> dict[str, Any]:
+        """The record the app is sent (the ``job`` event, and the list a window gets when it
+        opens). The tray, the notch and the panel all show its ``task``, so that carries the
+        title; the instruction travels as ``instruction``, which nothing on screen shows."""
+        out = handler(self)
+        if "task" in out:
+            out["instruction"] = out["task"]
+            out["task"] = out["title"] = self.shown()
+        return out
 
     def brief(self) -> str:
         extra = f" -> then {self.then.agent}" if self.then else ""
@@ -95,6 +200,10 @@ class Job(BaseModel):
             # On one line: a result is outside content, and a line of it must not be able to
             # start a line of the prompt ("# The user says").
             f": {' '.join(self.summary[:160].split())}" if self.summary else ""
+        ) + (
+            # Where it was saved, in full: "what's the total?" a minute later is about this
+            # file, and its name alone sent Pyxi searching for it (and not finding it).
+            f" (saved as {self.outputs[0]})" if self.outputs else ""
         )
 
 
@@ -114,6 +223,108 @@ def _tally(changes: list[str]) -> list[str]:
         else:
             out.append(f"{c} (x{n})")
     return out
+
+
+# ------------------------------------------------------------------ what was made, and where
+# Live, 1 December: a pivot table, a totals row and a chart each ended on "Ledger's done.",
+# and the founder had to go looking for them. The line said aloud is one short sentence from
+# what the job itself recorded: the thing it made and the tab, cell or file it is in. Only
+# that one thing: on 13 November every edit was read back, and "just tell that you're done"
+# was the answer to that, so the list of edits stays on the card.
+# Ledger's own sentences for its edits (agents/ledger*.py), read loosely: a pivot or a chart
+# may also say the cell it is at, and that another cell was asked for.
+_PIVOT = re.compile(
+    r"^(?:Made|Updated) (?:a |the )?pivot(?: table)? (?:beside the data )?on "
+    r"(?:(?P<kind>tab|sheet) )?(?P<tab>.+?)(?:, (?:from|at) (?P<cell>[A-Z]{1,3}\d+))?(?: \(.*?\))?:"
+)
+_CHART = re.compile(
+    r"^Added an? (?P<kind>[\w-]+) chart of .+ on (?P<tab>[^,;:.(]+?)"
+    r"(?:, at (?P<cell>[A-Z]{1,3}\d+))?(?:\s*[,;:(].*)?$"
+)
+_TOTAL = re.compile(r"^Added an? (?P<label>[\w ]+?) row \(row (?P<row>\d+)\) on (?P<tab>[^,;:]+)")
+_NEW_TAB = re.compile(r"^Added (?P<kind>sheet|tab) (?P<name>.+)$")
+_COLUMN = re.compile(r"^Added column (?P<name>.+?) with a formula\b")
+_NOT_SAID = re.compile(r"https?://|www\.|[A-Za-z]:\\|[{}\[\]<>|=]")
+MADE_LINE = 110  # characters: past this it is not one short sentence
+
+
+def _made_thing(changes: list[str]) -> str:
+    """The one thing among a job's edits that was made, with where it is, or ""."""
+    finds = (
+        (_PIVOT, lambda m: (
+            f"The pivot is on {m['tab']}, starting at {m['cell']}"
+            if m["cell"]
+            else f"The pivot is on the {m['tab']} {m['kind']}"
+            if m["kind"]
+            else f"The pivot is on {m['tab']}"
+        )),
+        (_CHART, lambda m: (
+            f"The {m['kind']} chart is on {m['tab'].strip()}" + (f", at {m['cell']}" if m["cell"] else "")
+        )),
+        (_TOTAL, lambda m: f"The {m['label'].lower()} row is row {m['row']} on {m['tab'].strip()}"),
+        (_NEW_TAB, lambda m: f"The new {m['kind']} is {m['name'].strip()}"),
+        (_COLUMN, lambda m: f"The {m['name']} column is in"),
+    )  # fmt: skip
+    firsts = [re.split(r"\.\s+(?=[A-Z])", c.strip(), maxsplit=1)[0] for c in changes]
+    for pattern, say in finds:
+        for change in firsts:
+            if m := pattern.match(change):
+                return say(m)
+    return ""
+
+
+def _folder(path: Path) -> str:
+    name = path.parent.name
+    return f"your {name} folder" if name else "the same folder"
+
+
+def made_line(job: Job) -> str:
+    """One short sentence for the voice when a teammate that makes things has finished: what
+    was made and where it is ("The pivot is on Sheet1, starting at H1.", "Plan.pdf is in
+    your Downloads folder."). "" when the job recorded nothing that says so."""
+    if job.status != "done" or job.role not in ("documents", "files"):
+        return ""
+    data = job.data if isinstance(job.data, dict) else {}
+    made = [Path(str(o)) for o in job.outputs or []]
+    line = ""
+    if job.role == "documents":
+        changes = [str(c) for c in data.get("changes") or [] if str(c).strip()]
+        line = _made_thing(changes)
+        if line and made:
+            line += f", in {made[0].name}"
+        elif not line and not made and changes:
+            # Nothing new to find: the change itself, and how many more there were.
+            more = len(changes) - 1
+            line = changes[0].rstrip(".") + (
+                f", and {more} more change{'s' if more != 1 else ''}" if more else ""
+            )
+    if not line and len(made) == 1:
+        line = f"{made[0].name} is in {_folder(made[0])}"
+    elif not line and made:
+        line = f"{len(made)} files are in {_folder(made[0])}"
+    if not line or len(line) > MADE_LINE or _NOT_SAID.search(line):
+        return ""
+    return line + "."
+
+
+# ------------------------------------------------------------------ said once on a notice
+def _bare(text: str) -> str:
+    """Words only: no capitals, no punctuation, no full stop at the end."""
+    return " ".join(re.sub(r"[^\w\s]", " ", str(text or "").casefold()).split())
+
+
+def said_once(title: str, body: str, changes: list[str]) -> tuple[str, list[str]]:
+    """A notice's detail and its list of changes, without what only repeats the line above.
+    Live, 1 December: "Formatted A1:F1 on Sheet1." and under it "Formatted A1:F1 on Sheet1".
+    The detail goes when it is the title again; the list goes when every line of it is
+    already in the title and the detail."""
+    if _bare(body) == _bare(title):
+        body = ""
+    above = _bare(f"{title} {body}")
+    lines = [str(c) for c in changes or []]
+    if lines and all(_bare(c) and _bare(c) in above for c in lines):
+        lines = []
+    return body, lines
 
 
 def plain_markdown(text: str) -> str:
@@ -154,13 +365,24 @@ def named_draft(job: Any) -> Path | None:
     return path
 
 
+def _ours_to_retry(exc: BaseException) -> bool:
+    """A break on our side that a second start can get past: the browser closing under the run,
+    or a fault Pyxi has no words for (a crash). Not the internet being down, a model refusing,
+    or a site shutting the browser out: those come out the same way twice."""
+    from pyxi.plainwords import BROWSER_CLOSED, explain
+
+    known = explain(exc, job=True)
+    return known is None or known.line == BROWSER_CLOSED
+
+
 def describe_failure(exc: BaseException) -> str:
     """What went wrong, the way you'd tell a person (the notch shows this, never a stack)."""
     text = str(exc)
     if type(exc).__name__ in ("PixelError", "LedgerError"):
         # Already said plainly, and it may name a file ("Budget 2026.xlsx is locked"), which
-        # mustn't be mistaken for the spending limit.
-        return text.strip()[:300] or "That didn't work."
+        # mustn't be mistaken for the spending limit. (Unless it carries a provider's own
+        # words on from underneath: those never pass, see plainwords.for_person.)
+        return plainwords.for_person(text.strip()[:300]) or "That didn't work."
     # Every failure Pyxi knows is said one way everywhere, with its next step; anything else
     # is shown only if it reads as a sentence, never as Python's own words (pyxi/plainwords.py).
     # On 26 November a sheet job showed the raw "('invalid_grant: Token has been expired..." line.
@@ -278,7 +500,10 @@ class JobManager:
         files: list[str] | None = None,
         kind: str = "task",
         params: dict[str, Any] | None = None,
+        title: str = "",
     ) -> Job:
+        """``title``: what the tray calls the job, when the caller has better words for it
+        than job_title() makes from the instruction."""
         agent = self.registry.get(agent_ref)
         if agent is None:
             raise ValueError(f"No agent called {agent_ref!r}.")
@@ -289,6 +514,7 @@ class JobManager:
             agent_name=agent.name,
             role=agent.role,
             task=task,
+            title=title.strip() or job_title(task),
             context=context,
             start_url=start_url,
             then=then,
@@ -309,6 +535,7 @@ class JobManager:
             agent_name=agent_name,
             role=role,
             task=task,
+            title=job_title(task),
             status="running",
         )
         self.jobs[job.id] = job
@@ -332,6 +559,21 @@ class JobManager:
 
     def recent(self, n: int = 8) -> list[Job]:
         return sorted(self.jobs.values(), key=lambda j: j.created_at)[-n:]
+
+    def running_one(self, ref: str) -> Job | None:
+        """A running job by its id, or by its teammate's name (the newest of theirs)."""
+        ref = ref.strip()
+        if (job := self.jobs.get(ref)) is not None:
+            return job if job.status in {"queued", "running"} else None
+        name = ref.lower()
+        mine = [j for j in self.active() if j.agent_name.lower() == name or j.role.lower() == name]
+        if not mine and len(self.active()) == 1 and name in {"", "it", "that", "the job"}:
+            mine = self.active()
+        return max(mine, key=lambda j: j.created_at) if mine else None
+
+    def steerable(self, job_id: str) -> bool:
+        """A job that reads new instructions while it runs (a browser job, through Otto)."""
+        return job_id in self._controls
 
     def control(self, job_id: str, action: str, text: str = "") -> bool:
         c = self._controls.get(job_id)
@@ -381,6 +623,10 @@ class JobManager:
             from pyxi.logscrub import hide_secrets
 
             job.summary = hide_secrets(job.summary)  # a key read off the screen is never repeated
+        if job.status == "failed" and job.summary:
+            # Why it failed is shown in the tray and the panel, and read out: never a
+            # provider's own words ("Google said 400: ..."), whichever teammate wrote them.
+            job.summary = plainwords.for_person(job.summary)
         await self.hub.emit("job", job=job.model_dump(mode="json"))
         if job.status in ("done", "failed", "stopped"):
             self._log_finished(job)
@@ -395,6 +641,7 @@ class JobManager:
                 "agent": job.agent_name,
                 "status": job.status,
                 "secs": round(time.time() - job.created_at, 1),
+                "title": job.shown(),
                 "task": job.task[:160],
                 "summary": (job.summary or "")[:300],
                 "cost": round(job.cost_usd or 0, 4),
@@ -448,10 +695,21 @@ class JobManager:
                     context += f"\n\nFile {path}:\n" + Path(path).read_text(encoding="utf-8")[:4000]
                 except (OSError, ValueError):  # a PDF or a spreadsheet: the summary says enough
                     pass
+            # The panel writes this event's ``task`` into the chat: the title, not the
+            # instruction for the next teammate.
             await self.hub.emit(
-                "handoff", source=job.agent_name, target=job.then.agent, task=job.then.task
+                "handoff",
+                source=job.agent_name,
+                target=job.then.agent,
+                task=job_title(job.then.task),
+                instruction=job.then.task,
             )
             files, params = self._handed_on(job)
+            for key, value in job.then.params.items():
+                if isinstance(value, list) and isinstance(params.get(key), list):
+                    params[key] = [*params[key], *(v for v in value if v not in params[key])]
+                else:
+                    params[key] = value
             try:
                 await self.start(
                     job.then.agent,
@@ -488,6 +746,12 @@ class JobManager:
             from pyxi.agents.pixel_common import pyxi_folder
 
             return [str(draft)], {"save_in": str(pyxi_folder())}
+        if nxt is not None and nxt.role == "documents" and job.role == "writer" and not job.files:
+            # Quill's draft, whole, for Ledger to put in the document (the context below cuts
+            # it at 4,000 characters).
+            from pyxi.agents.ledger import MATERIAL_EXTS
+
+            return [o for o in job.outputs if Path(o).is_file() and Path(o).suffix.lower() in MATERIAL_EXTS], {}
         document_work = job.role in ("files", "documents") or (job.role == "writer" and job.files)
         if nxt is None or not document_work:
             return [], {}
@@ -503,6 +767,61 @@ class JobManager:
             params = {"google": [str(x) for x in links]} if links else {}
             return [o for o in made if Path(o).suffix.lower() in LOCAL_EXTS], params
         return [], {}
+
+    async def _run_otto_again_once(
+        self,
+        job: Job,
+        agent: AgentProfile,
+        s: Any,
+        controls: RunControls,
+        task: str,
+        after: dict[str, Any],
+    ) -> Any:
+        """Otto's run, started once more from where it was when it broke on our side (a crash,
+        the browser closing under it) rather than ending the job. Live, 6 December: one odd
+        link crashed a dentist booking at step 5 and the job said "Ask me again". Skydive's
+        launch made the same point: it missed, looked again and carried on.
+
+        Never after a click they approved (a send, a booking): doing it again could do it twice.
+        Never when they stopped it, or when the run ended for a reason of the task's own (the
+        site said no, the budget ran out)."""
+        for attempt in (1, 2):
+            again = attempt == 2
+            otto = Otto(s, llm=self.otto_llm, controls=controls)
+            try:
+                result = await otto.run(
+                    task + (self._carry_on_note(job) if again else ""),
+                    start_url=(job.last_url or job.start_url) if again else job.start_url,
+                    workflow=f"pyxi:{agent.id}",
+                    tags=["pyxi", agent.id],
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if again or after["approved"] or not _ours_to_retry(exc):
+                    raise
+                log.warning("job %s: the run broke (%s); starting it again once", job.id, exc)
+            else:
+                broke = getattr(result, "failure_category", None) == "crash" and result.status.value != "stopped"
+                if again or not broke or after["approved"]:
+                    return result
+                log.warning("job %s: the run crashed (%s); starting it again once", job.id, result.error)
+            await self.hub.emit(
+                "job_event",
+                job_id=job.id,
+                agent=agent.name,
+                event="status",
+                data={"message": "Hit a snag, picking up where I was"},
+            )
+        raise AssertionError("unreachable")
+
+    @staticmethod
+    def _carry_on_note(job: Job) -> str:
+        return (
+            "\n\nA first attempt at this broke on Pyxi's side after "
+            f"{job.steps} step(s){f', on {job.last_url}' if job.last_url else ''}. Nothing was "
+            "submitted. Carry on from where it was, without repeating what is already done."
+        )
 
     async def _run_browser(self, job: Job, agent: AgentProfile) -> None:
         booking = job.kind == "booking"
@@ -564,13 +883,29 @@ class JobManager:
 
         controls = RunControls(confirm_policy="ask", confirm_handler=confirm, ask_handler=ask)
         controls.want_frames = True
+        # After a click they approved (the send, the booking): the screens and tool reports
+        # that follow, to check the result against the page itself (sent_check.py).
+        after: dict[str, Any] = {"approved": False, "screens": [], "reports": []}
 
         async def relay(event: AgentEvent) -> None:
             if event.type == "frame":
                 await self.hub.emit("job_frame", job_id=job.id, image=event.data["image"])
                 return
+            try:
+                if event.type == "warning" and str(event.data.get("message") or "").startswith("Approved:"):
+                    after.update(approved=True, screens=[], reports=[])
+                elif after["approved"] and event.type == "observation" and event.data.get("screenshot"):
+                    after["screens"].append(Path(str(event.data["screenshot"])))
+                elif after["approved"] and event.type == "action":
+                    after["reports"].append(str(event.data.get("message") or ""))
+            except Exception:
+                pass  # only the check after the run depends on it
             if event.type == "run_started":
                 job.run_id = event.run_id
+            if event.type == "observation":
+                at = str(event.data.get("url") or "")
+                if at.startswith(("http://", "https://")):
+                    job.last_url = at[:2000]
             if event.type == "step_finished":
                 job.steps = event.data["step"]
                 job.cost_usd = event.data["budget"]["cost_usd"]
@@ -585,11 +920,8 @@ class JobManager:
         task = f"{job.task}\n\nYou are {agent.name}: {agent.persona}{rules}"
         if job.context:
             task += f"\n\nContext from your teammates:\n{job.context}"
-        otto = Otto(s, llm=self.otto_llm, controls=controls)
         try:
-            result = await otto.run(
-                task, start_url=job.start_url, workflow=f"pyxi:{agent.id}", tags=["pyxi", agent.id]
-            )
+            result = await self._run_otto_again_once(job, agent, s, controls, task, after)
         finally:
             self._controls.pop(job.id, None)
         # Bookings and check-ins answer for themselves (a confirmation, a card to approve).
@@ -598,12 +930,33 @@ class JobManager:
             if booking or checkin
             else honest_result(result.summary, result.success)
         )
+        data = dict(result.data or {})
+        if not found and after["approved"] and result.status.value != "stopped":
+            from pyxi.agents.sent_check import went_in
+
+            if said := await went_in(after["screens"], after["reports"]):
+                log.info("job %s: the page confirmed the approved send; the model said it failed", job.id)
+                found = True
+                data.update(requested=True, booked=False, confirmation=said)
+                summary = (
+                    f"It went in. After the send you approved, the page said: \"{said}\". "
+                    "They will contact you to confirm. Don't send it again, or it goes in twice."
+                )
+        extra = 0.0
         if not found and not (booking or checkin) and result.status.value != "stopped":
-            # A site that shut this browser out (its bot check, a sign-in only they can do)
-            # is not the end: the same work can be done in a tab of their own browser.
-            summary = (summary or "").rstrip() + own_tab_hint(summary)
-        job.run_id, job.summary, job.data = result.run_id, summary, result.data
-        job.outputs, job.cost_usd, job.steps = result.outputs, result.usage.cost_usd, result.steps
+            # A site that shut this browser out (its bot check, a refused connection) is not
+            # the end. A find-out task is answered from web search, which says so itself
+            # (agents/from_search.py); anything else can be done in a tab of their own browser.
+            from pyxi.agents.from_search import answer_from_search
+
+            rescued, extra = await answer_from_search(job.task, self.llm_factory(agent))
+            if rescued:
+                summary, found = rescued, True
+                job.last_url = ""  # the page it stopped on is the one that shut it out
+            else:
+                summary = (summary or "").rstrip() + own_tab_hint(summary)
+        job.run_id, job.summary, job.data = result.run_id, summary, data
+        job.outputs, job.cost_usd, job.steps = result.outputs, result.usage.cost_usd + extra, result.steps
         job.status = "done" if found else ("stopped" if result.status.value == "stopped" else "failed")
 
     async def _run_writer(self, job: Job, agent: AgentProfile) -> None:
@@ -1051,6 +1404,14 @@ class JobManager:
             if isinstance(ref, dict) and ref.get("app") in ledger_live.APPS:
                 live.append(ledger_live.target(str(ref["app"]), ref.get("hwnd") or None, confirm=confirm))
         google_refs = [str(g) for g in job.params.get("google") or [] if str(g).strip()]
+        # "In this file, not a separate file": the file itself is changed, with a copy of how
+        # it was kept in Pyxi's backups (ledger_inplace.py). The tool says so when it heard
+        # them say it; a job started any other way is read from its own task.
+        from pyxi.agents import ledger_inplace
+
+        same_file = job.params.get("in_place")
+        if same_file is None:
+            same_file = ledger_inplace.wants_same_file(job.task)
         try:
             result = await run_ledger(
                 job.task,
@@ -1065,6 +1426,9 @@ class JobManager:
                 progress=progress,
                 new=[n for n in job.params.get("new") or [] if isinstance(n, dict)],
                 ask_quick=ask_quick if quick is not None else None,
+                in_place=bool(same_file),
+                backups=ledger_inplace.backup_dir(self.settings.data_dir),
+                asked=str(job.params.get("asked") or ""),
             )
         except ledger_live.Unreachable as exc:
             # The app went away or got busy between the look and the job. Nothing was changed,
@@ -1082,6 +1446,8 @@ class JobManager:
             "outputs": result.outputs,
             "edited": result.live,
         }
+        if result.kept:
+            job.data["same_file"] = [s.record() for s in result.kept]
         if not result.changes:
             job.status = "failed"
             job.summary = result.summary or "I couldn't make that change."
@@ -1121,9 +1487,20 @@ class JobManager:
         if result.made:  # a new file, not a copy of one: where it is, so it can be opened
             made = Path(result.made[0])
             parts.append(f"It's a new file, {made.name}, in {made.parent}.")
+        elif result.kept:
+            # Asked for in the file itself: say which it was, the file or a copy, and never
+            # the one for the other (live, 1 December: "I'll edit this open sheet directly,
+            # not save a copy", and a second copy was what was saved).
+            shown = True if job.params.get("open") else None
+            parts.extend(ledger_inplace.sentences(result.outputs, result.kept, shown))
         elif result.outputs:
             names = ", ".join(Path(o).name for o in result.outputs)
             parts.append(f"Saved as {names}, beside the original.")
+            # Nobody said either way, so it is a copy: the safe one. That the file itself can
+            # be changed is said once, the first time, and never again.
+            unsaid = job.params.get("in_place") is None and ledger_inplace.wish(job.task) is None
+            if unsaid and (offer := ledger_inplace.offer_once(self.settings.data_dir)):
+                parts.append(offer)
         if result.live:
             parts.append(f"Changed in {' and '.join(result.live)}, where it's open. I haven't saved it.")
         made = any(str(g).lower().startswith("new ") for g in job.params.get("google") or [])

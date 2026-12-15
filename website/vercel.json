@@ -5,6 +5,10 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
+  "redirects": [
+    { "source": "/why", "destination": "/features", "permanent": true },
+    { "source": "/ask", "destination": "/features", "permanent": true }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",

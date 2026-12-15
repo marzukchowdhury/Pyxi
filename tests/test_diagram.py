@@ -262,3 +262,36 @@ async def test_a_diagram_without_steps_is_told_by_the_reply(settings):
         "Then it is paid.",
     ]
     assert not rec.of("say")  # said once, by the diagram
+
+
+def test_bars_are_figures_side_by_side():
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    chart = {
+        "type": "chart",  # what the model may call it
+        "title": "Revenue by month",
+        "items": [
+            {"id": m, "label": m, "step": 0, "value": 1000 * (i + 1), "when": f"${i + 1}k", "focus": m == "Jul"}
+            for i, m in enumerate(months)
+        ],
+        "steps": [{"narration": "Here is revenue by month."}],
+    }
+    d = parse_diagram(chart)
+    assert d.type == "bars" and len(d.items) == 12  # twelve, where other types stop at nine
+    jul = d.as_board()["diagram"]["items"][6]
+    assert (jul["label"], jul["value"], jul["when"], jul["focus"]) == ("Jul", 7000.0, "$7k", True)
+    # a bar with no figure, a figure below zero, a name too long for under a bar, too many
+    for change, said in [
+        (lambda c: c["items"][2].pop("value"), "needs a number in `value`"),
+        (lambda c: c["items"][2].update(value=-5), "below zero"),
+        (lambda c: c["items"][2].update(label="A very long product name"), "too long"),
+        (lambda c: c["items"].append({"id": "x", "label": "Extra", "step": 0, "value": 1}), "the limit is 12"),
+        (lambda c: [it.update(value=0) for it in c["items"]], "nothing to draw"),
+    ]:
+        bad = {**chart, "items": [dict(it) for it in chart["items"]]}
+        change(bad)
+        with pytest.raises(DiagramError) as e:
+            parse_diagram(bad)
+        assert said in str(e.value)
+    # other types carry no figure
+    assert parse_diagram(REFUND).items[0].value is None
+    assert "`bars`" in SYSTEM

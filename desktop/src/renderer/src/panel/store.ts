@@ -34,11 +34,14 @@ interface PanelState {
   lastTurnCost: number;
   voice: VoicePublic | null;
   voiceCatalog: Record<string, VoiceInfo[]> | null;
-  voicePreview: { audio: string | null; text: string; at: number } | null;
+  // failed: the cloud voice pressed could not speak; nothing is played in its place.
+  voicePreview: { audio: string | null; text: string; at: number; failed?: boolean } | null;
   voicePack: VoicePack | null;
   voiceKey: { engine: string; ok: boolean; message: string } | null;
   /** The part of Settings to bring into view next ("Open Settings" on a card): files, accounts, budget. */
   settingsSection: string | null;
+  /** An area to turn to next, asked for from inside another one (Settings' "Open Integrations"). */
+  goTo: string | null;
   connectors: ConnectorStatus[] | null;
   connectorMessage: string | null;
   routines: RoutineInfo[] | null;
@@ -62,6 +65,7 @@ export const usePanel = create<PanelState>(() => ({
   voicePack: null,
   voiceKey: null,
   settingsSection: null,
+  goTo: null,
   connectors: null,
   connectorMessage: null,
   routines: null,
@@ -139,7 +143,7 @@ brain.on((e: BrainEvent) => {
       usePanel.setState({ voiceCatalog: e.catalog, voice: e.voice });
       break;
     case "voice_preview":
-      usePanel.setState({ voicePreview: { audio: e.audio, text: e.text, at: Date.now() } });
+      usePanel.setState({ voicePreview: { audio: e.audio, text: e.text, at: Date.now(), failed: !!e.error && e.engine !== "kokoro" } });
       if (e.error) usePanel.setState((s) => ({ voice: s.voice ? { ...s.voice, error: e.error } : s.voice }));
       break;
     case "voice_pack":

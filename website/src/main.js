@@ -300,7 +300,7 @@ if (picked) {
   const name = PLAN_NAMES[picked.plan];
   pickNote.textContent =
     picked.plan === "pro"
-      ? `You picked Pro${picked.yearly ? ", billed yearly" : ""}. Your first 3 days are free, and Pyxi keeps your pick ready for when they end.`
-      : `You picked ${name}${picked.yearly ? ", billed yearly" : ""}. You get Pro free for 3 days first, and Pyxi keeps ${name} ready for when they end.`;
+      ? `You picked Pro${picked.yearly ? ", billed yearly" : ""}. Your first 7 days are free, and Pyxi keeps your pick ready for when they end.`
+      : `You picked ${name}${picked.yearly ? ", billed yearly" : ""}. You get Pro free for 7 days first, and Pyxi keeps ${name} ready for when they end.`;
   pickNote.hidden = false;
 }

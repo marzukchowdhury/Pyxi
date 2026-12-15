@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { brain } from "../shared/socket";
 import type { AuditEntry } from "../shared/protocol";
 
-const VERB: Record<string, string> = { sent: "Sent", booked: "Booked", clicked: "Clicked", moved: "Moved", wrote: "Wrote", undid: "Undid" };
+const VERB: Record<string, string> = { sent: "Sent", booked: "Booked", clicked: "Clicked", moved: "Moved", wrote: "Wrote", undid: "Undid", ran: "Ran", refused: "Refused" };
 const when = (ts: number) =>
   new Date(ts * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 

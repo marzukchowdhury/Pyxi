@@ -84,7 +84,7 @@ def test_window_helpers_run_on_the_mac_list(monkeypatch, mac):
     assert win.screen_named("right")["rect"] == (1440, -180, 1920, 1080)
     assert win.screen_named("main")["name"] == "left"
     summary = win.screens_summary(mouse=(1600, 200))
-    assert "Left screen: Apple" in summary and "Right screen (THE SCREENSHOT IS OF THIS ONE): Music" in summary
+    assert "Left screen: Apple" in summary and "Right screen (THE SCREENSHOT IS OF THIS ONE) (their pointer is on this one): Music" in summary
     assert win.named_window("pause the music", win.open_windows()) == 11
 
 
@@ -526,3 +526,15 @@ def test_what_windows_alone_can_do_is_quietly_left_out_on_a_mac(monkeypatch):
     assert wincaptions.installed() is False and wincaptions.window() == 0
     with pytest.raises(ledger_live.Unreachable, match="only be edited directly on Windows"):
         ledger_live.connect("excel")
+
+
+def test_on_a_mac_commands_are_turned_away_before_anything_runs(monkeypatch):
+    """run_command's safety rules are PowerShell's and Command Prompt's: on a Mac nothing is
+    checked against them or run, by the tool or by Patch's re-run; it says so plainly."""
+    from pyxi.companion import shell
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    ran: list[object] = []
+    out = asyncio.run(shell.ask_and_run(object(), "powershell", "Get-ChildItem", why="look", runner=lambda *a, **k: ran.append(a)))
+    assert out.status == "refused" and ran == []
+    assert shell.MAC_NOTE in out.note and "Mac" in shell.MAC_NOTE and "Windows" in shell.MAC_NOTE

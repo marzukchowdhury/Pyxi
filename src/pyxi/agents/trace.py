@@ -399,7 +399,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         found, indexed = await asyncio.to_thread(find_files, " ".join(terms), access)
         hits += from_files(found, terms, span, indexed)
     google = getattr(manager, "google", None)
-    if google is not None and google.connected():
+    if google is not None and google.has_mail():
         looked.append("mail")
         try:
             mails = await google.gmail_fetch(gmail_query(terms, span), 8)

@@ -26,8 +26,11 @@ contextBridge.exposeInMainWorld("pyxiBridge", {
   onDictationPrefs: (fn: Listener<unknown>) => on("dictation-prefs", fn),
   dictationState: (state: string) => ipcRenderer.send("dictation-state", state),
   onQuickType: (fn: Listener<void>) => on("quick-type", fn),
-  onUpdateReady: (fn: Listener<{ version: string }>) => on("update-ready", fn),
+  onUpdateReady: (fn: Listener<{ version: string; early?: boolean }>) => on("update-ready", fn),
   installUpdate: () => ipcRenderer.send("install-update"),
+  earlyBuilds: () => ipcRenderer.invoke("early-builds"),
+  setEarlyBuilds: (value: boolean) => ipcRenderer.send("set-early-builds", value),
+  onEarlyBuilds: (fn: Listener<boolean>) => on("early-builds", fn),
   onGlobalClick: (fn: Listener<{ x: number; y: number }>) => on("global-click", fn),
   focusOverlay: () => ipcRenderer.send("focus-overlay"),
   runAction: (kind: string, value: string) => ipcRenderer.send("action", kind, value),
@@ -44,6 +47,9 @@ contextBridge.exposeInMainWorld("pyxiBridge", {
   shareVisible: () => ipcRenderer.invoke("share-visible"),
   setShareVisible: (value: boolean) => ipcRenderer.send("set-share-visible", value),
   onShareVisible: (fn: Listener<boolean>) => on("share-visible", fn),
+  mood: () => ipcRenderer.invoke("mood"),
+  setMood: (value: string) => ipcRenderer.send("set-mood", value),
+  onMood: (fn: Listener<string>) => on("mood", fn),
   setInteractive: (interactive: boolean) => ipcRenderer.send("set-interactive", interactive),
   togglePanel: () => ipcRenderer.send("toggle-panel"),
   ptt: () => ipcRenderer.send("ptt"),
@@ -59,6 +65,20 @@ contextBridge.exposeInMainWorld("pyxiBridge", {
   onVoiceStop: (fn: Listener<unknown>) => on("voice-stop", fn),
   sayStarted: (key: string) => ipcRenderer.send("say-started", key),
   onSayStarted: (fn: Listener<string>) => on("say-started", fn),
+  tourRoom: (level: number) => ipcRenderer.send("tour-room", level),
+  onTourRoom: (fn: Listener<number>) => on("tour-room", fn),
+  // The window in front, read on this PC for the tour: never logged, never sent anywhere.
+  foregroundTitle: () => ipcRenderer.invoke("foreground-title"),
+  warmForegroundTitle: () => ipcRenderer.send("warm-front-window"),
+  screenCovered: () => ipcRenderer.invoke("screen-covered"),
+  onScreenCovered: (fn: Listener<boolean>) => {
+    const off = on("screen-covered", fn);
+    ipcRenderer.send("watch-screen-covered", true);
+    return () => {
+      off();
+      ipcRenderer.send("watch-screen-covered", false);
+    };
+  },
   releaseFocus: () => ipcRenderer.send("release-focus"),
   fireflyMove: (x: number, y: number) => ipcRenderer.send("firefly-move", x, y),
   fireflyState: (s: unknown) => ipcRenderer.send("firefly-state", s),

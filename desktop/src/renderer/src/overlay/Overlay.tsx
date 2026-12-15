@@ -7,12 +7,14 @@ import { brain } from "../shared/socket";
 import { Annotations } from "./Annotations";
 import { AnswerCard } from "./AnswerCard";
 import { DictationSign } from "./DictationSign";
+import { FOLLOW_UP_WAIT_MS, listenAgain, worthSending } from "./followUp";
 import { DICTATION_MAX_MS, type DictationView, micBlockedCard, micProblem, OWN_NOTES, tooQuiet } from "./dictationText";
 import { guideClick } from "./guideMarks";
 import { Hearing } from "./Hearing";
 import { NotesCard } from "./NotesCard";
 import { Notch } from "./Notch";
 import { ObjectPanel } from "./ObjectPanel";
+import { OfferCard } from "./OfferCard";
 import { Onboarding } from "./onboarding/Onboarding";
 import { SketchBoard } from "./SketchBoard";
 import { Presence } from "./Presence";
@@ -22,6 +24,13 @@ import { ScenePanel } from "./ScenePanel";
 import { isPrimary, useOverlay, voice } from "./store";
 import { Team } from "./Team";
 import { Walkthrough } from "./Walkthrough";
+import { ClearChip } from "./ClearChip";
+import { PairCodeCard } from "./PairCodeCard";
+import { PlacesCard } from "./PlacesCard";
+import { ResultSheet } from "./ResultSheet";
+import { useMood } from "../shared/mood";
+// Last, so the cards' own look wins over the older rules it replaces (overlay.css, notesCard.css).
+import "./cards.css";
 
 const backdrop = new URLSearchParams(location.search).get("backdrop");
 
@@ -37,7 +46,10 @@ export function Overlay() {
   const dictation = useRef(new Recorder()); // the same microphone path, kept apart from a question's
   const cancelDictation = useRef<() => void>(() => {});
   const discard = useRef(false);
+  const askedByVoice = useRef(false); // the question now being answered was spoken (keep listening)
   const connected = useOverlay((s) => s.connected);
+  // The cards and drawings wear the same mood as the opened panel: paper, or lights off.
+  const mood = useMood();
 
   // Push-to-talk: the hotkey toggles recording; silence after speech also ends it.
   useEffect(() => {
@@ -58,6 +70,7 @@ export function Overlay() {
       try {
         await rec.start((data, mime) => {
           useOverlay.setState({ listening: false });
+          askedByVoice.current = true;
           brain.send({ type: "audio", data, mime });
         });
       } catch (err) {
@@ -89,7 +102,10 @@ export function Overlay() {
           if (discard.current) {
             discard.current = false;
             brain.send({ type: "ptt_cancel" });
-          } else brain.send({ type: "audio", data, mime });
+          } else {
+            askedByVoice.current = true;
+            brain.send({ type: "audio", data, mime });
+          }
         }, false);
       } catch (err) {
         useOverlay.setState({ listening: false });
@@ -100,7 +116,14 @@ export function Overlay() {
         showMicCard(reason);
       }
     });
-    const offUp = bridge.onPttUp(() => rec.stop());
+    const offUp = bridge.onPttUp(() => {
+      // "Got it" the instant the keys come up, at the notch and on the firefly: the brain says
+      // the same a moment later, once the recording has been packed up and sent, and that
+      // moment read as Pyxi not having heard. Whatever the brain says next replaces this (a
+      // recording that turns out empty is cancelled there, which sets it back to idle).
+      if (rec.active && !discard.current && useOverlay.getState().state === "listening") useOverlay.setState({ state: "transcribing" });
+      rec.stop();
+    });
     const offCancel = bridge.onPttCancel(() => {
       discard.current = true;
       rec.stop();
@@ -109,6 +132,75 @@ export function Overlay() {
       offDown();
       offUp();
       offCancel();
+    };
+  }, []);
+
+  // Keep listening (Voice settings): once a spoken answer has finished, the microphone opens
+  // again for a few seconds, so the next question needs no key. Nobody speaking closes it
+  // without a sound and nothing is sent; speaking makes it an ordinary spoken question.
+  useEffect(() => {
+    if (!isPrimary) return;
+    const rec = recorder.current;
+    let aloud = false; // Pyxi answered out loud since the question
+    let timer: number | undefined;
+    let waited = 0;
+    const open = async () => {
+      askedByVoice.current = false; // one follow-up per answer: it is re-armed only by speech
+      aloud = false;
+      brain.send({ type: "ptt_start" });
+      useOverlay.setState({ listening: true, state: "listening" });
+      try {
+        await rec.start(
+          (data, mime) => {
+            useOverlay.setState({ listening: false });
+            if (worthSending(rec.spoke, rec.ms)) {
+              askedByVoice.current = true;
+              brain.send({ type: "audio", data, mime });
+            } else brain.send({ type: "ptt_cancel" });
+          },
+          true,
+          60000,
+          FOLLOW_UP_WAIT_MS,
+        );
+      } catch (err) {
+        console.warn("keep listening: microphone unavailable", err);
+        useOverlay.setState({ listening: false });
+        brain.send({ type: "ptt_cancel" });
+      }
+    };
+    const check = () => {
+      const s = useOverlay.getState();
+      // Still finishing the last sentence: wait for it (up to a minute), then decide.
+      if (s.state === "idle" && voice.busy && waited < 60_000) {
+        waited += 300;
+        timer = window.setTimeout(check, 300);
+        return;
+      }
+      const go = listenAgain({
+        keepListening: s.keepListening,
+        askedByVoice: askedByVoice.current,
+        answeredAloud: aloud,
+        state: s.state,
+        voiceBusy: voice.busy,
+        micBusy: rec.busy || dictation.current.busy,
+        connected: s.connected,
+        paused: s.paused,
+      });
+      if (go) void open();
+    };
+    const off = useOverlay.subscribe((s, before) => {
+      if (s.state === before.state) return;
+      if (s.state === "listening" || s.state === "transcribing") aloud = false; // a new question
+      if (s.state === "speaking") aloud = true;
+      window.clearTimeout(timer);
+      if (s.state === "idle" && askedByVoice.current && s.keepListening) {
+        waited = 0;
+        timer = window.setTimeout(check, 350); // a moment of quiet first: never on her last word
+      }
+    });
+    return () => {
+      off();
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -247,11 +339,16 @@ export function Overlay() {
   }, []);
 
   return (
-    <div className={`overlay ${backdrop ? "with-backdrop" : ""}`}>
+    <div className={`overlay ${backdrop ? "with-backdrop" : ""}`} data-cards={mood}>
       {backdrop && <FakeDesktop />}
       <Annotations />
       <NotesCard />
       <AnswerCard />
+      <PlacesCard />
+      <ResultSheet />
+      <OfferCard />
+      <ClearChip />
+      <PairCodeCard />
       <ScenePanel />
       <ObjectPanel />
       <SketchBoard />
@@ -265,7 +362,7 @@ export function Overlay() {
       {isPrimary && <Notch micLevel={micLevel} />}
       {isPrimary && <DictationSign level={dictationLevel} onCancel={stopDictation} />}
       {/* The main screen shows connection and privacy state in the notch. */}
-      {!isPrimary && !connected && <div className="notice">Waiting for Pyxi's brain <code>pyxi serve</code></div>}
+      {!isPrimary && !connected && <div className="notice">{import.meta.env.DEV ? <>Waiting for Pyxi's brain <code>pyxi serve</code></> : "Pyxi is waking up"}</div>}
     </div>
   );
 }

@@ -56,33 +56,89 @@ _SIGN_IN = threading.Lock()  # one sign-in at a time (the closing page is swappe
 class GoogleExpired(RuntimeError):
     """Google turned the saved sign-in down: only signing in again mends it."""
 
+
+class OfficeInGoogle(RuntimeError):
+    """An Excel, Word or PowerPoint file that is open in Google's own editor. Google's Sheets,
+    Docs and Slides doors open only its own kind of file, so they refuse this one ("This
+    operation is not supported for this document"), whoever owns it."""
+
+
+# Said when Ledger is asked to change one. Live, 1 December: "Ledger couldn't finish that.
+# Google said 400", and nothing about why or what to do.
+OFFICE_IN_GOOGLE = (
+    "That's an Excel, Word or PowerPoint file open in Google's editor, and Google only lets "
+    "Pyxi change its own kind of file. In the editor choose File, then Save as Google Sheets "
+    "(or Docs, or Slides), and ask again on the copy it opens."
+)
+_OFFICE_REFUSAL = re.compile(r"(?i)not supported for this document|must not be an Office file")
+
+# What everyone is asked for. None of these is one of Google's "restricted" permissions, so
+# Google's ordinary review is all the app needs to offer them to the public.
 SCOPES = [
-    "https://www.googleapis.com/auth/gmail.modify",
-    "https://www.googleapis.com/auth/calendar.events",
+    # Events on calendars they own, no more: Pyxi reads and adds events on their primary
+    # calendar only. The narrowest scope that does both (Google's verification asks for least
+    # privilege); calendar.events reached every calendar they can see, shared ones too.
+    "https://www.googleapis.com/auth/calendar.events.owned",
     "https://www.googleapis.com/auth/documents",
     "https://www.googleapis.com/auth/drive.file",
-    # Ledger edits Google Sheets, and finds a Sheet or Doc by its name ("my sales sheet").
+    # Ledger edits Google Sheets.
     "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive.metadata.readonly",
     # Ledger edits Google Slides decks the user already has (ones Pyxi makes need only drive.file).
     "https://www.googleapis.com/auth/presentations",
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
+# Google's "restricted" permissions: reading and sending mail, and finding any Drive file by its
+# name ("my sales sheet"). Google opens these to the public only after a yearly security audit of
+# the app, so the client the installer ships does not ask for them yet. A developer's own Google
+# client still does, and someone who granted them before keeps them (has_mail, has_names).
+# Until then mail is worked in their own browser tab (companion/tabroute.py).
+MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+NAMES_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
+AUDITED = [MAIL_SCOPE, NAMES_SCOPE]
+# Said when Google is connected but the mailbox is not within reach.
+NO_MAIL = (
+    "Pyxi can't read a whole mailbox yet: that part of Google access comes later. Open the "
+    "email in your browser and I can work with it there."
+)
+NOT_CONNECTED = "Gmail isn't connected. Connect Google in Settings and ask again."
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 CAL = "https://www.googleapis.com/calendar/v3/calendars/primary"
 DOCS = "https://docs.googleapis.com/v1/documents"
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 SLIDES = "https://slides.googleapis.com/v1/presentations"
+# A wider permission someone granted before a narrower one replaced it: it still covers what
+# the narrow one does, so they aren't asked to connect again for it.
+COVERED_BY = {
+    "https://www.googleapis.com/auth/calendar.events.owned": {
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar",
+    },
+}
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 SLIDES_SCOPE = "https://www.googleapis.com/auth/presentations"
 DOCS_SCOPE = "https://www.googleapis.com/auth/documents"
 
 
+REVOKE = "https://oauth2.googleapis.com/revoke"
+
+
+def _revoke(token: str) -> None:
+    """Withdraw a Google token (a refresh token takes its access tokens with it)."""
+    try:
+        import httpx
+
+        r = httpx.post(REVOKE, data={"token": token}, timeout=10)
+        log.info("google: access withdrawn at Google (%s)", r.status_code)
+    except Exception as exc:
+        log.info("google: couldn't reach Google to withdraw access: %s", type(exc).__name__)
+
+
 # A Google API that is switched off in the Google Cloud project behind the Google client the
 # installer ships. Someone using Pyxi cannot turn it on: it is ours to mend.
 GOOGLE_OUR_SIDE = "That's a problem on our side with Google, not something you did. Try again later."
+GOOGLE_NOT_OURS = "Google only lets Pyxi rename files it made itself."
 
 
 def google_error(status: int, body: str, *, own_client: bool = False) -> str:
@@ -384,6 +440,17 @@ def bundled_client() -> Path | None:
     return path if path.is_file() else None
 
 
+def shipped_client_paths() -> list[Path]:
+    """Where the client the installer ships can be: inside the installed Python, or, run from
+    the repository (the dev app), where the build takes it from. Signing in to Pyxi uses it
+    when the server names it, even when a developer's own client connects the Google apps."""
+    found = [p for p in (bundled_client(),) if p is not None]
+    repo = Path(__file__).resolve().parents[3] / "desktop" / "build-secrets" / BUNDLED_CLIENT
+    if repo.is_file() and repo not in found:
+        found.append(repo)
+    return found
+
+
 # Links in an email. Both run in time proportional to the email: the old text pattern
 # ("([^\n]{0,60}?)\s*(https?://...)") backtracked on long runs of spaces, and one newsletter
 # froze Penny's receipt check for minutes.
@@ -412,6 +479,14 @@ class GoogleConnector(Connector):
     id = "google"
     name = "Google (Gmail, Calendar, Docs, Sheets)"
 
+    def shown_name(self) -> str:
+        """What Settings calls it: Gmail is named only where the mailbox is within reach, or
+        will be once they sign in (a developer's own Google client)."""
+        if self.name != GoogleConnector.name:
+            return self.name
+        mail = self.has_mail() or (not self.connected() and (self.own_client() or self._let_in()))
+        return self.name if mail else "Google (Calendar, Docs, Sheets, Slides)"
+
     def __init__(self, store: Path, downloads: Path) -> None:
         self.token_path = store / "google.json"
         self.client_path = store.parent / "google_client.json"
@@ -421,6 +496,9 @@ class GoogleConnector(Connector):
         self.expired = False  # Google refused the saved sign-in this session
         self._tz: str | None = None
         self._names: dict[str, str] = {}  # address -> display name, from mail seen this session
+        # Has the founder let this Pyxi account have Gmail? Set by the brain (account.py);
+        # a connector on its own (a test, the command line) has no account to ask.
+        self.mail_allowed: Any = lambda: False
 
     # ------------------------------------------------------------------ auth
     def client_config(self) -> dict[str, Any] | None:
@@ -449,7 +527,8 @@ class GoogleConnector(Connector):
         """Is the Google client their own (a file in the data folder, or the two values in the
         environment)? That is a developer, who can open the Google Cloud console. Otherwise
         it is the one the installer ships, which only we can change."""
-        return self.client_path.exists() or bool(
+        path = getattr(self, "client_path", None)
+        return bool(path and path.exists()) or bool(
             os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")
         )
 
@@ -466,13 +545,14 @@ class GoogleConnector(Connector):
             detail = self._saved_email() or "Connected"
             if self.expired:
                 return Status(
-                    self.id, self.name, True, detail + ". The sign-in has run out", needs="Sign in again"
+                    self.id, self.shown_name(), True, detail + ". The sign-in has run out", needs="Sign in again"
                 )
             if label := self.needs_ok():
                 apps = label.removeprefix("Allow ")
-                detail += f". Press {label} so Pyxi can work in your Google {apps} too"
-                return Status(self.id, self.name, True, detail, needs=label)
-            return Status(self.id, self.name, True, detail)
+                where = apps if apps.startswith("Gmail") else f"Google {apps}"
+                detail += f". Press {label} so Pyxi can work in your {where} too"
+                return Status(self.id, self.shown_name(), True, detail, needs=label)
+            return Status(self.id, self.shown_name(), True, detail)
         setup = [
             "Open console.cloud.google.com and create a project (free).",
             "Enable the Gmail, Google Calendar, Google Docs, Google Sheets and Google Drive APIs.",
@@ -485,7 +565,7 @@ class GoogleConnector(Connector):
             if self.client_config()
             else "Needs a Google OAuth client (5 minutes, free)"
         )
-        return Status(self.id, self.name, False, detail, setup)
+        return Status(self.id, self.shown_name(), False, detail, setup)
 
     def _saved_email(self) -> str | None:
         return (self._saved() or {}).get("pyxi_email")
@@ -502,6 +582,7 @@ class GoogleConnector(Connector):
         apps = [
             name
             for scope, name, what in (
+                (MAIL_SCOPE, "Gmail", "mail"),  # let in after they had already connected
                 (DOCS_SCOPE, "Docs", "doc"),
                 (SHEETS_SCOPE, "Sheets", "sheet"),
                 (SLIDES_SCOPE, "Slides", "deck"),
@@ -521,7 +602,46 @@ class GoogleConnector(Connector):
         granted = self.granted_scopes()
         if not granted:
             return []  # an old token that didn't record its scopes: let Google decide
-        return [s for s in SCOPES if s not in granted and s != "openid"]
+        return [
+            s
+            for s in self.wanted_scopes()
+            if s not in granted and s != "openid" and not (COVERED_BY.get(s, set()) & granted)
+        ]
+
+    def wanted_scopes(self) -> list[str]:
+        """What a sign-in asks Google for: the audited permissions too, on a developer's own
+        Google client, or for a Pyxi account the founder has let have them (see AUDITED).
+        PYXI_GOOGLE_REVIEW=1 asks for exactly the scopes under Google's review, so the consent
+        screen recorded for the review shows what the shipped app asks for."""
+        if os.environ.get("PYXI_GOOGLE_REVIEW") == "1":
+            return list(SCOPES)
+        return [*AUDITED, *SCOPES] if self.own_client() or self._let_in() else list(SCOPES)
+
+    def _let_in(self) -> bool:
+        try:
+            return bool(getattr(self, "mail_allowed", lambda: False)())
+        except Exception:
+            return False
+
+    def _has(self, scope: str) -> bool:
+        if not self.connected():
+            return False
+        granted = self.granted_scopes()
+        return not granted or scope in granted  # an old token that recorded none had them all
+
+    def has_mail(self) -> bool:
+        """Can Pyxi read and send their Gmail itself (not through a browser tab)?"""
+        return self._has(MAIL_SCOPE)
+
+    def has_names(self) -> bool:
+        """Can Pyxi find any of their Drive files by name, not only the ones it made?"""
+        return self._has(NAMES_SCOPE)
+
+    def mail_gap(self) -> str:
+        """Why the mailbox can't be read, in words for them ("" when it can)."""
+        if self.has_mail():
+            return ""
+        return NO_MAIL if self.connected() else NOT_CONNECTED
 
     def sign_in(self) -> str:
         """Run Google's sign-in in the browser (blocking; call in a thread)."""
@@ -530,7 +650,7 @@ class GoogleConnector(Connector):
         config = self.client_config()
         if config is None:
             raise RuntimeError("No Google OAuth client yet: save it as .pyxi/google_client.json.")
-        flow = InstalledAppFlow.from_client_config(config, SCOPES)
+        flow = InstalledAppFlow.from_client_config(config, self.wanted_scopes())
         # The library ends the sign-in on a line of plain text; Pyxi's own page goes there
         # instead (connectors/signin_page.py). If a later version of the library has no such
         # part to swap, its plain line is what shows: the sign-in itself is untouched.
@@ -580,9 +700,18 @@ class GoogleConnector(Connector):
         return email or "your Google account"
 
     def disconnect(self) -> None:
+        """Forget the sign-in here, and ask Google to withdraw Pyxi's access too, so the
+        permission leaves their Google account's list of connected apps. That call is best
+        effort and off this thread: offline, the token on this PC is gone all the same."""
+        saved = self._saved() or {}
+        token = str(saved.get("refresh_token") or saved.get("token") or "")
         self.token_path.unlink(missing_ok=True)
         self._creds = None
         self.expired = False
+        if token:
+            import threading
+
+            threading.Thread(target=_revoke, args=(token,), daemon=True).start()
 
     async def _token(self) -> str:
         from google.auth.transport.requests import Request
@@ -625,9 +754,51 @@ class GoogleConnector(Connector):
     async def _api(self, method: str, url: str, **kw: Any) -> Any:
         headers = {"Authorization": f"Bearer {await self._token()}"}
         r = await self._client().request(method, url, headers=headers, **kw)
+        if r.status_code == 400 and _OFFICE_REFUSAL.search(r.text or ""):
+            raise OfficeInGoogle(OFFICE_IN_GOOGLE)
         if r.status_code >= 400:
             raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
         return r.json() if r.content else {}
+
+    async def drive_download(self, file_id: str) -> bytes:
+        """A Drive file's own bytes (an .xlsx kept in Drive). Pyxi's Drive permission is
+        drive.file: Google gives it the files Pyxi made or was handed, and answers 403 or 404
+        for every other, which raises here like any refusal."""
+        headers = {"Authorization": f"Bearer {await self._token()}"}
+        r = await self._client().request(
+            "GET", f"{DRIVE}/{file_id}", headers=headers, params={"alt": "media"}, follow_redirects=True
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
+        return r.content
+
+    async def docx_to_doc(self, path: Path | str, title: str) -> str:
+        """A Word file uploaded to Drive as a new Google Doc (Google converts it, keeping its
+        headings, lists and bold). Returns the Doc's link. drive.file covers it: the Doc is
+        one Pyxi made."""
+        import json as _json
+
+        data = Path(path).read_bytes()
+        boundary = "pyxi" + uuid.uuid4().hex
+        meta = _json.dumps({"name": title, "mimeType": "application/vnd.google-apps.document"})
+        body = (
+            f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n"
+            f"--{boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n"
+        ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        headers = {
+            "Authorization": f"Bearer {await self._token()}",
+            "Content-Type": f"multipart/related; boundary={boundary}",
+        }
+        r = await self._client().request(
+            "POST",
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={"uploadType": "multipart", "fields": "id"},
+            headers=headers,
+            content=body,
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
+        return f"https://docs.google.com/document/d/{r.json()['id']}/edit"
 
     # ------------------------------------------------------------------ gmail
     async def _now(self) -> datetime:
@@ -928,6 +1099,7 @@ class GoogleConnector(Connector):
                     "date": _when(msg, h),
                     "text": _tidy_text(text or _strip_html(raw)),
                     "links": links,
+                    "unread": "UNREAD" in (msg.get("labelIds") or []),
                 }
             )
         return out
@@ -1208,8 +1380,11 @@ class GoogleConnector(Connector):
                 f"{DOCS}/{doc['documentId']}:batchUpdate",
                 json={"requests": [{"insertText": {"location": {"index": 1}, "text": text}}]},
             )
+        # "link: <address>" is what an errand reads as the link for its card (errands.LINK):
+        # said any other way, the new Doc had no Open button and never came up on screen.
         return (
-            f"Created the Google Doc: https://docs.google.com/document/d/{doc['documentId']}/edit"
+            "Created the Google Doc, link: "
+            f"https://docs.google.com/document/d/{doc['documentId']}/edit"
         )
 
     # ------------------------------------------------------------------ sheets (Ledger)
@@ -1230,6 +1405,34 @@ class GoogleConnector(Connector):
                 "sheets.charts(chartId,spec.title,position)"
             },
         )
+
+    async def sheet_table(
+        self, sheet_id: str, gid: int | None = None, tab: str = ""
+    ) -> tuple[str, str, list[list[Any]]]:
+        """Every cell of one tab of a Google Sheet, for adding up (agents/sheet_ask.py): the
+        tab named, else the one open in their browser (``gid``), else the first. Numbers come
+        as numbers and dates as they show. Returns (the file's title, the tab's, its rows)."""
+        from urllib.parse import quote
+
+        meta = await self.sheets_meta(sheet_id)
+        props = [s.get("properties") or {} for s in meta.get("sheets", [])]
+        want = " ".join(tab.split()).casefold()
+        pick = next((p for p in props if want and str(p.get("title", "")).casefold() == want), None)
+        if pick is None and want:
+            have = ", ".join(str(p.get("title", "")) for p in props)
+            raise ValueError(f"There's no tab called {tab!r} in that sheet. It has: {have}.")
+        if pick is None:
+            pick = next((p for p in props if gid is not None and p.get("sheetId") == gid), None)
+        if pick is None:
+            pick = props[0] if props else {}
+        title = str(pick.get("title") or "Sheet1")
+        a1 = "'" + title.replace("'", "''") + "'"
+        data = await self._api(
+            "GET",
+            f"{SHEETS}/{sheet_id}/values/{quote(a1, safe='')}",
+            params={"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"},
+        )
+        return str((meta.get("properties") or {}).get("title") or ""), title, data.get("values", [])
 
     async def sheets_charts(self, sheet_id: str) -> list[dict[str, Any]]:
         """Every chart with its whole spec (changing a chart means sending the spec back)."""
@@ -1343,8 +1546,7 @@ class GoogleConnector(Connector):
         except Exception as exc:
             if re.search(r"\b(403|404)\b", str(exc)):
                 raise RuntimeError(
-                    "Google only lets Pyxi rename files it made itself. Rename this one by "
-                    "clicking its title at the top."
+                    f"{GOOGLE_NOT_OURS} Rename this one by clicking its title at the top."
                 ) from None
             raise
 
@@ -1436,6 +1638,13 @@ class GoogleConnector(Connector):
                     break
         if not found:
             what = {"doc": "Doc", "sheet": "Sheet", "slides": "Slides deck"}[kind]
+            if not self.has_names():
+                # Without the Drive names permission, Google shows Pyxi only the files it made.
+                raise LedgerError(
+                    f"I couldn't find a Google {what} called {ref!r} among the files I made. "
+                    "For one of your own, open it in your browser or give me its link, and "
+                    "ask again."
+                )
             raise LedgerError(f"I couldn't find a Google {what} called {ref!r}.")
         return made_of[kind](self, found[0]["id"])
 
@@ -1451,6 +1660,11 @@ class GoogleConnector(Connector):
 
     # ------------------------------------------------------------------ tools
     def tools(self) -> list[Tool]:
+        """The tools on offer. Connected without the mailbox: all but the Gmail ones."""
+        mail = self.has_mail() or not self.connected()
+        return [t for t in self._all_tools() if mail or not t.spec.name.startswith("gmail_")]
+
+    def _all_tools(self) -> list[Tool]:
         return [
             Tool(
                 tool(

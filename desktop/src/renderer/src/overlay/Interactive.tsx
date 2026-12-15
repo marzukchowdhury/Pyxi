@@ -25,22 +25,38 @@ if (import.meta.env.DEV) (window as unknown as { __pyxiHits: Set<Entry> }).__pyx
 let interactive = false;
 const PAD = 2;
 
+let told = 0; // when the window was last told (performance.now)
+const RETELL_MS = 400;
+
+/** Tell the window whether to take the mouse. It is told on every change, and told again every
+ * so often while the pointer is about: the page and the window each keep their own idea of it,
+ * and when the two came apart nothing ever put them back. Live, 1 December: the "Open Pyxi"
+ * tab showed under the pointer and every click on it went to the desktop behind, because the
+ * window still let clicks through; later it took every click and would not let go. */
 function sync(): void {
   const want = [...entries].some((e) => e.active && (e.always || e.inside));
-  if (want !== interactive) {
+  const now = performance.now();
+  if (want !== interactive || now - told >= RETELL_MS) {
     interactive = want;
+    told = now;
     bridge.setInteractive(want);
   }
 }
 
 function hitTest(x: number, y: number): void {
   for (const e of entries) {
-    const r = e.rect?.() ?? e.el.getBoundingClientRect();
-    const inside = e.active && r.right > r.left && x >= r.left - PAD && x <= r.right + PAD && y >= r.top - PAD && y <= r.bottom + PAD;
-    if (inside !== e.inside) {
-      e.inside = inside;
-      if (inside) e.onEnter?.();
-      else e.onLeave?.();
+    // One element's trouble (a box that can't be measured, a handler that throws) must not
+    // stop the rest, or the window is never told and stays as it was.
+    try {
+      const r = e.rect?.() ?? e.el.getBoundingClientRect();
+      const inside = e.active && r.right > r.left && x >= r.left - PAD && x <= r.right + PAD && y >= r.top - PAD && y <= r.bottom + PAD;
+      if (inside !== e.inside) {
+        e.inside = inside;
+        if (inside) e.onEnter?.();
+        else e.onLeave?.();
+      }
+    } catch (err) {
+      console.warn("[pyxi] a hover check failed", err);
     }
   }
   sync();
@@ -54,6 +70,9 @@ function startFeed(): void {
   // message (several a frame) was most of the overlay's work while the mouse moved.
   let latest: [number, number] = [-1e6, -1e6];
   let queued = false;
+  // Checked and told again while the pointer rests too (the cursor feed is silent then): an
+  // element that became clickable under a resting pointer was not counted until it moved.
+  window.setInterval(() => hitTest(latest[0], latest[1]), RETELL_MS);
   bridge.onCursor((p) => {
     latest = cursorToLocal(p) ?? [-1e6, -1e6]; // off this display: nothing here is hovered
     if (queued) return;
@@ -76,9 +95,11 @@ interface Props {
   hitRect?: () => Box;
   onEnter?: () => void;
   onLeave?: () => void;
+  /** A click on the element itself (not needed when what is inside it takes the click). */
+  onClick?: () => void;
 }
 
-export function Interactive({ children, className, style, always = false, active = true, hitRect, onEnter, onLeave }: Props) {
+export function Interactive({ children, className, style, always = false, active = true, hitRect, onEnter, onLeave, onClick }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const entry = useRef<Entry | null>(null);
   const handlers = useRef({ onEnter, onLeave, hitRect });
@@ -120,7 +141,7 @@ export function Interactive({ children, className, style, always = false, active
   }, [always, active]);
 
   return (
-    <div ref={ref} className={className} style={style}>
+    <div ref={ref} className={className} style={style} onClick={onClick}>
       {children}
     </div>
   );

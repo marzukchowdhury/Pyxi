@@ -446,6 +446,21 @@ async def _wait_for_sound(exe: str, seconds: float) -> bool:
     return False
 
 
+async def play_in_tab(query: str, exe: str, window: int | None, *, music: bool = False) -> Played:
+    """Play the top result as a new tab in the browser window they are in, by the video's own
+    address: no mouse, and nothing to click. (Live, 1 December: asked for YouTube "in Firefox,
+    in a new tab", the song went to Pyxi's own player, and the second asking opened a
+    results page and took the mouse to click one.)"""
+    found = await find_video(query)
+    if found is None:
+        await asyncio.to_thread(windows.open_in, exe, play_url(query, music), window)
+        return Played(False, title="", url=play_url(query, music), note="YouTube's results for it are open in a new tab: pick the one you want.")
+    vid, title = found
+    url = f"https://{'music' if music else 'www'}.youtube.com/watch?v={vid}"
+    await asyncio.to_thread(windows.open_in, exe, url, window)
+    return Played(True, title=title, url=url)
+
+
 def play_url(query: str, music: bool = False) -> str:
     """A search page, for when the video can't be looked up."""
     base = (

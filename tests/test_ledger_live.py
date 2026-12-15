@@ -732,7 +732,7 @@ async def test_a_request_the_direct_route_cannot_make_is_handed_to_the_hands(set
     async def drive(task, window, *a, **k):
         driven.append((task, window))
 
-    async def say_line(text):
+    async def say_line(text, **_):  # the hand-over line waits for silence (_say_when_free)
         said.append(text)
 
     monkeypatch.setattr(brain, "_drive", drive)

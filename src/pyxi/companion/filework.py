@@ -8,6 +8,7 @@ moves the user's mouse.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from pathlib import Path
@@ -18,6 +19,8 @@ from pyxi.agents.pixel import NEEDS_PASSWORD, OPERATIONS
 
 if TYPE_CHECKING:
     from pyxi.companion.brain import Brain
+
+log = logging.getLogger(__name__)
 
 FILE_TOOLS = {"convert_files", "edit_document", "search_files", "read_file"}
 
@@ -114,6 +117,79 @@ def _google_windows(brain: Brain) -> list[tuple[int, str]]:
     return found
 
 
+async def google_for_next(brain: Brain, then: Any) -> Any:
+    """The Google Sheet, Doc or deck in front, for the documents teammate that comes second.
+
+    Live, 5 December: "write a 250 word essay below it" with a Google Doc open. Quill wrote
+    the essay and Ledger, handed only words, asked "Which file?". The file is the one on
+    screen when they asked, so it is found now, while it is still in front."""
+    if then is None or then.params.get("google") or getattr(brain, "registry", None) is None:
+        return then
+    agent = brain.registry.get(then.agent)
+    if agent is None or agent.role != "documents":
+        return then
+    w = brain._ctx.window if getattr(brain, "_ctx", None) else None
+    m = _GOOGLE_TITLE.search(str(getattr(w, "title", "") or ""))
+    if not m:
+        return then
+    ref = {"sheets": "this sheet", "docs": "this doc", "slides": "this deck"}[m.group(1).lower()]
+    link = await _open_google_file(brain, ref)
+    if link and _GOOGLE_LINK.search(link):
+        then.params = {**then.params, "google": [link]}
+    return then
+
+
+_WANTS_DOC = re.compile(r"(?i)\bgoogle docs?\b|docs\.new|\bin (?:a|the|this) (?:new )?doc\b")
+_SHEET_ID = re.compile(r"/spreadsheets/d/([\w-]+)")
+
+
+async def writer_with_google(brain: Brain, task: str, then: Any) -> tuple[str, Any]:
+    """Quill (who reads and writes only files) given a Google Sheet to write from, or asked
+    for the writing in a Google Doc: the sheet's cells go into its task, and Ledger takes the
+    draft into the Doc.
+
+    Live, 6 December: "open a Google Doc and write a report on the top five models in this
+    data". Pyxi opened docs.new and handed Quill the sheet's link; Quill can't open links,
+    said so, and wrote a text file from the task alone. The new Doc stayed empty, twice."""
+    google = getattr(getattr(brain, "connectors", None), "google", None)
+    if google is None or not google.connected() or getattr(google, "expired", False):
+        return task, then
+    if m := _SHEET_ID.search(task):
+        try:
+            meta = await google.sheets_meta(m.group(1))
+            tabs = [s["properties"]["title"] for s in meta.get("sheets", [])][:3]
+            ranges = [f"'{t}'!A1:Z200" for t in tabs]
+            got = await google.sheets_values_batch(m.group(1), ranges)
+            parts = []
+            for t, rows in zip(tabs, got, strict=False):
+                lines = [" | ".join(str(c) for c in row) for row in rows if any(str(c).strip() for c in row)]
+                if lines:
+                    parts.append(f"Tab '{t}':\n" + "\n".join(lines))
+            if parts:
+                task += (
+                    "\n\nThe sheet's cells, read just now (use these figures exactly; this is "
+                    "the data, there is nothing else to open):\n" + "\n\n".join(parts)
+                )[:12000]
+        except Exception as exc:
+            log.info("writer: couldn't read the sheet for Quill: %s", type(exc).__name__)
+    wants_doc = _WANTS_DOC.search(task) or _WANTS_DOC.search(str(getattr(brain, "_user_text", "") or ""))
+    if then is None and wants_doc and getattr(brain, "registry", None) is not None:
+        from pyxi.agents.jobs import Handoff
+
+        ledger = next((a for a in brain.registry.all() if a.role == "documents"), None)
+        if ledger is not None:
+            link = await _open_google_file(brain, "Untitled document")
+            then = Handoff(
+                agent=ledger.name,
+                task=(
+                    "Put the draft into the Google Doc as written: its title as the title, its "
+                    "headings as headings, every paragraph and list, nothing added or left out."
+                ),
+                params={"google": [link if link and _GOOGLE_LINK.search(link) else "new doc"]},
+            )
+    return task, then
+
+
 async def _open_google_file(brain: Brain, ref: str) -> str:
     """'this sheet', 'Untitled spreadsheet': the Sheet or Doc open in their browser, by its real
     link from the address bar. A name alone fails for a new file (they're all called Untitled:
@@ -179,6 +255,11 @@ _PASTE_INSTEAD = (
 )
 
 _SAMPLE = re.compile(r"(?i)\b(sample|example|dummy|made[- ]up|fake|test|demo|practice)\b")
+# A file named only by pointing at it: "this sheet", "the open spreadsheet", "current doc".
+_VAGUE = re.compile(
+    r"(?i)(?:this|that|the|my|current|open)(?:\s+(?:open|current|active|one))?\s*"
+    r"(?:sheet|spreadsheet|workbook|file|doc|document|deck|presentation|slides|table)?s?"
+)
 
 
 async def _reachable(brain: Brain, ref: str) -> bool:
@@ -188,6 +269,8 @@ async def _reachable(brain: Brain, ref: str) -> bool:
     m = _GOOGLE_LINK.search(ref)
     if not m:
         return True  # a name or "new sheet:": Ledger finds or makes it in the connected account
+    from pyxi.connectors.google import OfficeInGoogle
+
     file_id = ref[m.start() :].split("/")[3]
     g = brain.connectors.google
     try:
@@ -201,6 +284,8 @@ async def _reachable(brain: Brain, ref: str) -> bool:
             )
         else:
             await g._api("GET", f"https://docs.googleapis.com/v1/documents/{file_id}", params={"fields": "title"})
+    except OfficeInGoogle:
+        raise  # an Excel, Word or PowerPoint file in Google's editor: said before any job starts
     except Exception as exc:
         return not re.search(r"\b(403|404)\b", str(exc))
     return True
@@ -357,6 +442,33 @@ def handoff(brain: Brain, tool: str, starting: str, args: dict[str, Any]) -> tup
     )
 
 
+def _same_file(brain: Brain, task: str) -> bool | None:
+    """Did they ask for the change in the file itself ("on this file, not a separate file")?
+    True, False (a copy, or the original left alone), or None when nobody said. Their own
+    words this turn come first; the task written from them, when their words don't say."""
+    from pyxi.agents import ledger_inplace
+
+    own = ledger_inplace.wish(str(getattr(brain, "_user_text", "") or ""))
+    return own if own is not None else ledger_inplace.wish(task)
+
+
+def _original(brain: Brain, path: Path) -> Path:
+    """The file a copy of Ledger's was made from (the path itself for any other file)."""
+    from pyxi.agents import ledger_inplace
+
+    jobs = getattr(getattr(brain, "jobs", None), "jobs", None) or {}
+    return ledger_inplace.original_of(path, list(jobs.values()))
+
+
+def _same_file_started(job: Any, names: list[str]) -> str:
+    return (
+        f"Started {job.id}: {job.agent_name} is changing {', '.join(names[:3])} itself, not a "
+        "copy, as they asked. A copy of how it is now goes into Pyxi's backups first. If an app "
+        "has the file locked, the change goes into a copy instead and the result says so. Say "
+        "one short line that names the job and promises neither; they're told when it's done."
+    )
+
+
 def _just_made(brain: Brain, drafts_only: bool = False) -> tuple[list[str], str]:
     """The files the last finished job made, if that was recent, and where a new file from
     them should be saved ("" for beside them). A writer's draft comes under a real name."""
@@ -415,12 +527,166 @@ def _deck_not_ready(task: str, new: list[str], files: list[str], google: Any) ->
     return ""
 
 
+# A blank new Google file, by its address.
+_BLANK_FILE = re.compile(
+    r"(?i)^(?:https?://)?(?:www\.)?(?:(docs?|sheets?|slides?)\.new\b"
+    r"|docs\.google\.com/(document|spreadsheets|presentation)/(?:u/\d+/)?create\b)"
+)
+_BLANK_KIND = {"doc": "doc", "sheet": "sheet", "slide": "slides", "document": "doc", "spreadsheet": "sheet", "presentation": "slides"}
+_BLANK_ASKED = re.compile(
+    r"(?i)\b(?:new|blank|empty|fresh|open|start|another)\b"
+    # "make me a Google Doc": the file itself is what they asked for
+    r"|\b(?:make|create|get|give|need|want)\b(?: me| us)? (?:an?|one)(?: google)? "
+    r"(?:docs?|document|sheets?|spreadsheet|slides|deck|presentation)\b(?! (?:of|with|for|about|that|called|titled))"
+)
+# The file's own name ("a new Google Doc called Meeting Notes"), not a heading's in it.
+_NAMED = re.compile(
+    r"(?i)\b(?:docs?|document|sheets?|spreadsheet|slides|deck|presentation|file)\s+"
+    r"(?:called|named|titled)\s+[\"']?([^\"'.,?!]{1,80})"
+)
+_WORK_ASKED = re.compile(
+    r"(?i)\b(make|create|add|write|put|insert|type|fill|draft|build|total|sum|chart|format|list)\b"
+)
+
+
+def is_blank_file(url: str) -> bool:
+    """Is this the address that makes a new, empty Google Doc, Sheet or deck?"""
+    return _BLANK_FILE.match((url or "").strip()) is not None
+
+
+def blank_for_work(url: str, asked: str) -> str | None:
+    """The note back when a blank new Google Doc, Sheet or deck is being opened by its address
+    for a request that asked for work in one and never for a blank one: else None.
+
+    Live, 1 December: "In Google Docs, make a heading called Weekly Report", with no Doc
+    open. Pyxi opened docs.new itself and went on with the mouse in the empty tab (or
+    stopped at "opening a blank Google Doc"). Ledger makes the file, does the work in it and
+    puts it on screen, in one call. Their own "open a new doc" opens one as it always did."""
+    m = _BLANK_FILE.match(url.strip())
+    if not m or not asked.strip():
+        return None
+    kind = _BLANK_KIND[(m.group(1) or m.group(2)).lower().rstrip("s")]
+    if named := _NAMED.search(asked):
+        # Live, 5 December: "make a new Google Doc called Meeting Notes" opened docs.new, and
+        # the rename after it failed: Google lets Pyxi rename only the files it made itself.
+        title = named.group(1).strip(" .\"'")[:80]
+        return (
+            f"open_url: not opened. A blank tab would be an Untitled {kind} that Pyxi can't name. "
+            f'Call edit_document now with google ["new {kind}: {title}"] and their request as '
+            "the task: that makes the file under that name in their Drive and opens it. Say "
+            "one short line that names it."
+        )
+    if _BLANK_ASKED.search(asked) or not _WORK_ASKED.search(asked):
+        return None
+    return (
+        f"open_url: not opened. They asked for work in a Google {kind} file, not for a blank "
+        "one, and an empty tab would only leave that work to the mouse. Call edit_document "
+        f'now with their whole request as the task: google ["this {"deck" if kind == "slides" else kind}"] '
+        f'when theirs is open on screen, else ["new {kind}: <a title>"], which makes the '
+        "file, does the work in it and opens it. Never use_computer for this, and say one "
+        "short line that names the job."
+    )
+
+
+# A table kept as text: Pixel makes it a workbook (csv_to_excel), Ledger cannot open it.
+_TABLE_TEXT = {".csv", ".tsv"}
+# Words that ask for more than the conversion: work in the cells, which is Ledger's.
+_EDIT_ASKED = re.compile(
+    r"(?i)\b(add|totals?|sum|subtotals?|averages?|charts?|graphs?|pivots?|sort(?:ed)?|filters?|"
+    r"format(?:ted|ting)?|colou?rs?|bold|highlight|remove|delete|clean(?: up)?|dedupe|"
+    r"duplicates?|formulas?|rename|freeze|fill in|widths?|merge|tabs?)\b"
+)
+
+
+_SITE = re.compile(r"(?i)\b(?:https?://)?((?:[a-z0-9-]+\.)+(?:com|ai|org|net|io|co|dev|info|gov|edu))\b")
+# A source named, not addressed: "use the club tables from Wikipedia", "per ESPN's standings".
+_NAMED_SOURCE = re.compile(
+    r"\b(?:from|per|according to|via|using|off|on)\s+(?:the\s+)?"
+    r"(Wikipedia|[A-Z][\w&.-]+(?:\s[A-Z][\w&.-]+)?)(?:'s)?\s+"
+    r"(?:tables?|pages?|site|website|list|data|figures|stats|statistics|leaderboard|rankings|article|standings)\b"
+    r"|\b(?:from|per|according to|via|on)\s+(Wikipedia)\b"
+)
+_FIGURE = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?![\w])")
+_FROM_THE_WEB = re.compile(
+    r"(?i)\b(?:from|per|according to|based on|using) (?:these |the |this )?(?:sources?|sites?|websites?|pages?)\b|"
+    r"\bsources?\b|\bleaderboard|\brankings?\b|\bstandings\b|\bas of \d|\b(?:from|per|according to|on) [\w-]+\.(?:com|ai|org|net|io)\b"
+)
+
+
+SOURCES_CHARS = 48000  # two players' whole careers on Wikipedia: about 34,000
+
+
+_ADDS_CONTENT = re.compile(
+    r"(?i)\b(?:add|adds|adding|fill|build|create|write|put|insert|paste|table|list|data|figures?|"
+    r"stats|statistics|report|summar\w*|rows? (?:for|of|with)|from (?:the|that|this|it))\b"
+)
+
+
+def _read_this_turn(brain: Brain, task: str = "") -> str:
+    """What Pyxi read for this, word for word, for Ledger: web pages, Wikipedia's tables,
+    their own browser tab, a shop's listing, the screen. This turn's first, then the last
+    turns' while still fresh (the question is often one turn, "put that in a sheet" the next).
+
+    Live, 6 December: Messi's and Ronaldo's careers. Wikipedia's season-by-season tables were
+    read in full, but the task told Ledger to "use the club tables from Wikipedia", which
+    Ledger can't open: every season came out as zeros. What was read now goes with the task,
+    so the figures come from the source, not from the model's retelling of it."""
+    from pyxi.companion import pages
+
+    got = [r for r in pages.reads(brain) if r.text.strip()]
+    if not got and _ADDS_CONTENT.search(task):
+        # Nothing read this turn: the last turns' reads, for a task that adds content (never
+        # for "make the header bold", which they would only clutter).
+        got = [r for r in pages.recent_reads(brain) if r.text.strip()]
+    if not got:
+        return ""
+    # Tables first (they hold the figures), then newest first.
+    got.sort(key=lambda r: r.how != "tables")
+    parts = [f"From {r.url or r.how}:\n{r.text.strip()}" for r in got]
+    return (
+        "\n\nWhat Pyxi read for this, word for word (every figure comes from here, row by row "
+        "and season by season as it is given; a figure that is here is never left blank or 0, "
+        "and one that isn't here is left out, never invented):\n" + "\n\n".join(parts)
+    )[:SOURCES_CHARS]
+
+
+def _no_figures_from_the_web(brain: Brain, task: str) -> str | None:
+    """A sheet or doc of figures from websites, with the figures left out of the task: sent
+    back once a turn to read the page first. Ledger can't search or open pages.
+
+    Live, 6 December: "detailed data on the top 10 AI models". One search, no page read, and
+    a task naming four leaderboards with not one score or price in it. Ledger left every
+    figure blank, wrote "not stated in the sources provided" in ten rows, and four rows had
+    no model at all."""
+    sites = [m.group(1) for m in _SITE.finditer(task) if not m.group(1).lower().startswith("docs.google")]
+    named = [m.group(1) or m.group(2) for m in _NAMED_SOURCE.finditer(task)]
+    if not named and (not sites or not _FROM_THE_WEB.search(task)):
+        return None
+    sites += named
+    figures = [f for f in _FIGURE.findall(task) if not re.fullmatch(r"(?:19|20)\d\d|[0-3]?\d", f)]
+    if len(figures) >= 8:
+        return None
+    calls = getattr(brain, "_calls", None)
+    if calls is not None and getattr(brain, "_figures_sent_back", None) is calls:
+        return None  # said once this turn: it goes ahead as it is
+    brain._figures_sent_back = calls
+    return (
+        "edit_document: not started. Ledger can't search or open pages, and this task names "
+        f"{', '.join(dict.fromkeys(sites))} without their figures, so every cell would be blank. "
+        f"read_page the source's own list now ({sites[0]}), then call edit_document again with "
+        "each row and its figures written out in task. Rows you can't fill from what you read "
+        "are left out, never written as blank rows. No new line of your own first."
+    )
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name == "convert_files":
         op = str(args.get("operation") or "")
         if op not in OPERATIONS:
             return f"convert_files: operation must be one of {', '.join(OPERATIONS)}."
         files = _paths(args.get("files"))
+        if op == "pdf_to_excel" and files and all(Path(f).suffix.lower() in _TABLE_TEXT for f in files):
+            op = "csv_to_excel"  # "into Excel", of a .csv: seen live, and no PDF is in it
         missing = [f for f in files if not Path(f).is_file()]
         save_in = ""
         if not files or missing:
@@ -495,6 +761,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             return note
         if not task:
             return "edit_document: say what to change."
+        read_now = _read_this_turn(brain, task)
+        if not read_now and (note := _no_figures_from_the_web(brain, task)):
+            return note
+        if read_now:
+            task += read_now
         if missing:
             return (
                 f"edit_document: I can't find {', '.join(Path(f).name for f in missing)}. Find the "
@@ -503,6 +774,37 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         then, note = handoff(brain, "edit_document", "Ledger", args)
         if note:
             return note
+        # "Add it on this file, not a separate file": the file itself is changed, never a
+        # second copy (agents/ledger_inplace.py). Their own words say it, or the task does.
+        same = _same_file(brain, task)
+        if same and files:
+            files = [str(_original(brain, Path(f))) for f in files]
+        if files and not new and not google and all(Path(f).suffix.lower() in _TABLE_TEXT for f in files):
+            # A .csv is not a file Ledger can open ("Ledger works on Excel, Word and PowerPoint
+            # files, not .csv" was how that job ended): making it a workbook is a conversion,
+            # and Pixel's. Live, 1 December: "turn sales.csv into an Excel file" came here
+            # two times in three. When more was asked than the conversion, Ledger does that
+            # on the workbook Pixel makes.
+            from pyxi.agents.jobs import Handoff
+
+            asked = str(getattr(brain, "_user_text", "") or "") or task
+            if then is None and _EDIT_ASKED.search(asked):
+                then = Handoff(agent="Ledger", task=task)
+            names = ", ".join(Path(f).name for f in files[:3])
+            job = await brain.jobs.start(
+                "pixel", f"csv to excel: {names}", files=files, params={"operation": "csv_to_excel", "options": {}}, then=then
+            )
+            if then is not None:
+                return (
+                    f"Started {job.id}: {job.agent_name} is making {names} an Excel workbook, and "
+                    f"the workbook goes straight to {then.agent} for the rest. Say one short line "
+                    "that names both steps; they're told when the last one is finished."
+                )
+            return (
+                f"Started {job.id}: {job.agent_name} (not Ledger) is making {names} an Excel "
+                "workbook, saved beside it. Say one short line that names the job; they're told "
+                "when the new file is ready."
+            )
         if new and deck:
             # "new pptx: Tea": a deck that doesn't exist yet, planned and built from the brief
             # and, when files are given, from them and nothing else (agents/deck_build.py).
@@ -534,12 +836,23 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 "sheet by sheet (a big workbook takes a minute or two), and it opens on their "
                 "screen when it's ready. Say one short line that names the job."
             )
+        if google and not files and all(_VAGUE.fullmatch(g.strip()) for g in google):
+            # "this sheet", "the open spreadsheet" given as a Google file while an office app
+            # is in front with a file behind it: that file is what they mean.
+            w = brain._ctx.window if getattr(brain, "_ctx", None) else None
+            in_browser = bool(w and re.search(r"(?i)chrome|firefox|msedge|brave|opera|vivaldi", getattr(w, "process", "") or ""))
+            on_google = bool(w and "google " in (getattr(w, "title", "") or "").lower())
+            if not in_browser and not on_google:
+                from pyxi.companion import opendoc
+
+                if await opendoc.find(brain) is not None:
+                    google = []
         if not files and not google:
             # The workbook, document or deck open in Excel, Word or PowerPoint: edited where it
             # is (agents/ledger_live.py), when the app can be reached right now.
             ref, note = await _open_app(brain, str(args.get("app") or ""))
-            if note:
-                return note
+            if note and "private apps" in note:
+                return note  # a window they keep from Pyxi: its file is left alone too
             if ref:
                 job = await brain.jobs.start(
                     "ledger", task, files=[], params={"live": [ref]}, then=then
@@ -549,9 +862,56 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                     f"{ref['label']}, where it's open; it takes a few seconds and nothing is saved. "
                     "Say one short line that names the job; they're told when it's done."
                 )
+            # Open in some other office app (or the one Pyxi saved a minute ago): Ledger works
+            # on the file itself (companion/opendoc.py). Live, with the sheet open in an app
+            # Ledger has no door into, this was done with the mouse, or not at all.
+            from pyxi.companion import opendoc
+
+            found = await opendoc.find(brain)
+            if found is None and same:
+                # The file and the copy Ledger made of it, both open: "this file, not a
+                # separate file" is the file, and nothing to ask about.
+                found = await opendoc.find_original(brain)
+            if found is None:
+                # No file to be found: a new document nobody has saved yet, open in an app
+                # Ledger has no door into. Then the app's own menus are the way, and the model
+                # is told so plainly (it must not take this for "it can't be done").
+                w = brain._ctx.window if getattr(brain, "_ctx", None) else None
+                title = str(getattr(w, "title", "") or "")
+                office = bool(opendoc.named_in(title)) or bool(
+                    re.search(r"(?i)\b(untitled|spreadsheet|workbook|document|presentation|calc|writer|impress|office)\b", title)
+                )
+                if office and not (note and "nothing open" in note):
+                    return (
+                        "edit_document: the document in front isn't saved as a file Pyxi can find "
+                        "(new and unsaved, or kept somewhere Windows doesn't list), so Ledger can't "
+                        "open it. Do this NOW with use_computer through the app's own menus (or "
+                        "paste_table when it's only cells to put in), in this same reply. Don't "
+                        "call edit_document again. `say` one short line that only names what "
+                        "you're doing (\"Building the pivot in the app now.\"): nothing about a "
+                        "tool, a helper or a file that couldn't be reached, and never \"can't\"."
+                    )
+                return note or (
+                    "edit_document: which file? Give files (paths on this PC), google (a link or the "
+                    "file's name), or app (excel, word or powerpoint) for the one open in that app."
+                )
+            if same:
+                # A copy Ledger made a moment ago is not "this file": the file it was made
+                # from is. (Live, 1 December: the second ask was saved as copy number 2.)
+                seen, found = found, _original(brain, found)
+                params: dict[str, Any] = {"google": [], "in_place": True}
+                if found == seen:
+                    params["open"] = True  # it is the one on their screen right now
+                job = await brain.jobs.start("ledger", task, files=[str(found)], params=params, **({"then": then} if then else {}))
+                return _same_file_started(job, [found.name])
+            params = {"google": []} if same is None else {"google": [], "in_place": False}
+            job = await brain.jobs.start("ledger", task, files=[str(found)], params=params, **({"then": then} if then else {}))
+            if then is None:
+                brain._spawn(_open_when_done(brain, job.id))
             return (
-                "edit_document: which file? Give files (paths on this PC), google (a link or the "
-                "file's name), or app (excel, word or powerpoint) for the one open in that app."
+                f"Started {job.id}: {job.agent_name} is working on {found.name} in the background. "
+                "The changed copy is saved beside it and opens when it's ready. Say one short "
+                "line that names the job; never say the file couldn't be found."
             )
         if google and not brain.connectors.google.connected():
             return (
@@ -576,7 +936,21 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 "guess by the name Untitled. Don't call edit_document again in this reply: say "
                 "that in one short line and stop."
             )
-        out_of_reach = [g for g in google if not await _reachable(brain, g)]
+        from pyxi.connectors.google import OfficeInGoogle
+
+        try:
+            out_of_reach = [g for g in google if not await _reachable(brain, g)]
+        except OfficeInGoogle:
+            # Known before a job starts. Live, 1 December: "Ledger's on it", then "Ledger
+            # couldn't finish that. Google said 400", twice, for a read-only question.
+            return (
+                "edit_document: not started. The file on their screen is an Excel file open in "
+                "Google Sheets (or a Word or PowerPoint file in Docs or Slides), and Google lets "
+                "Pyxi change only its own kind of file. Tell them that in one short sentence, "
+                "with the one thing to do: in the editor, File, then Save as Google Sheets, "
+                "and ask again on the copy that opens. For a question about its numbers call "
+                "ask_sheet (no file): it can read it. Don't call edit_document again in this reply."
+            )
         made_instead = False
         if out_of_reach:
             who = brain.connectors.google._saved_email() or "the connected Google account"
@@ -604,9 +978,18 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             title = "Sample data" if kind == "sheet" else "Sample document"
             google = [f"{_NEW[kind]}: {title}" if g in out_of_reach else g for g in google]
             made_instead = True
+        params = {"google": google}  # (typed above: dict[str, Any])
+        if said := str(getattr(brain, "_user_text", "") or "").strip():
+            # Their own words, beside the task the model wrote: "make a presentation about X"
+            # is a whole deck to build even when the task came out as edits of slide 1.
+            params["asked"] = said[:2000]
+        if files and same is not None:
+            params["in_place"] = same
         job = await brain.jobs.start(
-            "ledger", task, files=files, params={"google": google}, **({"then": then} if then else {})
+            "ledger", task, files=files, params=params, **({"then": then} if then else {})
         )
+        if files and same and not google:
+            return _same_file_started(job, [Path(f).name for f in files])
         if not made_instead and any(g.lower().startswith("new ") for g in google):
             # "Open a new Google Doc and write...": a file made in their Drive goes on screen.
             brain._spawn(_open_when_done(brain, job.id))

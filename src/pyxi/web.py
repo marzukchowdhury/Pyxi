@@ -16,6 +16,7 @@ import html
 import logging
 import re
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
@@ -160,8 +161,8 @@ _DROP = re.compile(
 )
 
 
-async def read(url: str, max_chars: int = 5000) -> tuple[str, str]:
-    """(title, readable text) of a web page; raises httpx errors for the caller to report."""
+async def fetch(url: str) -> tuple[str, str, bool]:
+    """(the address it ended at, the page as sent, whether it is HTML); raises httpx errors."""
     if not re.match(r"https?://", url):
         url = "https://" + url
     async with shared("web", headers=HEADERS, timeout=TIMEOUT, follow_redirects=True) as c:
@@ -169,17 +170,203 @@ async def read(url: str, max_chars: int = 5000) -> tuple[str, str]:
         if r.status_code in (403, 429):
             r = await c.get(url, headers={"User-Agent": HONEST_UA})
         r.raise_for_status()
-        if "html" not in r.headers.get("content-type", "html"):
-            return url, r.text[:max_chars]
-        page = r.text[:2_000_000]
-    title = _text((re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I) or [None, url])[1])
+        return str(r.url), r.text[:2_000_000], "html" in r.headers.get("content-type", "html")
+
+
+def title_of(page: str, url: str = "") -> str:
+    return _text((re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I) or [None, url])[1])
+
+
+_ROW = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.S | re.I)
+_CELL = re.compile(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", re.S | re.I)
+_ROW_MARK = "\x00"  # a table row made into one line: kept whole, however short
+
+
+def _flat_rows(page: str) -> str:
+    """Each table row as one line, its cells joined by " | ". Live, 6 December: a leaderboard
+    held each model's name in a <div> of its own inside the row's first cell, so the page
+    came apart at that <div>, the two-word name was thrown away as a button, and the scores
+    came through without their names: the sheet got "Unnamed model (90.9)" ten times."""
+
+    def one(m: re.Match[str]) -> str:
+        cells = [_text(c) for c in _CELL.findall(m.group(1))]
+        cells = [c for c in cells if c]
+        if len(cells) < 2:
+            return m.group(0)
+        return f"<p>{_ROW_MARK}{html.escape(' | '.join(cells))}</p>"
+
+    return _ROW.sub(one, _join_side_by_side(page))
+
+
+_TABLE = re.compile(r"<table\b.*?</table>", re.S | re.I)
+
+
+def _join_side_by_side(page: str) -> str:
+    """Two tables drawn as one: a narrow table of names right beside a table of figures with
+    the same number of rows, made into one table, row by row. Live, 6 December: ESPN's
+    league standings came through as "13 | 9 | 3 | 1 | 20 | 10 | +10 | 30" with no team: the
+    teams are a one-column table of their own, the figures the table beside it (sports and
+    finance sites often split a table so its names stay put while the figures scroll)."""
+    tables = list(_TABLE.finditer(page))
+    if len(tables) < 2:
+        return page
+    out, pos, i = [], 0, 0
+    while i < len(tables) - 1:
+        a, b = tables[i], tables[i + 1]
+        gap = page[a.end() : b.start()]
+        left, right = _ROW.findall(a.group(0)), _ROW.findall(b.group(0))
+        if (
+            len(gap) < 3000
+            and len(_text(gap)) < 40
+            and len(left) == len(right) >= 3
+            and max(len(_CELL.findall(r)) for r in left) <= 2
+        ):
+            out += [page[pos : a.start()], "<table>", *(f"<tr>{x}{y}</tr>" for x, y in zip(left, right, strict=True)), "</table>"]
+            pos, i = b.end(), i + 2
+        else:
+            i += 1
+    out.append(page[pos:])
+    return "".join(out)
+
+
+def prose(page: str, max_chars: int = 5000) -> str:
+    """The page's sentences: lines of a few words or more, not menus and buttons. A table's
+    rows are kept whole, one line each."""
     body = re.search(r"<(article|main)\b.*?</\1>", page, re.S | re.I)
-    page = _DROP.sub(" ", body.group(0) if body else page)
+    page = _flat_rows(_DROP.sub(" ", body.group(0) if body else page))
     blocks = re.split(r"</?(?:p|div|li|h[1-6]|br|tr|section)\b[^>]*>", page, flags=re.I)
     lines = [_text(b) for b in blocks]
-    # Keep the prose: lines of a few words or more, not menus and buttons.
-    text = "\n".join(ln for ln in lines if len(ln.split()) >= 6)
-    return title, text[:max_chars]
+    kept = [
+        ln.lstrip(_ROW_MARK) for ln in lines if ln.startswith(_ROW_MARK) or len(ln.split()) >= 6
+    ]
+    return "\n".join(ln for ln in kept if ln.strip())[:max_chars]
+
+
+async def read(url: str, max_chars: int = 5000) -> tuple[str, str]:
+    """(title, readable text) of a web page; raises httpx errors for the caller to report."""
+    url, page, html = await fetch(url)
+    if not html:
+        return url, page[:max_chars]
+    return title_of(page, url), prose(page, max_chars)
+
+
+_LIST_DROP = re.compile(r"<(script|style|noscript|svg|iframe|form)\b.*?</\1>", re.S | re.I)
+_BLOCK = re.compile(r"</?(?:p|div|li|h[1-6]|br|tr|td|th|section|article|span|a|button|dt|dd)\b[^>]*>", re.I)
+
+
+def listing(page: str, max_chars: int = 6000) -> str:
+    """The page line by line, short lines too: a menu, a price list or a timetable is made of
+    names and figures a few words long, which `prose` throws away as buttons. Live, 1
+    December: a restaurant's own menu page came back empty, and "what should I order there?"
+    went unanswered three times. Each line once, in the page's order."""
+    page = _LIST_DROP.sub(" ", page)
+    # Without the site's own menus of links (top bar, footer), when what is left is still a
+    # page: they are the same on every page and would use up the room the dishes need.
+    inner = _DROP.sub(" ", page)
+    if len(_text(inner)) >= 600:
+        page = inner
+    page = _flat_rows(page)  # a row's name stays with its figures
+    seen: set[str] = set()
+    out: list[str] = []
+    size = 0
+    for block in _BLOCK.split(page):
+        line = _text(block)
+        row = line.startswith(_ROW_MARK)
+        line = line.lstrip(_ROW_MARK).strip()
+        key = line.casefold()
+        if not line or len(line) > (600 if row else 300) or key in seen or not re.search(r"[A-Za-z0-9]", line):
+            continue
+        seen.add(key)
+        out.append(line)
+        size += len(line) + 1
+        if size >= max_chars:
+            break
+    return "\n".join(out)
+
+
+def links(page: str, base: str) -> list[tuple[str, str]]:
+    """(the words of a link, where it goes) for every link on the page, each address once."""
+    from urllib.parse import urljoin
+
+    out: dict[str, str] = {}
+    for m in re.finditer(r"<a\b[^>]*?href=[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", page[:1_500_000], re.S | re.I):
+        words = _text(re.sub(r"<[^>]+>", " ", m.group(2)))[:80]
+        url = urljoin(base, m.group(1).strip())
+        if words and url.startswith("http") and url not in out:
+            out[url] = words
+    return [(w, u) for u, w in out.items()]
+
+
+def structured(page: str) -> list[str]:
+    """What the page says about its own subject in the data it carries for search engines
+    (JSON-LD): a product's name, price, rating and stock; a place's rating, hours and menu.
+    One plain line each. These are the page's own figures, exact, where the text around
+    them is often built by scripts and never reaches a plain read."""
+    import json
+
+    out: list[str] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, list):
+            for n in node[:40]:
+                walk(n)
+            return
+        if not isinstance(node, dict):
+            return
+        kind = node.get("@type")
+        kinds = {str(k) for k in (kind if isinstance(kind, list) else [kind]) if k}
+        name = str(node.get("name") or "").strip()[:140]
+        rating = node.get("aggregateRating") if isinstance(node.get("aggregateRating"), dict) else {}
+        stars = rating.get("ratingValue")
+        count = rating.get("reviewCount") or rating.get("ratingCount")
+        rated = f"{stars} out of {rating.get('bestRating') or 5} stars" + (f" from {count} ratings" if count else "") if stars else ""
+        if "Product" in kinds and name:
+            offers = node.get("offers")
+            offer = offers[0] if isinstance(offers, list) and offers else offers if isinstance(offers, dict) else {}
+            price = offer.get("price") or offer.get("lowPrice")
+            bits = [f"Product: {name}"]
+            if price not in (None, ""):
+                bits.append(f"price {offer.get('priceCurrency') or ''} {price}".replace("  ", " "))
+            if rated:
+                bits.append(rated)
+            stock = str(offer.get("availability") or "").rsplit("/", 1)[-1]
+            if stock:
+                bits.append(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", stock).lower())
+            out.append(" | ".join(bits))
+        elif kinds & {"Restaurant", "FoodEstablishment", "LocalBusiness", "CafeOrCoffeeShop", "Bakery", "Hotel", "Store"} and name:
+            bits = [f"Place: {name}"]
+            if rated:
+                bits.append(rated)
+            if node.get("priceRange"):
+                bits.append(f"price range {node['priceRange']}")
+            address = node.get("address")
+            if isinstance(address, dict):
+                bits.append(", ".join(str(address[k]) for k in ("streetAddress", "addressLocality", "addressRegion") if address.get(k)))
+            if node.get("telephone"):
+                bits.append(str(node["telephone"]))
+            hours = node.get("openingHours")
+            if hours:
+                bits.append("hours " + (", ".join(map(str, hours[:7])) if isinstance(hours, list) else str(hours)))
+            menu = node.get("hasMenu") or node.get("menu")
+            if isinstance(menu, str) and menu.startswith("http"):
+                bits.append(f"menu at {menu}")
+            out.append(" | ".join(b for b in bits if b))
+        elif "MenuItem" in kinds and name:
+            offer = node.get("offers") if isinstance(node.get("offers"), dict) else {}
+            price = offer.get("price")
+            out.append(f"Menu item: {name}" + (f" | {offer.get('priceCurrency') or ''} {price}".replace("  ", " ") if price else ""))
+        for key in ("@graph", "hasMenu", "hasMenuSection", "hasMenuItem", "mainEntity", "itemListElement", "item"):
+            if key in node:
+                walk(node[key])
+
+    for m in re.finditer(r"<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>", page[:1_500_000], re.S | re.I):
+        try:
+            walk(json.loads(m.group(1).strip()))
+        except ValueError:
+            continue
+        if len(out) >= 60:
+            break
+    return list(dict.fromkeys(out))[:60]
 
 
 @dataclass

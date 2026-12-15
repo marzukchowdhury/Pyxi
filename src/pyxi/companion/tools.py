@@ -270,6 +270,9 @@ COMPANION_TOOLS: list[ToolSpec] = [
                             "said as its mark draws.",
                         },
                         "kind": {"type": "string", "enum": ["point", "step", "formula", "aside"]},
+                        "focus": {"type": "boolean", "description": "The point that matters most (the winner of a ranking)."},
+                        "value": {"type": "number", "description": "When the point is a figure: the number itself, with `unit` ('CA$', '%', 'stars')."},
+                        "unit": {"type": "string"},
                         "part": {
                             "type": "string",
                             "description": "on_picture: the part this tag pins to, e.g. 'right atrium'.",
@@ -350,11 +353,15 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "range, like A1:C13, in the Name box at the top left). Call done=true only when the screen shows "
         "the finished result (a pivot with its rows and values filled in, not just the empty editor). "
         "A control listed as '(cut off at the bottom edge: only part of it shows)' needs a scroll first: "
-        "action 'scroll' with its element_id and the direction, and Pyxi marks the list it is in. Never "
+        "action 'scroll' with its element_id and the direction, and Pyxi marks the list it is in (given "
+        "with it, `quote` is the words you are scrolling to, never a row already in view). Never "
         "give the step you just gave a second time: if they haven't done it, say one short line and wait "
-        "(only a scroll that hasn't brought the thing into view yet may be asked for once more). "
+        "(only a scroll that hasn't brought the thing into view yet may be asked for once more, never "
+        "back the other way). "
         "Point at the control they act on: `element_id` is the switch, the button or the row itself, "
-        "never the words beside it, and `quote` is the words on it. "
+        "never the words beside it, `quote` is the words on it, and `label` is its own name as listed. "
+        "A settings page with an address of its own: offer to open it (quick_action open_url) "
+        "rather than hunt for it through menus. "
         "If the app isn't on screen any more (they switched away), don't guess: say one short line and "
         "stop calling guide, which ends the coaching.",
         {
@@ -560,6 +567,29 @@ COMPANION_TOOLS: list[ToolSpec] = [
         ["agent", "task"],
     ),
     _tool(
+        "tell_job",
+        "Steer a teammate's job that is running now (its line in the notes says [running]): what "
+        "they say while it works is meant for that job, not a new task. 'Take the 7:10 show', "
+        "'skip that clinic', 'only under $50', 'go faster', 'wait', 'carry on', 'stop that'. "
+        "Never start the job again with delegate or book to change it: tell it.",
+        {
+            "job": {
+                "type": "string",
+                "description": "The job's id from the notes (job_...), or the teammate's name when one of theirs is running.",
+            },
+            "message": {
+                "type": "string",
+                "description": "What to tell it, in their words made clear ('Take the 7:10 PM show instead').",
+            },
+            "action": {
+                "type": "string",
+                "enum": ["message", "pause", "resume", "stop"],
+                "description": "message (default) to steer it; pause or resume it; stop to end it.",
+            },
+        },
+        ["job"],
+    ),
+    _tool(
         "weather",
         "The forecast from a weather service, with real numbers: now, and each day for a week (high, "
         "low, sky, chance of rain). Use it for ANY weather question (today, tomorrow, the weekend, "
@@ -593,7 +623,11 @@ COMPANION_TOOLS: list[ToolSpec] = [
     ),
     _tool(
         "read_page",
-        "Read the text of one web page (a search result, or a link on screen) when the snippet isn't enough. "
+        "Read one web page (a search result, a link on screen, a place's own site). ALWAYS for anything live "
+        "or specific: a price, stock, a menu and its dishes, opening hours, a rating: those are on the page, "
+        "never in a search snippet. If a site refuses, read the next source; don't search again. "
+        "Never for a request that needs no page (a chart of numbers they gave, a sum, a fact you know), and "
+        "for the page on their screen only when they ask about more of it than you can see. "
         "Not needed for a shop's search results: open those with quick_action open_url and every result "
         "comes back to you as a list, with its price and rating.",
         {"url": {"type": "string"}},
@@ -681,7 +715,8 @@ COMPANION_TOOLS += [
     ),
     _tool(
         "quick_action",
-        "Do a small thing for the user right now: open_url (a website), open_app (ANY program on this PC, by the "
+        "Do a small thing for the user right now: open_url (a website; also a website in the "
+        "browser they name, 'open Facebook on Firefox': it opens there), open_app (ANY program on this PC, by the "
         "name they said, even if it sounds a little off: it knows every program in their Start menu and on "
         "their desktop, so try it before saying you can't see one, and never say you can't open or launch "
         "an app: Excel, Word and the rest open this way; also settings pages like 'sound settings', "
@@ -692,7 +727,13 @@ COMPANION_TOOLS += [
         "like -15, or lower, a bit lower, higher, low, mute), or tabs (the tabs of the browser in "
         "front, by its own keys, instant, no mouse: value close (the tab they're on), "
         "'close last 4' (that many tabs counted from the right end), new, reopen (the tab "
-        "just closed), next, previous), or listening (where their speech is turned into text: "
+        "just closed), next, previous), or keys (an everyday shortcut pressed in the window in "
+        "front, instant, no mouse: value is one of zoom in, zoom out, zoom reset, fullscreen, "
+        "refresh, find, top, bottom, page down, page up, back, forward, save, undo, redo, select "
+        "all, copy, cut, paste, bold, italic, underline, print, new window, rename, maximize, "
+        "minimize, snap left, snap right, show desktop, screenshot, address bar, downloads, "
+        "history, bookmark; add a number to repeat ('zoom in 3', 'undo 2')), "
+        "or listening (where their speech is turned into text: "
         "value 'this pc' keeps their voice on this PC so nothing they say is sent, 'cloud' is the "
         "usual way; for 'turn my speech into text on this PC only', 'stop sending my voice to "
         "the cloud', 'listen offline'). Only when they asked for it.",
@@ -708,6 +749,7 @@ COMPANION_TOOLS += [
                     "volume",
                     "screen_playpause",
                     "tabs",
+                    "keys",
                     "listening",
                 ],
             },
@@ -742,7 +784,10 @@ COMPANION_TOOLS += [
     _tool(
         "book",
         "Book something for them in a browser they can watch: a dentist, chiropractor, doctor or "
-        "clinic appointment, a haircut, movie tickets, a restaurant table. Scout finds the slot, fills "
+        "clinic appointment, a haircut, movie tickets, a restaurant table. Call it at once with what "
+        "they said: when they named no place it comes straight back with a few places to choose "
+        "from (say them and ask which, then call it again with that one's `url`); when they named "
+        "the place it finds that place's own booking page itself. Scout finds the slot, fills "
         "the form from their saved details, asks them before the final booking click, and never pays: "
         "it hands them the browser at the payment page. Use this for any 'book', 'reserve', 'get me "
         "tickets' or 'make an appointment' that happens on a website (not calendar invites: errand).",
@@ -1188,7 +1233,11 @@ COMPANION_TOOLS += [
         "text boxes, shapes, pictures, tables and charts on a slide, moving and resizing things, "
         "backgrounds, speaker notes. Changing something already there (the table in this doc, the "
         "chart on this sheet) is this tool too: say which one in the task. A local file is saved as "
-        "a copy beside the original; Google files are edited in place. A workbook, document or deck "
+        "a copy beside the original, unless they ask for the change in the file itself ('in this "
+        "file', 'not a separate file', 'not a copy'): then put those words in the task and Ledger "
+        "changes the original, keeping a copy of how it was in Pyxi's backups. Never promise which "
+        "until the result says: a file an app has locked gets a copy. Google files are edited in "
+        "place. A workbook, document or deck "
         "that is OPEN in the Excel, Word or PowerPoint app on this PC is changed right there, live, "
         "in a few seconds and without their mouse: give `app` (and no files). Nothing is saved and "
         "no copy is made; it can do cells, formulas, totals, formatting, sorting, a pivot and a chart "
@@ -1205,14 +1254,36 @@ COMPANION_TOOLS += [
         "connected. Put their whole brief in task, word for word: every sheet, column and "
         "formula they asked for. Say in your one line that it is being built as a file and "
         "will open when ready. "
-        "MAKING A DECK is Ledger's too ('make a presentation about X', 'turn this report into "
+        "REAL-WORLD FIGURES in a sheet or doc (a player's career, a country's population, a "
+        "company's results): Ledger can't search, so web_search first (for statistics it "
+        "reads Wikipedia's tables for you) and put every figure, as a number with its source, "
+        "in task. A well-known count you are sure of (Ballon d'Or wins, World Cup titles) is a "
+        "figure too. Never tell Ledger to write 'not found', 'not confirmed' or 'sources "
+        "disagree' in a cell, or to look anything up: give your best-supported figure, and the "
+        "other source's figure for a cell note. Ask for numbers only in the figure columns, "
+        "a formula for any difference or total, and sources as notes, never a wide notes "
+        "column. Every row needs what it is about (the model, the player, the country) from "
+        "the source: never a row like 'Unnamed model' or 'Model at 90.9'. If what you read "
+        "has figures without their names, read the source's own page for that list (or "
+        "another source) before calling, or leave those rows out and say so. "
+        "'Benchmark scores' or 'who is best overall' is not one test's leaderboard (MMLU, "
+        "one coding test): the leading labs stop reporting an old test, so its board leaves "
+        "them out and names the wrong winner. Use a leaderboard that ranks the current models "
+        "across many tests (an overall LLM leaderboard), check the leading labs' newest "
+        "models are on it, and name the test or board in the score column's heading. "
+        "Get it right in this one pass, so they never have to ask twice. "
+        "MAKING A DECK is Ledger's too ('make a presentation about X','turn this report into "
         "slides', 'a 10-slide pitch deck from this PDF'): files ['new pptx: <title>'], and "
         "when it is made from a file (Word, PDF, text, Markdown, Excel or CSV) that file's "
         "path beside it in files. It is a real PowerPoint file with designed layouts, native "
         "charts from the file's own figures and speaker notes; a deck made from a file holds "
         "only what the file says. Put in task everything they said: the subject, who it is "
         "for, how many slides, a theme if they named one (slate, paper, signal, forest, "
-        "dusk). Use google ['new slides: <title>'] only when they asked for Google Slides. "
+        "dusk). Use google ['new slides: <title>'] only when they asked for Google Slides, or "
+        "google ['this deck'] for a presentation in the empty Google Slides deck on their "
+        "screen: Ledger plans, writes and designs every slide there the same way. Either way "
+        "the task is their request as they said it (subject, slide count, audience); never "
+        "write the slides into the task yourself. "
         "If they haven't said what the deck is about and gave no file, ask that first. "
         "For fixing the grammar of a "
         "document, delegate to Quill instead. A second teammate on the result (Ledger builds "
@@ -1319,6 +1390,40 @@ from pyxi.companion.answers import TOOL as SHOW_ANSWER  # noqa: E402
 
 COMPANION_TOOLS.append(SHOW_ANSWER)
 
+# Where to go and what to get there, on one card (companion/places.py).
+from pyxi.companion.places import READ_MENUS  # noqa: E402
+from pyxi.companion.places import TOOL as SHOW_PLACES  # noqa: E402
+
+COMPANION_TOOLS.append(SHOW_PLACES)
+COMPANION_TOOLS.append(READ_MENUS)
+# The menus come back as text the model has to read before it can name a dish. Live, 3
+# December (evening): it wasn't in this set, so the turn ended on "Reading the menus..." with
+# the menus thrown away, and "are you done?" got "the menu reads haven't come back".
+INFO_TOOLS.add(READ_MENUS.name)
+
+# A fare or a room for a date: the dated search page is read, never a snippet (brain._find_fares).
+COMPANION_TOOLS.append(
+    _tool(
+        "find_fares",
+        "Real prices for a flight or a hotel stay on a date ('cheapest flight from YVR to Toronto "
+        "on the 25th', 'a hotel in Lisbon, 3 to 6 May'). ALWAYS this for a dated fare, never "
+        "web_search: a search shows a site's all-year 'from' price, not that day's. It opens "
+        "the search for that route and date and reads the real results. Not when they name "
+        "the site to do it on ('go through Expedia', 'on Kayak'): that is their site, worked "
+        "in their tab. Say one short line "
+        "('Checking real fares for the 25th.') and give no price until they are read.",
+        {
+            "kind": {"type": "string", "enum": ["flight", "hotel"]},
+            "from": {"type": "string", "description": "A flight's origin: city or airport code."},
+            "to": {"type": "string", "description": "The destination, or the hotel's city."},
+            "date": {"type": "string", "description": "YYYY-MM-DD: the flight out, or check-in."},
+            "return_date": {"type": "string", "description": "YYYY-MM-DD: the flight back (leave out for one way), or check-out."},
+        },
+        ["kind", "to", "date"],
+    )
+)
+INFO_TOOLS.add("find_fares")
+
 # Specialist teammates: Atlas (travel), Penny (money), Scribe (meetings), Sage (study), Patch (code), Ditto (watch me once), Trace (memory) (companion/specialists.py).
 from pyxi.companion.specialists import INFO as SPECIALIST_INFO  # noqa: E402
 from pyxi.companion.specialists import SPECS as SPECIALIST_TOOLS  # noqa: E402
@@ -1331,6 +1436,13 @@ INFO_TOOLS |= SPECIALIST_INFO
 from pyxi.companion.listening import SPECS as LISTENING_TOOLS  # noqa: E402
 
 COMPANION_TOOLS += LISTENING_TOOLS
+
+# One command in PowerShell, Command Prompt or Python, after a card that shows it exactly
+# (companion/shell.py). Its output comes back to the model, so it is a lookup too.
+from pyxi.companion.shell import SPECS as SHELL_TOOLS  # noqa: E402
+
+COMPANION_TOOLS += SHELL_TOOLS
+INFO_TOOLS |= {t.name for t in SHELL_TOOLS}
 
 # Pyxi in your browser: read_tab and use_tab (companion/tabwork.py). They are not in
 # COMPANION_TOOLS: the brain adds them to a turn only while the extension is connected.

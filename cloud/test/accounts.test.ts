@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminAccount, config, signIn, signInWeb, signOut, WORDS } from "../lib/accounts.js";
-import { chat, configFromEnv, join, me, notSignedIn } from "../lib/beta.js";
+import { chat, roughCost, configFromEnv, join, me, notSignedIn } from "../lib/beta.js";
 import { googleKeys, verifyGoogleIdToken } from "../lib/google.js";
 import { MemoryStore } from "../lib/store.js";
 import { as, cfg, CLIENT_ID, ENV, errorOf, post, type Signer, signer, stored } from "./helpers.js";
@@ -29,6 +29,8 @@ interface Account {
   renews_at: string | null;
   cancels: boolean;
   allowance: { used_usd: number; limit_usd: number; resets_at: string | null };
+  mail_access?: boolean;
+  features?: Record<string, unknown>;
 }
 
 async function signInAs(store: MemoryStore, claims: Record<string, unknown> = {}, c = cfg, ip = "198.51.100.7") {
@@ -125,17 +127,17 @@ describe("checking a Google ID token", () => {
 
 describe("GET /api/config", () => {
   it("says whether sign-in and invite codes are on, and nothing secret", async () => {
-    expect(await config(cfg).json()).toEqual({ sign_in: true, google_client_id: CLIENT_ID, google_web_client_id: null, invite_codes: true });
+    expect(await config(cfg).json()).toEqual({ sign_in: true, google_client_id: CLIENT_ID, google_web_client_id: null, invite_codes: true, paused: null, blocked_versions: [], cloud_voice: true });
     expect(((await config({ ...cfg, googleWebClientId: "web-test.apps.googleusercontent.com" }).json()) as { google_web_client_id: string }).google_web_client_id).toBe("web-test.apps.googleusercontent.com");
     const off = configFromEnv({ OPENROUTER_API_KEY: "sk-or-test", STRIPE_SECRET_KEY: "sk_test_only" });
     const body = await config(off).json();
-    expect(body).toEqual({ sign_in: false, google_client_id: null, google_web_client_id: null, invite_codes: false });
+    expect(body).toEqual({ sign_in: false, google_client_id: null, google_web_client_id: null, invite_codes: false, paused: null, blocked_versions: [], cloud_voice: true });
     expect(JSON.stringify(body)).not.toContain("sk_");
   });
 });
 
 describe("POST /api/auth/google", () => {
-  it("makes the account, starts a 3-day trial of Pro and hands this device a token", async () => {
+  it("makes the account, starts a 7-day trial and hands this device a token", async () => {
     at(T0);
     const store = new MemoryStore();
     const { token, account } = await signInAs(store);
@@ -144,11 +146,19 @@ describe("POST /api/auth/google", () => {
       email: "anna@example.com",
       plan: "trial",
       status: "trial",
-      trial_ends_at: new Date(T0 + 3 * DAY).toISOString(),
-      days_left: 2,
+      trial_ends_at: new Date(T0 + 7 * DAY).toISOString(),
+      days_left: 6,
       renews_at: null,
       cancels: false,
       allowance: { used_usd: 0, limit_usd: 1.5, resets_at: null },
+      mail_access: false,
+      // A trial has a taste of each paid feature (test/tastes.test.ts has the rules).
+      features: {
+        cloud_voice: { access: "yes" },
+        models_3d: { access: "taste", left: 1, of: 1, unit: "builds" },
+        routines: { access: "taste", left: 3, of: 3, unit: "runs", bound: false },
+        integrations: { access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null },
+      },
     });
     const mine = await meOf(store, token);
     expect(mine.account).toEqual(account);
@@ -157,18 +167,18 @@ describe("POST /api/auth/google", () => {
     expect(mine.left_today_usd).toBe(1.5);
   });
 
-  it("counts the trial down: 2, 1, 0 on the last day, then ended", async () => {
+  it("counts the trial down: 1, then 0 on the last day, then ended", async () => {
     at(T0);
     const store = new MemoryStore();
     const { token } = await signInAs(store);
     const left = async () => (await meOf(store, token)).account!;
-    at(T0 + DAY + 1000);
+    at(T0 + 5 * DAY + 1000);
     expect((await left()).days_left).toBe(1);
-    at(T0 + 2 * DAY + 1000);
+    at(T0 + 6 * DAY + 1000);
     expect((await left()).days_left).toBe(0);
     expect((await left()).status).toBe("trial");
-    at(T0 + 3 * DAY + 1000);
-    expect(await left()).toMatchObject({ plan: "none", status: "ended", days_left: null, trial_ends_at: new Date(T0 + 3 * DAY).toISOString(), allowance: { used_usd: 0, limit_usd: 0, resets_at: null } });
+    at(T0 + 7 * DAY + 1000);
+    expect(await left()).toMatchObject({ plan: "none", status: "ended", days_left: null, trial_ends_at: new Date(T0 + 7 * DAY).toISOString(), allowance: { used_usd: 0, limit_usd: 0, resets_at: null } });
   });
 
   it("answers 401 bad_sign_in in the agreed words for anything that isn't a good token", async () => {
@@ -213,7 +223,7 @@ describe("one account, any number of devices, one trial", () => {
     const laptop = await signInAs(store);
     expect(laptop.token).not.toBe(pc.token);
     expect(laptop.account.trial_ends_at).toBe(pc.account.trial_ends_at);
-    expect(laptop.account.days_left).toBe(1);
+    expect(laptop.account.days_left).toBe(5);
     expect([...store.data.keys()].filter((k) => k.startsWith("acct:")).length).toBe(1);
     // What either device spends counts against the one allowance.
     expect((await ask(store, pc.token, costing(0.4))).status).toBe(200);
@@ -248,7 +258,7 @@ describe("one account, any number of devices, one trial", () => {
     const store = new MemoryStore();
     const pc = await signInAs(store);
     const laptop = await signInAs(store);
-    at(T0 + 2 * DAY);
+    at(T0 + 6 * DAY);
     const out = await signOut(store, post("/api/auth/signout", {}, as(pc.token)));
     expect(await out.json()).toEqual({ ok: true });
     expect((await ask(store, pc.token)).status).toBe(401);
@@ -259,7 +269,7 @@ describe("one account, any number of devices, one trial", () => {
     const again = await signInAs(store);
     expect(again.account.trial_ends_at).toBe(pc.account.trial_ends_at);
     expect(again.account.days_left).toBe(0);
-    at(T0 + 4 * DAY);
+    at(T0 + 8 * DAY);
     const late = await signInAs(store); // after the trial: still the old clock
     expect(late.account).toMatchObject({ plan: "none", status: "ended", trial_ends_at: pc.account.trial_ends_at });
     expect((await ask(store, late.token, never)).status).toBe(402);
@@ -304,15 +314,15 @@ describe("one account, any number of devices, one trial", () => {
 });
 
 describe("what chat answers for an account", () => {
-  it("trial: works, then 402 trial_ended when the three days are over", async () => {
+  it("trial: works, then 402 trial_ended when the seven days are over", async () => {
     at(T0);
     const store = new MemoryStore();
     const { token } = await signInAs(store);
     expect((await ask(store, token)).status).toBe(200);
-    at(T0 + 3 * DAY + 1);
+    at(T0 + 7 * DAY + 1);
     const res = await ask(store, token, never);
     expect(res.status).toBe(402);
-    expect(await errorOf(res)).toEqual({ code: "trial_ended", message: "Your 3-day trial has ended. Choose a plan to keep going." });
+    expect(await errorOf(res)).toEqual({ code: "trial_ended", message: "Your 7-day trial has ended. Choose a plan to keep going." });
   });
 
   it("trial: 429 allowance_used once the trial's total allowance is spent, even across months", async () => {
@@ -328,6 +338,71 @@ describe("what chat answers for an account", () => {
     expect(err.code).toBe("allowance_used");
     expect(err.message).toBe(WORDS.trial_allowance_used);
     expect((await meOf(store, token)).left_today_usd).toBe(0);
+  });
+
+  it("a reply that is cut off is still counted, by a fair guess", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    // The model starts to answer; the app hangs up before the chunk that carries the cost.
+    const hung = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(ctrl) {
+            ctrl.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"' + "word ".repeat(400) + '"}}]}\n\n'));
+          },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const res = await chat(store, cfg, post("/api/v1/chat/completions", { model: MODEL, stream: true, messages: [{ role: "user", content: "x".repeat(4000) }] }, as(token)), hung);
+    const reader = res.body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    const spent = Number(store.data.get("spend:trial:108000000000000000001") ?? 0);
+    expect(spent).toBeGreaterThan(0); // it used to be nothing at all
+    expect(spent).toBeLessThan(0.01); // and a guess, not a fine
+    expect(roughCost("anthropic/claude-opus-5.5", 4000, 0)).toBeCloseTo(0.004, 5);
+    expect(roughCost("anthropic/claude-haiku-5.5", 10_000_000, 0)).toBeCloseTo(0.004, 5); // a screenshot's bytes are capped
+  });
+
+  it("one device can't ask without limit", async () => {
+    at(T0);
+    const few = configFromEnv({ ...ENV, CHAT_PER_MINUTE: "3" });
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    for (let i = 0; i < 3; i++) expect((await ask(store, token, costing(0.001), few)).status).toBe(200);
+    const res = await ask(store, token, never, few);
+    expect(res.status).toBe(429);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("too_fast");
+    at(T0 + 61_000); // the next minute
+    expect((await ask(store, token, costing(0.001), few)).status).toBe(200);
+  });
+
+  it("the month's cap on free use never stops someone who pays", async () => {
+    at(Date.UTC(2027, 1, 20, 12));
+    const tight = configFromEnv({ ...ENV, MONTHLY_CAP_USD: "5", HARD_CAP_USD: "50" });
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    store.data.set("spend:all:2027-02", "5");
+    store.data.set("spend:free:2027-02", "5"); // free use together has reached its cap
+    // On the trial: stopped, and told what to do about it. No mention of a beta.
+    const free = await ask(store, token, never, tight);
+    expect(free.status).toBe(429);
+    const said = ((await free.json()) as { error: { code: string; message: string } }).error;
+    expect([said.code, said.message]).toEqual(["busy_this_month", "Pyxi's free use is at its limit for this month. Choose a plan to carry on, or come back next month."]);
+    // The same account once it pays: held to its own plan, not to what everyone else spent.
+    setPaid(store, { plan: "pro", status: "active", period_end: Date.UTC(2027, 2, 15) });
+    expect((await ask(store, token, costing(0.01), tight)).status).toBe(200);
+    // The last stop against a runaway bill holds for everyone, and blames nothing of theirs.
+    store.data.set("spend:all:2027-02", "50");
+    const all = await ask(store, token, never, tight);
+    expect(all.status).toBe(429);
+    expect(((await all.json()) as { error: { message: string } }).error.message).toContain("a problem on our side, not with your plan");
+    // The founder can see where the month stands.
+    const founder = configFromEnv({ ...ENV, ADMIN_TOKEN: "founder-secret" });
+    const looked = await adminAccount(store, founder, post("/api/admin/account", { email: "anna@example.com" }, { Authorization: "Bearer founder-secret" }));
+    const seen = (await looked.json()) as Record<string, number>;
+    expect([seen.all_users_this_month_usd, seen.free_use_cap_usd, seen.hard_cap_usd]).toEqual([50, 50, 1000]);
   });
 
   it("paid: the plan's monthly allowance, with the day it resets in the agreed sentence", async () => {
@@ -407,8 +482,23 @@ describe("what chat answers for an account", () => {
   it("the whole service's monthly cap still applies to accounts", async () => {
     const store = new MemoryStore();
     const { token } = await signInAs(store);
-    await store.set(`spend:all:${new Date().toISOString().slice(0, 7)}`, "50");
+    await store.set(`spend:all:${new Date().toISOString().slice(0, 7)}`, "1000"); // the default HARD_CAP_USD
     expect((await ask(store, token, never)).status).toBe(429);
+  });
+
+  it("paying customers' use never uses up the free cap", async () => {
+    // Live: one counter for everybody, so paying customers' use alone would have refused
+    // every new trial with "free use is at its limit".
+    const store = new MemoryStore();
+    const { token } = await signInAs(store);
+    const month = new Date().toISOString().slice(0, 7);
+    await store.set(`spend:all:${month}`, "500");
+    expect((await ask(store, token, costing(0.01))).status).toBe(200); // a trial, under the free cap
+    expect(Number(await store.get(`spend:free:${month}`))).toBeCloseTo(0.01);
+    setPaid(store, { plan: "pro", status: "active", period_end: Date.now() + 30 * 86_400_000 });
+    expect((await ask(store, token, costing(0.02))).status).toBe(200);
+    expect(Number(await store.get(`spend:free:${month}`))).toBeCloseTo(0.01); // paid use is not free use
+    expect(Number(await store.get(`spend:all:${month}`))).toBeCloseTo(500.03);
   });
 
   it("counts a streamed reply's cost against the account", async () => {
@@ -443,7 +533,7 @@ describe("the founder's account admin", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       ok: true,
-      account: { email: "anna@example.com", plan: "trial", status: "trial", days_left: 2 },
+      account: { email: "anna@example.com", plan: "trial", status: "trial", days_left: 6 },
       created: new Date(T0).toISOString(),
       revoked: false,
       stripe_customer: null,
@@ -465,6 +555,48 @@ describe("the founder's account admin", () => {
     expect((await run(store, { email: "anna@example.com" }, "", cfg)).status).toBe(404);
   });
 
+  it("lets one account ask Google for Gmail, by email, even before they sign in", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    // A friend who hasn't installed Pyxi yet: given now, there at their first sign-in.
+    const early = await run(store, { email: "Anna@Example.com", mail_access: true });
+    expect(await early.json()).toEqual({ ok: true, did: "Gmail access given: it is there when they first sign in" });
+    const { token, account } = await signInAs(store);
+    expect(account.mail_access).toBe(true);
+    expect((await meOf(store, token)).account?.mail_access).toBe(true);
+    // Taken back, and given again to an account that exists.
+    const back = (await (await run(store, { email: "anna@example.com", mail_access: false })).json()) as { did: string; account: Account };
+    expect([back.did, back.account.mail_access]).toEqual(["Gmail access taken back", false]);
+    const again = (await (await run(store, { email: "anna@example.com", mail_access: true })).json()) as { did: string; account: Account };
+    expect([again.did, again.account.mail_access]).toEqual(["Gmail access given", true]);
+    // Only the founder: a wrong secret changes nothing.
+    expect((await run(store, { email: "anna@example.com", mail_access: false }, "not-the-secret")).status).toBe(403);
+    expect((await meOf(store, token)).account?.mail_access).toBe(true);
+    // What is kept is a hash of the address, never the address.
+    expect([...store.data.keys()].filter((k) => k.startsWith("mail:")).every((k) => /^mail:[0-9a-f]{64}$/.test(k))).toBe(true);
+  });
+
+  it("gives one account a bigger allowance, by email, and takes it back", async () => {
+    at(T0);
+    const store = new MemoryStore();
+    const early = await run(store, { email: "Anna@Example.com", allowance_usd: 5 });
+    expect(await early.json()).toEqual({ ok: true, did: "allowance set to $5: it is there when they first sign in" });
+    const { token, account } = await signInAs(store);
+    expect(account.allowance).toEqual({ used_usd: 0, limit_usd: 5, resets_at: null });
+    // The trial's own $1.50 no longer stops them: $1.60 spent, and the next question goes through.
+    await ask(store, token, costing(1.6));
+    expect((await ask(store, token)).status).toBe(200);
+    // A smaller figure than the plan gives changes nothing; 0 takes it back.
+    const small = (await (await run(store, { email: "anna@example.com", allowance_usd: 1 })).json()) as { account: Account };
+    expect(small.account.allowance.limit_usd).toBe(1.5);
+    const back = (await (await run(store, { email: "anna@example.com", allowance_usd: 0 })).json()) as { did: string; account: Account };
+    expect([back.did, back.account.allowance.limit_usd]).toEqual(["allowance back to the plan's own", 1.5]);
+    // Not a number, negative, or more than the cap: refused, and nothing is kept.
+    for (const bad of [-1, 51, "lots"]) expect((await run(store, { email: "anna@example.com", allowance_usd: bad })).status).toBe(400);
+    expect((await run(store, { email: "anna@example.com", allowance_usd: 5 }, "not-the-secret")).status).toBe(403);
+    expect([...store.data.keys()].filter((k) => k.startsWith("allow:"))).toEqual([]);
+  });
+
   it("extends a trial by N days, with a fresh trial allowance, even after it ended", async () => {
     at(T0);
     const store = new MemoryStore();
@@ -472,7 +604,7 @@ describe("the founder's account admin", () => {
     await ask(store, token, costing(1.6));
     expect((await ask(store, token, never)).status).toBe(429);
     const res = await run(store, { email: "anna@example.com", extend_trial_days: 7 });
-    expect(((await res.json()) as { account: Account }).account).toMatchObject({ status: "trial", trial_ends_at: new Date(T0 + 10 * DAY).toISOString(), days_left: 9, allowance: { used_usd: 0 } });
+    expect(((await res.json()) as { account: Account }).account).toMatchObject({ status: "trial", trial_ends_at: new Date(T0 + 14 * DAY).toISOString(), days_left: 13, allowance: { used_usd: 0 } });
     expect((await ask(store, token)).status).toBe(200);
     at(T0 + 20 * DAY); // long over
     expect((await ask(store, token, never)).status).toBe(402);
@@ -513,12 +645,12 @@ describe("the founder's account admin", () => {
     expect([...store.data.keys()].filter((k) => k.startsWith("email:") || k.startsWith("cus:"))).toEqual([]);
     expect((await run(store, { email: "anna@example.com" })).status).toBe(404);
     // Signing in again finds the old clock and the old spend: no second trial.
-    at(T0 + 2 * DAY);
+    at(T0 + 6 * DAY);
     const again = await signInAs(store);
     expect(again.account.trial_ends_at).toBe(account.trial_ends_at);
     expect(again.account.days_left).toBe(0);
     expect(again.account.allowance.used_usd).toBeCloseTo(0.9);
-    at(T0 + 5 * DAY);
+    at(T0 + 8 * DAY);
     await run(store, { email: "anna@example.com", erase: true });
     const late = await signInAs(store);
     expect(late.account).toMatchObject({ plan: "none", status: "ended" });
@@ -540,6 +672,11 @@ describe("the founder's account admin", () => {
     expect(accountBodyFor("extend-trial", "anna@example.com", "")).toBeNull();
     expect(accountBodyFor("extend-trial", "anna@example.com", "0")).toBeNull();
     expect(accountBodyFor("revoke-account", "anna@example.com")).toEqual({ email: "anna@example.com", revoke: true });
+    expect(accountBodyFor("grant-mail", "anna@example.com")).toEqual({ email: "anna@example.com", mail_access: true });
+    expect(accountBodyFor("revoke-mail", "anna@example.com")).toEqual({ email: "anna@example.com", mail_access: false });
+    expect(accountBodyFor("set-allowance", "anna@example.com", "5")).toEqual({ email: "anna@example.com", allowance_usd: 5 });
+    expect(accountBodyFor("set-allowance", "anna@example.com", "")).toBeNull();
+    expect(accountBodyFor("set-allowance", "anna@example.com", "500")).toBeNull();
     expect(accountBodyFor("restore-account", "anna@example.com")).toEqual({ email: "anna@example.com", restore: true });
     expect(accountBodyFor("erase-account", "anna@example.com")).toEqual({ email: "anna@example.com", erase: true });
     expect(accountBodyFor("account", "not-an-email")).toBeNull();

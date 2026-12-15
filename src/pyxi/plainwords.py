@@ -13,13 +13,21 @@ A line may come with an ``action``: the button a ``job_ready`` card carries that
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
 
 from pyxi import account
-from pyxi.connectors.google import GOOGLE_EXPIRED, GOOGLE_OUR_SIDE
+from pyxi.connectors.google import (
+    GOOGLE_EXPIRED,
+    GOOGLE_NOT_OURS,
+    GOOGLE_OUR_SIDE,
+    OFFICE_IN_GOOGLE,
+)
 from pyxi.logscrub import scrub
+
+log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ the lines
 GOOGLE_PERMISSION = (
@@ -45,8 +53,8 @@ MODEL_BUSY = "The AI model is busy right now. Try again in a minute."
 MODEL_SLOW = "The AI model took too long to answer. Ask me again."
 MODEL_KEY = "The AI model turned the key down. Check the model settings, then try again."
 MODEL_KEY_BETA = (
-    "The Pyxi beta didn't accept this PC's sign-in. Open Settings and type your invite code "
-    "again, then ask me once more."
+    "Pyxi didn't accept this PC's sign-in. Open Settings and sign in again, then ask me "
+    "once more."
 )
 MODEL_CREDIT = (
     "The AI account has run out of credit. Add credit to the account your key belongs to, "
@@ -62,7 +70,7 @@ MODEL_TOO_MUCH = (
 SLOW = "That took too long and I gave up waiting. Check the internet connection, then ask me again."
 MODEL_DOWN = "The AI service is having trouble right now. That is not your PC. Try again in a few minutes."
 BETA_DOWN = (
-    "The Pyxi beta's AI service is down right now. That is on our side, not yours. Try again "
+    "Pyxi's AI service is down right now. That is on our side, not yours. Try again "
     "in a few minutes."
 )
 BUDGET_JOB = "I stopped before going over the spending limit for this job."
@@ -177,7 +185,17 @@ class Plain:
 
 _BETA_SAID = re.compile(
     r"(You've used today's Pyxi beta allowance[^\"'}]*|The Pyxi beta is at its limit[^\"'}]*|"
-    r"Sign in to the Pyxi beta first[^\"'}]*|Sign in to Pyxi to carry on\.)"
+    # The month's caps (cloud/lib/beta.ts): the server's own sentence is the one to say.
+    r"Pyxi's free use is at its limit for this month[^\"'}]*|Pyxi can't answer right now\. That's a problem on our side[^\"'}]*|"
+    r"Sign in to the Pyxi beta first[^\"'}]*|Sign in to Pyxi to carry on\.|"
+    # A release the founder withdrew, and a device asking faster than anyone does.
+    r"This version of Pyxi has a problem\. Update Pyxi to carry on\.|Pyxi is being asked too fast[^\"'}]*)"
+)
+# The founder paused every reply (cloud/lib/beta.ts "pause"): the sentence is theirs, so it is
+# read from beside its code rather than known in advance. The model client keeps the server's
+# answer as Python would print it: 'single' quotes, or "double" when the sentence has an apostrophe.
+_PAUSED_SAID = re.compile(
+    r"""['"]code['"]:\s*['"]paused['"],\s*['"]message['"]:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")"""
 )
 _NO_NET = re.compile(
     r"(?i)getaddrinfo failed|name or service not known|temporary failure in name resolution|"
@@ -229,6 +247,11 @@ def _file_name(exc: BaseException, text: str) -> str:
 
 
 def _model(text: str, low: str, names: set[str], beta: bool) -> str:
+    paused = _PAUSED_SAID.search(text)
+    if paused:
+        words = " ".join(re.sub(r"\\(.)", r"\1", paused.group(1) or paused.group(2) or "").split())
+        if words:
+            return words[:300]
     said = _BETA_SAID.search(text)
     if said:
         # The beta server says why in plain words, with when it resets: show exactly that.
@@ -338,6 +361,25 @@ _SHUT_OUT = re.compile(
     r"security verification|automated browsers?|blocked (?:me|the browser|automated)|access denied|"
     r"\bsign(?:ed|ing)?[ -]?in\b|\blog(?:ged|ging)?[ -]?in\b|needs? an account"
 )
+
+
+# What the card says when a site turned the browser teammate away, and the one button under
+# it: the same work in their own browser (where they are signed in as themselves and no bot
+# check stands in the way), or adding Pyxi to that browser first.
+SHUT_OUT_TAB = (
+    "That site doesn't let automated browsers in, so Scout was turned away. Your own browser "
+    "will get through: press the button and I'll do the same thing in a tab there."
+)
+SHUT_OUT_SETUP = (
+    "That site doesn't let automated browsers in, so Scout was turned away. Your own browser "
+    "will get through once Pyxi is added to it: press the button, I'll walk you through it, "
+    "then ask me again."
+)
+
+
+def shut_out(summary: str) -> bool:
+    """Did a site keep the browser teammate out (its bot check, an "access denied")?"""
+    return bool(_SHUT_OUT.search(summary or ""))
 
 
 def own_tab_hint(summary: str) -> str:
@@ -469,6 +511,11 @@ def explain(exc: BaseException, *, beta: bool | None = None, job: bool = False) 
         # Only someone with a Google client of their own gets this (connectors/google.py):
         # it says what to turn on, with the link.
         return Plain(text.strip()[:300], "google")
+    if GOOGLE_NOT_OURS in text:
+        # A Doc they made themselves (docs.new in their browser) can be edited but not renamed
+        # with the access Pyxi has. Live, 2 December: "rename the document" came back as
+        # "Ledger couldn't finish that", and the line saying what to click was thrown away.
+        return Plain(text.strip()[:300], "google")
     if "Google said " in text and (line := _google(text, low)):
         return Plain(line, "google")
     said = re.search(r"\b(LinkedIn|Discord) said (\d{3})", text)
@@ -493,7 +540,9 @@ def explain(exc: BaseException, *, beta: bool | None = None, job: bool = False) 
     if "browsertype.launch" in low or "executable doesn't exist" in low:
         return Plain(BROWSER_START, "browser")
     if "TargetClosedError" in names or re.search(
-        r"target (page, context or browser|closed)|(browser|page|context) has been closed", low
+        r"target (page, context or browser|closed)|(browser|page|context) has been closed|"
+        r"^no open tabs",  # its last tab was closed (live: a booking died on these three words)
+        low,
     ):
         return Plain(BROWSER_CLOSED, "browser")
     if "net::err_name_not_resolved" in low or "net::err_internet" in low:
@@ -544,7 +593,10 @@ _NOT_FOR_PEOPLE = re.compile(
     r"(?<![\w/.-])[A-Za-z0-9_+/=-]{32,}(?![\w/.-])|"
     # ...and the words of the plumbing.
     r"(?i:invalid_grant|oauth|\bscopes?\b|\b(?:access|refresh|bearer|id)[ _]tokens?\b|\bjson\b|"
-    r"\bhttp \d{3}\b|\bstack trace\b)"
+    r"\bhttp \d{3}\b|\bstack trace\b)|"
+    # ...and a provider's own refusal with its status ("Google said 400: ..."). Live, 1
+    # December: that one read as a sentence, so it was shown and spoken word for word.
+    r"\b[A-Z]\w* said [1-5]\d\d:|(?i:https?://\S*(?:googleapis\.com|\bapi\.|/api/)\S*)"
 )
 _PATH = re.compile(r"(?i)\b[a-z]:[\\/]|[\\/](?:users|home|appdata)[\\/]|\\\\[\w.-]+\\")
 _QUOTED_PATH = re.compile(r"(?i)['\"]((?:[a-z]:|\\\\)?[^'\"\n]*[\\/])([^'\"\\/\n]+)['\"]")
@@ -576,4 +628,98 @@ def plain_failure(
 ) -> str:
     """One line for any failure: a known one's own words, else what is safe to show."""
     known = explain(exc, job=job)
-    return known.line if known else safe_line(str(exc), fallback, limit)
+    if known:
+        return known.line
+    if _RAW.search(str(exc)):
+        return for_person(str(exc), fallback)
+    return safe_line(str(exc), fallback, limit)
+
+
+# ------------------------------------------------------------------ the one gate
+# Live, 1 December: "Ledger couldn't finish that. Google said 400: This operation is not
+# supported for this document. The document must not be an Office file. Please use the Drive
+# API to access this file." was spoken and shown. Google's 400 had no line of its own, and
+# its words read as a sentence, so the last resort let them through. Whatever a failure's
+# text is, it passes for_person() before a person reads or hears it.
+GOOGLE_REJECTED = "Google turned that request down. Ask me again, worded another way."
+# The refusal connectors/google.py raises as OfficeInGoogle, for when it arrives as text.
+_OFFICE_REFUSAL = re.compile(r"(?i)not supported for this document|must not be an Office file")
+# What only a program writes: a provider's refusal with its status, Python's names for
+# errors, a stack, an API's address, a status line, a blob.
+_RAW = re.compile(
+    r"\b[A-Z]\w* said [1-5]\d\d:|"
+    r"Traceback \(most recent|\bFile \"[^\"\n]+\", line \d+|\[Errno|\[WinError|"
+    r"\b(?:\w+\.)*[A-Z]\w*[a-z](?:Error|Exception)\b|"
+    r"\b(?:Read|Write|Pool|Connect)Timeout\b|\bTimeoutException\b|"
+    r"(?i:https?://\S*(?:googleapis\.com|\bapi\.|/api/)\S*)|"
+    r"\b(?:Client|Server) error '\d{3}|\bHTTP/\d(?:\.\d)? \d{3}\b|\bHTTP \d{3}\b|"
+    r"(?i:\bstatus[_ ]?code\b[\s:=]*\d{3})|\bError code: \d{3}|"
+    r"\{\s*['\"][\w ]+['\"]\s*:|\[\s*\{"
+)
+_STATUS = re.compile(
+    r"\bsaid (\d{3})\b|\b(?:Client|Server) error '(\d{3})|\bHTTP(?:/\d(?:\.\d)?)? (\d{3})\b|"
+    r"(?i:\bstatus[_ ]?code\b[\s:=]*(\d{3}))|\bError code: (\d{3})"
+)
+_TIMED_OUT = re.compile(r"(?i)\b\w*timeout\w*\b|\btimed out\b")
+
+
+def is_raw(text: str) -> bool:
+    """Does this text hold something only a program writes ("Google said 400:", the name of
+    a Python error, a stack, an API's address, a blob)?"""
+    return bool(_RAW.search(text or ""))
+
+
+def _from_raw(text: str) -> str:
+    """The plain line for a failure that arrived as a program's own words, or ""."""
+    low = text.lower()
+    if _OFFICE_REFUSAL.search(text):
+        return OFFICE_IN_GOOGLE
+    m = _STATUS.search(text)
+    status = int(next(g for g in m.groups() if g)) if m else 0
+    named = re.search(r"\b([A-Z]\w*) said [1-5]\d\d:", text)
+    google = "Google" in text or "googleapis.com" in low
+    if google and status and not named:
+        text = f"Google said {status}: {text}"  # the same refusal, straight from the HTTP client
+    if not google and not status and _TIMED_OUT.search(text):
+        return SLOW  # (explain's line for a page that never loaded has no next step in it)
+    known = explain(RuntimeError(text))
+    if known is not None:
+        return known.line
+    service = "Google" if google else named.group(1) if named else "That service"
+    if status in (400, 405, 409, 422):
+        return GOOGLE_REJECTED.replace("Google", service, 1)
+    if status in (401, 403):
+        return f"{service} wouldn't let me do that. Signing in to it again may fix it, then ask me once more."
+    if status in (404, 410):
+        return (
+            "I couldn't find that there. It may have been moved or deleted. Check it is still "
+            "there, then ask again."
+        )
+    if status in (408, 504):
+        return SLOW
+    if status == 429:
+        return f"{service} is asking me to slow down. Try again in a minute."
+    if status >= 500:
+        return f"{service} is having trouble right now. Try again in a minute."
+    return ""
+
+
+def for_person(failure: BaseException | str, fallback: str = UNKNOWN) -> str:
+    """The one gate between a failure's text and the person: what could not be done and what
+    to do next, in plain words. Words of Pyxi's own ("That sheet is view only.") pass as they
+    are. From the first thing only a program writes, the rest is replaced by the line for
+    that failure (or ``fallback``), and what was replaced goes to the log, never to a card
+    or the voice."""
+    if isinstance(failure, BaseException):
+        return plain_failure(failure, fallback, job=True)
+    text = str(failure or "")
+    m = _RAW.search(text)
+    if m is None:
+        return text
+    log.info("a failure's own words, kept from the person: %s", scrub(text)[:600])
+    # Their own sentences before it stay ("The pivot didn't work."), whole ones only.
+    head = text[: m.start()]
+    end = max(head.rfind(". "), head.rfind("! "), head.rfind("? "))
+    kept = " ".join(head[: end + 1].split()) if end >= 0 else ""
+    line = _from_raw(" ".join(text.split())) or fallback
+    return line if not kept or line in kept else f"{kept} {line}"

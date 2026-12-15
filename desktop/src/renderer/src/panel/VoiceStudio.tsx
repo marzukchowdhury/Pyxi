@@ -2,6 +2,8 @@
  * The voice studio. Pick who Pyxi sounds like: every voice has a signature (a little waveform
  * drawn from its name, so no two look alike) and a personality, and tapping one plays a short
  * line in character. Engine, speed, language and captions apply from the next sentence.
+ * Google's voices come first: they are what Pyxi speaks with for anyone signed in, on every
+ * plan. The voice on this PC is the one that works offline, and takes over when they can't.
  */
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AudioQueue } from "../shared/audio";
@@ -9,8 +11,9 @@ import { bridge } from "../shared/bridge";
 import { Play, Stop } from "../shared/icons";
 import type { VoiceInfo, VoicePublic } from "../shared/protocol";
 import { brain } from "../shared/socket";
+import "./plans.css";
 import { usePanel } from "./store";
-import { type Engine, ENGINES, keySteps, looksLikeKey, packButton, packLine } from "./voiceText";
+import { type Engine, ENGINES, INCLUDED_LINE, keySteps, looksLikeKey, OFFLINE_MARK, packButton, packLine, previewToPlay } from "./voiceText";
 
 const player = new AudioQueue();
 
@@ -71,21 +74,33 @@ export function VoiceStudio() {
   const preview = usePanel((s) => s.voicePreview);
   const keyResult = usePanel((s) => s.voiceKey);
   const [playing, setPlaying] = useState<string | null>(null);
-  const [engine, setEngine] = useState<VoicePublic["engine"]>(live?.engine ?? "kokoro");
+  const [engine, setEngine] = useState<VoicePublic["engine"]>(live?.engine ?? "gemini");
 
   useEffect(() => brain.send({ type: "voice_catalog" }), []);
   useEffect(() => {
     if (live) setEngine(live.engine);
   }, [live?.engine]);
 
-  // Play previews as they arrive.
+  // Play a preview when it arrives, and only one asked for here: pressing a voice. Opening
+  // the tab plays nothing (the last preview is still in the store), and leaving it stops one
+  // that is playing.
+  const opened = useRef(Date.now());
+  const played = useRef(0);
   useEffect(() => {
-    if (!preview) return;
+    if (!preview || !previewToPlay(preview, opened.current, played.current)) return;
+    played.current = preview.at;
     player.stop();
+    if (preview.failed) {
+      // That voice could not speak (the note above the voices says why). Another voice
+      // saying its line made every voice sound the same (live, 4 December).
+      setPlaying(null);
+      return;
+    }
     player.enqueue({ b64: preview.audio, text: preview.text, onEnd: () => setPlaying(null) });
   }, [preview]);
+  useEffect(() => () => player.stop(), []);
 
-  if (!live) return <p className="muted">Waiting for Pyxi's brain…</p>;
+  if (!live) return <p className="muted">Pyxi is waking up…</p>;
   const set = (key: string, value: unknown) => brain.send({ type: "set", key, value });
   const voices = catalog?.[engine] ?? [];
   const current = [...(catalog?.[live.engine] ?? [])].find((v) => v.id === live.voice);
@@ -122,17 +137,18 @@ export function VoiceStudio() {
           </button>
         )}
       </section>
-      {live.error && <div className="studio-note warn">{live.error}</div>}
-
       <div className="segmented">
         {ENGINES.map((e) => (
           <button key={e.id} className={engine === e.id ? "on" : ""} onClick={() => setEngine(e.id)}>
             {e.name}
+            {e.id === "kokoro" && <em className="tn-mark free">{OFFLINE_MARK}</em>}
             {!live.available[e.id] && <i title="Needs a key" />}
           </button>
         ))}
       </div>
       <p className="studio-blurb">{info.blurb}</p>
+      {/* Right above the voices pressed, not at the top of the tab, which is scrolled away. */}
+      {live.error && <div className="studio-note warn">{live.error}</div>}
 
       {!ready && info.site ? (
         <KeyBox engine={engine} name={info.name} site={info.site} />
@@ -151,6 +167,7 @@ export function VoiceStudio() {
         </div>
       )}
       {ready && engine === "kokoro" && <VoicePackBox installed />}
+      {ready && engine !== "kokoro" && live.included?.[engine] && <p className="studio-blurb">{INCLUDED_LINE}</p>}
       {ready && engine !== "kokoro" && live.own_keys?.[engine] && (
         <div className="studio-repair">
           <button className="ghost" onClick={() => brain.send({ type: "voice_key", engine, forget: true })}>Remove my {info.name} key from this PC</button>
@@ -189,6 +206,16 @@ export function VoiceStudio() {
         {live.listen_here
           ? "Your voice never leaves this PC. Names and unusual words are misheard more often."
           : "Pyxi hears you through its cloud model, which gets names and accents right. Your voice is sent to be written down, and Pyxi does not keep it. Offline, this PC listens instead."}
+      </p>
+
+      <label className="toggle-row">
+        <span>Keep listening after Pyxi answers</span>
+        <input type="checkbox" className="switch" checked={!!live.keep_listening} onChange={(e) => set("keep_listening", e.target.checked)} />
+      </label>
+      <p className="muted">
+        {live.keep_listening
+          ? "After a spoken answer the microphone stays on for a few seconds, so you can ask the next thing without a key. Say nothing and it closes."
+          : "Press the talk key for each question."}
       </p>
 
       <h4>Captions</h4>

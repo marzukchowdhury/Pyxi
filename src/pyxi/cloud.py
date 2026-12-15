@@ -10,6 +10,7 @@ Settings offers "Use my own key instead", which leaves the beta.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -34,6 +35,15 @@ FILE = "cloud.json"
 
 def server_url() -> str:
     return os.environ.get("PYXI_CLOUD_URL", DEFAULT_URL).rstrip("/")
+
+
+def headers() -> dict[str, str]:
+    """Sent with every model call to Pyxi's server: which version of the app is asking, so a
+    release the founder has withdrawn can be refused and told to update (cloud/lib/beta.ts).
+    It says nothing about the person or the PC."""
+    from pyxi import __version__
+
+    return {"X-Pyxi-Version": __version__}
 
 
 def saved(data_dir: Path) -> dict[str, Any] | None:
@@ -68,6 +78,8 @@ def apply(data_dir: Path) -> bool:
         if os.environ.get(var) and os.environ[var] not in BETA_MODELS:
             os.environ[var] = ""
     os.environ["PYXI_BETA"] = "1"
+    # Teammates' model calls go through Otto's own client: it adds these headers too.
+    os.environ["OTTO_EXTRA_HEADERS"] = json.dumps(headers())
     # A token from signing in with Google (pyxi/account.py), not from an invite code.
     os.environ["PYXI_ACCOUNT"] = "1" if beta.get("account") else "0"
     return True
@@ -93,10 +105,10 @@ async def join(data_dir: Path, code: str) -> str:
         async with httpx.AsyncClient(timeout=15) as client:
             r = await client.post(url + "/api/join", json={"code": code.strip()})
     except httpx.HTTPError as exc:
-        return f"Couldn't reach the Pyxi beta server ({exc.__class__.__name__}). Check your internet and try again."
+        return f"Couldn't reach Pyxi's server ({exc.__class__.__name__}). Check your internet and try again."
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     if r.status_code != 200 or "token" not in body:
-        return str(body.get("error") or f"The beta server said no ({r.status_code}).")
+        return str(body.get("error") or f"Pyxi's server said no ({r.status_code}).")
     secretstore.write_json(data_dir / FILE, {"url": url, "token": body["token"]})
     return "ok"
 

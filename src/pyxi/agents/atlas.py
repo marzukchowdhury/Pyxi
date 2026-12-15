@@ -1195,8 +1195,8 @@ FETCH = 120  # travel mails read: half a year of bookings, and the mail that onl
 async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     """Read the travel mail, build the itinerary, and leave reminders for the brain to save."""
     google = manager._google()
-    if not google.connected():
-        raise RuntimeError("Gmail isn't connected. Connect Google in Settings and ask again.")
+    if gap := google.mail_gap():
+        raise RuntimeError(gap)
     await manager._status(job, "Reading your travel confirmations")
     mails = await google.gmail_fetch(QUERY, FETCH)
     # Newest first: when there was more than this, a booking made long ago may be what's missing,

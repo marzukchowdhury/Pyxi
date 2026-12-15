@@ -128,6 +128,10 @@ def _no_real_windows_read(monkeypatch: pytest.MonkeyPatch) -> None:
     from pyxi.screen import uia
 
     monkeypatch.setattr(uia, "other_windows", lambda screen, main=0, limit=3: [])
+    # Nor which control really has the keyboard on this PC. A release run stopped because the
+    # founder happened to be in a password box while the tests ran: Pyxi's hands (rightly)
+    # refuse to type into one, and a test of typing failed on it. A test of focus gives its own.
+    monkeypatch.setattr(uia, "read_focus", lambda: None)
     # Nor asks Windows which control has the keyboard: a dictation finds a text box in front
     # (a test of the other cases gives its own answer).
     from pyxi import dictation
@@ -174,6 +178,65 @@ def _addresses_are_right(monkeypatch: pytest.MonkeyPatch) -> None:
         return {"addresses": [a["address"] for a in data["addresses"]]}
 
     monkeypatch.setattr(Hub, "request", request)
+
+
+@pytest.fixture(autouse=True)
+def _no_gmail_account_left_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts with the Google account an earlier test's brain was connected to
+    (companion/tabroute.py keeps the last one it was told, for the address Gmail opens at)."""
+    from pyxi.companion import tabroute
+
+    monkeypatch.setattr(tabroute, "_account", "")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_files_of_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test finds "the open document" among this PC's own files (companion/opendoc.py): no
+    office app's own list of what it has open is read, the Desktop, Documents and Downloads
+    folders are not looked in, and Windows Search is not asked. A test of those gives its own."""
+    from pyxi.companion import opendoc, sheetsource
+
+    monkeypatch.setattr(opendoc, "app_records", lambda process: [])
+    monkeypatch.setattr(opendoc, "usual_folders", lambda: [])
+    monkeypatch.setattr(opendoc, "search_by_name", lambda name, limit=5: None)
+    monkeypatch.setattr(sheetsource, "downloads_folder", lambda: Path("no-such-folder-in-tests"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_google_revoke(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Disconnecting Google asks Google to withdraw the token; in tests nothing is sent."""
+    from pyxi.connectors import google
+
+    withdrawn: list[str] = []
+    monkeypatch.setattr(google, "_revoke", withdrawn.append)
+    return withdrawn
+
+
+@pytest.fixture(autouse=True)
+def _no_real_open_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opening an app first looks for its open window; in tests no real window is found or
+    brought to the front."""
+    from pyxi.companion import actions
+
+    monkeypatch.setattr(actions, "running_window", lambda name, target: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_libreoffice_on_save(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts the real LibreOffice to work a workbook's formulas out as Ledger saves
+    it (agents/ledger.py, Workbook._keep_results): that is seconds a save, on a PC that has
+    it. A test that gives its own stand-in (``_worked_out``, or ``_soffice`` and
+    ``_convert``) is still asked."""
+    from pyxi.agents import ledger
+
+    real = (ledger._worked_out, ledger._soffice, ledger._convert)
+
+    def for_save(wb: Any, suffix: str) -> Any:
+        if (ledger._worked_out, ledger._soffice, ledger._convert) == real:
+            return None
+        return ledger._worked_out(wb, suffix)
+
+    monkeypatch.setattr(ledger, "_worked_out_for_save", for_save)
 
 
 @pytest.fixture

@@ -13,17 +13,17 @@
 -->
 <link rel="stylesheet" href="kit.css">
 <style>
-#win { background: linear-gradient(180deg, #23305f 0%, #4a4a8c 38%, #b96f86 70%, #f0b27a 100%); }
+#win { isolation: isolate; background: linear-gradient(180deg, #23305f 0%, #4a4a8c 38%, #b96f86 70%, #f0b27a 100%); }
 #win::before { content: ""; position: absolute; left: 0; right: 0; bottom: 56px; height: 330px; background: #1b2147; opacity: .55; clip-path: polygon(0 100%, 0 58%, 12% 36%, 26% 60%, 41% 22%, 57% 55%, 70% 30%, 86% 62%, 100% 38%, 100% 100%); }
 #win::after { content: ""; position: absolute; left: 0; right: 0; bottom: 56px; height: 210px; background: #141a3a; opacity: .7; clip-path: polygon(0 100%, 0 70%, 18% 44%, 33% 72%, 50% 40%, 64% 68%, 80% 46%, 100% 74%, 100% 100%); }
 #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; background: rgba(16, 19, 34, .86); display: flex; align-items: center; justify-content: center; gap: 16px; z-index: 3; }
 #bar i { display: block; width: 32px; height: 32px; border-radius: 9px; background: rgba(255, 255, 255, .16); }
 #bar i:first-child { background: linear-gradient(135deg, #8fb4ff, #5e7cf0); }
 #bar b { position: absolute; right: 24px; top: 9px; font-size: 14.5px; line-height: 1.3; font-weight: 500; color: #e6eaf4; text-align: right; }
-#icons { position: absolute; left: 10px; top: 8px; z-index: 2; }
-.ic { position: absolute; left: 0; top: 0; width: 64px; height: 98px; will-change: transform; }
-.ic u { position: absolute; left: 12px; top: 8px; width: 40px; height: 44px; border-radius: 5px; background: #fff; display: block; box-shadow: 0 2px 5px rgba(0, 0, 0, .28); overflow: hidden; }
-.ic span { position: absolute; left: -2px; right: -2px; top: 58px; text-align: center; font-size: 11px; line-height: 1.2; font-weight: 500; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .8); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
+#icons { position: absolute; left: 75px; top: 18px; z-index: 2; } /* a margin each side */
+.ic { position: absolute; left: 0; top: 0; width: 70px; height: 80px; will-change: transform; }
+.ic u { position: absolute; left: 15px; top: 4px; width: 40px; height: 44px; border-radius: 5px; background: #fff; display: block; box-shadow: 0 2px 5px rgba(0, 0, 0, .28); overflow: hidden; }
+.ic span { position: absolute; left: 4px; right: 4px; top: 51px; text-align: center; font-size: 10.5px; line-height: 1.2; font-weight: 500; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .8); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 /* what each kind of file looks like */
 .ic.shot u { background: linear-gradient(180deg, #dfe6f5 0 22%, #f7f9fd 22%); }
 .ic.shot u::after { content: ""; position: absolute; left: 5px; right: 5px; top: 15px; height: 4px; border-radius: 2px; background: #b8c2d6; box-shadow: 0 8px 0 #cfd6e4, 0 16px 0 #cfd6e4; }
@@ -37,11 +37,11 @@
 .ic.zip u { background: #f1d48a; }
 .ic.zip u::after { content: ""; position: absolute; left: 18px; top: 0; width: 4px; height: 100%; background: repeating-linear-gradient(180deg, #8a6d1c 0 4px, transparent 4px 8px); }
 /* the folders it makes */
-.fold { position: absolute; left: 0; top: 0; width: 64px; height: 98px; z-index: 3; opacity: 0; }
-.fold u { position: absolute; left: 8px; top: 12px; width: 48px; height: 38px; border-radius: 5px; background: linear-gradient(180deg, #ffd978, #f2b23c); display: block; box-shadow: 0 3px 8px rgba(0, 0, 0, .35); }
+.fold { position: absolute; left: 0; top: 0; width: 70px; height: 80px; z-index: 3; opacity: 0; }
+.fold u { position: absolute; left: 11px; top: 9px; width: 48px; height: 38px; border-radius: 5px; background: linear-gradient(180deg, #ffd978, #f2b23c); display: block; box-shadow: 0 3px 8px rgba(0, 0, 0, .35); }
 .fold u::before { content: ""; position: absolute; left: 0; top: -7px; width: 22px; height: 12px; border-radius: 5px 5px 0 0; background: #f2b23c; }
-.fold span { position: absolute; left: -14px; right: -14px; top: 58px; text-align: center; font-size: 12.5px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .85); }
-.fold b { position: absolute; left: 34px; top: 2px; min-width: 26px; height: 22px; padding: 0 6px; border-radius: 11px; background: #2f6bff; color: #fff; font-size: 13px; line-height: 22px; font-weight: 700; text-align: center; opacity: 0; }
+.fold span { position: absolute; left: -14px; right: -14px; top: 52px; text-align: center; font-size: 12.5px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .85); }
+.fold b { position: absolute; left: 38px; top: -1px; min-width: 26px; height: 22px; padding: 0 6px; border-radius: 11px; background: #2f6bff; color: #fff; font-size: 13px; line-height: 22px; font-weight: 700; text-align: center; opacity: 0; }
 #req { left: 630px; top: 150px; z-index: 5; }
 </style>
 </head>
@@ -54,7 +54,7 @@
 const GROUPS = [
   { into: "Screenshots", n: 131, cls: "shot", name: (k) => `Screenshot (${k + 1}).png` },
   { into: "Documents", n: 38, cls: "doc", name: (k) => ["Invoice 0412.pdf", "Notes.docx", "CV final v3.docx", "Rota March.xlsx", "Lease.pdf", "Recipe.docx", "Quote 88.pdf"][k % 7] },
-  { into: "Images", n: 21, cls: "img", name: (k) => `IMG_${4801 + k * 7}.jpg` },
+  { into: "Images", n: 21, cls: "img", name: (k) => `IMG ${4801 + k * 7}.jpg` },
   { into: "Installers", n: 9, cls: "exe", name: (k) => ["setup.exe", "installer.msi", "update.exe"][k % 3] },
   { into: "Videos", n: 8, cls: "vid", name: (k) => `Clip ${k + 1}.mp4` },
   { into: "Archives", n: 7, cls: "zip", name: (k) => ["backup.zip", "photos.zip", "old site.zip"][k % 3] },
@@ -62,7 +62,7 @@ const GROUPS = [
 const FILES = GROUPS.reduce((a, g) => a + g.n, 0);
 if (FILES !== 214) throw new Error("the desktop does not hold 214 files");
 const PLAN = `Move ${FILES} files into ${GROUPS.length} folders: ${GROUPS.map((g) => `${g.into} (${g.n})`).join(", ")}.`;
-const COLS = 25, CW = 64, CH = 98;
+const COLS = 21, CW = 70, CH = 80;  // 21 across with a margin each side; 11 rows above the taskbar
 // a fixed shuffle: the same desktop every time it is drawn
 function shuffled(n) {
   const a = [...Array(n).keys()];

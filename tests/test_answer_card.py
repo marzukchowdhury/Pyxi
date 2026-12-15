@@ -7,17 +7,25 @@ import asyncio
 import base64
 import io
 
+import pytest
 from otto.llm.base import TextPart
 from otto.types import LLMResponse, ToolCall, Usage
 from PIL import Image
 
 from conftest import FakeScreen, Recorder
 from pyxi import web
-from pyxi.companion import answers, tools
+from pyxi.companion import answers, pages, tools
 from pyxi.companion.brain import Brain
 from pyxi.companion.notes import build_answer
 from pyxi.hub import Hub
 from pyxi.voice import make_tts
+
+
+@pytest.fixture(autouse=True)
+def _figures_were_read(monkeypatch):
+    """These tests are about the card itself, so the figures on it count as read from a page.
+    The rule that sends back a figure no page holds has its own tests (test_pages_read.py)."""
+    monkeypatch.setattr(pages, "held_by", lambda brain, figure: pages.Read("", figure, "screen"))
 
 
 class Scripted:
@@ -186,11 +194,13 @@ async def test_a_lookup_is_answered_in_the_same_turn_on_a_card_with_no_teammate(
     assert card["button"] == {"name": "Check on Amazon", "url": AMAZON}
     said = " ".join(e["text"] for e in rec.of("say"))
     assert "Space A40" in said and "RTINGS" in said
+    # The line that gives the price waits for its card: a figure no page holds is sent back
+    # before it is said (companion/pages.py).
     assert [c["tool"] for c in brain.turns.recent(1)[0]["tool_calls"]] == [
         "say",
         "web_search",
-        "say",
         "show_answer",
+        "say",
     ]
 
 
@@ -349,7 +359,7 @@ def test_the_rules_send_a_lookup_to_the_web_and_only_site_work_to_scout():
     assert "Answer first, then show." in prompts.SYSTEM
     assert "looking things up on sites" not in prompts.SYSTEM  # that used to send Scout
     props = by_name["show_answer"].parameters["properties"]
-    assert set(props) == {"title", "figure", "note", "facts", "sources", "shop", "query"}
+    assert set(props) == {"title", "figure", "note", "facts", "sources", "shop", "query", "page"}
 
 
 async def test_a_card_shown_without_a_word_still_gets_the_pick_said(settings, monkeypatch):

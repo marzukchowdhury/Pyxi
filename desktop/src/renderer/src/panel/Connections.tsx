@@ -1,58 +1,14 @@
 /**
- * Connected accounts. Each one shows whether it's live and, if not, the exact steps to connect
- * it. Google and LinkedIn sign in through their own pages in your browser; Pyxi never sees a
- * password. Nothing is ever sent or posted without an approval card.
+ * Routines: what Pyxi does on a schedule. (The connected accounts that used to share this file
+ * are in Integrations.tsx now.)
  */
 import { useEffect, useState } from "react";
-import { BrandLogo } from "../shared/brands";
 import { Clock } from "../shared/icons";
 import { brain } from "../shared/socket";
+import { useAccount } from "../shared/account";
+import { accessOf, mayStartAnother, oneOnlyLine, standingOf } from "../shared/features";
+import { PlanNote } from "./PlanNote";
 import { usePanel } from "./store";
-
-const SIGN_IN = new Set(["google", "linkedin"]);
-
-export function Connections() {
-  const list = usePanel((s) => s.connectors);
-  const message = usePanel((s) => s.connectorMessage);
-  const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => brain.send({ type: "connectors" }), []);
-  useEffect(() => setBusy(null), [list]);
-  if (!list) return null;
-  return (
-    <div className="connections">
-      {list.map((c) => (
-        <div key={c.id} className={`conn ${c.connected ? "on" : ""}`}>
-          <div className="conn-row">
-            <BrandLogo id={c.id} />
-            <div className="conn-text">
-              <b>{c.name}</b>
-              <span>{c.detail}</span>
-            </div>
-            {c.connected && c.needs && SIGN_IN.has(c.id) ? (
-              <button className="primary" disabled={busy === c.id} onClick={() => { setBusy(c.id); brain.send({ type: "connect", id: c.id }); }}>
-                {busy === c.id ? "Check your browser" : c.needs}
-              </button>
-            ) : c.connected ? (
-              SIGN_IN.has(c.id) && <button className="ghost" onClick={() => brain.send({ type: "disconnect", id: c.id })}>Disconnect</button>
-            ) : SIGN_IN.has(c.id) && c.detail.startsWith("Ready") ? (
-              <button className="primary" disabled={busy === c.id} onClick={() => { setBusy(c.id); brain.send({ type: "connect", id: c.id }); }}>
-                {busy === c.id ? "Check your browser" : "Connect"}
-              </button>
-            ) : (
-              <button className="ghost" onClick={() => setOpen(open === c.id ? null : c.id)}>{open === c.id ? "Hide" : "Set up"}</button>
-            )}
-          </div>
-          {!c.connected && open === c.id && (
-            <ol className="conn-steps">{c.setup.map((s) => <li key={s}>{s}</li>)}</ol>
-          )}
-        </div>
-      ))}
-      {message && <p className="muted">{message}</p>}
-      <p className="muted">Reading is instant. Sending, posting and invites always show you an approval card first.</p>
-    </div>
-  );
-}
 
 /** Routines Pyxi runs on a schedule while it's open. Ask for one in plain words. */
 const DAY_CHOICES: [string, string][] = [["every day", "Every day"], ["weekdays", "Weekdays"], ["weekends", "Weekends"]];
@@ -71,6 +27,9 @@ export function Routines() {
   const [time, setTime] = useState("09:00");
   const [hourly, setHourly] = useState(false);
   useEffect(() => brain.send({ type: "routines" }), []);
+  // The trial and Starter have one routine to try: once it is chosen, another cannot be added.
+  const account = useAccount((s) => s.account);
+  const mayAdd = mayStartAnother(account, "routines");
   const pick = (d: string) =>
     setDays((now) => {
       if (DAY_CHOICES.some(([id]) => id === d)) return [d];
@@ -79,12 +38,13 @@ export function Routines() {
       return next.length ? next : ["every day"];
     });
   const add = () => {
-    if (!task.trim()) return;
+    if (!task.trim() || !mayAdd) return;
     brain.send({ type: "routine_add", task: task.trim(), days, time, every_minutes: hourly ? 60 : null });
     setTask("");
   };
   return (
     <div className="routines">
+      <PlanNote feature="routines">{!mayAdd && standingOf(accessOf(account, "routines")) === "taste" ? "This is for the routine you chose. A second one comes with Pro and Max." : null}</PlanNote>
       <div className="routine-form">
         <input
           value={task}
@@ -105,7 +65,7 @@ export function Routines() {
         <div className="routine-when">
           <label><input type="checkbox" checked={hourly} onChange={(e) => setHourly(e.target.checked)} /> Every hour</label>
           {!hourly && <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />}
-          <button className="primary" disabled={!task.trim()} onClick={add}>Add routine</button>
+          <button className="primary" disabled={!task.trim() || !mayAdd} title={mayAdd ? undefined : oneOnlyLine("routines")} onClick={add}>Add routine</button>
         </div>
         {!task && (
           <div className="routine-ideas">

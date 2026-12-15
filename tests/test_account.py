@@ -10,6 +10,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -430,6 +431,25 @@ async def test_signing_in_saves_the_pyxi_token_and_keeps_no_google_token(world):
     assert world.google.asked["client_id"] == CLIENT_ID
     assert world.google.asked["scope"] == "openid email profile"
     assert google_apps.read_bytes() == b"the apps connection, untouched"
+
+
+async def test_signing_in_sends_the_computers_hash_and_nothing_else_about_the_pc(world, monkeypatch):
+    """So one computer can't start trial after trial (cloud/lib/accounts.ts). Only the hash."""
+    from pyxi import deviceid
+
+    monkeypatch.setattr(deviceid, "trial_id", lambda: "ab" * 32)
+    assert await world.account.sign_in() is True
+    sent = [body for method, path, body, _ in world.server.calls if path == "/api/auth/google"]
+    assert sent == [{"id_token": an_id_token(world.google.asked["nonce"]), "device": "ab" * 32}]
+
+
+async def test_a_computer_with_no_id_signs_in_as_before(world, monkeypatch):
+    from pyxi import deviceid
+
+    monkeypatch.setattr(deviceid, "trial_id", lambda: "")
+    assert await world.account.sign_in() is True
+    sent = [body for method, path, body, _ in world.server.calls if path == "/api/auth/google"]
+    assert sent == [{"id_token": an_id_token(world.google.asked["nonce"])}]
     # The ID token went to the server once and is in no file; the Pyxi token only in cloud.json.
     for path in world.dir.iterdir():
         text = path.read_bytes()
@@ -438,7 +458,7 @@ async def test_signing_in_saves_the_pyxi_token_and_keeps_no_google_token(world):
             assert TOKEN.encode() not in text
     done = world.rec.of("account")[-1]
     assert (done["what"], done["ok"]) == ("sign_in", True)
-    assert done["message"] == "Your 3-day trial has started. No card needed."
+    assert done["message"] == "Your 7-day trial has started. No card needed."
     assert done["account"]["signed_in"] is True and done["account"]["email"] == "sam@example.com"
     assert done["account"]["busy"] == "" and world.restarts == [1]
     never_a_token(world)
@@ -451,9 +471,10 @@ async def test_the_plan_they_pressed_on_the_website_is_kept_and_said_back(world)
     assert await world.account.sign_in() is True
     done = world.rec.of("account")[-1]
     assert done["message"] == (
-        "Your 3-day trial of Pro has started. No card needed. "
+        "Your 7-day trial has started. No card needed. "
         "Starter, the plan you picked, is ready for when it ends."
     )
+    assert "of Pro" not in done["message"]  # the trial has a taste of what Pro adds, not all of it
     assert done["account"]["picked"] == {"plan": "starter", "yearly": False}
     never_a_token(world)
     # It is remembered on this PC, so a later sign-in does not go by the website again...
@@ -573,7 +594,7 @@ GATE_CASES = [
 
 def test_the_contracts_sentences_are_word_for_word():
     assert SENTENCES == {
-        "trial_ended": "Your 3-day trial has ended. Choose a plan to keep going.",
+        "trial_ended": "Your 7-day trial has ended. Choose a plan to keep going.",
         "subscription_ended": "Your Pyxi plan has ended. Choose a plan to carry on.",
         "payment_failed": "Your last payment didn't go through. Update your card to keep Pyxi working.",
         "allowance_used": "You've used this month's allowance on your plan. It resets on {date}, or you can move up a plan.",
@@ -721,7 +742,7 @@ async def test_settings_gets_the_plan_and_allowance_and_no_token(world):
     assert state["signed_in"] is True and state["plan"] == "trial" and state["days_left"] == 1
     assert state["allowance"] == {"used_usd": 0.1, "limit_usd": 1.5, "resets_at": None}
     assert ("GET", "/api/me", None, f"Bearer {TOKEN}") in world.server.calls
-    assert account.trial_line(world.account.info) == "3-day trial, 1 day left"
+    assert account.trial_line(world.account.info) == "7-day trial, 1 day left"
     assert cards(world.rec) == []
     never_a_token(world)
 
@@ -965,8 +986,30 @@ async def test_a_trial_out_of_allowance_gets_choose_a_plan(world):
     assert cards(world.rec)[0]["body"] == said
 
 
-def test_the_sign_in_uses_the_shipped_desktop_clients_secret_only_for_that_client(monkeypatch):
+def test_the_dev_app_signs_in_with_the_shipped_client_beside_its_own(monkeypatch, tmp_path):
+    # Live, 3 December: the dev app connects Google on the developer's own client, and the
+    # server names the shipped one, so every sign-in to Pyxi failed at Google's token page.
+    from pyxi.connectors import google as google_mod
+
     monkeypatch.delenv("PYXI_SIGNIN_CLIENT_SECRET", raising=False)
+    shipped = tmp_path / "google_client.json"
+    shipped.write_text(json.dumps({"installed": {"client_id": CLIENT_ID, "client_secret": "made-up-shipped"}}), encoding="utf-8")
+    monkeypatch.setattr(google_mod, "shipped_client_paths", lambda: [shipped])
+
+    class Own:
+        def client_config(self):
+            return {"installed": {"client_id": "dev-own.apps.googleusercontent.com", "client_secret": "made-up-own"}}
+
+    assert account.desktop_client_secret(Own(), CLIENT_ID) == "made-up-shipped"
+    assert account.desktop_client_secret(Own(), "dev-own.apps.googleusercontent.com") == "made-up-own"
+    assert account.desktop_client_secret(Own(), "another-client.apps.googleusercontent.com") == ""
+
+
+def test_the_sign_in_uses_the_shipped_desktop_clients_secret_only_for_that_client(monkeypatch):
+    from pyxi.connectors import google as google_mod
+
+    monkeypatch.delenv("PYXI_SIGNIN_CLIENT_SECRET", raising=False)
+    monkeypatch.setattr(google_mod, "shipped_client_paths", lambda: [])
 
     class Shipped:
         def client_config(self):
@@ -1026,3 +1069,135 @@ def test_the_hello_carries_the_account_and_no_token(settings, monkeypatch):
             if event["type"] == "account":
                 break
         assert event["account"]["signed_in"] is True and "pyxi_" not in json.dumps(event)
+
+
+# ------------------------------------------------------------------ the plans, offered once in a trial
+def a_day_on(account: Account, days: float = 1.0, *, since: float | None = None) -> float:
+    """Move this account's clock on (from ``since``, else from where it stands)."""
+    now = (account.now() if since is None else since) + days * 86400 + 1
+    account.now = lambda: now
+    return now
+
+
+# The trial in an_account() ends on 29 November 2026 at noon, so it began on the 22nd.
+TRIAL_BEGAN = datetime(2026, 11, 22, 12, 0, tzinfo=UTC).timestamp()
+
+
+async def test_a_trial_getting_real_use_is_shown_the_plans_once(world):
+    signed_in(world, days_left=2, allowance={"used_usd": 0.2, "limit_usd": 1.5, "resets_at": None})
+    world.account.now = lambda: TRIAL_BEGAN + 3 * 86400
+    await world.account.refresh()
+    assert cards(world.rec) == []  # hardly used yet: nothing to offer
+    a_day_on(world.account)
+    world.server.account["allowance"]["used_usd"] = 0.5  # a third of the trial's allowance
+    await world.account.refresh()
+    await world.account.refresh()
+    (card,) = cards(world.rec)
+    assert card["title"] == "Getting good use out of Pyxi?"
+    assert card["body"] == (
+        "You're on the free trial. Choose a plan now and nothing stops when it ends: plans start "
+        "at $9 a month. You pay on Stripe's page, and you can cancel any time."
+    )
+    assert card["actions"] == ["see_plans"] and card["ok"] is True
+    # Once a trial: not again after a restart, however many days go by.
+    later = Account(world.dir, world.account.hub)
+    later.transport = world.account.transport
+    a_day_on(later, 2, since=world.account.now())
+    await later.refresh()
+    assert len(cards(world.rec)) == 1
+
+
+async def test_no_plans_card_in_the_first_day_after_signing_in(world):
+    """Live, 1 December, on a new data folder: "Getting good use out of Pyxi?" dropped onto
+    the welcome tour seconds after the sign-in. The account's trial had been used before, so a
+    third of its allowance was already gone the first time this PC asked."""
+    signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    first = TRIAL_BEGAN + 4 * 86400  # the trial is days old; this PC has only just met it
+    world.account.now = lambda: first
+    await world.account.refresh()
+    assert cards(world.rec) == []
+    for hours in (1, 12, 23.9):
+        world.account.now = lambda h=hours: first + h * 3600
+        await world.account.refresh()
+        assert cards(world.rec) == [], f"{hours} hours in"
+    a_day_on(world.account, since=first)  # a full day after this PC first saw the trial
+    await world.account.refresh()
+    (card,) = cards(world.rec)
+    assert card["title"] == "Getting good use out of Pyxi?"
+
+
+async def test_no_plans_card_in_the_first_day_of_a_trial_even_on_a_pc_that_knew_the_account(world):
+    signed_in(world, days_left=6, trial_ends_at="2026-11-29T12:00:00Z", allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    # This PC "saw" the trial long ago (a clock that was wrong, a copied folder): the trial's
+    # own first day still stands.
+    world.account._flag(trial_seen={"trial": "2026-11-29T12:00:00Z", "at": TRIAL_BEGAN - 30 * 86400})
+    world.account.now = lambda: TRIAL_BEGAN + 6 * 3600
+    await world.account.refresh()
+    assert cards(world.rec) == []
+    world.account.now = lambda: TRIAL_BEGAN + 86400 + 60
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 1
+
+
+async def test_no_card_of_the_account_s_lands_on_the_welcome_tour(world):
+    touring = {"on": True}
+    world.account.touring = lambda: touring["on"]
+    world.account.now = lambda: TRIAL_BEGAN + 5 * 86400
+    world.account._flag(trial_seen={"trial": "2026-11-29T12:00:00Z", "at": TRIAL_BEGAN})  # long past its first day
+    # Each of the three would go up on its own: the plans, the allowance nearly used, the last day.
+    for info in (
+        {"days_left": 2, "allowance": {"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None}},
+        {"days_left": 2, "allowance": {"used_usd": 1.3, "limit_usd": 1.5, "resets_at": None}},
+        {"days_left": 0, "allowance": {"used_usd": 0.1, "limit_usd": 1.5, "resets_at": None}},
+    ):
+        signed_in(world, **info)
+        await world.account.refresh()
+        assert cards(world.rec) == [], info
+    # Nothing was marked as said: with the tour over, the next look shows what still holds.
+    touring["on"] = False
+    await world.account.refresh()
+    assert [c["title"] for c in cards(world.rec)] == ["Your trial ends today"]
+    signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    await world.account.refresh()
+    assert [c["title"] for c in cards(world.rec)][-1] == "Getting good use out of Pyxi?"
+
+
+async def test_the_plans_are_never_offered_twice_in_a_day(world):
+    signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    world.account._flag(trial_seen={"trial": "2026-11-29T12:00:00Z", "at": TRIAL_BEGAN})
+    world.account.now = lambda: TRIAL_BEGAN + 5 * 86400
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 1
+    # Another trial on the same PC an hour later (signed out, signed in as someone else), a
+    # day and an hour old and well used: past its own first day, and still not offered,
+    # because the last offer on this PC was an hour ago.
+    signed_in(world, days_left=5, trial_ends_at="2026-12-03T11:00:00Z", allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    world.account._flag(trial_seen={"trial": "2026-12-03T11:00:00Z", "at": TRIAL_BEGAN})
+    world.account.now = lambda: TRIAL_BEGAN + 5 * 86400 + 3600
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 1
+    world.account.now = lambda: TRIAL_BEGAN + 6 * 86400 + 60  # a day after that offer
+    await world.account.refresh()
+    assert len(cards(world.rec)) == 2
+
+
+async def test_the_offer_names_the_plan_they_picked_and_stays_out_of_the_way(world):
+    signed_in(world, days_left=2, allowance={"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None})
+    world.account._flag(pick={"plan": "starter", "yearly": False})
+    world.account.now = lambda: TRIAL_BEGAN + 4 * 86400
+    await world.account.refresh()
+    assert cards(world.rec) == []  # the first look on this PC: never then
+    a_day_on(world.account)
+    await world.account.refresh()
+    (card,) = cards(world.rec)
+    assert "Starter, the one you picked, is ready." in card["body"]
+    # Never for someone who has a plan, and never on top of the last-day card.
+    for info in (
+        {"plan": "pro", "status": "active", "days_left": None, "allowance": {"used_usd": 4.0, "limit_usd": 9.0, "resets_at": RESETS}},
+        {"days_left": 0, "trial_ends_at": "2026-12-05T12:00:00Z", "allowance": {"used_usd": 0.6, "limit_usd": 1.5, "resets_at": None}},
+    ):
+        fresh = Account(world.dir / str(len(cards(world.rec))), world.account.hub)
+        fresh.transport = world.account.transport
+        signed_in(type("W", (), {"dir": fresh.data_dir, "server": world.server})(), **info)
+        await fresh.refresh()
+    assert not [c for c in cards(world.rec)[1:] if c["title"] == "Getting good use out of Pyxi?"]

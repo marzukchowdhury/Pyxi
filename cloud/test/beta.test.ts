@@ -93,6 +93,7 @@ describe("the proxy", () => {
     const token = await tokenFor(store);
     const month = new Date().toISOString().slice(0, 7);
     await store.set(`spend:all:${month}`, "5");
+    await store.set(`spend:free:${month}`, "5");
     const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
     expect((await chat(store, cfg, chatRequest(token, { model: "anthropic/claude-haiku-5.5" }), ok)).status).toBe(429);
     expect((await chat(store, cfg, chatRequest("pyxi_" + "0".repeat(48), { model: "anthropic/claude-haiku-5.5" }), ok)).status).toBe(401);
@@ -114,6 +115,12 @@ describe("listening (Bengali speech to text)", () => {
         ],
       },
     ],
+  });
+
+  it("allows the stronger listening model, and the one older installed apps ask for", () => {
+    const cfg = configFromEnv({ OPENROUTER_API_KEY: "sk-or-test", INVITE_CODES: "FIREFLY" });
+    expect(cfg.earsModels.has("google/gemini-3.8-flash")).toBe(true);
+    expect(cfg.earsModels.has("google/gemini-3.1-flash-lite")).toBe(true);
   });
 
   it("transcribes within the allowance, with a short answer and the exact cost counted", async () => {
@@ -285,7 +292,7 @@ describe("the beta server keeps nothing it doesn't need", () => {
       const kinds = new Set([...store.data.keys()].map((k) => k.split(":")[0]));
       expect([...kinds].sort()).toEqual(["code", "rl", "spend", "tok"]);
       const [, record] = [...store.data.entries()].find(([k]) => k.startsWith("tok:"))!;
-      expect(Object.keys(JSON.parse(record)).sort()).toEqual(["code", "created"]);
+      expect(Object.keys(JSON.parse(record)).sort()).toEqual(["code", "created", "seen"]);
       expect(logged).toEqual([]); // nothing written to the function logs either
     } finally {
       spies.forEach((undo) => undo());
@@ -346,18 +353,21 @@ describe("the beta server keeps nothing it doesn't need", () => {
       expect(everything.split("anna@example.com").length - 1).toBe(1); // the email: once, in the account
 
       const kinds = new Set([...store.data.keys()].map((k) => k.split(":")[0]));
-      expect([...kinds].sort()).toEqual(["acct", "cus", "email", "evt", "rl", "spend", "tok"]);
-      const shapes = new Set([...store.data.keys()].map((k) => k.replace(/[0-9a-f]{24,}/g, "<hash>").replace(/\d{4}-\d\d(-\d\d)?/, "<date>").replace(/evt_test_\d+/, "<event>").replace(/:\d{6}$/, ":<hour>")));
+      expect([...kinds].sort()).toEqual(["acct", "cus", "email", "evt", "fun", "rl", "spend", "tok"]);
+      const shapes = new Set([...store.data.keys()].map((k) => k.replace(/[0-9a-f]{24,}/g, "<hash>").replace(/\d{4}-\d\d(-\d\d)?/, "<date>").replace(/evt_test_\d+/, "<event>").replace(/:\d{6}$/, ":<hour>").replace(/:\d{8}$/, ":<minute>")));
       expect([...shapes].sort()).toEqual([
         "acct:108000000000000000001",
         "cus:cus_test1",
         "email:<hash>",
         "evt:<event>",
+        "fun:108000000000000000001",
         "rl:auth:<hash>:<hour>",
         "rl:bill:<hash>:<hour>",
+        "rl:chat:<hash>:<minute>",
         "spend:<hash>:<date>",
         "spend:acct:108000000000000000001:<date>",
         "spend:all:<date>",
+        "spend:free:<date>",
         "spend:trial:108000000000000000001",
         "tok:<hash>",
       ]);
@@ -365,9 +375,11 @@ describe("the beta server keeps nothing it doesn't need", () => {
       expect(Object.keys(record).sort()).toEqual([
         "cancels", "created", "customer", "email", "erased", "past_due_since", "period_end", "plan", "revoked", "status", "sub", "subscription", "trial_ends",
       ]);
+      // The founder's funnel: day stamps and the first plan paid for, nothing else.
+      expect(JSON.parse(store.data.get("fun:108000000000000000001")!)).toEqual({ first: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), checkout: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), paid: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), paid_plan: "pro" });
       const toks = [...store.data.entries()].filter(([k]) => k.startsWith("tok:"));
       expect(toks.length).toBe(1); // the signed-out device's is gone
-      expect(JSON.parse(toks[0][1])).toEqual({ acct: "108000000000000000001", created: expect.any(Number) });
+      expect(JSON.parse(toks[0][1])).toEqual({ acct: "108000000000000000001", created: expect.any(Number), seen: expect.any(Number) });
       for (const [k, v] of store.data.entries()) {
         if (k.startsWith("email:") || k.startsWith("cus:")) expect(v).toBe("108000000000000000001");
         if (k.startsWith("evt:")) expect(v).toBe("1");

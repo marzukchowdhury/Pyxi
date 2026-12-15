@@ -39,11 +39,14 @@ export function showPlans(open = true): void {
 }
 
 /** What an `account` event changes in the store. */
-export function taken(e: AccountEvent): Partial<AccountStore> {
+export function taken(e: AccountEvent, before: Pick<AccountStore, "account" | "note"> = useAccount.getState()): Partial<AccountStore> {
   const next: Partial<AccountStore> = { account: e.account };
   if (e.what === "config") return next; // only what the server offers: nothing to say
   if (e.message) next.note = { ok: !!e.ok, text: e.message, retry: e.retry ? last : null };
   else if (e.what && e.cancelled) next.note = null;
+  // Good news about a plan that has since changed is no longer true. Live: a cancelled plan
+  // read "Your plan has ended" with "You're on the Starter plan now" still under it.
+  else if (before.note?.ok && before.account && (before.account.plan !== e.account?.plan || before.account.status !== e.account?.status)) next.note = null;
   if (e.pick) next.picking = true;
   // The plan is theirs now (they paid in the browser): the picker has done its work.
   if (e.what === "plan" && e.ok) next.picking = false;
@@ -67,29 +70,65 @@ if (typeof window !== "undefined")
   });
 
 // ---------------------------------------------------------------------------- the words
-/** The plans and prices, as on the website's pricing page. */
-export const PLANS: { id: PaidPlan; name: string; for: string; month: number; year: number }[] = [
-  { id: "starter", name: "Starter", for: "For the odd question and a few errands.", month: 9, year: 90 },
-  { id: "pro", name: "Pro", for: "For using Pyxi through the working day.", month: 19, year: 180 },
-  { id: "max", name: "Max", for: "For handing Pyxi real work, all day.", month: 39, year: 372 },
+/** The plans and prices, as on the website's pricing page. `includes` says what each has, in
+ * the same words the website's plan cards use. */
+export interface Plan {
+  id: PaidPlan;
+  name: string;
+  for: string;
+  month: number;
+  year: number;
+  includes: string[];
+}
+export const PLANS: Plan[] = [
+  { id: "starter", name: "Starter", for: "For the odd question and a few errands.", month: 9, year: 90,
+    includes: ["The smallest monthly allowance", "Answers about your screen, shown where to click", "Spoken answers in Google's voices, with cards", "Teammates doing jobs in the background", "A taste of each Pro feature, once"] },
+  { id: "pro", name: "Pro", for: "Everything Pyxi does, through the working day.", month: 19, year: 180,
+    includes: ["A monthly allowance a little over twice Starter's", "Everything in Starter", "3D models built for you", "Routines, and integrations beyond Google"] },
+  { id: "max", name: "Max", for: "For handing Pyxi real work, all day.", month: 49, year: 468,
+    includes: ["The biggest monthly allowance, about five times Starter's", "Everything in Pro"] },
 ];
 
-/** "$19 a month", "$180 a year". */
-export function price(plan: (typeof PLANS)[number], yearly: boolean): string {
-  return yearly ? `$${plan.year} a year` : `$${plan.month} a month`;
+/** "$7.50", "$15": cents only when there are some. */
+export function dollars(amount: number): string {
+  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
 }
 
-/** What a year costs less than twelve months, in dollars: "save $48". */
-export function yearlySaving(plan: (typeof PLANS)[number]): number {
+/** What a month comes to: the monthly price, or a twelfth of the yearly one. */
+export function perMonth(plan: Plan, yearly: boolean): number {
+  return yearly ? plan.year / 12 : plan.month;
+}
+
+/** "$19 a month"; by the year it reads as a monthly figure too: "$15 a month, billed yearly". */
+export function price(plan: Plan, yearly: boolean): string {
+  return yearly ? `${dollars(perMonth(plan, true))} a month, billed yearly` : `${dollars(plan.month)} a month`;
+}
+
+/** Does the plan picker open on yearly prices? Yes, as the website's pricing page does, unless
+ * they pressed a plan on the website with monthly showing: then it opens as they left it. */
+export function opensYearly(account: { picked?: { yearly: boolean } | null } | null | undefined): boolean {
+  return account?.picked ? account.picked.yearly !== false : true;
+}
+
+/** What a year costs less than twelve months, in dollars: 48. */
+export function yearlySaving(plan: Plan): number {
   return plan.month * 12 - plan.year;
 }
 
-/** The small label beside a plan in the picker: the one they pressed on the website, and the
- * one the trial has been running on, so the choice is not made from a blank list. */
-export function planTag(id: PaidPlan, a: Pick<AccountState, "status" | "picked" | "trial_ends_at"> | null): string {
+/** The price as the plan picker draws it, the way the website's pricing page does: the monthly
+ * figure large, what paying by the year saves a month beside it, and the other way to pay
+ * under it. Every figure is worked out from the two real prices. */
+export function priceParts(plan: Plan, yearly: boolean): { figure: string; per: string; save: string; under: string } {
+  const byYear = dollars(perMonth(plan, true));
+  if (!yearly) return { figure: dollars(plan.month), per: "a month", save: "", under: `or ${byYear} a month, billed yearly` };
+  return { figure: byYear, per: "a month", save: `save ${dollars(plan.month - plan.year / 12)} a month`, under: `${dollars(plan.year)} billed yearly. By the month it is ${dollars(plan.month)}` };
+}
+
+/** The small label beside a plan in the picker: the one they pressed on the website; else Pro
+ * says what it is, the plan with all of Pyxi in it (the website's own badge for it). */
+export function planTag(id: PaidPlan, a: Pick<AccountState, "picked"> | null): string {
   if (a?.picked?.plan === id) return "Your pick";
-  if (id === "pro" && a && (a.status === "trial" || (a.status === "ended" && !!a.trial_ends_at))) return a.status === "trial" ? "Your trial is on this" : "What your trial was on";
-  return "";
+  return id === "pro" ? "All of Pyxi" : "";
 }
 
 /** The row the eye should land on: their pick when there is one, else Pro. */
@@ -111,8 +150,8 @@ const NAMES: Record<string, string> = { starter: "Starter", pro: "Pro", max: "Ma
 const DAY_MS = 86_400_000;
 
 /** The days of the trial still to go, counted the way people count them: any part of a day is
- * a day, so a 3-day trial has 3 left on day one and 1 on its last day. Worked out from when
- * the trial ends. (The server's own count is of whole days still to come, one fewer: 2 on day
+ * a day, so a 7-day trial has 7 left on day one and 1 on its last day. Worked out from when
+ * the trial ends. (The server's own count is of whole days still to come, one fewer: 6 on day
  * one and 0 on the last day. It is used only when the end time is missing.) */
 export function trialDaysLeft(a: { trial_ends_at?: string | null; days_left: number | null }, now: number = Date.now()): number | null {
   const ends = a.trial_ends_at ? new Date(a.trial_ends_at).getTime() : Number.NaN;
@@ -120,12 +159,12 @@ export function trialDaysLeft(a: { trial_ends_at?: string | null; days_left: num
   return a.days_left === null ? null : Math.max(0, a.days_left) + 1;
 }
 
-/** "3-day trial, 3 days left" on day one, "3-day trial, ends today" on the last day (Settings). */
+/** "7-day trial, 7 days left" on day one, "7-day trial, ends today" on the last day (Settings). */
 export function trialLine(a: Pick<AccountState, "status" | "days_left"> & { trial_ends_at?: string | null }, now: number = Date.now()): string {
   if (a.status !== "trial") return "";
   const days = trialDaysLeft(a, now);
-  if (days === null) return "3-day trial";
-  return days <= 1 ? "3-day trial, ends today" : `3-day trial, ${days} days left`;
+  if (days === null) return "7-day trial";
+  return days <= 1 ? "7-day trial, ends today" : `7-day trial, ${days} days left`;
 }
 
 /** The plan in one line: the trial and its days, the plan and when it renews or ends. */

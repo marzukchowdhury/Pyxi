@@ -1,13 +1,14 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { signIn } from "../lib/accounts.js";
 import { chat, configFromEnv, join, me } from "../lib/beta.js";
-import { checkout, planOfPrice, portal, subscriptionOfEvent, webhook } from "../lib/billing.js";
+import { checkout, planOfPrice, portal, reconcile, subscriptionOfEvent, webhook } from "../lib/billing.js";
 import { MemoryStore } from "../lib/store.js";
 import { readSubscription, stripeFromKey, validStripeSignature } from "../lib/stripe.js";
 import { as, cfg, errorOf, FakeStripe, paidCfg, post, type Signer, signer, STRIPE_ENV, stored, stripeEvent, stripeSignature, WEBHOOK_SECRET } from "./helpers.js";
 
 const DAY = 86_400_000;
 const MODEL = "anthropic/claude-haiku-5.5";
+const T0 = Date.UTC(2027, 0, 10, 12);
 const SUB = "108000000000000000001";
 let google: Signer;
 beforeAll(async () => {
@@ -344,6 +345,52 @@ describe("POST /api/billing/webhook", () => {
     expect((await ask(store, token)).status).toBe(200);
   });
 
+  it("a payment whose event never arrived is found by asking Stripe", async () => {
+    // They paid; the event that says so was lost. Coming back to the app asks the server who
+    // they are, and the server asks Stripe.
+    const { store, stripe, token, cus } = await customer("pro");
+    stripe.put("sub_9", cus, "active", "price_pro_m");
+    const seen = await me(store, paidCfg, new Request("https://x/api/me", { headers: as(token) }), stripe);
+    expect(((await seen.json()) as { account: Record<string, unknown> }).account).toMatchObject({ plan: "pro", status: "active" });
+    // Asked at most once in five minutes, however often the app looks.
+    const before = stripe.lookups;
+    await me(store, paidCfg, new Request("https://x/api/me", { headers: as(token) }), stripe);
+    expect(stripe.lookups).toBe(before);
+  });
+
+  it("a renewal whose event never arrived does not lock a paying customer out", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    const { store, stripe, token, send, cus } = await customer("pro");
+    stripe.put("sub_1", cus, "active", "price_pro_m", T0 + 30 * DAY);
+    await send("customer.subscription.created", { id: "sub_1", customer: cus });
+    // A month and more goes by. Stripe renewed it; no event reached the server.
+    vi.setSystemTime(T0 + 34 * DAY);
+    stripe.put("sub_1", cus, "active", "price_pro_m", T0 + 60 * DAY);
+    const res = await chat(store, paidCfg, post("/api/v1/chat/completions", { model: MODEL }, as(token)), ok, stripe);
+    expect(res.status).toBe(200);
+    expect(stored(store).period_end).toBe(T0 + 60 * DAY);
+    // And one Stripe says has ended is still refused: asking Stripe never grants anything.
+    vi.setSystemTime(T0 + 70 * DAY);
+    stripe.put("sub_1", cus, "canceled", "price_pro_m", T0 + 60 * DAY);
+    const gone = await chat(store, paidCfg, post("/api/v1/chat/completions", { model: MODEL }, as(token)), ok, stripe);
+    expect([gone.status, (await errorOf(gone)).code]).toEqual([402, "subscription_ended"]);
+    vi.useRealTimers();
+  });
+
+  it("asking Stripe changes nothing when Stripe is down, or when the subscription is someone else's", async () => {
+    const { store, stripe, token, cus } = await customer("pro");
+    stripe.put("sub_other", "cus_somebody_else", "active", "price_max_m");
+    stripe.down = true;
+    const acct = stored(store) as never;
+    expect(await reconcile(store, paidCfg, acct, stripe)).toBe(acct);
+    stripe.down = false;
+    store.data.delete("recon:108000000000000000001");
+    const after = await reconcile(store, paidCfg, acct, stripe);
+    expect([after.plan, after.status, cus]).toEqual(["trial", "trial", "cus_test1"]); // another customer's plan is not theirs
+    expect((await ask(store, token)).status).toBe(200);
+  });
+
   it("a first payment that hasn't gone through grants nothing", async () => {
     const { store, stripe, token, send, cus } = await customer();
     stripe.put("sub_1", cus, "incomplete", "price_max_m");
@@ -481,7 +528,7 @@ describe("talking to Stripe (plain fetch)", () => {
     expect(await stripe.createCustomer("anna@example.com")).toBe("cus_live1");
     expect(await stripe.createCheckout({ customer: "cus_live1", price: "price_pro_m", successUrl: "https://www.heypyxi.com/pricing.html?checkout=done", cancelUrl: "https://www.heypyxi.com/pricing.html" })).toBe("https://checkout.stripe.com/c/pay/cs_1");
     expect(await stripe.createPortal("cus_live1", "https://www.heypyxi.com/pricing.html")).toBe("https://billing.stripe.com/p/session/1");
-    expect(await stripe.getSubscription("sub_1")).toEqual({ id: "sub_1", customer: "cus_live1", status: "active", price: "price_pro_m", periodEnd: 1800000000000, cancels: false });
+    expect(await stripe.getSubscription("sub_1")).toEqual({ id: "sub_1", customer: "cus_live1", status: "active", price: "price_pro_m", periodEnd: 1800000000000, cancels: false, periodStart: 0 });
     expect(await stripe.getSubscription("sub_gone")).toBeNull();
     expect(await stripe.getSubscription("../customers")).toBeNull(); // never becomes part of a URL
     expect(sent.length).toBe(5);
@@ -500,6 +547,14 @@ describe("talking to Stripe (plain fetch)", () => {
       cancel_url: "https://www.heypyxi.com/pricing.html",
     });
     expect(Object.fromEntries(new URLSearchParams(sent[0].body))).toEqual({ email: "anna@example.com" }); // nothing else about the person
+    // With STRIPE_AUTOMATIC_TAX=1, Stripe works out the tax from the buyer's address.
+    const taxed = stripeFromKey("sk_test_only", fake, true);
+    await taxed.createCheckout({ customer: "cus_live1", price: "price_pro_m", successUrl: "https://www.heypyxi.com/pricing.html?checkout=done", cancelUrl: "https://www.heypyxi.com/pricing.html" });
+    const taxForm = Object.fromEntries(new URLSearchParams(sent[sent.length - 1].body));
+    expect([taxForm["automatic_tax[enabled]"], taxForm["customer_update[address]"]]).toEqual(["true", "auto"]);
+    expect(configFromEnv({ STRIPE_AUTOMATIC_TAX: "1" }).automaticTax).toBe(true);
+    expect(configFromEnv({}).automaticTax).toBe(false);
+    sent.length = 5;
     // A Stripe error surfaces as a status only: no key, no Stripe message.
     const failing = stripeFromKey("sk_test_only", (async () => new Response('{"error":{"message":"Invalid API Key provided: sk_test_only"}}', { status: 401 })) as unknown as typeof fetch);
     await expect(failing.createCustomer("anna@example.com")).rejects.toThrow(/^stripe customers: 401$/);
@@ -508,9 +563,9 @@ describe("talking to Stripe (plain fetch)", () => {
 
   it("reads a subscription in the old and new shapes", () => {
     expect(readSubscription({ id: "sub_1", customer: { id: "cus_1" }, status: "past_due", current_period_end: 1800000000, cancel_at_period_end: true, items: { data: [{ price: "price_a" }] } })).toEqual({
-      id: "sub_1", customer: "cus_1", status: "past_due", price: "price_a", periodEnd: 1800000000000, cancels: true,
+      id: "sub_1", customer: "cus_1", status: "past_due", price: "price_a", periodEnd: 1800000000000, cancels: true, periodStart: 0,
     });
     expect(readSubscription({ id: "sub_2", customer: "cus_2", status: "active", cancel_at: 1800000000, items: { data: [] } })).toMatchObject({ price: "", periodEnd: 0, cancels: true });
-    expect(readSubscription({})).toEqual({ id: "", customer: "", status: "", price: "", periodEnd: 0, cancels: false });
+    expect(readSubscription({})).toEqual({ id: "", customer: "", status: "", price: "", periodEnd: 0, cancels: false, periodStart: 0 });
   });
 });

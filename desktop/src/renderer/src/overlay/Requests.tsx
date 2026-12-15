@@ -1,6 +1,10 @@
 // Approval and question toasts from teammates: "Can Scout click Submit?" right on screen.
+// Each is a card in Pyxi's own look (cards.css): the tab says who is asking and for what, the
+// headline is the one thing they would do, and the answer that lets it happen is the one
+// filled button.
 import { useState } from "react";
 import { AddressCheck } from "./AddressCheck";
+import { CardTab } from "./cardKit";
 import { FormAsk } from "./FormAsk";
 import { Interactive } from "./Interactive";
 import { trusted } from "../shared/trusted";
@@ -13,14 +17,14 @@ export function Requests() {
   return (
     <div className="requests">
       {requests.map((r) => (
-        <Interactive key={r.request_id} className={r.kind === "address" ? "request address" : r.fields ? "request form" : "request"}>
+        <Interactive key={r.request_id} className={`pc-card pc-request ${r.kind === "address" ? "request address" : r.fields ? "request form" : "request"}`}>
           {r.kind === "address" ? (
             <AddressCheck id={r.request_id} items={r.addresses ?? []} voice={!!r.voice} onAnswer={answer} />
           ) : r.fields ? (
             <FormAsk id={r.request_id} agent={r.agent} question={r.question ?? ""} fields={r.fields} onAnswer={answer} />
           ) : r.kind === "confirm" ? (
             <>
-              <div className="req-title">{r.agent} needs your OK</div>
+              <CardTab label={`${r.agent} needs your OK`} />
               <div className="req-action">{r.action}</div>
               <div className="req-reason">{r.reason}</div>
               <div className="req-buttons">
@@ -31,7 +35,7 @@ export function Requests() {
             </>
           ) : r.handover ? (
             <>
-              <div className="req-title">Your turn</div>
+              <CardTab label="Your turn" />
               <div className="req-action">{r.question}</div>
               <div className="req-reason">{r.agent} has the browser window open for you and will read the confirmation once you're done.</div>
               <div className="req-buttons">
@@ -52,7 +56,7 @@ function Ask({ id, agent, question, secret, onAnswer }: { id: string; agent: str
   const [text, setText] = useState("");
   return (
     <>
-      <div className="req-title">{secret ? `${agent} needs a password` : `${agent} has a question`}</div>
+      <CardTab label={secret ? `${agent} needs a password` : `${agent} has a question`} />
       <div className="req-action">{question}</div>
       {secret && <div className="req-reason">It goes straight to {agent} on this PC. Pyxi's model never sees it, and it isn't saved.</div>}
       <form className="req-buttons" onSubmit={(e) => { e.preventDefault(); if (!e.nativeEvent.isTrusted) return; onAnswer(id, text); setText(""); }}>
@@ -63,6 +67,7 @@ function Ask({ id, agent, question, secret, onAnswer }: { id: string; agent: str
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={secret ? "Password" : "Your answer"}
+          aria-label={secret ? "Password" : "Your answer"}
         />
         <button className="yes" type="submit">Send</button>
         <button type="button" onClick={() => onAnswer(id, null)}>Skip</button>

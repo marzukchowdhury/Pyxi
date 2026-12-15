@@ -26,8 +26,8 @@ from pydantic import BaseModel, Field
 
 from pyxi.scenes.sketch import MAX_STEPS, NARRATION, SketchAnchor, Step
 
-DiagramType = Literal["steps", "flowchart", "timeline", "comparison", "tree", "loop"]
-TYPES: tuple[str, ...] = ("steps", "flowchart", "timeline", "comparison", "tree", "loop")
+DiagramType = Literal["steps", "flowchart", "timeline", "comparison", "tree", "loop", "bars"]
+TYPES: tuple[str, ...] = ("steps", "flowchart", "timeline", "comparison", "tree", "loop", "bars")
 # What the model sometimes calls them.
 ALIASES = {
     "process": "steps",
@@ -39,6 +39,11 @@ ALIASES = {
     "matrix": "comparison",
     "hierarchy": "tree",
     "cycle": "loop",
+    "chart": "bars",
+    "bar": "bars",
+    "barchart": "bars",
+    "bar chart": "bars",
+    "graph": "bars",
 }
 
 # The layout is tested against exactly these (diagramLayout.test.ts): change them together.
@@ -54,6 +59,9 @@ MAX_NAME = 16  # a column's name
 MAX_AXIS_WORD = 12
 MAX_CENTER = 20
 MAX_LOOP_ITEMS = 8  # a ninth station leaves no room for the arcs between them
+MAX_BARS = 12  # a year of months
+MAX_BAR_LABEL = 14  # under a bar: "Jan", "Ontario", "Office chair"
+MAX_BAR_VALUE = 10  # over a bar: "$42,764"
 FLOW_LEVELS = 5
 FLOW_ABREAST = 3
 FLOW_EXITS = 3
@@ -79,6 +87,7 @@ class Item(BaseModel):
     when: str | None = None
     x: float | None = None
     y: float | None = None
+    value: float | None = None  # bars: how tall
 
 
 class Link(BaseModel):
@@ -137,6 +146,15 @@ def _number(v: Any) -> float | None:
         return min(100.0, max(0.0, float(v)))
     except (TypeError, ValueError):
         return None
+
+
+def _figure(v: Any) -> float | None:
+    """A bar's figure: any real number (a place on an axis, above, is 0 to 100)."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n == n and abs(n) != float("inf") and not isinstance(v, bool) else None
 
 
 def _pair(v: Any) -> tuple[str, str] | None:
@@ -198,9 +216,12 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
                 when=_label(raw.get("when")) or None,
                 x=_number(raw.get("x")),
                 y=_number(raw.get("y")),
+                value=_figure(raw.get("value")) if kind == "bars" else None,
             )
         )
-    limit = MAX_LOOP_ITEMS if kind == "loop" else MAX_ITEMS
+    if kind == "bars":
+        problems += _check_bars(items)
+    limit = MAX_BARS if kind == "bars" else MAX_LOOP_ITEMS if kind == "loop" else MAX_ITEMS
     if len(items) < 2:
         problems.append("a diagram needs at least 2 items, each with a label")
     if len(items) > limit:
@@ -210,7 +231,7 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
         )
     # A column of a comparison is nearly half the board wide: its lines may be short phrases.
     in_columns = kind == "comparison" and not isinstance(args.get("axes"), dict)
-    most = MAX_COLUMN_LABEL if in_columns else MAX_LABEL
+    most = MAX_COLUMN_LABEL if in_columns else MAX_BAR_LABEL if kind == "bars" else MAX_LABEL
     long = [
         it.label
         for it in items
@@ -223,9 +244,10 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
             + ", ".join(repr(x) for x in long[:3])
             + (". Say each in a few words" if in_columns else ". Say each in 1 to 4 words")
         )
-    late = [it.when for it in items if it.when and len(it.when) > MAX_WHEN]
+    longest = MAX_BAR_VALUE if kind == "bars" else MAX_WHEN
+    late = [it.when for it in items if it.when and len(it.when) > longest]
     if late:
-        problems.append(f"`when` too long: {late[0]!r} (limit {MAX_WHEN} characters)")
+        problems.append(f"`when` too long: {late[0]!r} (limit {longest} characters)")
     focal = [it for it in items if it.focus]
     for it in focal[MAX_FOCUS:]:
         it.focus = False
@@ -389,6 +411,19 @@ def _check_tree(items: list[Item], pairs: list[tuple[int, int]]) -> list[str]:
     return []
 
 
+def _check_bars(items: list[Item]) -> list[str]:
+    """Bars need a figure each, none below zero (the bars stand on one line), and something
+    to show."""
+    without = [it.label for it in items if it.value is None]
+    if without:
+        return [f"bars: every item needs a number in `value` ({without[0]!r} has none)"]
+    if any((it.value or 0) < 0 for it in items):
+        return ["bars: a value below zero can't be drawn here; say those in words instead"]
+    if items and not any(it.value for it in items):
+        return ["bars: every value is zero, so there is nothing to draw"]
+    return []
+
+
 def _check_axes(items: list[Item]) -> list[str]:
     unplaced = [it.label for it in items if it.x is None or it.y is None]
     if unplaced:
@@ -410,12 +445,14 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
             "enum": list(TYPES),
             "description": "steps: a process in order. flowchart: a decision with branches. "
             "timeline: events in order. comparison: two things side by side, or items on two "
-            "axes. tree: a hierarchy. loop: a cycle that feeds itself.",
+            "axes. tree: a hierarchy. loop: a cycle that feeds itself. bars: figures side by "
+            "side as a bar chart (revenue by month, votes by party).",
         },
         "title": {"type": "string", "description": "The idea in 2-5 words."},
         "items": {
             "type": "array",
-            "description": "2-9 items in the order you tell them (a loop: at most 8).",
+            "description": "2-9 items in the order you tell them (a loop: at most 8; "
+            "bars: at most 12).",
             "items": {
                 "type": "object",
                 "properties": {
@@ -437,7 +474,14 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
                     },
                     "when": {
                         "type": "string",
-                        "description": "timeline: the date or moment, e.g. '1969'.",
+                        "description": "timeline: the date or moment, e.g. '1969'. bars: the "
+                        "figure as it should read over the bar, e.g. '$42,764' (at most 10 "
+                        "characters; leave out on bars that don't need one).",
+                    },
+                    "value": {
+                        "type": "number",
+                        "description": "bars: the figure itself (0 or more), which sets the "
+                        "bar's height. Labels are short: 'Jan', 'Ontario' (at most 14 characters).",
                     },
                     "x": {
                         "type": "number",

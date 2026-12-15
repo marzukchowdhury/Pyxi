@@ -20,7 +20,7 @@ _HIGHLIGHT = {"yellow": 7, "green": 4, "blue": 3, "pink": 5, "red": 6, "gray": 1
 _PAPER = {"letter": 2, "a4": 7, "legal": 4}
 _IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff"}
 
-WORD_MENU = """The document open in Word on their PC. You change it live, in the app; nothing is saved, and each edit is one step they can undo. "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line:
+WORD_MENU = """The document open in Word on their PC. You change it live, in the app; nothing is saved, and each edit is one step they can undo. "after" is a paragraph number from the outline; leave it out for the end; "after": "start" puts it at the very top; text placed after an empty line fills that line. Every paragraph number in your edits is its number in the outline above:
 - {"op": "add_heading", "text": "..", "level": 1, "after"?: 3}
 - {"op": "add_paragraph", "text": "..", "after"?: 3}
 - {"op": "add_bullets", "items": [".."], "numbered"?: false, "after"?: 3}
@@ -38,7 +38,7 @@ DECK_MENU = """The deck open in PowerPoint on their PC. You change it live, in t
 - {"op": "set_text", "slide": 2, "which"?: "title"|"subtitle"|"body", "text"?: "..", "bullets"?: [".."]}  (what the box says, replacing what was there)
 - {"op": "add_bullets", "slide": 2, "items": [".."], "replace"?: false}
 - {"op": "add_text_box", "slide": 2, "text": "..", "x"?: 1, "y"?: 1, "w"?: 4, "h"?: 1, "size"?: 18, "bold"?: true, "color"?: "red"}
-- {"op": "add_image", "slide": 2, "path": "C:\\\\..\\\\picture.png", "x"?: 1, "y"?: 1, "w"?: 4, "h"?: 3}  (a picture file on this PC, by the full path they gave)
+- {"op": "add_image", "slide": 2, "path": "C:\\\\..\\\\picture.png", "x"?: 1, "y"?: 1, "w"?: 4, "h"?: 3}  (a picture file on this PC, by the full path they gave; or "find": "what it shows" in place of "path", and a free-to-use photo is found for you)
 - {"op": "format_text", "slide": 2, "which"?: "title"|"subtitle"|"body", "bold"?: true, "italic"?: true, "underline"?: true, "size"?: 24, "color"?: "#1A73E8", "font"?: "Arial"}  (the whole box)
 - {"op": "move_slide", "slide": 3, "to": 1}  and  {"op": "duplicate_slide", "slide": 3}
 - {"op": "set_notes", "slide": 2, "text": ".."}

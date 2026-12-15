@@ -85,6 +85,21 @@ def test_google_pages_open_in_the_account_pyxi_is_connected_to():
     assert in_account("https://sheets.new", None) == "https://sheets.new"  # not connected
 
 
+def test_an_account_named_on_a_new_file_shortcut_goes_to_the_address_that_takes_one():
+    # Live: "a blank spreadsheet on this Google account" was opened as sheets.new?authuser=...,
+    # which Google sends to google.com: two blank tabs and no sheet. Pyxi was not connected to
+    # Google at the time, so nothing put it right.
+    from pyxi.companion.actions import in_account
+
+    named = "https://sheets.new?authuser=sam@example.com"
+    want = "https://docs.google.com/spreadsheets/create?authuser=sam@example.com"
+    assert in_account(named, None) == want
+    assert in_account("https://sheets.new/?authuser=sam@example.com", None) == want
+    # The account they named wins over the one Pyxi is connected to.
+    assert in_account(named, "alex@example.com") == want
+    assert in_account("https://docs.new?authuser=1", None) == "https://docs.google.com/document/create?authuser=1"
+
+
 def test_speech_hearing_bank_for_blank_still_takes_the_instant_route():
     hit = match("Open a bank spreadsheet.")
     assert hit is not None and hit.value == "https://sheets.new"
@@ -205,6 +220,33 @@ async def test_opening_a_program_pyxi_has_no_word_for(monkeypatch):
     assert note.startswith("open_app: there's no program called 'Blorbo'") and len(started) == 1
 
 
+async def test_an_app_already_open_is_brought_forward_not_started_again(monkeypatch):
+    """Live, 4 December: "open Google Chrome", said three times with Chrome open on Google
+    Sheets, opened three new empty Chrome windows over it."""
+    from pyxi import windows
+    from pyxi.companion import actions
+
+    monkeypatch.undo()  # the real running_window, with made-up windows below
+    started, fronted = [], []
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    shown = [
+        (1, "Pyxi", r"C:\Program Files\Pyxi\Pyxi.exe"),
+        (2, "Google Sheets - Google Chrome", chrome),
+        (3, "Untitled - Notepad", r"C:\Windows\notepad.exe"),
+    ]
+    monkeypatch.setattr(windows, "available", lambda: True)
+    monkeypatch.setattr(windows, "open_windows", lambda minimized=False: shown)
+    monkeypatch.setattr(windows, "focus", lambda hwnd: fronted.append(hwnd) or True)
+    monkeypatch.setattr(actions.os, "startfile", started.append, raising=False)
+    note = await actions.open_app("Google Chrome")
+    assert note.startswith("Brought Google Chrome to the front") and fronted == [2] and started == []
+    # A program with no window open is started as before.
+    monkeypatch.setattr(windows, "open_windows", lambda minimized=False: shown[:1])
+    assert await actions.open_app("chrome") == "Opened chrome." and started == ["chrome.exe"]
+    # Pyxi's own window is never taken for the app asked for.
+    assert actions.running_window("pyxi", "Pyxi.exe") is None
+
+
 async def test_an_address_that_does_not_exist_is_not_opened(settings, monkeypatch):
     """Live: "on techlandbd.com, find earphones" was written down as "ontechlandbd.com", and
     Pyxi opened it: "Server Not Found". The word stuck to the front is taken off when that
@@ -290,3 +332,13 @@ def test_a_program_said_with_its_makers_name(monkeypatch):
     assert found("Firefox browser")[0] == "Firefox"  # its whole name is most of what was said
     assert found("uninstall firefox") is None
     assert found("a very long sentence about firefox") is None
+
+
+def test_search_it_up_is_left_to_the_model_which_knows_what_it_is():
+    # Live: "It's a song. Just search it up on YouTube." opened YouTube's results for "it up".
+    from pyxi.companion import instant as quick
+
+    for said in ["search it up on YouTube", "Just search it up on YouTube.", "look that up on Google", "search it on YouTube", "google it", "find this one on Amazon"]:
+        assert quick.match(said) is None, said
+    got = quick.match("search the color violet on YouTube")
+    assert got is not None and got.value.endswith("search_query=the+color+violet")

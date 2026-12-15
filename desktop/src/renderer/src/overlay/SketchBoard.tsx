@@ -11,15 +11,16 @@ import type { SketchShape, Sketchboard } from "../shared/protocol";
 import { brain } from "../shared/socket";
 import { H_MAX, diagramTimeline, layoutDiagram } from "../scene/diagramLayout";
 import { GRID, drawShape, fitView, placeText, smooth, timeline } from "../scene/sketchPaths";
+import { type Seated, seatLabels } from "../scene/sketchSeat";
+import { CardTab } from "./cardKit";
+import { boardBox } from "./cardPlace";
 import { DiagramArt } from "./DiagramArt";
 import { Interactive } from "./Interactive";
 import { useLinger } from "./linger";
 import { useOverlay, voice } from "./store";
 
 const AUDIO_WAIT_MS = 9000; // Pyxi's own voice for this step; after that the words show silently
-const CHROME = 160; // first guess at the title and caption around the drawing; then measured
-const EDGE = 10; // the board never comes closer than this to a screen edge
-const MIN_W = 480; // below this the drawing and its labels stop being readable
+const CHROME = 170; // first guess at the title and caption around the drawing; then measured
 const WEIGHT = { thin: 1.3, normal: 2.1, bold: 3.1 };
 
 export function SketchBoard() {
@@ -66,20 +67,12 @@ export function SketchBoard() {
   const inner = useRef<HTMLDivElement>(null);
   const [chrome, setChrome] = useState(CHROME);
   const place = sketch?.place ? rectToLocal(sketch.place) : null;
-  const room = {
-    w: Math.min(place ? place.w : 560, innerWidth - 2 * EDGE),
-    h: Math.min(place ? place.h : innerHeight * 0.7, innerHeight - 2 * EDGE),
-  };
-  // Readable first: never narrower than MIN_W (it may cover a little more of the page instead).
-  const fits = Math.round(Math.min(room.w, ((room.h - chrome) * GRID.w) / gridH));
-  const width = Math.min(innerWidth - 2 * EDGE, Math.max(MIN_W, fits));
+  // Readable first: large enough to read from a chair, never narrower than 480 (it may cover a
+  // little more of the page instead), and never on the thing it is about (cardPlace.ts).
+  const about = board?.anchor?.rect ? rectToLocal(board.anchor.rect) : null;
+  const { left, top, width, height } = boardBox({ view: { w: innerWidth, h: innerHeight }, place, gridH, chrome, anchor: about });
   const scale = width / GRID.w;
-  const height = Math.round(gridH * scale);
   const total = height + chrome;
-  const clampX = (x: number) => Math.round(Math.max(EDGE, Math.min(x, innerWidth - width - EDGE)));
-  const clampY = (y: number) => Math.round(Math.max(EDGE, Math.min(y, innerHeight - total - EDGE)));
-  const left = clampX(place ? place.x + (place.w - width) / 2 : innerWidth - width - 40);
-  const top = clampY(place ? place.y + Math.max(0, (place.h - total) / 2) : 90);
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
@@ -93,15 +86,17 @@ export function SketchBoard() {
     return () => ro.disconnect();
   }, [height, chrome, key]);
 
+  // A freehand sketch's names are seated in their boxes first (scene/sketchSeat.ts).
+  const shapes = useMemo(() => (board && !layout ? seatLabels(board.shapes) : []), [board, layout]);
   // Zoom to what was drawn, so a drawing in one corner still fills the board.
   // (A typed diagram already fills its frame, so it is shown whole.)
   const view = useMemo(
-    () => (layout ? `0 0 ${width} ${(layout.h * scale).toFixed(1)}` : board ? fitView(board.shapes, scale, width, height) : `0 0 ${width} ${height}`),
-    [board, layout, scale, width, height],
+    () => (layout ? `0 0 ${width} ${(layout.h * scale).toFixed(1)}` : board ? fitView(shapes, scale, width, height) : `0 0 ${width} ${height}`),
+    [board, shapes, layout, scale, width, height],
   );
   const timing = useMemo(
-    () => (board && !layout ? board.steps.map((_, i) => timeline(board.shapes, i, scale)) : []),
-    [board, layout, scale],
+    () => (board && !layout ? board.steps.map((_, i) => timeline(shapes, i, scale)) : []),
+    [board, shapes, layout, scale],
   );
   const inking = useMemo(() => (board && layout ? board.steps.map((_, i) => diagramTimeline(layout, i)) : null), [board, layout]);
 
@@ -170,20 +165,27 @@ export function SketchBoard() {
   return (
     <>
       <Thread board={board} box={{ x: left, y: top, w: width, h: total }} />
-      <Interactive className="sketch-board" style={{ left, top, width }} onEnter={linger.onEnter} onLeave={linger.onLeave}>
+      <Interactive className="pc-card pc-board sketch-board" style={{ left, top, width }} onEnter={linger.onEnter} onLeave={linger.onLeave}>
         <div ref={inner}>
+        <CardTab label={board.steps.length > 1 ? `${done ? board.steps.length : step + 1} of ${board.steps.length}` : undefined} live={!done && !stalled && take === 0} />
         <div className="sketch-head">
           <div className="sketch-title">{board.title}</div>
           {board.subtitle && <div className="sketch-sub">{board.subtitle}</div>}
           <div className="sketch-tools">
-            {!layout && <button className="icon" onClick={to3d} title="See it in 3D"><Cube /></button>}
-            <button className="icon" onClick={() => setTake(take + 1)} title="Draw it again"><Replay /></button>
-            <button className="icon" onClick={close} title="Close"><Close /></button>
+            {!layout && <button className="icon" onClick={to3d} title="See it in 3D" aria-label="See it in 3D"><Cube /></button>}
+            <button className="icon" onClick={() => setTake(take + 1)} title="Draw it again" aria-label="Draw it again"><Replay /></button>
+            <button className="icon" onClick={close} title="Close" aria-label="Close"><Close /></button>
           </div>
         </div>
         <svg className="sketch-art" width={width} height={height} viewBox={view} key={key}>
           {layout && <DiagramArt layout={layout} scale={scale} step={step} delays={inking?.[step]?.delays} onAsk={askItem} />}
-          {!layout && board.shapes.map((shape, i) =>
+          {/* What has not been said yet is there in pencil; each stroke is inked as it is spoken. */}
+          {!layout && (
+            <g className="sk-ghost" aria-hidden="true">
+              {shapes.map((shape, i) => (shape.step > step ? <Stroke key={`g${i}`} shape={shape} index={i} scale={scale} delay={-1} onAsk={ask} /> : null))}
+            </g>
+          )}
+          {!layout && shapes.map((shape, i) =>
             shape.step <= step ? (
               <Stroke key={i} shape={shape} index={i} scale={scale} delay={shape.step === step ? timing[step]?.delays.get(i) ?? 0 : -1} onAsk={ask} />
             ) : null,
@@ -212,10 +214,15 @@ function Stroke({ shape, index, scale, delay, onAsk }: { shape: SketchShape; ind
     const p = placeText(shape, scale);
     if (!p) return null;
     const eq = shape.kind === "equation";
+    // The accent is butter under the words (the way the website marks a word), so it reads on
+    // paper as well as with the lights off: the takeaway line, and any label set in amber.
+    const marked = eq || shape.color === "amber";
+    const small = ((shape as Seated).textSize ?? 3.2) / 3.2; // a name set smaller to fit its box
+    const seat = (shape as Seated).seat; // the middle of the box it was seated in
     return (
-      <g className={`sk-text ${eq ? "eq" : "ask"}`} onClick={eq ? undefined : () => onAsk(shape)}>
-        {eq && <path className="sk-swash" d={smooth([[p.x - 4, p.y - p.size * 0.1], [p.x + p.width * 0.5, p.y - p.size * 0.16], [p.x + p.width + 4, p.y - p.size * 0.12]])} style={{ ...t(0.35), strokeWidth: p.size * 0.36 }} pathLength={1} />}
-        <text x={p.x} y={p.y} style={{ ...t(), fontSize: p.size, fill: eq ? "var(--sk-amber)" : ink }}>{shape.text}</text>
+      <g className={`sk-text ${eq ? "eq" : "ask"} c-${shape.color} ${marked ? "marked" : ""}`} onClick={eq ? undefined : () => onAsk(shape)}>
+        {marked && <path className="sk-swash" d={smooth([[p.x + 2, p.y - p.size * 0.3], [p.x + p.width * 0.5, p.y - p.size * 0.36], [p.x + p.width * small - 2, p.y - p.size * 0.32]])} style={{ ...t(0.2), strokeWidth: p.size * small * 1.02 }} pathLength={1} />}
+        <text x={seat != null ? seat * scale : p.x} y={p.y} textAnchor={seat != null ? "middle" : undefined} style={{ ...t(), fontSize: p.size * small, fill: marked ? "var(--sk-amber-text)" : ink }}>{shape.text}</text>
       </g>
     );
   }
@@ -223,7 +230,7 @@ function Stroke({ shape, index, scale, delay, onAsk }: { shape: SketchShape; ind
   if (!drawn) return null;
   const dur = late ? undefined : `${Math.min(1.3, 0.45 + drawn.length / scale / 110).toFixed(2)}s`;
   return (
-    <g className="sk-shape">
+    <g className={`sk-shape c-${shape.color}`}>
       {shape.fill && drawn.closed && <path className="sk-fill" d={drawn.d} style={{ ...t(0.5), fill: ink }} />}
       <path className={`sk-line ${shape.dashed ? "dashed" : ""}`} d={drawn.d} pathLength={1} style={{ ...t(), animationDuration: dur, stroke: ink, strokeWidth: w }} />
       {drawn.head && <path className="sk-line" d={drawn.head} pathLength={1} style={{ ...t(0.45), stroke: ink, strokeWidth: w }} />}

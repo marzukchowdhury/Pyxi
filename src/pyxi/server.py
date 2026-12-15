@@ -32,6 +32,7 @@ from pyxi import (
 from pyxi.companion import browsersetup, pricecheck
 from pyxi.companion.brain import Brain
 from pyxi.config import PyxiSettings
+from pyxi.connectors import signin_page
 from pyxi.hub import Hub
 from pyxi.palace.tracker import PalaceTracker
 from pyxi.routines import Days
@@ -78,6 +79,7 @@ VOICE_KEYS = {
     "voice_language": "language",
     "captions": "captions",
     "listen_here": "listen_here",
+    "keep_listening": "keep_listening",
 }
 
 
@@ -129,10 +131,22 @@ def create_app(
         needs_code=lambda: not cloud.in_beta() and not cloud.had_own_key(),
     )
 
-    async def _tour_heard(text: str) -> bool:
+    async def _tour_hello(text: str) -> bool:
         return await onboarding.heard(tour, hub, text)
 
+    def _tour_question(text: str) -> str | None:
+        """Their question in the tour's "point me at something" step, with the note that
+        keeps its answer short. None: any other moment (and a scripted brain reads no notes)."""
+        return None if demo else tour.first_question(text)
+
+    async def _tour_heard(text: str) -> bool:
+        return await onboarding.spoken(tour, brain, hub, text, notes=not demo)
+
     brain.heard_hook = _tour_heard
+    # While the tour plays: no plans or warning card on top of it, and the page a sign-in ends
+    # on in the browser points back to it.
+    brain.account.touring = lambda: tour.active
+    signin_page.on_tour = lambda: tour.active
     # Signing in or out changes where every model call goes: the app starts the brain again.
     brain.account.restart = lambda: asyncio.get_running_loop().call_later(0.8, os._exit, RESTART)
     # Google asks a desktop client for its secret with the sign-in code: the one Pyxi ships.
@@ -475,9 +489,17 @@ def create_app(
     async def _connect(service: str) -> None:
         """Run the service's browser sign-in (it opens on this PC) and report back."""
         connector = getattr(brain.connectors, service)
+        # A connection beyond Google comes off the plan's taste first (pyxi/tastes.py): one
+        # connection, for 48 hours. Refused, no sign-in page opens. Google is never asked about.
+        if service != "google" and (line := await brain._integration_gate(connector, "connect")):
+            await hub.emit("connectors", connectors=brain.connectors.statuses(), message=line)
+            await hub.emit("notice", message=line)
+            return
         try:
             who = await asyncio.to_thread(connector.sign_in)
-            message = f"Connected {connector.name} as {who}."
+            # Google's name says Gmail only when the mailbox was granted (shown_name).
+            shown = getattr(connector, "shown_name", None)
+            message = f"Connected {shown() if callable(shown) else connector.name} as {who}."
         except Exception as exc:
             # Why, and what to press: never the sign-in library's own error (a cancelled
             # Google sign-in read "(access_denied) ..." and LinkedIn's printed its whole reply).
@@ -489,12 +511,14 @@ def create_app(
         await hub.emit("notice", message=message + again)
 
     async def _preview(msg: dict[str, Any]) -> None:
-        """Speak a sample line in a voice without changing the setting (the voice picker)."""
+        """Speak a sample line in a voice without changing the setting (the voice picker), or
+        the sentence the app gives as ``text``."""
         studio = brain.studio
         if studio is None:
             return
         engine, voice = str(msg.get("engine", "kokoro")), str(msg.get("voice", ""))
-        speech = await studio.preview(engine, voice, msg.get("speed"))
+        text = msg.get("text") if isinstance(msg.get("text"), str) else None
+        speech = await studio.preview(engine, voice, msg.get("speed"), text)
         await hub.emit(
             "voice_preview",
             engine=engine,
@@ -562,16 +586,28 @@ def create_app(
                 log.exception("the first-run tour failed")
                 tour.finish("failed")
                 await hub.emit("onboarding", event="ended", how="failed")
-        elif kind == "text" and msg.get("text", "").strip() and await _tour_heard(msg["text"]):
+        elif kind == "text" and msg.get("text", "").strip() and await _tour_hello(msg["text"]):
             pass  # typed instead of spoken, in the tour's "say hello" step
         elif kind == "text" and msg.get("text", "").strip():
             # A picture dropped or pasted into the chat box comes with the words.
             from pyxi.companion import photomodel
 
             picture, problem = await photomodel.from_chat(msg.get("picture"))
-            brain._spawn(
-                brain.turn(msg["text"].strip(), picture=picture, picture_problem=problem)
-            )
+            words = msg["text"].strip()
+            # Typed instead of spoken, in the tour's "point me at something" step.
+            if (asked := _tour_question(words)) is not None:
+                brain._spawn(
+                    onboarding.first_turn(
+                        brain, asked, words, picture=picture, picture_problem=problem
+                    )
+                )
+            else:
+                brain._spawn(
+                    brain.turn(words, picture=picture, picture_problem=problem)
+                )
+        elif kind == "own_tab" and msg.get("job_id"):
+            # "Do it in my browser" on the card of a job a site turned Scout away from.
+            brain._spawn(brain.in_own_tab(str(msg["job_id"])))
         elif kind == "retry" and msg.get("job_id"):
             # Try again on a failure card: the brain runs what that card stands for, once.
             brain._spawn(brain.retry(str(msg["job_id"])))
@@ -727,8 +763,18 @@ def create_app(
             # The Routines tab's own form: what, which days, what time (or every N minutes).
             days = [d for d in msg.get("days") or [] if d in ROUTINE_DAYS] or ["every day"]
             every = msg.get("every_minutes")
+            # One more routine of theirs: the plan is asked first (pyxi/tastes.py). Refused,
+            # nothing is saved and they read the server's sentence.
+            from pyxi.routines import new_id
+
+            rid = new_id()
+            if line := await brain.routine_claim(rid, str(msg["task"])):
+                await hub.emit("routines", routines=brain.routines.public())
+                await hub.emit("notice", message=line)
+                return
             brain.routines.add(
                 str(msg["task"]),
+                id=rid,
                 days=days,
                 time=None if every else str(msg.get("time") or "09:00"),
                 every_minutes=int(every) if every else None,
@@ -745,11 +791,7 @@ def create_app(
         elif kind == "routine_run" and msg.get("id"):
             r = next((r for r in brain.routines.items if r.id == msg["id"]), None)
             if r is not None and r.kind == "turn":
-                brain._spawn(
-                    brain.turn(
-                        f"(Routine: {r.task})", shown=f"Routine: {r.task[:80]}", synthetic=True
-                    )
-                )
+                brain._spawn(brain.run_routine_now(r))  # a run like any other: asked, then run
         elif kind == "connectors":
             await hub.emit("connectors", connectors=brain.connectors.statuses())
         elif kind == "connect" and msg.get("id") in _can_sign_in():

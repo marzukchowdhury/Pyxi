@@ -35,6 +35,7 @@ import re
 import time
 from pathlib import Path
 
+from pyxi import cloud
 from pyxi.config import VoiceConfig
 
 log = logging.getLogger(__name__)
@@ -199,6 +200,21 @@ def hotwords(hints: list[str] | None) -> str:
     return out
 
 
+def _reasoning(model: str) -> dict[str, object]:
+    """Listening needs no thinking. Gemini up to 3.1 can turn it off; the later ones refuse a
+    request without any, so they get the least there is."""
+    if re.search(r"gemini-(?:[12](?:\.\d)?|3(?:\.[01])?)(?:-|$)", model):
+        return {"enabled": False}
+    return {"effort": "minimal"}
+
+
+_SAFETY_BLOCK = re.compile(r"(?i)\bSAFETY\b|content_filter|PROHIBITED_CONTENT|blocked due to safety|BLOCKLIST|SPII")
+
+
+class Blocked(RuntimeError):
+    """The model's safety filter turned the request back."""
+
+
 class CloudEars:
     """Speech to text with a model that listens (Gemini on OpenRouter). In the beta, the beta
     server stands in for OpenRouter, so testers need no key and it counts against their
@@ -218,9 +234,11 @@ class CloudEars:
         )
         if language not in ("bn", "auto"):
             names = hotwords(hints)
+            # No Bengali here: told how Pyxi is written in Bengali, a stronger model wrote
+            # Bengali for English it could not make out (4 December).
             return (
-                f"{who}. Transcribe exactly what they say, word for word, in the language they "
-                "speak. They may say the names of programs, sites and people. This list is "
+                "Someone is talking to Pyxi, an assistant on their computer. Transcribe exactly "
+                "what they say, word for word, in the language they speak. They may say the names of programs, sites and people. This list is "
                 "only for spelling: when a word they say sounds like a word in it, spell that "
                 f"word as it is here, and never add a word they did not say: {names}. 'Pyxi' is "
                 "only the assistant's name, said to call it: a thing they ask for is never 'a "
@@ -247,15 +265,31 @@ class CloudEars:
         )
 
     async def transcribe(self, samples, language: str, hints: list[str] | None = None) -> str:
-        import httpx
+        """What they said. A request the model's safety filter turns back is asked again once
+        without the names from their screen (window titles: a video's or a post's title can
+        carry words the filter stops on), before the PC takes over.
 
+        Live, 6 December: "HTTP 403: Gemini blocked the request: SAFETY" on a question about
+        a football sheet; the PC's model then heard "I want the correct stats" as "I won the
+        correct stats". The words spoken were harmless: what else went with them was not."""
         samples = samples[: MAX_CLOUD_SECONDS * 16000]
         audio = base64.b64encode(await asyncio.to_thread(_wav, samples)).decode()
+        try:
+            return await self._ask(samples, audio, language, hints)
+        except Blocked:
+            if not hints:
+                raise
+            log.warning("cloud listening: the safety filter turned it back; asked again without the names on screen")
+            return await self._ask(samples, audio, language, None)
+
+    async def _ask(self, samples, audio: str, language: str, hints: list[str] | None) -> str:
+        import httpx
+
         body = {
             "model": self.model,
             "temperature": 0,
             "max_tokens": 600,
-            "reasoning": {"enabled": False},
+            "reasoning": _reasoning(self.model),
             "messages": [
                 {
                     "role": "user",
@@ -274,18 +308,27 @@ class CloudEars:
             r = await client.post(
                 base + "/chat/completions",
                 json=body,
-                headers={"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}"},
+                headers={
+                    "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}",
+                    **(cloud.headers() if cloud.in_beta() else {}),
+                },
             )
         if r.status_code >= 400:
             try:
                 detail = r.json().get("error", {}).get("message", "")
             except (ValueError, AttributeError):
                 detail = r.text
-            raise RuntimeError(f"HTTP {r.status_code}: {str(detail)[:160]}")
+            cls = Blocked if _SAFETY_BLOCK.search(str(detail)) else RuntimeError
+            raise cls(f"HTTP {r.status_code}: {str(detail)[:160]}")
         data = r.json()
         if cost := (data.get("usage") or {}).get("cost"):
             log.info("cloud transcription: %.1fs of audio, $%.5f", len(samples) / 16000, cost)
-        text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        choice = (data.get("choices") or [{}])[0]
+        text = (choice.get("message") or {}).get("content") or ""
+        # Stopped by the filter partway, with a 200: the same as turned back.
+        stop = f"{choice.get('finish_reason') or ''} {choice.get('native_finish_reason') or ''}"
+        if not text.strip() and _SAFETY_BLOCK.search(stop):
+            raise Blocked(f"stopped: {stop.strip()}")
         return _tidy(text)
 
 
@@ -485,7 +528,7 @@ class Transcriber:
             text, _ = await self._local(self.config.stt_bengali_model, samples, "bn")
             return text
         raise RuntimeError(
-            "Bengali listening needs the internet (the Pyxi beta or an OpenRouter key), or "
+            "Bengali listening needs the internet (signed in to Pyxi, or an OpenRouter key), or "
             "`pyxi setup-voice --bengali` for offline Bengali."
             + (f" ({problem})" if problem else "")
         )

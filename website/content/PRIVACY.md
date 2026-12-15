@@ -1,6 +1,6 @@
 # Pyxi privacy policy
 
-*Draft, last updated 27 November 2026. It describes how the software works today. It isn't legal advice: have a lawyer review it before the public launch.*
+*Last updated 1 December 2026. It describes how the software works today.*
 
 Pyxi is a desktop assistant that can see your screen, read the files you point it at and work in the accounts you connect, so privacy is the core of the product, not a footnote. This page says plainly what Pyxi looks at, what leaves your computer, what is kept, and how to delete it.
 
@@ -15,6 +15,7 @@ Pyxi is a desktop assistant that can see your screen, read the files you point i
 - What you ask, plus the screenshot, on-screen text and the parts of files or emails it needs to answer, goes to an AI model to work out the reply. **We don't sell it, and we don't use it to train models.**
 - Your history stays **on your computer**. Conversations are deleted after 30 days; Memory Palace history after 72 hours.
 - What you say to Pyxi is sent to a cloud model to be turned into text, because it mishears far less than a model that fits on a PC. **Neither Pyxi nor Pyxi's server keeps the sound**; the model provider processes it under its own terms (see below). You can keep your voice on your computer instead: Voice panel, "Turn my speech into text on this PC only". Then nothing you say is sent. Offline, your computer listens by itself. Meeting recordings are always turned into text on your computer.
+- Pyxi speaks with one of Google's voices while you are signed in. **Only the words of each line it says aloud are sent to be spoken.** Choose a voice under "On this PC" in the Voice panel and nothing is sent for that. Offline, the voice on your PC speaks by itself.
 - Pyxi listens to what your computer plays (meeting notes, live captions) **only while you have asked it to**, with a sign and a Stop button on screen the whole time. **The sound is never saved and never leaves your computer**; it is turned into text on your computer.
 - Pyxi uses your mouse and keyboard **only after you press Allow**. Anything that sends, books, buys, deletes or posts asks again. Pyxi never types passwords, card numbers or government ID numbers, and **never pays for anything**.
 
@@ -61,6 +62,8 @@ Your computer's sound can be heard this way even while the speakers are muted, s
 
 **Searching your files is off until you allow it.** The first time Pyxi wants to look, it asks with a card, and you can switch "Let Pyxi search my files" on or off in Settings. It only looks inside the folders you allow (Documents, Desktop, Downloads and Pictures to start with), using the Windows Search index or a quick look through those folders.
 
+**The file you have open.** When you ask about a document that is open in an app on your screen, Pyxi finds the file behind that window or tab by its exact name, whether or not searching your files is switched on: it looks in Windows' list of recently opened files and in your Desktop, Documents and Downloads folders, and asks Windows Search for a file with exactly that name, and it looks for nothing else.
+
 **Files you hand to a teammate** are read on your computer. What happens next depends on the job:
 
 | Teammate | What it does with the file | Sent to the AI model? |
@@ -78,15 +81,19 @@ Results are saved as new files beside the original, or in `Documents\Pyxi`. Orig
 
 **A document open in Excel, Word or PowerPoint.** When you ask for a change to the workbook, document or deck you have open in the app, Ledger makes it right there, through the app itself, instead of with your mouse. The same outline as for a file goes to the AI model, and nothing else: no copy is made, nothing new is stored, and Pyxi never saves, closes or deletes the document. You save it, or not. Before a change would replace or remove more than a few filled cells, a card asks you first. Word and PowerPoint can undo these changes with Ctrl+Z; Excel usually cannot, so the card says so.
 
+**Commands on your PC.** When you ask something a command can answer or do ("what's filling my disk", "why does my Wi-Fi drop", "run my script"), Pyxi can run one PowerShell, cmd or Python command, only after you press Allow on a card that shows it. What the command prints goes to the AI model so Pyxi can tell you what it means, with keys and tokens taken out. The command, where it ran and the end of what it printed are kept in the Activity tab on your computer for 30 days. A command that runs long finishes in the background, and its result is kept in this conversation's history so you can ask about it.
+
 **LibreOffice (optional).** For exact Office layouts and old .doc, .xls and .ppt files, Pyxi can download LibreOffice from The Document Foundation, after a card asks you first. It's installed in Pyxi's own folder and changes nothing else on your PC.
 
 ## Your email and accounts
 
-Connecting an account is optional. Until you connect one, Pyxi can't see it. You can connect Gmail, Google Calendar, Google Docs, Google Sheets, Discord and LinkedIn. Google and LinkedIn sign you in on their own websites; Pyxi never sees your password.
+Connecting an account is optional. Until you connect one, Pyxi can't see it. You can connect Google Calendar, Google Docs, Google Sheets, Google Slides, Discord and LinkedIn. Google and LinkedIn sign you in on their own websites; Pyxi never sees your password.
 
-**What Pyxi asks Google for:** reading, drafting and sending email (Gmail); your calendar events; your Docs and Sheets; the Drive files Pyxi creates or you open with it; and the names of your Drive files, so you can say "my sales sheet".
+**What Pyxi asks Google for:** your email address, so it knows which account is connected; the events on calendars you own, to show what's coming up and add events you ask for (never calendars others share with you); your Google Docs, Sheets and Slides, to read and edit the ones you ask about; and the Drive files Pyxi creates or you open with it.
 
-**What reads your mail, and why:**
+**Email today.** Pyxi does not ask Google for access to your Gmail mailbox, unless you are one of a small number of testers we have invited by email. If you are, Google's own screen lists Gmail when you connect, and you can leave it unticked. For everyone else: When you ask for something with your email, Pyxi does it in a Gmail tab of your own browser, through the Pyxi browser extension, if you have added it: it reads the page that is open and clicks and types the way you would, and it asks before anything is sent.
+
+**Mailbox access, later.** Some features need to read the mailbox itself, and are available only where Pyxi has been given Gmail access. Where it has, this is what reads your mail, and why:
 
 - **Atlas** finds airline and hotel confirmations to build your trips. It reads them on your computer; only a confirmation it can't read is sent to the AI model.
 - **Penny** and the money features read receipts, billing and order emails to total your spending, find subscriptions and catch return deadlines. This is all worked out on your computer, with no AI model.
@@ -95,9 +102,25 @@ Connecting an account is optional. Until you connect one, Pyxi can't see it. You
 
 Pyxi never sends an email, posts, messages, invites someone or cancels anything without showing you an approval card first.
 
-**Google user data.** Pyxi's use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We use Google data only to do what you ask Pyxi to do. We don't sell it, use it for advertising or use it to train models, and it isn't stored on our servers.
+**Google user data.** Pyxi's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. The use of raw or derived user data received from Google Workspace APIs adheres to the Google User Data Policy, including the Limited Use requirements. In detail:
+
+- **What is accessed:** only what is listed above, and only the parts a request needs: the events in the days you ask about, the document, sheet or deck you ask Pyxi to read or change.
+- **How it is used:** only to do what you asked (answer about it, change it, add the event) and to show you the result. Never for advertising, credit or lending decisions, or anything else, and no person at Pyxi reads it.
+- **AI models:** to answer you, the parts a request needs go to the AI model working on it (Anthropic's Claude, through OpenRouter), and when Pyxi speaks its reply aloud with a Google voice, that reply goes to Google's Gemini to be spoken. Raw or derived Google Workspace data is never used to develop, improve or train AI or machine-learning models, Pyxi's or anyone else's, and it is not sent to any AI service that uses it for training.
+- **Who it is shared with:** no one else. It is never sold, and never given to advertisers, data brokers or other third parties. Pyxi's server passes a request on to the AI model and keeps none of it.
+- **How it is protected:** everything goes over encrypted connections (HTTPS). Your Google sign-in stays on your computer, encrypted with Windows' own data protection (DPAPI). Pyxi's server stores no Google data.
+- **How long it is kept, and deleting it:** Google data is kept only on your computer: in your conversations (deleted after 30 days), in the activity log (30 days), and as the copy of a Google Sheet Pyxi last read to answer a question (replaced at the next read). "Wipe everything" in Settings deletes the conversations and the sheet copies at once; the activity log, a record of what Pyxi did for you, is deleted after 30 days. Disconnecting Google in Settings deletes the sign-in from your computer and asks Google to withdraw Pyxi's access; you can also remove Pyxi at any time from your Google account's list of connected apps (myaccount.google.com, Security, Your connections to third-party apps).
 
 **Sign-in tokens** for connected accounts, and your Pyxi sign-in, are stored on your computer, encrypted with Windows' own data protection (DPAPI), so they can't be used if the files are copied to another PC or Windows account.
+
+## The Pyxi browser extension
+
+If you add "Pyxi in your browser" to Chrome, Edge or Firefox and pair it with Pyxi, it lets the Pyxi app on your computer read and work in the tabs you allow. It reads a tab only on a site you let it into: by clicking its icon in that tab, or by choosing "Always allow on this site" or "Every site".
+
+- **What it reads:** the page's address and title, its visible text, and the buttons, links and fields on it, with the text in ordinary fields. It never reads or types into password, card, bank or ID number fields.
+- **Where it goes:** only to the Pyxi app on the same computer, over a connection to 127.0.0.1. The extension itself sends nothing to us or to anyone else. The Pyxi app then uses it like anything else on your screen: to answer your request it sends what it needs to the AI model, as described below.
+- **What it keeps:** only its pairing key and port number, in the browser's own extension storage. It has no access to your cookies, history, downloads or bookmarks.
+- We don't sell this data, and we use it only to do what you asked.
 
 ## What leaves your computer
 
@@ -111,18 +134,25 @@ Pyxi never sends an email, posts, messages, invites someone or cancels anything 
 | Pages a teammate opens | Those websites, in a browser on your computer | To do the research, booking or form you asked for |
 | Emails, calendar events, documents and posts you ask Pyxi to send or change | Google, Discord or LinkedIn, only for accounts you connected | To do the errand, after an approval card |
 | Bookings and forms | The website you're booking with or filling in, with the details you saved | To make the booking. You approve the final step; you pay yourself |
-| Optional premium voices | ElevenLabs or Google, only if you add your own key | To speak with that voice |
+| The words Pyxi says aloud | Google's Gemini speech model, through Pyxi's server and OpenRouter, while you are signed in to Pyxi and have not chosen a voice on your PC. ElevenLabs or Google directly, if you added your own key for one and chose its voice | To speak in that voice: the words of each line Pyxi says aloud are sent, and nothing else. Choose a voice under "On this PC" in the Voice panel and nothing is sent to be spoken. Offline, or signed out, the voice on your PC speaks and sends nothing |
 | Update checks | GitHub | Pyxi checks for a new version when it starts and every four hours, and downloads updates from GitHub |
 | Voice and speech models | GitHub and Hugging Face | Downloaded once, the first time they're needed |
 
-**AI providers.** OpenRouter passes your request to the model provider: Anthropic's Claude for answers and teammates, and Google's Gemini for turning speech into text. They process it to produce the answer, under their own terms and privacy policies ([OpenRouter](https://openrouter.ai/privacy), [Anthropic](https://www.anthropic.com/legal/privacy), [Google](https://policies.google.com/privacy)). **[Before launch: confirm and state the data-retention and training settings on your OpenRouter account.]** In local mode (Ollama), nothing goes to any AI provider.
+**AI providers.** OpenRouter passes your request to the model provider: Anthropic's Claude for answers and teammates, and Google's Gemini for turning speech into text and for speaking Pyxi's lines aloud. They process it to produce the answer, under their own terms and privacy policies ([OpenRouter](https://openrouter.ai/privacy), [Anthropic](https://www.anthropic.com/legal/privacy), [Google](https://policies.google.com/privacy)). We don't keep your requests or the answers ourselves; what those providers keep, and for how long, is set by their policies. In local mode (Ollama), nothing goes to any AI provider.
 
 **Pyxi's server** forwards your requests to OpenRouter with our key, so you don't need one. It **doesn't store what you ask, what's on your screen, or your voice**. It keeps only:
 
-- a scrambled (hashed) form of each device's Pyxi token, with the date it was made and either the invite code you used or which account it belongs to;
+- a scrambled (hashed) form of each device's Pyxi token, with the date it was made, the last day it was used, and either the invite code you used or which account it belongs to. A device that hasn't been used for 90 days is signed out and this is deleted;
+- a count of how many accounts have started a free trial from one computer, so that a trial is free once. To keep that count, Pyxi sends a scrambled (hashed) form of your computer's own ID when you sign in. The ID itself never leaves your computer, and the scrambled form can't be turned back into it;
 - how many devices have used each invite code;
 - what each device spent each day (kept 3 days), what your account spent during its trial and in each month (months kept about 40 days), and what the whole service spent each month (kept about 40 days), to enforce the allowance;
-- if you sign in with Google: your Google account's ID and email address, when the account was made, when its trial ends, your plan and its status, when the paid period ends, and Stripe's customer and subscription IDs. It never keeps the Google sign-in itself, and never card details: you type those on Stripe's own page, and Stripe keeps them. When you choose a plan, your email address is given to Stripe so it can take the payment and send receipts.
+- if you sign in with Google: your Google account's ID and email address, when the account was made, when its trial ends, your plan and its status, when the paid period ends, and Stripe's customer and subscription IDs. It never keeps the Google sign-in itself, and never card details: you type those on Stripe's own page, and Stripe keeps them. When you choose a plan, your email address is given to Stripe so it can take the payment and send receipts;
+- what you have used of each one-time taste: how many 3D models Pyxi has built for you, how many times your routine has run, and when your integration beyond Google was first used. For the routine and the integration we keep a short scrambled code that stands for which one it was, never its name or what it does. This stays with your account, and stays after your account is erased, so that a taste cannot be had twice;
+- a few dates, so we can count how many people get how far: the day of your first request and of the first later day you came back, the day you first used each taste and first reached each limit, the day you first opened the payment page, and the day your first plan started and which plan it was. Dates only, never what you asked. They are deleted when your account is erased;
+- for a few people we have invited by email: a scrambled (hashed) form of that email address, marking that it may connect Gmail or has a larger allowance. Not the address itself;
+- short-lived counters, each gone within minutes or an hour: how many times one address tried to sign in or open a payment page in an hour, how many requests one device made in a minute, and that Stripe was asked about a subscription.
+
+Each request also says which version of Pyxi sent it, so that a version with a serious problem can be told to update. When something needs our attention, such as a refund, a disputed payment or the service running low, the server sends us a short notice through a notification service; it never contains your name, your email address or anything you asked.
 
 It sends OpenRouter an anonymous per-user ID, not your name or email, so abuse can be spotted. The server runs on Vercel and keeps its data in Upstash. Like any web host, they may keep standard technical logs, such as IP addresses and times, under their own policies.
 
@@ -137,9 +167,11 @@ Everything lives in `%APPDATA%\Pyxi\.pyxi`:
 - short notes on how apps and websites work ("the PivotTable button is on the Insert tab"), which Pyxi writes after doing a task in one so the next task there is quicker. At most six per app or site, in `learned.json`. They are about the app, not about you: what you typed, your files, names and numbers are kept out. "Wipe everything" clears them, and you can open or delete the file yourself;
 - the email addresses you confirmed on the "is this the address you meant?" card, so Pyxi doesn't ask about the same one twice. Only the addresses (at most 500), in `confirmed_addresses.json`; nothing about what was sent. "Wipe everything" clears them, and you can open or delete the file yourself;
 - teammates' task records, flashcard decks and budgets;
-- the booking details you saved (name, email, phone, date of birth, city and preferences). Health card, passport and other ID numbers are never saved;
+- a copy of each Google Sheet that Pyxi read to answer a question about it, in the `sheet-reads` folder, replaced the next time that sheet is read; you can delete the folder yourself;
+- the booking details you saved (name, email, phone, date of birth, city, postal code and preferences). Health card, passport and other ID numbers are never saved;
 - what you told Pyxi in the welcome tour, the first time it ran. Every answer is optional, and none of it is sent to us or to any server to be stored:
   - your name, email and date of birth go into the booking details above (`profile.json`), so forms and bookings you ask for can use them;
+  - your postal code, if you give one, is kept with them on this PC. It is the one booking detail that goes along with your requests to the AI model, and only so its answers fit where you are: "near me" then means your own area, for places, shops, weather and delivery. Pyxi does not use it to follow where you go, and it is not sent to us to be stored. You can change or clear it in Settings, Booking details, and "Delete what I told the tour" removes it;
   - what to call you, a few things you like and what you mostly use the PC for are kept as three memories ("Call them Sam."), with the other things Pyxi remembers. Like every memory, they go along with your requests to the AI model, so its answers fit you;
   - a small marker, `onboarding.json`, records that the tour was shown, how it ended, and which booking details it filled in (their names, never their values);
 - your settings, including which folders Pyxi may search, and how you like captions shown (text size, top or bottom, original shown too), in `listen.json`. No words from captions and no sound are kept;
@@ -149,7 +181,7 @@ Files Pyxi makes for you go to `Documents\Pyxi`, or beside the file they came fr
 
 ## Using your mouse and keyboard
 
-Pyxi controls your mouse and keyboard only after you press **Allow** on its request card, once or "always". An "always" grant expires after 30 days, and Settings lists every grant so you can revoke it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> (also in the tray and Settings) stops everything at once: every teammate, the mouse and keyboard, and anything waiting to go out. Moving the mouse or pressing <kbd>Esc</kbd> stops it instantly. Sending, paying, booking, buying, deleting, posting, signing in or out, and closing tabs or apps always ask again. Pyxi never types into password fields, never types card numbers or government ID numbers, and never completes a payment: when a booking reaches payment, Pyxi hands the browser window to you.
+Pyxi controls your mouse and keyboard only after you press **Allow** on its request card, once or "always". The one exception is a single everyday key press that only changes what you are looking at, when you ask for it (zoom, scroll, back, full screen, where a window sits); a key that changes your work (save, paste, undo) asks first, and no key is pressed in an app you keep private. An "always" grant expires after 30 days, and Settings lists every grant so you can revoke it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> (also in the tray and Settings) stops everything at once: every teammate, the mouse and keyboard, and anything waiting to go out. Moving the mouse or pressing <kbd>Esc</kbd> stops it instantly. Sending, paying, booking, buying, deleting, posting, signing in or out, and closing tabs or apps always ask again. Pyxi never types into password fields, never types card numbers or government ID numbers, and never completes a payment: when a booking reaches payment, Pyxi hands the browser window to you.
 
 ## Your choices
 
@@ -157,11 +189,15 @@ Pyxi controls your mouse and keyboard only after you press **Allow** on its requ
 - **Delete it:**
   - "Wipe everything" in the Memory tab forgets every memory (what you told the welcome tour included), the Memory Palace, the conversations with their screenshots, and your booking details. It asks first.
   - "Forget …" removes a memory.
-  - "Delete what I told the tour" in Settings removes the tour's three memories and the booking details it filled in. You can also change or clear any booking detail in Settings, Booking details.
+  - "Delete what I told the tour" in Settings removes the tour's three memories and the booking details it filled in, your postal code among them. You can also change or clear any booking detail in Settings, Booking details.
   - Disconnect an account in Settings to remove its tokens.
   - Turn off "Let Pyxi search my files" in Settings.
   - Uninstalling Pyxi and deleting `%APPDATA%\Pyxi` removes everything.
-- **Beta data:** email **[contact email]** to have your beta token and spend totals deleted.
+- **Your account on our server:** email **[contact email]** from the address on your account and we will delete it: your email address, your Google account's ID, your plan and its history, the dates we keep for counting, and your Stripe customer and subscription IDs. Cancel your subscription first, or tell us to. We do this within 30 days. Two things stay, with no email address in them: a record that this Google account has had its trial, and what it has used of each one-time taste, so that deleting an account is not a way to start another trial or to have a taste twice. Payment records stay with Stripe for as long as tax and accounting law requires.
+- **A copy, or a correction:** email the same address to ask what we hold about you, or to have it corrected. Wherever you live, you can ask; in many places (Canada, the EU and UK, California and others) the law gives you these rights, and the right to complain to your privacy regulator.
+- **How long we keep it:** an account is kept while it is open and until you ask us to delete it. The spending totals are kept about 40 days. Nothing you ask Pyxi, and nothing from your screen, is kept on our server at all.
+- **Where it is:** our server and its database are run by Vercel and Upstash, and your requests are processed by the AI providers named above. Their servers may be in the United States or other countries, so your information can leave the country you live in.
+- **Age:** Pyxi is for people aged 16 and over. Don't use it if you are younger.
 
 ## This website
 

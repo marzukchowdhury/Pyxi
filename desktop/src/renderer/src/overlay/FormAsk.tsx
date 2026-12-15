@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 import type { FormField } from "../shared/protocol";
 import { trusted } from "../shared/trusted";
+import { CardTab } from "./cardKit";
 import { type Answers, answered, changes, firstOpen, pick, progress, sections, start } from "./formAnswers";
 
 const FROM: Record<string, string> = { saved: "from your saved details", form: "already in the form", said: "what you told Pyxi" };
@@ -17,7 +18,7 @@ export function FormAsk({ id, agent, question, fields, onAnswer }: { id: string;
   const changed = changes(fields, answers);
   return (
     <>
-      <div className="req-title">{agent} needs your answers</div>
+      <CardTab label={`${agent} needs your answers`} />
       <div className="req-action">{question}</div>
       <div className="form-note">Type what applies and leave the rest empty. Nothing is written until you press Fill it in.</div>
       <div className="form-body">

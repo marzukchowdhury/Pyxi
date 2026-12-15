@@ -80,6 +80,10 @@ STAY_ON_DISK = {
     "comtypes",
     "certifi",
     "python-docx",
+    # Opens its blank deck and its notes templates by path. Zipped, every new deck failed in
+    # the installed app with "That file won't open" (live, 1 December, in the recording for
+    # Google's review of the Slides permission), though it passed every test from source.
+    "python-pptx",
     "pycparser",
 }
 NATIVE = {".pyd", ".dll", ".exe", ".so"}
@@ -97,10 +101,20 @@ def base_python() -> Path:
 # ---------------------------------------------------------------- 1. the full, pip-built Python
 
 
+def _writable_then(func, path, _exc) -> None:
+    """Windows won't remove a file or folder marked read-only (a package left
+    Include\\greenlet that way, and a full build stopped at "Access is denied" twice).
+    Clear the mark and do it again."""
+    import stat
+
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    func(path)
+
+
 def copy_python() -> None:
     src = base_python()
     if FULL.exists():
-        shutil.rmtree(FULL)
+        shutil.rmtree(FULL, onexc=_writable_then)
     FULL.mkdir(parents=True)
     for f in src.glob("*"):
         if f.is_file() and f.suffix.lower() in (".exe", ".dll") and f.name.lower() != "pythonw.exe":
@@ -481,6 +495,10 @@ zoneinfo.ZoneInfo("Europe/London")
 import pyxi.screen.ocr  # Windows OCR: how cue cards find the quoted words to underline
 assert pyxi.screen.ocr.available(), "Windows OCR doesn't load in the bundle"
 md.version("pydantic"), md.version("langgraph"), md.version("anthropic")
+# The office libraries open their own blank files: importing is not proof, making one is.
+import io, docx, openpyxl, pptx
+blank = pptx.Presentation(); blank.slides.add_slide(blank.slide_layouts[0]).notes_slide; blank.save(io.BytesIO())
+docx.Document().save(io.BytesIO()); openpyxl.Workbook().save(io.BytesIO())
 here = Path(sys.executable).parent
 tops = {n.split("/")[0].removesuffix(".pyc") for n in zipfile.ZipFile(here / "python-packages.zip").namelist()}
 bad = []

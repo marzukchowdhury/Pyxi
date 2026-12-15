@@ -74,6 +74,58 @@ export interface AnswerCard {
   ok: boolean;
 }
 
+/** Something to get at a place: a dish, with its price and why. */
+export interface PlacePick {
+  name: string;
+  price?: string;
+  amount?: number;
+  why?: string;
+  photo?: string;
+  from?: "menu" | "reviews";
+}
+
+/** A place on the places card. Only `id` and `name` are sure to be there. */
+export interface Place {
+  id: string;
+  name: string;
+  kind?: string;
+  rating?: number;
+  reviews?: number;
+  price?: string;
+  open?: { now: boolean; until?: string; opens?: string };
+  distance?: string;
+  address?: string;
+  phone?: string;
+  /** An image URL or data URL. */
+  photo?: string;
+  maps_url?: string;
+  menu_url?: string;
+  site_url?: string;
+  /** The top pick (at most one). */
+  focus?: boolean;
+  /** Words on screen this place is at (its name in an open map's list), to tie the card to. */
+  quote?: string;
+  picks?: PlacePick[];
+  /** Which spoken sentence reveals it (0-based), like the note card's points. */
+  step?: number;
+  /** Optional, not sent today: where `quote` was found on screen (physical px), so the overlay
+   * can tie the ticket to it. The overlay cannot find words on screen by itself. */
+  rect?: Rect | null;
+}
+
+/** The places card: where to go and what to get there (overlay/PlacesCard.tsx). */
+export interface PlacesCard {
+  id: string;
+  title: string;
+  subtitle?: string;
+  budget?: { amount: number; currency: string; per?: "person" | "total" };
+  /** 1 to 5, best first. */
+  places: Place[];
+  sources?: { name: string; url: string }[];
+  /** Optional, not sent today: the emptiest spot for the card (physical px), as on a note card. */
+  place?: [number, number] | null;
+}
+
 export type Shape =
   | "box" | "sphere" | "cylinder" | "cone" | "torus" | "capsule" | "card" | "chip" | "screen"
   | "server" | "user" | "database" | "cloud";
@@ -243,7 +295,7 @@ export interface Sketchboard {
   diagram?: DiagramSpec | null;
 }
 
-export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop";
+export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop" | "bars";
 export interface DiagramItem {
   id: string;
   label: string;
@@ -256,6 +308,8 @@ export interface DiagramItem {
   /** comparison on two axes: 0 to 100, x left to right and y bottom to top */
   x?: number | null;
   y?: number | null;
+  /** bars: how tall (0 or more); `when` is the figure as it reads over the bar */
+  value?: number | null;
 }
 export interface DiagramLink {
   from: string;
@@ -378,16 +432,24 @@ export interface VoiceInfo {
 }
 
 export interface VoicePublic {
+  /** The engine and voice that speak now: theirs if they picked one, else the one Pyxi starts
+   * with (one of Google's voices when signed in, the voice on this PC when not). */
   engine: "kokoro" | "elevenlabs" | "gemini";
   voice: string;
+  /** True once they picked a voice themselves (an older brain does not say). */
+  chosen?: boolean;
   speed: number;
   language: string;
   captions: boolean;
   /** Speech is turned into text on this PC only (less accurate; nothing of the voice is sent). */
   listen_here?: boolean;
+  /** After a spoken answer the microphone stays open a few seconds for a follow-up. */
+  keep_listening?: boolean;
   available: Record<"kokoro" | "elevenlabs" | "gemini", boolean> & { bengali?: boolean };
   /** Whether a key of theirs is kept on this PC for each cloud voice. Never the key itself. */
   own_keys?: Partial<Record<"elevenlabs" | "gemini", boolean>>;
+  /** A cloud voice that comes with Pyxi on this PC: no key of their own is needed. */
+  included?: Partial<Record<"elevenlabs" | "gemini", boolean>>;
   languages: Record<string, string>;
   error: string | null;
 }
@@ -444,7 +506,7 @@ export interface Hello {
 }
 
 /**
- * The Pyxi account: sign in with Google, a 3-day trial, then a plan (pyxi/account.py; the
+ * The Pyxi account: sign in with Google, a 7-day trial, then a plan (pyxi/account.py; the
  * server's side is the contract in .pyxi/ACCOUNTS-CONTRACT.md). The brain keeps it and sends
  * the whole of it in one event, `account`. It never holds a token of any kind.
  */
@@ -478,6 +540,57 @@ export interface AccountState {
   /** The plan they pressed on the website's pricing page before downloading, until they have a
    * paid plan. It arrives at the end of the Google sign-in (pyxi/account_signin.py). */
   picked?: { plan: PaidPlan; yearly: boolean } | null;
+  /** What the plan may use (the server's `account.features`, cloud/lib/tastes.ts), passed on as
+   * it came. Missing (an older server or brain) means everything is allowed; so does an entry
+   * that is missing or not understood. Read it through shared/features.ts, never directly. */
+  features?: Features | null;
+}
+
+/** The three things Pro and Max add. The trial and Starter get one taste of each. (Google's
+ * voices were once a fourth. They come with every plan now: a server may still send a
+ * `cloud_voice` entry, and the app does not read it.) */
+export type FeatureId = "models_3d" | "routines" | "integrations";
+export type FeatureAccess =
+  | { access: "yes" }
+  | {
+      access: "taste";
+      /** What is left of the taste, in `unit`. */
+      left: number;
+      of: number;
+      unit: "builds" | "runs" | "hours";
+      /** Routines and integrations: true once the one routine or connection has been chosen. */
+      bound?: boolean;
+      /** Integrations: when the 48 hours are up (null until the first use starts them). */
+      ends_at?: string | null;
+    }
+  | { access: "no"; why: "taste_used" | "no_plan"; message: string };
+/** Keyed by feature. A server may name features this app does not know: they are ignored. */
+export type Features = Partial<Record<FeatureId, FeatureAccess>> & Record<string, unknown>;
+
+/**
+ * A taste was just used, or the server refused one (pyxi's side of `POST /api/taste`). Sent
+ * by the brain (src/pyxi/tastes.py). An older brain sends none, and
+ * the app works without it, from the account's `features` alone (shared/tastes.ts). With it,
+ * the count moves at once and the offer card can say what was done.
+ */
+export interface TasteEvent {
+  type: "taste";
+  feature: FeatureId;
+  /** "spent": one use came off the taste and the thing is going ahead. "refused": the server
+   * said no (402), so the thing did not happen. */
+  what: "spent" | "refused";
+  /** The server's code for a refusal. */
+  code?: "taste_used" | "taste_other";
+  /** The server's sentence for a refusal, as it should be shown. */
+  message?: string;
+  /** `features` as the server now has them (its reply carries them). */
+  features?: Features | null;
+  /** What it was used on: the routine (its task), the integration (its name), the model (its title). */
+  item?: { id: string; name: string } | null;
+  /** What that use did, in one plain line ("Two new emails from your professor"). */
+  did?: string | null;
+  /** Routines: when this routine would run next (Unix seconds). */
+  next_run?: number | null;
 }
 /** The account, and (when something was just tried) how that went, in words for the user. */
 export interface AccountEvent {
@@ -514,6 +627,8 @@ export interface OnboardingDetails {
   email?: string;
   /** YYYY-MM-DD. */
   date_of_birth?: string;
+  /** As it is written ("A1A 1A1", "90000"); one that is not a postal code is left out. */
+  postal_code?: string;
   likes?: string[];
   use?: string;
 }
@@ -522,7 +637,7 @@ export type OnboardingEvent =
    * `code`: it opens with the step before the tour (the brain agrees they need it): "Continue
    * with Google" when the server has `sign_in` on, else the invite code. `offline`: the server
    * could not be asked. `only`: that step by itself, for someone who signed out. */
-  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth", string>> }
+  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>> }
   /** Which step it is on, told to every screen (the notch and the firefly may be on another). */
   | { type: "onboarding"; event: "step"; step: OnboardingStep }
   /** One of the tour's lines in Pyxi's voice (`audio` null: quiet was asked for, or no voice yet). */
@@ -567,6 +682,7 @@ export interface BrowserSetup {
   kind: "chromium" | "firefox" | "";
   checked?: boolean; // the guided steps were checked in this browser
   addon?: boolean | null; // Firefox: a signed add-on is published (null: not known yet)
+  store?: boolean; // Chrome, Edge, Brave, Vivaldi: one click from the Chrome Web Store
   notice?: string; // the line about the browser's developer mode notice
   steps?: string[]; // the same thing by hand
   running: boolean;
@@ -636,6 +752,8 @@ export type BrainEvent =
   | { type: "say"; agent: string; index: number; total: number; text: string; audio: string | null; duration_s: number; annotations: Annotation[]; notes?: number[] }
   | { type: "notes"; card: NoteCard }
   | { type: "answer"; card: AnswerCard }
+  | { type: "answer_gone"; id: string }
+  | { type: "places"; card: PlacesCard }
   | { type: "action"; kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep"; value: string }
   /** How a dictation ended: typed where the cursor is, copied (no text box had the keyboard),
    * or nothing at all (a password box, silence, Esc). `note` is the line for the sign. */
@@ -652,6 +770,9 @@ export type BrainEvent =
   | { type: "annotate"; annotations: Annotation[] }
   | { type: "clear" }
   | { type: "capture_hide" }
+  // The page under some marks scrolled: how far each has moved from where it was drawn
+  // (physical px), or that what it marked is out of view.
+  | { type: "shift"; moves: { id: string; dx: number; dy: number; hidden: boolean }[] }
   | { type: "capture_show" }
   | { type: "capture"; app: string; window: string; excluded: string | null; elements: number }
   | { type: "scene"; scene: SceneSpec; place?: [number, number, number, number] | null }
@@ -690,11 +811,13 @@ export type BrainEvent =
   | { type: "notice"; message: string }
   | { type: "private_apps"; apps: string[]; built_in: string[] }
   | { type: "grants"; grants: Grant[] }
-  | ({ type: "browser"; code?: string; expires_in?: number; setup?: BrowserSetup } & BrowserState)
+  /** `card`: put the code on Pyxi's own card on screen too (a setup they started is under way). */
+  | ({ type: "browser"; code?: string; expires_in?: number; card?: boolean; setup?: BrowserSetup } & BrowserState)
   | { type: "audit"; entries: AuditEntry[] }
   | { type: "memories"; memories: MemoryItem[] }
   | { type: "beta"; ok: boolean; message: string }
   | AccountEvent
+  | TasteEvent
   | { type: "profile"; profile: Record<string, string>; saved?: boolean }
   | ({ type: "file_access" } & FileAccessState)
   | ({ type: "libreoffice" } & ConverterState)
@@ -746,6 +869,8 @@ export type ClientMessage =
   | { type: "browser_get" }
   | { type: "browser_pair" }
   | { type: "browser_setup"; browser: string }
+  /** "Do it in my browser" on the card of a job a site turned Scout away from. */
+  | { type: "own_tab"; job_id: string }
   | { type: "browser_forget"; id: string }
   | { type: "browser_site_revoke"; host: string }
   | { type: "audit_get" }
@@ -792,7 +917,9 @@ export type ClientMessage =
   | { type: "disconnect"; id: string }
   | { type: "guide_cancel" }
   | { type: "object_closed"; by_them?: boolean }
-  | { type: "voice_preview"; engine: string; voice: string; speed?: number }
+  /** `text` (at most 300 letters are spoken; an older brain ignores it): say this sentence instead of the voice's sample line.
+   * The reply's `text` says what was spoken. */
+  | { type: "voice_preview"; engine: string; voice: string; speed?: number; text?: string }
   /** "Try again" on a failure card: the brain runs what that card stands for, once. */
   | { type: "retry"; job_id: string }
   /** Download Pyxi's own voice (`repair`: fetch it afresh over the one that is here). */

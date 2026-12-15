@@ -100,6 +100,9 @@ export function ObjectView({ scene, clock, beat, beatIndex, cutaway, width, heig
       <Canvas
         key={tier}
         frameloop="demand"
+        // Measured without CSS transforms: a panel that grows in (scale .86 to 1) was measured
+        // mid-animation, and the drawing stayed that small and off-centre.
+        resize={{ offsetSize: true }}
         gl={{ alpha: true, antialias: true, premultipliedAlpha: false, powerPreference: "high-performance" }}
         dpr={high ? [1, 2] : [1, 1.25]}
         shadows={high ? "percentage" : false}

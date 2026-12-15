@@ -4,11 +4,18 @@ import type { VoicePack, VoicePublic } from "../shared/protocol";
 
 export type Engine = VoicePublic["engine"];
 
+// In the order the tab shows them: Google's voices are the ones Pyxi speaks with for anyone
+// signed in, on every plan; the voice on this PC is what speaks when they can't be reached.
 export const ENGINES: { id: Engine; name: string; blurb: string; site?: string }[] = [
-  { id: "kokoro", name: "On this PC", blurb: "Free and private. Works offline." },
+  { id: "gemini", name: "Google Gemini", blurb: "Expressive, acts out the tone of each line. In every plan when you're signed in. Without an account, it uses your own Google AI key.", site: "https://aistudio.google.com/apikey" },
+  { id: "kokoro", name: "On this PC", blurb: "Works offline. Private, and it takes over by itself whenever Google's voices can't be reached." },
   { id: "elevenlabs", name: "ElevenLabs", blurb: "The most human-sounding. Uses your own ElevenLabs account and its credits.", site: "https://elevenlabs.io/app/settings/api-keys" },
-  { id: "gemini", name: "Google Gemini", blurb: "Expressive, acts out the tone of each line. Uses your own Google AI account.", site: "https://aistudio.google.com/apikey" },
 ];
+
+/** The small word on the tab of the voice on this PC. */
+export const OFFLINE_MARK = "Works offline";
+/** Under Google's voices when they come with Pyxi here (no key of the person's own). */
+export const INCLUDED_LINE = "Included with Pyxi in every plan: no key needed. Each line you hear counts a little toward your allowance, and its words are sent to Google to be spoken. Teammates keep their own voices, and if Google's voice can't be reached, the voice on this PC speaks instead.";
 
 export const PACK_SIZE = "about 350 MB";
 
@@ -41,4 +48,11 @@ export function keySteps(name: string): string[] {
 export function looksLikeKey(text: string): boolean {
   const t = text.trim();
   return t.length >= 12 && !/\s/.test(t);
+}
+
+/** Should the Voice tab play this preview? Only one that was asked for since the tab was
+ * opened. The last preview stays in the panel's store, and playing whatever is there made the
+ * tab speak by itself every time it was opened. */
+export function previewToPlay(preview: { at: number } | null, openedAt: number, lastPlayedAt: number): boolean {
+  return !!preview && preview.at >= openedAt && preview.at !== lastPlayedAt;
 }

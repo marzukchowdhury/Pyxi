@@ -1,4 +1,4 @@
-"""The Pyxi account: sign in with Google, a 3-day trial, then a plan.
+"""The Pyxi account: sign in with Google, a 7-day trial, then a plan.
 
 The brain's half of accounts and subscriptions (the server's half is ``cloud/``; both are
 built to ``.pyxi/ACCOUNTS-CONTRACT.md``). One :class:`Account` per brain keeps what is known
@@ -36,7 +36,7 @@ from typing import Any
 
 import httpx
 
-from pyxi import account_signin, cloud, secretstore
+from pyxi import account_signin, cloud, deviceid, secretstore
 from pyxi.account_signin import SignInError
 
 log = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ PLAN_NAMES = {"trial": "Trial", "starter": "Starter", "pro": "Pro", "max": "Max"
 
 # The words both sides use, exactly as the contract has them.
 SENTENCES = {
-    "trial_ended": "Your 3-day trial has ended. Choose a plan to keep going.",
+    "trial_ended": "Your 7-day trial has ended. Choose a plan to keep going.",
     "subscription_ended": "Your Pyxi plan has ended. Choose a plan to carry on.",
     "payment_failed": "Your last payment didn't go through. Update your card to keep Pyxi working.",
     "allowance_used": "You've used this month's allowance on your plan. It resets on {date}, or you can move up a plan.",
@@ -78,6 +78,16 @@ GATES: dict[str, tuple[str, str | None]] = {
 }
 
 WARN_AT = 0.8  # of the month's allowance: said once
+# Of the trial's allowance: someone who has used this much is getting real use out of Pyxi, and
+# is shown the plans once, while there is trial left to enjoy. Otherwise the first they hear of
+# plans is the day it stops.
+OFFER_AT = 0.3
+# ...and never in the first day: not of the trial, and not of Pyxi on this PC. Live, 1 December,
+# on a new data folder: the plans card dropped onto the welcome tour seconds after the sign-in
+# (the account's trial had been used before, so its allowance was already a third gone).
+DAY_S = 86400.0
+TRIAL_DAYS = 7
+OFFER_AFTER_S = DAY_S
 POLL_S = 3.0  # after checkout opens: ask the server this often...
 POLL_FOR_S = 600.0  # ...for this long
 REFRESH_EVERY_S = 30.0  # an unforced refresh is not repeated sooner than this
@@ -90,7 +100,7 @@ _MESSAGE = re.compile(r"""['"]message['"]\s*:\s*(?:"((?:[^"\\]|\\.){1,300})"|'((
 _UNAUTHORIZED = re.compile(r"\bAPI error: Error code: 401\b")
 # How each gate's sentence begins, for a failure of which only the words are left.
 _OPENINGS = {
-    "trial_ended": "Your 3-day trial has ended.",
+    "trial_ended": "-day trial has ended.",
     "subscription_ended": "Your Pyxi plan has ended.",
     "payment_failed": "Your last payment didn't go through.",
     "allowance_used": "You've used this month's allowance on your plan.",
@@ -252,17 +262,22 @@ def _clean(raw: Any) -> dict[str, Any] | None:
             "limit_usd": number(allowance.get("limit_usd")),
             "resets_at": allowance.get("resets_at") or None,
         },
+        # The founder has let this account connect Gmail too (the server's `mail:` key).
+        "mail_access": raw.get("mail_access") is True,
+        # What the plan may use (cloud/lib/tastes.ts), exactly as the server sent it. None
+        # when it sent none (an older server): everything is allowed then.
+        "features": raw["features"] if isinstance(raw.get("features"), dict) else None,
     }
 
 
 def trial_line(info: dict[str, Any] | None) -> str:
-    """'3-day trial, 2 days left' (the tour says it once; Settings always shows it)."""
+    """'7-day trial, 2 days left' (the tour says it once; Settings always shows it)."""
     if not info or info.get("status") != "trial":
         return ""
     days = info.get("days_left")
     if days is None:
-        return "3-day trial"
-    return "3-day trial, last day" if days <= 0 else f"3-day trial, {days} day{'' if days == 1 else 's'} left"
+        return "7-day trial"
+    return "7-day trial, last day" if days <= 0 else f"7-day trial, {days} day{'' if days == 1 else 's'} left"
 
 
 def welcome(info: dict[str, Any] | None, pick: dict[str, Any] | None = None) -> str:
@@ -276,18 +291,17 @@ def welcome(info: dict[str, Any] | None, pick: dict[str, Any] | None = None) -> 
         # just begun reads 2: "has started" says it better than a number would.
         days = info["days_left"]
         if days is None or days >= 2:
-            if pick and pick.get("plan") in PLANS and pick["plan"] != "pro":
+            # (Not "of Pro": the trial has a taste of what Pro and Max add, not all of it.)
+            if pick and pick.get("plan") in PLANS:
                 name = PLAN_NAMES[pick["plan"]]
                 return (
-                    "Your 3-day trial of Pro has started. No card needed. "
+                    "Your 7-day trial has started. No card needed. "
                     f"{name}, the plan you picked, is ready for when it ends."
                 )
-            if pick and pick.get("plan") == "pro":
-                return "Your 3-day trial of Pro has started. No card needed. Pro, the plan you picked, is ready for when it ends."
-            return "Your 3-day trial has started. No card needed."
+            return "Your 7-day trial has started. No card needed."
         if days <= 0:
-            return "Today is the last day of your 3-day trial."
-        return "Your 3-day trial has 1 day left after today."
+            return "Today is the last day of your 7-day trial."
+        return "Your 7-day trial has 1 day left after today."
     if info["status"] in ("active", "past_due") and info["plan"] in PLANS:
         return f"You're on the {PLAN_NAMES[info['plan']]} plan."
     return "You're signed in."
@@ -310,12 +324,25 @@ def desktop_client_secret(connector: Any, client_id: str) -> str:
     env = os.environ.get("PYXI_SIGNIN_CLIENT_SECRET", "")
     if env:
         return env
+    # Live, 3 December: the dev app connects Google on the developer's own client, so the
+    # server's client (the shipped one) was never found and every sign-in to Pyxi failed.
+    from pyxi.connectors.google import shipped_client_paths
+
+    configs: list[Any] = []
     try:
-        config = connector.client_config() or {}
+        configs.append(connector.client_config() or {})
     except Exception:
-        return ""
-    client = config.get("installed") or config.get("web") or {}
-    return str(client.get("client_secret") or "") if client.get("client_id") == client_id else ""
+        pass
+    for path in shipped_client_paths():
+        try:
+            configs.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    for config in configs:
+        client = (config.get("installed") or config.get("web") or {}) if isinstance(config, dict) else {}
+        if client.get("client_id") == client_id:
+            return str(client.get("client_secret") or "")
+    return ""
 
 
 class Account:
@@ -344,6 +371,10 @@ class Account:
         # Swapped by tests (with ``transport``): no network, no browser, no restart.
         self.open_url: Callable[[str], Any] = webbrowser.open
         self.restart: Callable[[], None] = lambda: None
+        # Is the welcome tour playing (pyxi/onboarding.py)? Set by the server. While it is,
+        # no warning or plans card goes up: each waits for the next look after the tour.
+        self.touring: Callable[[], bool] = lambda: False
+        self.now: Callable[[], float] = time.time  # the clock (tests move it on a day)
         # The desktop client's secret Google asks for with the code (see desktop_client_secret).
         self.secret_for: Callable[[str], str] = lambda client_id: os.environ.get(
             "PYXI_SIGNIN_CLIENT_SECRET", ""
@@ -389,6 +420,12 @@ class Account:
             return None
         return {"plan": raw["plan"], "yearly": bool(raw.get("yearly"))}
 
+    @property
+    def mail_access(self) -> bool:
+        """May this account ask Google for its mailbox? Only when the server says so, for
+        the account signed in here (a friend or a tester the founder let in by email)."""
+        return bool(self.signed_in and self.info and self.info.get("mail_access"))
+
     def public(self) -> dict[str, Any]:
         """Everything a window may know. Never a token."""
         info = self.info if self.signed_in else None
@@ -410,12 +447,25 @@ class Account:
             "renews_at": info["renews_at"] if info else None,
             "cancels": bool(info and info["cancels"]),
             "allowance": info["allowance"] if info else None,
+            # What the plan may use, as the server said it (None: everything is allowed).
+            "features": info.get("features") if info else None,
             "busy": self.busy,
             "gate": self.gate,
         }
 
     async def _emit(self, **extra: Any) -> None:
         await self.hub.emit("account", account=self.public(), **extra)
+
+    async def features_now(self, features: Any, *, tell: bool = True) -> None:
+        """The server sent ``features`` with another answer (a taste spent or refused,
+        pyxi/tastes.py): they are the account's from now on, and every window hears."""
+        if not isinstance(features, dict) or self.info is None:
+            return
+        if self.info.get("features") == features:
+            return
+        self.info = {**self.info, "features": features}
+        if tell:
+            await self._emit()
 
     def _spawn(self, coro: Any) -> asyncio.Task[Any]:
         task = asyncio.get_running_loop().create_task(coro)
@@ -529,6 +579,35 @@ class Account:
             return f"You're on the {PLAN_NAMES.get(info['plan'], info['plan'])} plan now. Pyxi is ready."
         return "Your subscription is up to date."
 
+    def _trial_seen(self, info: dict[str, Any]) -> float:
+        """When this PC first saw this trial (written down the first time it is asked)."""
+        trial = str(info["trial_ends_at"] or "trial")
+        seen = self._flags().get("trial_seen")
+        if isinstance(seen, dict) and seen.get("trial") == trial:
+            try:
+                return float(seen.get("at") or 0.0)
+            except (TypeError, ValueError):
+                pass
+        now = self.now()
+        self._flag(trial_seen={"trial": trial, "at": now})
+        return now
+
+    def _offer_due(self, info: dict[str, Any], seen: float) -> bool:
+        """May the plans be offered now? Not until a full day after the trial began and after
+        this PC first saw it (whichever is later), and not within a day of the last offer."""
+        now = self.now()
+        began = seen
+        try:
+            ends = datetime.fromisoformat(str(info["trial_ends_at"]).replace("Z", "+00:00"))
+            began = max(began, ends.timestamp() - TRIAL_DAYS * DAY_S)
+        except (TypeError, ValueError):
+            pass  # no end date to count back from: the day this PC first saw it stands
+        try:
+            last = float(self._flags().get("offered_at") or 0.0)
+        except (TypeError, ValueError):
+            last = 0.0
+        return now - began >= OFFER_AFTER_S and now - last >= DAY_S
+
     async def _warn(self, info: dict[str, Any]) -> None:
         """Said once each: 80 percent of the allowance, and the last day of the trial. Also the
         card for a trial or plan that has already ended, once a run."""
@@ -543,6 +622,11 @@ class Account:
             if code not in self._shown:
                 await self.show_gate(code)
             return
+        seen = self._trial_seen(info) if info["status"] == "trial" else 0.0
+        if self.touring():
+            # Nothing is marked as said, so each card still comes: at the next look, once
+            # the tour is over.
+            return
         if info["status"] == "trial" and info["days_left"] is not None and info["days_left"] <= 0:
             ends = str(info["trial_ends_at"] or "trial")
             if warned.get("trial") != ends:
@@ -551,10 +635,34 @@ class Account:
                 await self._card(
                     "account-trial-warning",
                     "Your trial ends today",
-                    "Today is the last day of your 3-day trial. Choose a plan to keep going.",
+                    "Today is the last day of your 7-day trial. Choose a plan to keep going.",
                     "choose_plan",
                     ok=True,
                 )
+        if (
+            info["status"] == "trial"
+            and limit > 0
+            and OFFER_AT * limit <= used < WARN_AT * limit
+            and (info["days_left"] is None or info["days_left"] > 0)
+            and warned.get("offer") != str(info["trial_ends_at"] or "trial")
+            and self._offer_due(info, seen)
+        ):
+            # Once a trial, and not on its last day or with the allowance nearly gone: each
+            # of those has its own card, and two at once is a nag. Never in the first day,
+            # and never twice in a day (a new trial on the same PC).
+            warned["offer"] = str(info["trial_ends_at"] or "trial")
+            self._flag(warned=warned, offered_at=self.now())
+            pick = self.picked()
+            name = PLAN_NAMES[pick["plan"]] if pick else ""
+            await self._card(
+                "account-plan-offer",
+                "Getting good use out of Pyxi?",
+                "You're on the free trial. Choose a plan now and nothing stops when it ends: "
+                + (f"{name}, the one you picked, is ready." if name else "plans start at $9 a month.")
+                + " You pay on Stripe's page, and you can cancel any time.",
+                "see_plans",
+                ok=True,
+            )
         if limit > 0 and WARN_AT * limit <= used < limit and warned.get("allowance") != month:
             self._flag(warned={**warned, "allowance": month})
             resets = friendly_date(allowance["resets_at"])
@@ -641,7 +749,11 @@ class Account:
             if self.transport is not None:
                 kw["transport"] = self.transport
             with httpx.Client(**kw) as client:
-                r = client.post(url + "/api/auth/google", json={"id_token": id_token})
+                # "device": a hash of this computer's id, so one PC can't start trial after
+                # trial with new Google addresses. The id itself never leaves the PC.
+                device = deviceid.trial_id()
+                sent = {"id_token": id_token, **({"device": device} if device else {})}
+                r = client.post(url + "/api/auth/google", json=sent)
             try:
                 body = r.json()
             except ValueError:

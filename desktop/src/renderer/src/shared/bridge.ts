@@ -1,5 +1,6 @@
 // window.pyxiBridge comes from the Electron preload. In a plain browser (vite.web.config.ts)
 // a mock stands in, so every page can be previewed and tested without Electron.
+import { type MoodChoice, moodChoice } from "./moodChoice";
 
 export interface DisplayInfo {
   id: number;
@@ -71,8 +72,12 @@ export interface Bridge {
   dictationState(state: "idle" | "recording" | "working"): void;
   onQuickType(fn: () => void): () => void;
   /** A new version finished downloading in the background (installed app only). */
-  onUpdateReady(fn: (info: { version: string }) => void): () => void;
+  onUpdateReady(fn: (info: { version: string; early?: boolean }) => void): () => void;
   installUpdate(): void;
+  /** "Get early builds": updates also take builds still being tested (kept in ui.json). */
+  earlyBuilds(): Promise<boolean>;
+  setEarlyBuilds(value: boolean): void;
+  onEarlyBuilds(fn: (value: boolean) => void): () => void;
   /** Mouse clicks anywhere on the desktop, in physical screen px (only used for guides). */
   onGlobalClick(fn: (p: { x: number; y: number }) => void): () => void;
   /** Quick actions from the brain: open a URL, copy text, or paste a draft into the focused field. */
@@ -98,6 +103,10 @@ export interface Bridge {
   shareVisible(): Promise<boolean>;
   setShareVisible(value: boolean): void;
   onShareVisible(fn: (value: boolean) => void): () => void;
+  /** The opened panel's mood: light, lights off, or whatever Windows is set to (kept in ui.json). */
+  mood(): Promise<MoodChoice>;
+  setMood(value: MoodChoice): void;
+  onMood(fn: (value: MoodChoice) => void): () => void;
   setInteractive(interactive: boolean): void;
   togglePanel(): void;
   ptt(): void;
@@ -117,6 +126,20 @@ export interface Bridge {
   /** The main screen started saying a line: other monitors reveal its cue-card points now. */
   sayStarted(key: string): void;
   onSayStarted(fn: (key: string) => void): () => void;
+  /** The first-run tour's lights: the screen it plays on says how dark its room is (0 to 1),
+   * and the overlays on the other screens hear it. */
+  tourRoom(level: number): void;
+  onTourRoom(fn: (level: number) => void): () => void;
+  /** The title of the window in front, read on this PC by the app itself (null: none, or it
+   * could not be read in time). For the tour's first line only; overlay/onboarding/title.ts
+   * decides what is safe to name. It is never logged or sent anywhere. */
+  foregroundTitle(): Promise<string | null>;
+  /** The tour is about to start: get ready to answer `foregroundTitle` quickly. */
+  warmForegroundTitle(): void;
+  /** Is a full-screen app that Pyxi can't draw over (a game that owns the screen) in front on
+   * this window's screen? `onScreenCovered` says so again whenever it changes, while listened to. */
+  screenCovered(): Promise<boolean>;
+  onScreenCovered(fn: (covered: boolean) => void): () => void;
   /** Hand the keyboard back to the app the user was in. */
   releaseFocus(): void;
   /** The firefly window moves itself (top-left, screen DIP); only the firefly page may. */
@@ -142,6 +165,8 @@ let mockDictation: DictationPrefs = {
   cloud: false,
 };
 let mockDictating = false;
+let mockMood: MoodChoice = moodChoice(new URLSearchParams(location.search).get("mood"));
+const mockMoodListeners = new Set<(value: MoodChoice) => void>();
 const mockDictationListeners = new Set<(prefs: DictationPrefs) => void>();
 
 function mockBridge(): Bridge {
@@ -156,6 +181,14 @@ function mockBridge(): Bridge {
     onVoiceStop: noop,
     sayStarted: () => {},
     onSayStarted: noop,
+    tourRoom: () => {},
+    onTourRoom: noop,
+    // A browser preview has no window in front and nothing over it (the tour reads ?front= and
+    // ?tourdim= there instead).
+    foregroundTitle: async () => null,
+    warmForegroundTitle: () => {},
+    screenCovered: async () => false,
+    onScreenCovered: noop,
     releaseFocus: () => {},
     fireflyMove: () => {},
     fireflyState: () => {},
@@ -251,6 +284,11 @@ function mockBridge(): Bridge {
     // Browser preview: double-tap Ctrl while the page has focus.
     onUpdateReady: () => () => {},
     installUpdate: () => {},
+    async earlyBuilds() {
+      return false;
+    },
+    setEarlyBuilds() {},
+    onEarlyBuilds: noop,
     onQuickType(fn) {
       let last = 0;
       const h = (e: KeyboardEvent) => {
@@ -294,6 +332,18 @@ function mockBridge(): Bridge {
     },
     setShareVisible() {},
     onShareVisible: noop,
+    // Browser preview: the mood is kept for the tab only (?mood=light or ?mood=dark starts it).
+    async mood() {
+      return mockMood;
+    },
+    setMood(value) {
+      mockMood = moodChoice(value);
+      mockMoodListeners.forEach((fn) => fn(mockMood));
+    },
+    onMood(fn) {
+      mockMoodListeners.add(fn);
+      return () => mockMoodListeners.delete(fn);
+    },
     onNotchOpen: noop,
     onNotchToggle(fn) {
       const h = (e: KeyboardEvent) => e.ctrlKey && e.altKey && e.code === "KeyW" && fn();
@@ -318,7 +368,45 @@ function mockBridge(): Bridge {
   };
 }
 
-export const bridge: Bridge = window.pyxiBridge ?? mockBridge();
+const realBridge: Bridge = window.pyxiBridge ?? mockBridge();
+
+// The notch unfolds when the app asks it to (the tray's "Open Settings"). A card on the same
+// screen can ask too (an offer's button opens the plans, shared/tastes.ts): it reaches the very
+// listeners the notch gave to onNotchOpen and onNotchToggle, so the notch itself is unchanged.
+const notchOpeners = new Set<(tab: string) => void>();
+const notchTogglers = new Set<() => void>();
+export const bridge: Bridge = {
+  ...realBridge,
+  onNotchOpen(fn) {
+    notchOpeners.add(fn);
+    const off = realBridge.onNotchOpen(fn);
+    return () => {
+      notchOpeners.delete(fn);
+      off();
+    };
+  },
+  onNotchToggle(fn) {
+    notchTogglers.add(fn);
+    const off = realBridge.onNotchToggle(fn);
+    return () => {
+      notchTogglers.delete(fn);
+      off();
+    };
+  },
+};
+
+/** Unfold the panel on this screen at an area ("settings", "voice"). False when this window has
+ * no notch (the old panel window, another monitor's overlay). */
+export function openNotch(tab: string): boolean {
+  notchOpeners.forEach((fn) => fn(tab));
+  return notchOpeners.size > 0;
+}
+
+/** Fold the panel if it is open, open it if it is folded: what Ctrl+Alt+W does. */
+export function toggleNotch(): boolean {
+  notchTogglers.forEach((fn) => fn());
+  return notchTogglers.size > 0;
+}
 
 const params = new URLSearchParams(location.search);
 
@@ -353,6 +441,11 @@ export function keysOf(accelerator: string | null | undefined): string[] {
 /** Physical screen px (what the brain sends) -> CSS px inside this overlay window. */
 export function toLocal(x: number, y: number, d: DisplayInfo = currentDisplay()): [number, number] {
   return [(x - d.physOrigin.x) / d.scaleFactor, (y - d.physOrigin.y) / d.scaleFactor];
+}
+
+/** A distance in physical px, in this overlay's own px. */
+export function spanToLocal(dx: number, dy: number, d: DisplayInfo = currentDisplay()): [number, number] {
+  return [dx / d.scaleFactor, dy / d.scaleFactor];
 }
 
 export function rectToLocal(r: [number, number, number, number], d: DisplayInfo = currentDisplay()) {

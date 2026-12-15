@@ -3,7 +3,8 @@
 A tiny Vercel project that lets people run Pyxi without an API key. It holds the founder's OpenRouter key, and:
 
 - swaps invite codes for tokens (the beta testers);
-- signs people in with Google, gives each account a 3-day trial of Pro with no card, then a paid plan through Stripe;
+- signs people in with Google, gives each account a 7-day trial with no card, then a paid plan through Stripe;
+- says what each plan may use: three features come with Pro and Max, and the trial and Starter get one taste of each (see [What a plan may use](#what-a-plan-may-use));
 - passes each user's model calls to OpenRouter;
 - keeps every tester inside a daily allowance, every account inside its plan's monthly allowance, and the whole service inside a monthly cap.
 
@@ -11,7 +12,7 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 
 | Key | What | How long |
 |---|---|---|
-| `tok:<sha256 of the token>` | for a tester's device: the invite code used and when it joined. For an account's device: which account, and when it signed in | until signed out or revoked |
+| `tok:<sha256 of the token>` | for a tester's device: the invite code used and when it joined. For an account's device: which account, when it signed in, and the last day it was used | until signed out or revoked, or 90 days unused (`IDLE_DAYS`) |
 | `code:<CODE>` | how many devices used that code | as long as the code exists |
 | `acct:<Google account id>` | the account: Google's id for it, the email address, when it was made, when its trial ends, plan, status, Stripe's customer and subscription ids, when the paid period ends, whether it is set to cancel, when a payment first failed, and whether the founder switched it off or erased it | until erased; after that only the id, the dates and the trial end stay, so signing in again can't start a second trial |
 | `email:<sha256 of the email>` | which account has that email, so the founder can look an account up | until erased |
@@ -20,9 +21,22 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `spend:trial:<Google account id>` | what the account spent over its trial | with the account |
 | `spend:acct:<Google account id>:<month>` | what the account spent that month | about 40 days |
 | `spend:all:<month>` | the whole service's cost that month | about 40 days |
+| `spend:free:<month>` | the cost of free use that month (trials, invite codes), for `MONTHLY_CAP_USD` | about 40 days |
+| `taste:<Google account id>:models`, `:runs` | how much of each taste the account has used: 3D models built, runs of its routine (two counts). An account from before Google's voices came with every plan may still have a `:voice` count; nothing reads it or adds to it | with the account, and after it is erased, so signing in again can't bring a taste back |
+| `taste:<Google account id>:routine`, `:integration` | which routine and which integration the taste is for (a short hash of the app's own id for it, never its name), and when it was first used | the same |
+| `taste:<Google account id>:id:<hash>` | that one use of a taste was already counted, so a retry isn't counted twice (at most four per account) | the same |
+| `fun:<Google account id>` | the founder's funnel, as dates only: the day of the account's first request and of the first later day it came back, the day each taste was first used and each lock first met, the day a payment page was first opened, the day a plan first started and which plan | until erased |
 | `evt:<Stripe event id>` | that this Stripe event was already handled (nothing from inside the event) | 7 days |
 | `rl:join:<hash of the IP address>:<hour>`, `rl:auth:...`, `rl:bill:...` | join, sign-in and payment-page tries from one address in that hour | 1 hour |
+| `rl:chat:<token hash>:<minute>`, `rl:speak:...`, `rl:taste:...` | how many model calls that device made in that minute (at most `CHAT_PER_MINUTE`, 90 unless set), how many spoken lines, and how many asks of `/api/taste` | 2 minutes |
+| `recon:<account id>` | that Stripe was asked about this account's subscription in the last five minutes | 5 minutes |
+| `mail:<hash of an email address>` | that the founder let this address connect Gmail (`admin.ts grant-mail`) | until taken back |
+| `allow:<hash of an email address>` | a bigger allowance the founder gave this address, in USD (`admin.ts set-allowance`) | until taken back |
 | `revoked:<device id>`, `revoked-code:<CODE>`, `revoked-before` | what the founder revoked | until restored |
+| `dev:<the computer's own hash>` | how many accounts started a free trial from that computer (a count, nothing else). The app makes the hash itself from the machine's id, so the id never reaches the server | kept |
+| `switch` | the founder's two switches: the sentence shown while paused, and the app versions refused (`admin.ts pause`, `block-version`) | until changed |
+| `alert:<kind>` | that the founder was already told about this, so they aren't told again every minute | minutes to a month, by kind |
+| `health:ping`, `health:credit`, `health:credit-left` | the uptime check's own test write, and what the model key had left when last asked | up to an hour |
 
 `test/beta.test.ts` checks this twice: once for a tester (a join and two chats) and once for an account (sign-in on two devices, chats, checkout, every Stripe event with card details inside it, the portal, an admin lookup, sign-out). Each time the store holds only these keys, the account record has only the fields listed, and there is no prompt, reply, token, Google token, name, card detail, secret or IP address anywhere in it. Vercel and Upstash keep their own standard request logs (time, path, status, IP), under their own policies. On OpenRouter, turn off prompt logging and "use my data for training" for the key's account.
 
@@ -32,7 +46,9 @@ It stores no prompts, replies, screen content or voice, no card details and no G
 | `POST /api/join` `{"code": "..."}` | Invite code → `{"token": "pyxi_..."}`. Each code works on `USES_PER_CODE` devices |
 | `POST /api/auth/google` `{"id_token": "..."}` | A Google sign-in → `{"token": "pyxi_...", "account": {...}}`. The first one makes the account and starts the trial. 401 `bad_sign_in` |
 | `POST /api/auth/signout` | This device's token stops working. Other devices carry on |
-| `GET /api/me` | Today's spend and what's left, for the caller only, their short device id (`user`), and `account` (null for a tester's device) |
+| `GET /api/me` | Today's spend and what's left, for the caller only, their short device id (`user`), and `account` (null for a tester's device). `account.features` says what the plan may use |
+| `POST /api/taste` `{"feature", "id", "item"?, "claim_only"?}` | Spend one use of a tasted feature before using it: a 3D build, a routine's run, an integration's connection. 402 `taste_used`, `taste_other`. See [What a plan may use](#what-a-plan-may-use) |
+| `POST /api/v1/audio/speech` `{"input", "voice", "instructions"?}` | One line of a reply, spoken in one of Google's voices, as a WAV. Part of every plan, the trial included: no limit on lines. Counted against the allowance, and held to `SPEAK_PER_MINUTE` |
 | `POST /api/billing/checkout` `{"plan": "starter"/"pro"/"max", "yearly": bool}` | `{"url"}` of a Stripe Checkout page for the caller's account. 503 `billing_off` until Stripe is set up |
 | `POST /api/billing/portal` | `{"url"}` of Stripe's own page: change plan or card, cancel, receipts. 409 `no_subscription` |
 | `POST /api/billing/webhook` | Stripe's events, signature checked → `{"received": true}` |
@@ -47,11 +63,73 @@ Nobody ever sees someone else's usage or account: every count is keyed by a hash
 How accounts work:
 
 - One account per Google account, on any number of devices, each device with its own token.
-- The trial is 3 days of Pro from the first sign-in, with `TRIAL_LIMIT_USD` of model cost for the whole trial. It never starts again: not by signing out and in, not from a second device, and not after the founder erases the account.
+- The trial is 7 days from the first sign-in, with `TRIAL_LIMIT_USD` of model cost for the whole trial. It never starts again: not by signing out and in, not from a second device, and not after the founder erases the account.
 - A paid plan has a monthly allowance (`STARTER_LIMIT_USD`, `PRO_LIMIT_USD`, `MAX_LIMIT_USD`) that refills on the 1st of each month (UTC).
 - The plan an account is on only ever comes from Stripe. On every Stripe event the server asks Stripe what the subscription is now and writes that down, so events in the wrong order or sent twice do no harm, and nothing in a request can raise a plan.
 - If a payment fails, Pyxi keeps working for `GRACE_DAYS` (default 3), then chat answers `payment_failed` until the card is fixed.
 - If Stripe's news of a renewal never arrives, the plan stops `GRACE_DAYS` after the paid period ran out, rather than running free.
+
+## What a plan may use
+
+Everyone, the trial included, gets the heart of Pyxi: asking about the screen, being shown where to click, answers spoken in Google's voices with cards, and teammates working in the background. Three features come with Pro and Max. The trial and Starter get one taste of each, then it locks with an offer to move up:
+
+| Feature (its name in the API) | The taste |
+|---|---|
+| 3D models (`models_3d`) | the first build |
+| Routines (`routines`) | one routine, for its first three runs |
+| Integrations beyond Google (`integrations`) | one connection, for 48 hours from its first use |
+
+A taste belongs to the account and is used once, ever. It is counted here, so a new device, a fresh install, a longer trial from the founder, a plan that came and went, or being erased and signing in again never bring one back. (A second Google account is a second account: `TRIALS_PER_DEVICE` is what limits those.)
+
+`lib/tastes.ts` has the whole rule as one function, `entitlements`:
+
+| Where the account stands | `cloud_voice` | `models_3d` | `routines` | `integrations` |
+|---|---|---|---|---|
+| Trial | yes | taste | taste | taste |
+| Starter | yes | taste | taste | taste |
+| Pro, Max | yes | yes | yes | yes |
+| Payment failed, inside `GRACE_DAYS` | yes | what the plan gave | the same | the same |
+| Payment failed, grace over | no | no | no | no |
+| Trial over or plan ended | no | no | no | no |
+| Invite-code tester (no account) | yes | yes | yes | yes |
+
+Starter's tastes are the trial's: what was used on the trial is used. An invite-code tester has no account to count against and no plan to move up to, so nothing is locked for them; that ends with the invite-code beta.
+
+**What the app is told.** `account.features`, in `GET /api/me` and in the sign-in reply, has one entry per feature. An app from before this never reads it. `cloud_voice` (Google's voices) is no longer a tasted feature: it is `"yes"` for every account Pyxi still works for. The key is kept so an app that reads it carries on.
+
+```json
+"features": {
+  "cloud_voice":  {"access": "yes"},
+  "models_3d":    {"access": "taste", "left": 1, "of": 1, "unit": "builds"},
+  "routines":     {"access": "taste", "left": 3, "of": 3, "unit": "runs", "bound": false},
+  "integrations": {"access": "taste", "left": 48, "of": 48, "unit": "hours", "bound": false, "ends_at": null}
+}
+```
+
+`"access"` is `"yes"`, `"taste"` or `"no"`. A `"no"` carries `"why"` (`"taste_used"`, or `"no_plan"` when the trial or plan is over) and the `"message"` to show. `bound` turns true once the account has chosen the one routine or the one integration its taste is for; `ends_at` is when the 48 hours are up. When `account` is null (an invite-code tester) everything is allowed.
+
+**The voice** is part of every plan. `POST /api/v1/audio/speech` is never refused for the plan someone is on and no line is counted: the trial, Starter, Pro and Max all hear Google's voices for every line. What holds it is what holds a model call: the account's allowance (the audio's cost is counted against it) and `SPEAK_PER_MINUTE`. When the server can't be reached or doesn't answer in time, the app says the line with the voice on the PC. The server no longer sends 402 `voice_taste_used`; an app meeting it from an older server falls back to the PC's voice the same way.
+
+**The three tasted features** the app asks about first, because only the app can see it being used: `POST /api/taste` with the device's token.
+
+| Field | |
+|---|---|
+| `feature` | `"models_3d"`, `"routines"` or `"integrations"` |
+| `id` | the app's own id for this one use, 8 to 80 letters, digits, `-`, `_`, `.` or `:`. The same id again is the same use and is never counted twice, so a retry is safe |
+| `item` | routines and integrations only: the app's own id for the routine or the integration (same shape as `id`, not its name). The taste is for the first one named. Only a short hash is kept |
+| `claim_only` | routines only: `true` when the routine is being made rather than run. It chooses the routine and spends no run |
+
+It answers 200 `{"ok": true, "feature", "access": "yes" or "taste", "spent": true or false, "features": {...}}` when the use may go ahead. `spent` is false on Pro and Max, for a tester, for a repeat of the same `id`, for `claim_only`, and for an integration already inside its 48 hours. Otherwise:
+
+| Status and code | When | The sentence |
+|---|---|---|
+| 402 `taste_used` | the taste is gone | "You've built your free 3D model. More come with Pro and Max." / "Your routine has had its three free runs. Routines come with Pro and Max." / "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max." |
+| 402 `taste_other` | the taste is for another routine or integration | "Your plan includes one routine to try. More come with Pro and Max." / "Your plan includes one connection beyond Google to try. More come with Pro and Max." |
+| 402 `trial_ended`, `subscription_ended`, `payment_failed`; 429 `allowance_used` | Pyxi itself is stopped; nothing is spent | the same sentences chat gives |
+| 400 `bad_taste_request` | not a feature, no `id`, no `item` | |
+| 401 `not_signed_in`, 429 `too_fast` | | |
+
+The two taste refusals are `{"error": {"code", "message", "feature"}, "features": {...}}`, so the app has the new state without asking again. Someone who has just paid is looked up at Stripe first, as `/api/me` does, so a late event never costs them a taste.
 
 The same chat route also accepts the listening model (`EARS_MODELS`, default `google/gemini-3.1-flash-lite`) for Bengali speech to text, but only as a transcription: one message with one audio clip (about 80 seconds at most), no tools, images or streaming, and a short answer. It costs about $0.001 per minute of speech and counts against the same daily allowance.
 
@@ -91,6 +169,8 @@ The same chat route also accepts the listening model (`EARS_MODELS`, default `go
    - `TRIAL_LIMIT_USD=1.50`: model cost for a whole trial.
    - `STARTER_LIMIT_USD=4`, `PRO_LIMIT_USD=9`, `MAX_LIMIT_USD=20`: model cost per account per calendar month, by plan.
    - `GRACE_DAYS=3`: how long Pyxi keeps working after a failed payment.
+   - `ALERT_WEBHOOK_URL`: where the founder is told that something needs them (see [When something goes wrong](#when-something-goes-wrong)). Unset, nothing is sent.
+   - `TRIALS_PER_DEVICE=2`, `IDLE_DAYS=90`: free trials one computer may start, and days an unused device stays signed in.
    - `AUTH_PER_IP_PER_HOUR=20`, `BILLING_PER_IP_PER_HOUR=30`: sign-in and payment-page tries per IP address per hour.
    - `SITE_URL=https://www.heypyxi.com`: where Stripe sends people back to. It must be an `https` address.
 
@@ -144,6 +224,53 @@ Send `{"code": "FIREFLY-ANNA"}` instead to stop an invite code and every device 
 
 Keep `ADMIN_TOKEN` as safe as the OpenRouter key: it can't spend money, but it can lock people out, and it can read an account's email and plan.
 
+## When something goes wrong
+
+**Hearing about it.** Set `ALERT_WEBHOOK_URL` in Vercel to an address the server can post one line to, and redeploy. The simplest is [ntfy](https://ntfy.sh): install its app on your phone, subscribe to a topic with a long random name, and set `ALERT_WEBHOOK_URL=https://ntfy.sh/<that name>`. A Discord or Slack webhook address works too. Treat the address as a secret: anyone who has it can read the alerts. You are then told when:
+
+- a payment is refunded in full or disputed (the plan has already been ended);
+- OpenRouter refuses the server's key, so nobody can get a reply (at most once an hour);
+- the model key has under $5 left before its limit, or none (at most twice a day);
+- the month's model cost passes 50%, 80% and 100% of `MONTHLY_CAP_USD` or `HARD_CAP_USD`;
+- a subscription has a price that isn't one of the six;
+- someone new signs up (it says only that; `node admin.ts signups` shows who: totals, where they stand, and the fifty newest).
+
+An alert never carries anyone's email or anything they typed: an account is named by its Stripe customer id.
+
+**Knowing it is up.** `GET /api/health` answers 200 `{"ok": true}` while the server can do its job, and 503 with what is wrong (`store`, `model_key`, `sign_in`, `model_credit`) when it can't. Point a free uptime checker at `https://api.heypyxi.com/api/health` every five minutes and let it email or text you. Each check also looks at the model key's credit (at most every 15 minutes), which is where the low-credit alert comes from.
+
+**Stopping everything.** An incident, a leak, a bill running away:
+
+```bash
+ADMIN_TOKEN=... node admin.ts pause                 # every reply is refused with "Pyxi is paused for a short while..."
+ADMIN_TOKEN=... node admin.ts pause Back at three.  # or your own sentence
+ADMIN_TOKEN=... node admin.ts resume
+```
+
+It takes effect at once, with no deploy. Signing in, plans and payments carry on; only the model is switched off.
+
+**A release gone wrong.** Publish the fix as a new version (`scripts/release.py`), then:
+
+```bash
+ADMIN_TOKEN=... node admin.ts block-version 0.1.23
+```
+
+A blocked version is refused by the server ("This version of Pyxi has a problem. Update Pyxi to carry on."), and the app, seeing its own version on the list, downloads the newest release and installs it without waiting to be asked. `unblock-version` lets it back; `switches` shows what is set. An early build has a version of its own (`0.1.25-beta.1`) and is blocked by that: blocking `0.1.25` leaves `0.1.25-beta.1` alone, and the other way round.
+
+## Repeat trials and unused devices
+
+- **One computer, a few trials.** The app sends a hash of the computer's id when it signs in. The first `TRIALS_PER_DEVICE` (2) accounts made on a computer get the 7-day trial; any after that are made with the trial already over and are asked to choose a plan. `admin.ts extend-trial` still lets anyone in. An older app that sends no id signs in as before.
+- **Unused devices.** A device that hasn't been used for `IDLE_DAYS` (90) is signed out; signing in again is all it takes.
+
+## How far people get
+
+```bash
+node admin.ts signups                         # the funnel for accounts made in the last 30 days
+node admin.ts signups 2026-12-01 2026-12-31   # or between two days (UTC, both included)
+```
+
+Besides the totals and the fifty newest accounts, the answer has a `funnel`: of the accounts made in those days, how many made at least one request, were active on a second day, used each taste, met each lock, opened a payment page, and paid (and for which plan first). It follows those accounts to today, so a January sign-up who pays in February counts as paid in January's funnel. It is counts only: no address, no id, nothing anyone asked. What it is counted from is the `fun:` record above: a few dates per account.
+
 ## Looking after accounts
 
 With `ADMIN_TOKEN` set in your terminal (the same secret as in Vercel), from the `cloud` folder:
@@ -170,7 +297,13 @@ Switches the account off on every device at once; signing in again doesn't get r
 node admin.ts erase-account anna@example.com
 ```
 
-For someone who asks for their details to be removed. It takes away the email address and the Stripe ids and signs every device out. It refuses while a plan is running: cancel it in Stripe first. The account's id and trial dates stay, so the same Google account can't get a second trial. Delete the customer in Stripe too if they want that gone.
+For someone who asks for their details to be removed. It takes away the email address and the Stripe ids and signs every device out. It refuses while a plan is running: cancel it in Stripe first. The account's id and trial dates stay, so the same Google account can't get a second trial, and so do the tastes it used, so it can't get those again either. Its funnel dates are removed. Delete the customer in Stripe too if they want that gone.
+
+```bash
+node admin.ts grant-mail anna@example.com
+```
+
+Lets that Pyxi account connect Gmail as well (reading and sending mail, and finding Drive files by name). The app everyone downloads asks Google only for Calendar, Docs, Sheets and Slides, because Google opens the mailbox to the public only after a security audit; this lets a friend or a tester in, one address at a time. It works before they have ever signed in: they install Pyxi, sign in with that address, press Connect on Google, and Gmail is on Google's list. Someone who had already connected sees an Allow Gmail button in Settings. `revoke-mail` takes it back (what they already granted stays until they disconnect). The server keeps a hash of the address under `mail:` and nothing else. Until Google has verified the app for Gmail, each such account counts toward Google's limit of 100 users and sees its "Google hasn't verified this app" page.
 
 ## Going on sale
 
@@ -202,7 +335,7 @@ In Stripe, open **Product catalogue** and add three products. Each gets two pric
 |---|---|---|
 | Pyxi Starter | $9 every month | $90 every year |
 | Pyxi Pro | $19 every month | $180 every year |
-| Pyxi Max | $39 every month | $372 every year |
+| Pyxi Max | $49 every month | $468 every year |
 
 Open each price and copy its id. A price id starts with `price_`. You will have six.
 
@@ -222,13 +355,17 @@ Save. This is the page Pyxi opens when someone wants to change or cancel their p
 In Stripe, open **Developers**, then **Webhooks**, then **Add endpoint**:
 
 - Endpoint URL: your server's address followed by `/api/billing/webhook`, for example `https://api.heypyxi.com/api/billing/webhook`.
-- Events to send. Tick exactly these six:
+- Events to send. Tick exactly these eight:
   - `checkout.session.completed`
   - `customer.subscription.created`
   - `customer.subscription.updated`
   - `customer.subscription.deleted`
   - `invoice.paid`
   - `invoice.payment_failed`
+  - `charge.refunded`
+  - `charge.dispute.created`
+
+  The last two are what end a plan when its money comes back: a charge refunded in full, or one the cardholder disputed with their bank. The server cancels the subscription at Stripe itself, so it is never charged again. A part refund changes nothing. Without these two ticked, a refund leaves the plan running until you cancel it by hand.
 
 After saving, open the endpoint and reveal its **Signing secret** (it starts with `whsec_`).
 
@@ -238,6 +375,7 @@ Then in Vercel, **Settings**, **Environment Variables**, add these. The names mu
 |---|---|
 | `STRIPE_SECRET_KEY` | Stripe, **Developers**, **API keys**, the secret key (`sk_test_...` in test mode, `sk_live_...` when live) |
 | `STRIPE_WEBHOOK_SECRET` | the endpoint's signing secret from just above |
+| `STRIPE_AUTOMATIC_TAX` | `1` once Stripe Tax is switched on (Stripe, **Tax**, with your registrations added): checkout then adds the tax for the buyer's address. Leave it unset until then: asked for without Stripe Tax, checkout is refused |
 | `STRIPE_PRICE_STARTER` | the Starter monthly price id |
 | `STRIPE_PRICE_STARTER_YEARLY` | the Starter yearly price id |
 | `STRIPE_PRICE_PRO` | the Pro monthly price id |
@@ -256,7 +394,7 @@ npx vercel --prod
 
 Use a Google account of your own that has never signed in to Pyxi.
 
-1. Start Pyxi and sign in with Google. It should say you have a 3-day trial. Ask it something: it answers.
+1. Start Pyxi and sign in with Google. It should say you have a 7-day trial. Ask it something: it answers.
 2. Choose Pro, monthly. Stripe's page opens. Pay with Stripe's test card: number `4242 4242 4242 4242`, any date in the future, any three digits, any name and postcode. No real money moves in test mode.
 3. Back in Pyxi, within a few seconds your plan shows as Pro. In Stripe, **Developers**, **Webhooks**, your endpoint: every delivery should show `200`. A `400` there means `STRIPE_WEBHOOK_SECRET` is not this endpoint's secret. A `500` with `unknown_price` means one of the six price names holds the wrong id.
 4. In Pyxi, open your plan to manage it. Stripe's page opens. Switch to Max: Pyxi shows Max. Cancel: Pyxi still works, and shows the day the plan ends.

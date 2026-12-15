@@ -60,4 +60,35 @@ describe("the answer card on screen", () => {
     fromBrain({ type: "answer", card: { ...other, image: "data:image/jpeg;base64,/9j/4AAQ" } });
     expect(useOverlay.getState().answerCard).toBeNull();
   });
+
+  it("goes when the brain says they moved on, and its late picture doesn't bring it back", () => {
+    const card = { ...pick, id: "answer_c3" };
+    fromBrain({ type: "answer", card });
+    fromBrain({ type: "answer_gone", id: "answer_other" });
+    expect(useOverlay.getState().answerCard?.id).toBe("answer_c3"); // another card's word: it stays
+    fromBrain({ type: "answer_gone", id: "answer_c3" });
+    expect(useOverlay.getState().answerCard).toBeNull();
+    fromBrain({ type: "answer", card: { ...card, image: "data:image/jpeg;base64,/9j/4AAQ" } });
+    expect(useOverlay.getState().answerCard).toBeNull();
+  });
+});
+
+describe("marks that follow the page", () => {
+  const ring = { id: "ann_r1", kind: "circle", rect: [300, 400, 180, 24], at: null, to: null, label: "March 14", ttl_s: 9, guide: false };
+
+  it("carries a mark by as far as the page scrolled, and hides one that left the view", () => {
+    fromBrain({ type: "annotate", annotations: [ring] });
+    fromBrain({ type: "shift", moves: [{ id: "ann_r1", dx: 0, dy: -120, hidden: false }] });
+    const moved = useOverlay.getState().annotations.find((a) => a.id === "ann_r1");
+    expect(moved?.off).toEqual([0, -120]);
+    expect(moved?.rect).toEqual([300, 400, 180, 24]); // where it was drawn is kept: moves are from there
+    fromBrain({ type: "shift", moves: [{ id: "ann_r1", dx: 0, dy: -120, hidden: true }] });
+    expect(useOverlay.getState().annotations.find((a) => a.id === "ann_r1")?.hidden).toBe(true);
+  });
+
+  it("draws a mark that arrives after its page scrolled where the thing is now", () => {
+    fromBrain({ type: "shift", moves: [{ id: "ann_r2", dx: 0, dy: 64, hidden: false }] });
+    fromBrain({ type: "annotate", annotations: [{ ...ring, id: "ann_r2" }] });
+    expect(useOverlay.getState().annotations.find((a) => a.id === "ann_r2")?.off).toEqual([0, 64]);
+  });
 });

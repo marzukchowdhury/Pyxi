@@ -1,8 +1,8 @@
 """The activity log: everything Pyxi did on the user's behalf, for them to read, with undo.
 
 Every email, post and invite sent, every booking started, every button Scout pressed after a
-card, every mouse and keyboard step, every file moved, renamed, changed or saved goes here, with
-the time and the teammate. Where an undo exists it's one click in the panel's Activity tab:
+card, every mouse and keyboard step, every file moved, renamed, changed or saved, and every
+command run or refused goes here, with the time and the teammate. Where an undo exists it's one click in the panel's Activity tab:
 
 - a tidy: the files go back where they were (tidy.undo_log);
 - Ditto's renames and moves: back to their old names (ditto.undo_files);
@@ -26,7 +26,9 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-KINDS = ("sent", "booked", "clicked", "moved", "wrote", "undid")
+# "ran" and "refused": a command (companion/shell.py), run after its card, or not run: one
+# Pyxi never runs, one they said no to, one a routine asked for.
+KINDS = ("sent", "booked", "clicked", "moved", "wrote", "undid", "ran", "refused")
 
 
 class AuditLog:

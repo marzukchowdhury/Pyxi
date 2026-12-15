@@ -151,7 +151,7 @@ def test_model_failures_each_have_their_own_line(monkeypatch):
     assert both(model_error(400, "This endpoint's maximum context length is 200000 tokens.")) == pw.MODEL_TOO_MUCH
     monkeypatch.setenv("PYXI_BETA", "1")  # in the beta there is no key of theirs to check
     assert both(model_error(401, "No auth credentials found")) == pw.MODEL_KEY_BETA
-    assert "invite code" in pw.MODEL_KEY_BETA
+    assert "sign in again" in pw.MODEL_KEY_BETA
     for line in (pw.MODEL_KEY, pw.MODEL_KEY_BETA, pw.MODEL_CREDIT, pw.MODEL_BUSY, pw.BETA_DOWN,
                  pw.MODEL_DOWN, pw.MODEL_MISSING, pw.MODEL_TOO_MUCH, pw.MODEL_OFFLINE, pw.MODEL_SLOW):  # fmt: skip
         plain(line)

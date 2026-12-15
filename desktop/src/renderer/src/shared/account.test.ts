@@ -17,29 +17,30 @@ const account = (changes: Partial<AccountState> = {}): AccountState => ({
 const event = (changes: Partial<AccountEvent> = {}): AccountEvent => ({ type: "account", account: account(), ...changes });
 
 describe("the account's words", () => {
-  it("counts the trial's days the way people do: 3 on day one, ends today on the last day", () => {
+  it("counts the trial's days the way people do: 7 on day one, ends today on the last day", () => {
     const HOUR = 3_600_000;
-    const ends = Date.parse("2026-11-29T12:00:00Z"); // a trial that began on the 26th at noon
-    const at = (hoursIn: number) => planLine(account(), ends - 72 * HOUR + hoursIn * HOUR);
-    expect(at(0)).toBe("3-day trial, 3 days left"); // the moment they sign in (the server says 2 here)
-    expect(at(1)).toBe("3-day trial, 3 days left");
-    expect(at(23.9)).toBe("3-day trial, 3 days left");
-    expect(at(24)).toBe("3-day trial, 2 days left");
-    expect(at(47)).toBe("3-day trial, 2 days left");
-    expect(at(48.5)).toBe("3-day trial, ends today"); // the last day
-    expect(at(71.9)).toBe("3-day trial, ends today");
-    expect(at(73)).toBe("3-day trial, ends today"); // a moment past the end, before the server has said so
-    expect(trialDaysLeft(account(), ends - 72 * HOUR)).toBe(3);
+    const ends = Date.parse("2026-11-29T12:00:00Z"); // a trial that began on the 22nd at noon
+    const at = (hoursIn: number) => planLine(account(), ends - 168 * HOUR + hoursIn * HOUR);
+    expect(at(0)).toBe("7-day trial, 7 days left"); // the moment they sign in (the server says 6 here)
+    expect(at(1)).toBe("7-day trial, 7 days left");
+    expect(at(23.9)).toBe("7-day trial, 7 days left");
+    expect(at(24)).toBe("7-day trial, 6 days left");
+    expect(at(121)).toBe("7-day trial, 2 days left");
+    expect(at(143)).toBe("7-day trial, 2 days left");
+    expect(at(144.5)).toBe("7-day trial, ends today"); // the last day
+    expect(at(167.9)).toBe("7-day trial, ends today");
+    expect(at(169)).toBe("7-day trial, ends today"); // a moment past the end, before the server has said so
+    expect(trialDaysLeft(account(), ends - 168 * HOUR)).toBe(7);
     expect(trialDaysLeft(account(), ends - 1)).toBe(1);
   });
 
   it("falls back to the server's count of whole days when the end time is missing", () => {
-    // The server counts whole days still to come: 2 on day one, 0 on the last day.
-    expect(trialLine({ status: "trial", days_left: 2 })).toBe("3-day trial, 3 days left");
-    expect(trialLine({ status: "trial", days_left: 1 })).toBe("3-day trial, 2 days left");
-    expect(trialLine({ status: "trial", days_left: 0 })).toBe("3-day trial, ends today");
-    expect(trialLine({ status: "trial", days_left: null })).toBe("3-day trial");
-    expect(trialLine({ status: "trial", days_left: 0, trial_ends_at: "not a date" })).toBe("3-day trial, ends today");
+    // The server counts whole days still to come: 6 on day one, 0 on the last day.
+    expect(trialLine({ status: "trial", days_left: 6 })).toBe("7-day trial, 7 days left");
+    expect(trialLine({ status: "trial", days_left: 1 })).toBe("7-day trial, 2 days left");
+    expect(trialLine({ status: "trial", days_left: 0 })).toBe("7-day trial, ends today");
+    expect(trialLine({ status: "trial", days_left: null })).toBe("7-day trial");
+    expect(trialLine({ status: "trial", days_left: 0, trial_ends_at: "not a date" })).toBe("7-day trial, ends today");
     expect(trialLine({ status: "active", days_left: null })).toBe("");
   });
 
@@ -71,10 +72,34 @@ describe("the account's words", () => {
 
   it("has the website's plans and prices", () => {
     expect(PLANS.map((p) => [p.id, price(p, false), price(p, true)])).toEqual([
-      ["starter", "$9 a month", "$90 a year"],
-      ["pro", "$19 a month", "$180 a year"],
-      ["max", "$39 a month", "$372 a year"],
+      ["starter", "$9 a month", "$7.50 a month, billed yearly"],
+      ["pro", "$19 a month", "$15 a month, billed yearly"],
+      ["max", "$49 a month", "$39 a month, billed yearly"],
     ]);
+    // The prices themselves are the founder's: this test is the lock on them.
+    expect(PLANS.map((p) => [p.month, p.year])).toEqual([[9, 90], [19, 180], [49, 468]]);
+  });
+
+  it("draws a yearly price the way the website does: the month's figure, the saving, the total under it", async () => {
+    const { priceParts } = await import("./account");
+    const [starter, pro, max] = PLANS;
+    expect(priceParts(pro, false)).toEqual({ figure: "$19", per: "a month", save: "", under: "or $15 a month, billed yearly" });
+    expect(priceParts(pro, true)).toEqual({ figure: "$15", per: "a month", save: "save $4 a month", under: "$180 billed yearly. By the month it is $19" });
+    expect(priceParts(starter, true)).toEqual({ figure: "$7.50", per: "a month", save: "save $1.50 a month", under: "$90 billed yearly. By the month it is $9" });
+    expect(priceParts(max, true)).toEqual({ figure: "$39", per: "a month", save: "save $10 a month", under: "$468 billed yearly. By the month it is $49" });
+    expect(priceParts(max, false).under).toBe("or $39 a month, billed yearly");
+  });
+
+  it("says on each plan what it includes, in the new terms", () => {
+    const [starter, pro, max] = PLANS;
+    expect(starter.includes).toContain("A taste of each Pro feature, once");
+    // Google's voices are in every plan: Starter says so, and Pro does not sell them.
+    expect(starter.includes).toContain("Spoken answers in Google's voices, with cards");
+    expect(pro.includes.join(" ")).toMatch(/3D models/);
+    expect(pro.includes.join(" ")).not.toMatch(/voice/i);
+    expect(pro.includes.join(" ")).toMatch(/Routines.*integrations beyond Google/);
+    expect(max.includes).toContain("Everything in Pro");
+    for (const p of PLANS) for (const line of p.includes) expect(line).not.toMatch(/[\u2014\u2013]/);
   });
 
   it("gives each gate's card its one button", () => {
@@ -117,6 +142,14 @@ describe("the account store", () => {
     expect(taken(event({ what: "portal", ok: false, message: "You don't have a plan yet. Choose one first.", pick: true })).picking).toBe(true);
   });
 
+  it("drops good news about a plan once the plan is no longer that", () => {
+    fromBrain(event({ what: "plan", ok: true, message: "You're on the Starter plan now. Pyxi is ready.", account: account({ plan: "starter", status: "active" }) }));
+    fromBrain(event({ account: account({ plan: "starter", status: "active" }) })); // the same plan, asked again
+    expect(useAccount.getState().note?.text).toBe("You're on the Starter plan now. Pyxi is ready.");
+    fromBrain(event({ account: account({ plan: null, status: "ended" }) })); // cancelled on Stripe's page
+    expect(useAccount.getState().note).toBeNull();
+  });
+
   it("asks about the allowance after a turn, only when signed in", () => {
     useAccount.setState({ account: account() });
     wire.sent.length = 0;
@@ -129,18 +162,29 @@ describe("the account store", () => {
 });
 
 describe("the plan picker's labels", () => {
-  it("marks the plan pressed on the website, and what the trial runs on", async () => {
+  it("marks the plan pressed on the website, and says what Pro is", async () => {
     const { planLit, PLANS, planTag, yearlySaving } = await import("./account");
-    const trial = { status: "trial" as const, trial_ends_at: "2026-11-29T12:00:00Z", picked: { plan: "starter" as const, yearly: true } };
+    const trial = { picked: { plan: "starter" as const, yearly: true } };
     expect(planTag("starter", trial)).toBe("Your pick");
-    expect(planTag("pro", trial)).toBe("Your trial is on this");
+    // The trial gets what Starter gets now: Pro is no longer "what your trial is on".
+    expect(planTag("pro", trial)).toBe("All of Pyxi");
     expect(planTag("max", trial)).toBe("");
     expect(planLit("starter", trial)).toBe(true);
     expect(planLit("pro", trial)).toBe(false);
     // no pick: Pro is the row that stands out, as before
     expect(planLit("pro", { picked: null })).toBe(true);
-    expect(planTag("pro", { status: "ended", trial_ends_at: "2026-11-29T12:00:00Z", picked: null })).toBe("What your trial was on");
-    expect(planTag("pro", { status: "ended", trial_ends_at: null, picked: null })).toBe("");
-    expect(PLANS.map(yearlySaving)).toEqual([18, 48, 96]);
+    expect(planTag("pro", { picked: null })).toBe("All of Pyxi");
+    expect(planTag("pro", { picked: { plan: "pro", yearly: false } })).toBe("Your pick");
+    expect(planTag("starter", { picked: null })).toBe("");
+    expect(PLANS.map(yearlySaving)).toEqual([18, 48, 120]);
+  });
+
+  it("opens on yearly, like the website, unless they picked monthly there", async () => {
+    const { opensYearly } = await import("./account");
+    expect(opensYearly(null)).toBe(true); // nobody signed in
+    expect(opensYearly({})).toBe(true); // an older brain: no word about a pick
+    expect(opensYearly({ picked: null })).toBe(true); // no plan pressed on the website
+    expect(opensYearly({ picked: { yearly: true } })).toBe(true);
+    expect(opensYearly({ picked: { yearly: false } })).toBe(false); // monthly, pressed on the website
   });
 });

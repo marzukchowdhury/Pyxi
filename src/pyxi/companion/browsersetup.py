@@ -1,4 +1,8 @@
-"""Getting Pyxi's browser extension into the user's browser, without a store.
+"""Getting Pyxi's browser extension into the user's browser.
+
+Since 2 December 2026 the extension is on the Chrome Web Store (STORE_URL): Chrome, Edge,
+Brave and Vivaldi open its page there, the user presses Add, then pastes the pairing code
+Pyxi has copied (``_store``). The store-free ways below are kept for Firefox and Opera.
 
 What browsers allow (checked against their documentation, November 2026):
 
@@ -66,6 +70,12 @@ UPDATES_URL = (
     "https://github.com/marzukchowdhury/Pyxi/releases/latest/download/pyxi-firefox-updates.json"
 )
 XPI_HOME = "https://github.com/marzukchowdhury/Pyxi/releases/"
+# The extension on the Chrome Web Store (published 2 December 2026, item hifoenpj...). Chrome,
+# Edge, Brave and Vivaldi install it from there in one click, with no Developer mode: Edge first
+# asks to "Allow extensions from other stores". Opera needs an add-on of its own for that store,
+# so it keeps the Load unpacked steps.
+STORE_ID = "hifoenpjnakmjhbgihbbhgekanekffec"
+STORE_URL = f"https://chromewebstore.google.com/detail/pyxi-in-your-browser/{STORE_ID}"
 
 LOAD_WAIT_S = 420.0  # how long the "Load unpacked" steps may take before Pyxi stops waiting
 PAIR_WAIT_S = 300.0  # a pairing code lasts five minutes
@@ -95,15 +105,16 @@ class Browser:
     kind: str  # "chromium" (Load unpacked) or "firefox" (a signed add-on)
     page: str  # its extensions page: only opens from the browser's own address bar
     checked: bool  # the steps were checked in this browser; the others share its page
+    store: bool = False  # installs from the Chrome Web Store (STORE_URL), no Developer mode
 
 
 # By the program's file name. Brave, Vivaldi and Opera are Chromium with the same extensions
 # page, so they get the same steps, but only Chrome and Edge were checked.
 BROWSERS: dict[str, Browser] = {
-    "chrome.exe": Browser("chrome", "Chrome", "chromium", "chrome://extensions", True),
-    "msedge.exe": Browser("edge", "Edge", "chromium", "edge://extensions", True),
-    "brave.exe": Browser("brave", "Brave", "chromium", "brave://extensions", False),
-    "vivaldi.exe": Browser("vivaldi", "Vivaldi", "chromium", "vivaldi://extensions", False),
+    "chrome.exe": Browser("chrome", "Chrome", "chromium", "chrome://extensions", True, True),
+    "msedge.exe": Browser("edge", "Edge", "chromium", "edge://extensions", True, True),
+    "brave.exe": Browser("brave", "Brave", "chromium", "brave://extensions", False, True),
+    "vivaldi.exe": Browser("vivaldi", "Vivaldi", "chromium", "vivaldi://extensions", False, True),
     "opera.exe": Browser("opera", "Opera", "chromium", "opera://extensions", False),
     "firefox.exe": Browser("firefox", "Firefox", "firefox", "about:addons", True),
 }
@@ -225,6 +236,23 @@ def _holds(values: list[str], page: str, exact: bool = True) -> bool:
         if got.rstrip("/") == want or (not exact and got.startswith(want)):
             return True
     return False
+
+
+_SITE = re.compile(
+    r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/@\s]+@)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#]|$)"
+)
+
+
+def site_of(hwnd: int) -> str:
+    """The site a browser window is on, as its address bar says it ("example.com"), or ""
+    when that can't be read (no address in it, a page of the browser's own). Read, never
+    typed into: a walk-through asks this to tell another site in the same window from the
+    next page of the same one (the window's title can't)."""
+    for value in _bar(hwnd):
+        found = _SITE.match(value.strip().lower())
+        if found:
+            return found.group(1).removeprefix("www.")
+    return ""
 
 
 def show_page(browser: Browser, exe: str, *more: str, stop: threading.Event | None = None) -> bool:
@@ -608,6 +636,13 @@ def steps(browser: Browser, addon: bool = False) -> list[str]:
     )
     if browser.kind == "firefox" and addon:
         return ["Press Add to Firefox. Firefox asks if you want to add it: press Add.", pair]
+    if browser.store:
+        return [
+            f"Open {STORE_URL} in {browser.name}"
+            + (", and if Edge asks, press Allow extensions from other stores, then Allow." if browser.key == "edge" else "."),
+            f"Press Add to Chrome, then Add extension when {browser.name} asks.",
+            pair,
+        ]
     if browser.kind == "firefox":
         return [
             "Open about:debugging in Firefox and choose This Firefox.",
@@ -649,7 +684,8 @@ def public(brain: Brain) -> dict[str, Any]:
             "kind": browser.kind,
             "checked": browser.checked,
             "addon": addon,  # Firefox: is "Add to Firefox" a real link? (None: not known yet)
-            "notice": dev_notice(browser) if browser.kind == "chromium" else "",
+            "store": browser.store,  # one click from the Chrome Web Store
+            "notice": dev_notice(browser) if browser.kind == "chromium" and not browser.store else "",
             "steps": steps(browser, bool(addon)),
             "running": bool(getattr(brain, "_browser_setup", False)),
         }
@@ -706,10 +742,73 @@ _LOAD = (
     "only then, call guide with done=true (that is what lets the pairing start). Say at most "
     "one short sentence per step, and don't explain what the extension is.)"
 )
+# Add to Firefox, start to finish in one walk-through. Live (1 December) the old one ended at
+# "Add": the model then saw a toolbar button saying "not paired yet", could not tell whether
+# the add-on was in, pointed at a code box for a code nobody had, and stopped when the person
+# went to look for one. So the code is made when the install starts, is on the clipboard and
+# on Pyxi's card from the first step, and the steps the model is given are the real ones.
 _ADD = (
-    "(Firefox is asking whether to add 'Pyxi in your browser'. Guide me with the guide tool: "
-    "point at the 'Add' button in Firefox's question, then at 'OK' if it shows one. When the "
-    "add-on is added, and only then, call guide with done=true. One short sentence per step.)"
+    "(I pressed Add to Firefox, and Firefox is asking whether to add 'Pyxi in your browser'. "
+    "Guide me through all of it with the guide tool, one step at a time, waiting for me to do "
+    "each one. "
+    "1. The first step is a click on the 'Add' button in Firefox's question: a guide step with "
+    "action 'click' on the button itself, never action 'look'. If the question isn't on "
+    "screen yet, call look_again with seconds 1 and point at the button then. "
+    "2. If Firefox then shows 'OK' or 'Okay', a click on that. "
+    "3. Adding it is not the end: it still has to be paired. The Pyxi button in Firefox's "
+    "toolbar now says it is not paired yet. That is expected and it means the add-on is in, "
+    "so never say you can't tell whether it was added. Have me click that button (if it isn't "
+    "in the toolbar: the Extensions button, the puzzle piece, then 'Pyxi in your browser'). A "
+    "small panel opens with a box for a code, showing ABCD-EFGH in grey. "
+    "4. The code is {code}. It is already on my clipboard and on Pyxi's card on my screen, so "
+    "I never have to look for it and you never send me to Settings for it. Have me click in "
+    "the code box and paste it: a guide step on the box with action 'type' and text 'Ctrl+V', "
+    "and say the code itself in that step's sentence ('Paste the code, {code}'). "
+    "5. A click on 'Connect'. "
+    "Don't call guide with done=true yourself: Pyxi sees the moment Firefox connects and ends "
+    "the guide. If the small panel closes, have me click the Pyxi button in the toolbar "
+    "again: the code is still the same. One short sentence per step.)"
+)
+_ADD_CLICK = (
+    "(That step was a 'look'. Give it again as a click: a guide step with action 'click' on the "
+    "'Add' button in Firefox's question, pointing at the button itself. If the question has "
+    "gone because I already pressed Add, give the next step instead: a click on the Pyxi "
+    "button in Firefox's toolbar. One short sentence.)"
+)
+# Add from the Chrome Web Store, start to finish in one walk-through, like _ADD: the code is
+# made when the install starts, so it is on the clipboard and on Pyxi's card from step one.
+_STORE_ADD = (
+    "(I asked to add Pyxi to {name}, and its page on the Chrome Web Store is opening in "
+    "{name}. Guide me through all of it with the guide tool, one step at a time, waiting for "
+    "me to do each one. {edge}"
+    "1. A click on the store page's blue button, 'Add to Chrome' (in some browsers it says "
+    "'Get' or 'Add to {name}'): a guide step with action 'click' on the button itself, never "
+    "action 'look'. If the page isn't on screen yet, call look_again with seconds 1 and point "
+    "at the button then. "
+    "2. {name} asks whether to add 'Pyxi in your browser': a click on 'Add extension'. "
+    "3. Adding it is not the end: it still has to be paired. Have me click the Extensions "
+    "button in {name}'s toolbar (the puzzle piece), then 'Pyxi in your browser'. A small panel "
+    "opens with a box for a code, showing ABCD-EFGH in grey. If it says it is not paired yet, "
+    "that is expected: it means the extension is in, so never say you can't tell whether it "
+    "was added. "
+    "4. The code is {code}. It is already on my clipboard and on Pyxi's card on my screen, so "
+    "I never have to look for it and you never send me to Settings for it. Have me click in "
+    "the code box and paste it: a guide step on the box with action 'type' and text 'Ctrl+V', "
+    "and say the code itself in that step's sentence ('Paste the code, {code}'). "
+    "5. A click on 'Connect'. "
+    "Don't call guide with done=true yourself: Pyxi sees the moment {name} connects and ends "
+    "the guide. If the small panel closes, have me open it again the same way: the code is "
+    "still the same. One short sentence per step.)"
+)
+_STORE_EDGE = (
+    "In Edge, the store page may first show a bar at the top about extensions from other "
+    "stores: then the first step is its 'Allow extensions from other stores' button, and "
+    "'Allow' in the question after it, and the steps below come after that. "
+)
+_STORE_CLICK = (
+    "(That step was a 'look'. Give it again as a click: a guide step with action 'click' on the "
+    "store page's 'Add to Chrome' button, pointing at the button itself. If {name} is already "
+    "asking whether to add it, the click is on 'Add extension' instead. One short sentence.)"
 )
 _PAIR = (
     "(Now pair the extension with you. Guide me with the guide tool, one step at a time: "
@@ -726,16 +825,25 @@ _GET_A_CODE = (
 )
 
 
-async def _guide(brain: Brain, text: str, shown: str, timeout: float) -> str:
+async def _guide(brain: Brain, text: str, shown: str, timeout: float, click_first: str = "") -> str:
     """One stretch of the on-screen guide: the model points, the user clicks, until the model
     says it is done, the browser connects, the user closes the pointer, or time runs out.
 
     "done": the model saw the goal reached (it called guide with done=true), or the browser
     connected. "left": it pointed, and the guide ended some other way (closed, timed out,
     a reply with no next step, stopped for going round in circles). "": nothing was ever
-    pointed at."""
+    pointed at.
+
+    ``click_first``: what to ask, once, when the first step came back as a 'look' and there
+    is a button to press (live: "look at the Firefox add-on prompt", with Add right there)."""
     began = time.time()
     await brain.turn(text, shown=shown, synthetic=True)
+    first = brain._guide
+    if click_first and first is not None and first.action == "look" and not brain.browser.connected:
+        brain._guide = None  # that step is taken back; the click step is step 1
+        await brain.turn(click_first, shown=shown, synthetic=True)
+        if brain._guide is None:  # no click step came: the 'look' stands, rather than nothing
+            brain._guide = first
     pointed = brain._guide is not None
     end = time.monotonic() + timeout
     while time.monotonic() < end and not brain.browser.connected:
@@ -844,7 +952,7 @@ async def _setup(brain: Brain, key: str) -> None:
             + " ".join(f"{n}. {s}" for n, s in enumerate(steps(browser), 1))
         )
     await announce(brain)
-    how = _firefox if browser.kind == "firefox" else _chromium
+    how = _firefox if browser.kind == "firefox" else _store if browser.store else _chromium
     loaded = await how(brain, browser, exe)
     if link.connected:
         return
@@ -916,13 +1024,26 @@ async def _chromium(brain: Brain, browser: Browser, exe: str) -> str:
     return outcome
 
 
+async def _store(brain: Brain, browser: Browser, exe: str) -> str:
+    """Chrome, Edge, Brave, Vivaldi: the extension's page on the Chrome Web Store. A web address
+    opens from the command line (only chrome:// pages don't), in a new tab of their browser."""
+    await asyncio.to_thread(launch, exe, STORE_URL)
+    return await _add_and_pair(
+        brain,
+        browser,
+        _STORE_ADD.replace("{edge}", _STORE_EDGE if browser.key == "edge" else ""),
+        "I've opened Pyxi on the Chrome Web Store. Press Add to Chrome.",
+        _STORE_CLICK.format(name=browser.name),
+        title=f"Adding Pyxi to {browser.name}",
+        panel=f"Click the puzzle piece in {browser.name}'s toolbar, then Pyxi in your browser",
+    )
+
+
 async def _firefox(brain: Brain, browser: Browser, exe: str) -> str:
     addon = await firefox_addon(again=True)
     if addon:
         await asyncio.to_thread(launch, exe, addon)
-        await brain.say_line("Firefox is asking whether to add Pyxi. Press Add.")
-        await asyncio.sleep(1.5)
-        return await _guide(brain, _ADD, "Adding Pyxi to Firefox", LOAD_WAIT_S)
+        return await _add_and_pair(brain, browser)
     # Nothing signed to link to: no dead link, the by-hand way instead. Whether the add-on is
     # there is the user's to see, so no code is made here: they ask for one when it is.
     why = (
@@ -946,6 +1067,67 @@ async def _firefox(brain: Brain, browser: Browser, exe: str) -> str:
     return ""
 
 
+async def _add_and_pair(
+    brain: Brain,
+    browser: Browser,
+    prompt: str = _ADD,
+    first: str = "Firefox is asking whether to add Pyxi. Press Add.",
+    click_first: str = _ADD_CLICK,
+    *,
+    title: str = "Adding Pyxi to Firefox",
+    panel: str = "Click the Pyxi button in Firefox's toolbar",
+) -> str:
+    """Add to Firefox: one walk-through from Firefox's question to connected. They started the
+    install themselves, so the pairing code is made now and never has to be looked for: it is
+    on the clipboard (what they had copied comes back afterwards), on Pyxi's card on screen
+    with a Copy button, and in Settings. They still paste it into the add-on themselves:
+    nothing pairs without the code, and the code goes nowhere but those three places.
+
+    Pyxi sees the browser connect itself (``_guide`` watches the link), ends the guide and
+    says one line. Always "left": the pairing is dealt with here, never by ``_pair``."""
+    link = brain.browser
+    code = link.new_code()["code"]
+    good_until = time.monotonic() + PAIR_WAIT_S
+    await _lend_clipboard(brain, code)
+    await announce(brain, code=code, expires_in=int(PAIR_WAIT_S), card=True)
+    await brain.say_line(first)
+    await asyncio.sleep(1.5)  # let the question or the page come up before it's looked at
+    await _guide(
+        brain, prompt.format(code=code, name=browser.name), title, PAIR_WAIT_S, click_first=click_first
+    )
+    if link.connected:
+        await _linked(brain, browser)
+        return "left"
+    left = int(good_until - time.monotonic())
+    if left > 20:
+        # They closed the pointer or went away, or the guide lost its way. The code is still
+        # good and still theirs to paste: it stays copied and on the card, and they are told
+        # where it goes. Pyxi says so if the browser does connect, and nothing if it doesn't.
+        brain._setup_clip = None
+        await brain.hub.emit(
+            "notice",
+            message=f"Your code is {code}, and it is still copied. {panel}, paste it in the "
+            "box and press Connect.",
+        )
+        brain._spawn(_when_connected(brain, browser, good_until))
+    else:
+        await brain.hub.emit(
+            "notice", message="That code ran out. For a new one, " + _GET_A_CODE
+        )
+    return "left"
+
+
+async def _linked(brain: Brain, browser: Browser) -> None:
+    """The browser connected: the guide ends where it is, with one line. A step the model was
+    still working out when it connected is waited for first, so it can't go up afterwards."""
+    for _ in range(40):
+        if not brain._lock.locked():
+            break
+        await asyncio.sleep(0.2)
+    await _end_guide(brain, finished=True)
+    await brain.say_line(f"{browser.name} is connected. Ask me to do something in a tab.")
+
+
 async def _pair(brain: Brain, browser: Browser) -> None:
     link = brain.browser
     code = link.new_code()["code"]
@@ -957,8 +1139,7 @@ async def _pair(brain: Brain, browser: Browser) -> None:
         brain, _PAIR.format(name=browser.name, code=code), "Pairing the browser", PAIR_WAIT_S
     )
     if link.connected:
-        await _end_guide(brain, finished=True)
-        await brain.say_line(f"{browser.name} is connected. Ask me to do something in a tab.")
+        await _linked(brain, browser)
         return
     # They closed the pointer or went away. The code stays good and Settings shows it; Pyxi
     # says so if it does connect, and nothing if it doesn't.
@@ -976,7 +1157,13 @@ async def _when_connected(brain: Brain, browser: Browser, good_until: float) -> 
 def _what_happens(browser: Browser) -> str:
     """What the user is saying yes to, on the card."""
     if browser.kind == "firefox" and addon_known():
-        return "Pyxi opens the add-on in Firefox, Firefox asks you to add it, then you type a code."
+        return "Pyxi opens the add-on in Firefox, Firefox asks you to add it, then you paste a code Pyxi has copied for you."
+    if browser.store:
+        return (
+            f"Pyxi opens its extension on the Chrome Web Store in {browser.name}. You press Add "
+            "to Chrome, then paste a code Pyxi has copied for you."
+            + (" Edge first asks to allow extensions from other stores: press Allow." if browser.key == "edge" else "")
+        )
     if browser.kind == "firefox":
         return (
             "Pyxi has no Firefox add-on that stays installed to give you right now, so it opens "
@@ -1146,28 +1333,89 @@ async def offer(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         if not addon_known():
             return None
     brain._setup_offered = True  # once while Pyxi runs, whatever the answer
+    # The job they asked for starts now, the usual way, and the offer comes when it is done.
+    # It used to come first and wait up to 45 seconds for an answer: live, "zoom in on this
+    # page a bit" took 48 seconds, nearly all of it this card.
+    brain._offer_task = asyncio.ensure_future(_offer_after(brain, browser, state))
+    brain._offer_task.add_done_callback(_log_failure)
+    return None
+
+
+def _log_failure(task: asyncio.Future[Any]) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        log.error("the browser offer failed", exc_info=task.exception())
+
+
+BUSY_S = 240.0  # how long the offer waits for a calm moment before giving up
+AFTER_S = 4.0  # how long nothing must have been going on before the offer is made
+HANDS_S = 1.0  # ...and how long their own mouse and keyboard must have been still
+READ_S = 2.5  # an Allow sooner than this after the card went up was not an answer to it
+
+
+def _busy(brain: Brain) -> bool:
+    if getattr(brain, "_operator", None) is not None or getattr(brain, "_tab_operator", None) is not None:
+        return True
+    jobs = getattr(getattr(brain, "jobs", None), "jobs", None) or {}
+    return any(getattr(j, "status", "") in ("queued", "running") for j in jobs.values())
+
+
+def _calm(brain: Brain) -> bool:
+    """Is this a moment for an offer nobody asked for? Nothing of Pyxi's is running (a job,
+    the hands, a request being answered, a walk-through, another card waiting), and their
+    own hands are off the mouse and keyboard."""
+    lock = getattr(brain, "_lock", None)
+    if _busy(brain) or (lock is not None and lock.locked()):
+        return False
+    if getattr(brain, "_guide", None) is not None or getattr(getattr(brain, "hub", None), "_pending", None):
+        return False
+    idle = getattr(getattr(brain, "screen", None), "input_idle_s", None)
+    still = idle() if idle is not None else None
+    return still is None or still >= HANDS_S
+
+
+async def _offer_after(brain: Brain, browser: Any, state: dict[str, Any]) -> None:
+    """The offer, at a calm moment after the job that prompted it: one sentence, and a card
+    that waits for an answer without anything waiting on it.
+
+    Live, it came two seconds after the hands let go, while they were still at the page, and
+    its card was answered Allow within about a second of going up: Firefox's question and a
+    walk-through then started in the middle of what they were doing. A card that appears
+    under a click already on its way is not a yes. So the offer waits until nothing has
+    been going on for a while, their own hands included, and an Allow that comes sooner
+    than the card can be read does not count: the card is put up once more, and a second
+    such press leaves it at that."""
+    began = time.monotonic()
+    calm_since: float | None = None
+    while True:
+        calm_since = (calm_since or time.monotonic()) if _calm(brain) else None
+        if calm_since is not None and time.monotonic() - calm_since >= AFTER_S:
+            break
+        if time.monotonic() - began >= BUSY_S:
+            return  # no calm moment in four minutes: not now
+        await asyncio.sleep(min(1.0, max(AFTER_S / 4, 0.05)))
+    if getattr(brain, "_browser_setup", False):
+        return  # setup began another way
+    link = getattr(brain, "browser", None)
+    if link is None or link.connected:
+        return
     brain._speak(
-        f"I could do that inside your {browser.name} tab, without taking your mouse, if your "
-        "browser were connected."
+        f"Next time I can do that inside your {browser.name} tab, without taking your mouse, "
+        "if your browser is connected."
     )
+    more = "\nChoose Don't and Pyxi carries on the usual way, and won't ask again."
     asked = time.monotonic()
-    ok = await _ask(
-        brain,
-        browser,
-        OFFER_S,
-        "\nChoose Don't and Pyxi carries on the usual way, and won't ask again.",
-    )
+    ok = await _ask(brain, browser, OFFER_S, more)
+    if ok and time.monotonic() - asked < READ_S:
+        log.info("the offer's card was answered before it could be read: asking once more")
+        asked = time.monotonic()
+        ok = await _ask(brain, browser, OFFER_S, more)
+        if ok and time.monotonic() - asked < READ_S:
+            return  # twice: a double click that was meant for something else
     if ok:
         start(brain, browser.key)
-        return (
-            f"{name}: they chose to connect their browser first, and Pyxi is walking them "
-            "through that now. Don't start this task and don't call another tool: say at most "
-            "one short line, that they can ask again once it's connected."
-        )
-    if ok is False:
+    elif ok is False:
         _remember(brain, declined=time.time())
     elif brain.hub.connected and time.monotonic() - asked >= OFFER_S * 0.9:
         # The card stayed up its whole time with a window there to show it, and nobody
         # answered. A card that was closed by Stop, or that no window showed, doesn't count.
         _remember(brain, ignored=int(state.get("ignored") or 0) + 1)
-    return None

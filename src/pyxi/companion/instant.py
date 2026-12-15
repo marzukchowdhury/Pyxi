@@ -137,6 +137,7 @@ _PRETTY = {
     "youtube music": "YouTube Music", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp",
     "linkedin": "LinkedIn", "github": "GitHub", "x": "X", "twitter": "X", "my calendar": "your calendar",
     "notepad": "Notepad", "calculator": "the calculator",
+    "powerpoint": "PowerPoint", "microsoft powerpoint": "PowerPoint",
 }
 _OPENING = ["{0}, coming up.", "Opening {0}.", "Here comes {0}.", "{0}, on its way."]
 
@@ -165,6 +166,7 @@ _SEARCHES = {
     "wikipedia": "https://en.wikipedia.org/w/index.php?search={q}",
     "reddit": "https://www.reddit.com/search/?q={q}",
 }
+_NO_TOPIC = re.compile(r"(?i)^(?:it|that|this|them|those|these|one|the song|the video|the same)(?:\s+(?:up|out|one|thing|again|for me))*$")
 _SEARCH_RE = re.compile(
     _LEAD
     + r"(?:(?:search|look up|find)\s+(?:on\s+)?(?P<site>youtube|google maps|google|amazon|maps|wikipedia|reddit)\s+(?:for\s+)?(?P<q>.{2,80}?)"
@@ -223,7 +225,10 @@ def _match(text: str) -> Instant | None:
 
         site = (m.group("site") or m.group("site2") or "google").lower()
         q = (m.group("q") or m.group("q2") or m.group("q3") or "").strip()
-        if q:
+        # "Search it up on YouTube", "look that up": the thing to search for is what they
+        # were just talking about, which only the model knows. Live: this opened YouTube's
+        # results for "it up".
+        if q and not _NO_TOPIC.match(q):
             return Instant("open_url", _SEARCHES[site].format(q=quote_plus(q)), f"Here are the {site.title().replace('Youtube', 'YouTube')} results for {q}.")
     if _CLEAR.match(t) and re.search(r"(?i)\b(close|hide|dismiss|clear|remove|rid|away)\b", t):
         return Instant("clear", "all", "Cleared away.")
@@ -247,6 +252,19 @@ _NOT_A_SONG = re.compile(
     r"|\b(?:screen|monitor|window|tab|page|click|the song|this song|that song|this video|that video)\b",
     re.I,
 )
+
+
+# Words that ask for nothing on their own: what a mishearing of a short sentence leaves.
+_EMPTY_WORDS = {
+    "get", "got", "the", "a", "an", "to", "and", "of", "in", "at", "uh", "um", "er", "hmm", "so",
+    "well", "but", "or", "is", "are", "was", "be", "if", "as", "for", "with", "by",
+}  # fmt: skip
+
+
+def noise(text: str) -> bool:
+    """Is this one or two words that ask for nothing ("Pyxi, get.", "The.", "And to")?"""
+    words = re.findall(r"[a-z']+", re.sub(r"(?i)^\W*(?:hey\s+|ok(?:ay)?\s+)?pyxi\b\W*", "", text or "").lower())
+    return 0 < len(words) <= 2 and all(w in _EMPTY_WORDS for w in words)
 
 
 def play_request(text: str) -> tuple[str, str] | None:

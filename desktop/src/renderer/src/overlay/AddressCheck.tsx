@@ -5,6 +5,7 @@
 // it and the caret is there. Enter or "Yes, that's it" carries on; Esc or "Never mind" stops.
 import { useEffect, useRef, useState } from "react";
 import "./addressCheck.css";
+import { CardTab } from "./cardKit";
 import { type AddressItem, type Char, onSpoken, parts, problem, sizeFor, tidy } from "./addressParts";
 
 interface Props {
@@ -82,10 +83,7 @@ export function AddressCheck({ id, items, voice, onAnswer }: Props) {
         if (e.nativeEvent.isTrusted) confirm();
       }}
     >
-      <div className="addr-head">
-        <span className="addr-fly" aria-hidden="true" />
-        <span className="req-title">{voice ? "Pyxi heard an address" : "Before Pyxi goes on"}</span>
-      </div>
+      <CardTab label={voice ? "Pyxi heard an address" : "Before Pyxi goes on"} />
       <div className="req-action addr-ask" id={`${id}-ask`}>
         {many ? "Just to be sure, are these the addresses you meant?" : "Just to be sure, is this the address you meant?"}
       </div>

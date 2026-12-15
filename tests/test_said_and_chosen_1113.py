@@ -66,6 +66,17 @@ def test_a_point_that_restates_the_opener_keeps_only_its_news():
     assert both == f"{POST_OPENER} It's his verified page, posted four hours ago."
 
 
+def test_a_point_that_opens_with_the_openers_words_drops_them():
+    # Live, 2 December: the colon in "[note:1]" split the point's first part in two, so a
+    # restatement right after the marker was never found, and they heard it twice.
+    opener = "It's a Vireo meme about job hunting in 2026, and the ad on the right is the real target."
+    point = "It's a Vireo meme, the joke being that applying for jobs now feels like fighting robots."
+    heard = drop_repeats(f"[note:1] {point}", [opener])
+    assert heard == "[note:1] The joke being that applying for jobs now feels like fighting robots."
+    news = "[note:2] The ad on the right is for a job tool, which is the sponsored bit."
+    assert drop_repeats(news, [opener]) == news  # new on the whole: kept
+
+
 def test_what_is_new_or_turned_round_is_never_cut():
     opener = [{"own", "verified", "post", "pitching", "writing", "course"}]
     for line in (

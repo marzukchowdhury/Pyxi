@@ -253,6 +253,12 @@ async def handle(brain: Brain, args: dict[str, Any]) -> str | None:
     key = f"{picture.digest}:{want.lower()}"
     if asked.building == key:
         return "model_from_photo: that same picture is already being built. Tell them it is on its way; do not start another."
+    # A model built for them comes off the plan's taste first (pyxi/tastes.py). Asked only
+    # now, with a picture in hand: a request with no picture costs nothing.
+    if line := await brain.model_taste(want or "the thing in your picture"):
+        from pyxi import tastes
+
+        return tastes.refused_note("model_from_photo", line)
     asked.keep(picture)
     asked.building = key
     brain._visual_turn = True
@@ -299,9 +305,9 @@ async def _run(brain: Brain, picture: photo.Picture, want: str, show: str, key: 
         known = plainwords.explain(exc)
         why = f"I couldn't build that model. {known.line}" if known else ""
         await brain.jobs.settle(job, ok=False, summary=why or "The model wouldn't come together.")
-        await brain.say_line(
-            why or "Hmm, that model wouldn't come together. Want me to try again?", record=False
-        )
+        # Live, 3 December: said at once, over whatever was being said. It waits for the
+        # floor now, and only while "try again?" still means something (Brain._say_failed_build).
+        await brain._say_failed_build(why) if why else await brain._say_failed_build()
         return
     finally:
         if asked.building == key:
@@ -327,8 +333,9 @@ async def _run(brain: Brain, picture: photo.Picture, want: str, show: str, key: 
         cost=result.cost_usd,
     )
     if result.model is None:
-        await brain.say_line("Hmm, that model wouldn't come together. Want me to try again?", record=False)
+        await brain._say_failed_build()  # when the floor is free (Live, 3 December)
         return
+    brain.tastes.done("models_3d")  # it was built: that was the build the taste was asked for
     if shown_partial and brain._object is not None and brain._object.id != result.model.id:
         return  # they moved on to something else while it was being checked
     # Pyxi's own line first: the model's narration must never talk over it.

@@ -24,8 +24,14 @@ DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 Days = Literal["every day", "weekdays", "weekends", "mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
+def new_id() -> str:
+    """A routine's id. Made before the routine when the plan has to be asked first whether one
+    more may be made (pyxi/tastes.py), so the same id is the one that is asked about and kept."""
+    return "rt_" + secrets.token_hex(3)
+
+
 class Routine(BaseModel):
-    id: str = Field(default_factory=lambda: "rt_" + secrets.token_hex(3))
+    id: str = Field(default_factory=new_id)
     task: str
     days: list[str] = Field(default_factory=lambda: ["every day"])
     time: str | None = None  # "HH:MM", local time
@@ -140,6 +146,7 @@ class RoutineStore:
         message: str | None = None,
         key: str | None = None,
         job: dict[str, Any] | None = None,
+        id: str | None = None,
     ) -> Routine:
         now = now or datetime.now()
         if every_minutes is not None:
@@ -159,6 +166,7 @@ class RoutineStore:
             message=message,
             key=key,
             job=job,
+            **({"id": id} if id else {}),
         )
         r.next_run = r.compute_next(now)
         self.items.append(r)
@@ -191,6 +199,18 @@ class RoutineStore:
             return
         r.last_run = now.timestamp()
         r.next_run = r.compute_next(now)
+        self.save()
+
+    def skip(self, r: Routine, now: datetime | None = None) -> None:
+        """Due, but not run (the plan does not allow it): it waits for its next time, and no
+        run is written down. A one-off has no next time, so it is switched off and kept."""
+        now = now or datetime.now()
+        if r.on:
+            r.enabled = False
+        elif r.every_minutes:
+            r.next_run = (now + timedelta(minutes=r.every_minutes)).timestamp()
+        else:
+            r.next_run = r.compute_next(now)
         self.save()
 
     def public(self) -> list[dict]:

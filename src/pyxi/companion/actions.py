@@ -39,6 +39,15 @@ APPS: dict[str, str] = {
     "word": "winword.exe",
     "excel": "excel.exe",
     "powerpoint": "powerpnt.exe",
+    # With the maker's name too, so the instant route takes them. Live, 3 December: "can you
+    # open Google Chrome" went to the model, which pointed at the icon and said "Double-click
+    # it to open".
+    "google chrome": "chrome.exe",
+    "mozilla firefox": "firefox.exe",
+    "microsoft edge": "msedge.exe",
+    "microsoft word": "winword.exe",
+    "microsoft excel": "excel.exe",
+    "microsoft powerpoint": "powerpnt.exe",
     "outlook": "outlook.exe",
     "spotify": "spotify:",
     "discord": "discord:",
@@ -310,6 +319,29 @@ def _initials(name: str) -> str:
     return (words[0][0] + words[1][0] + "".join(words[2:])).lower() if len(words) >= 3 else ""
 
 
+_OWN_EXES = {"pyxi.exe", "electron.exe"}
+
+
+def running_window(name: str, target: str) -> int | None:
+    """A window of this program that is open now (minimized counts), topmost first, or None.
+    A program target ("chrome.exe") is matched by the program that owns the window; anything
+    else (a Start menu entry, a shortcut) by the app's name in the window's program or title.
+    Pyxi's own windows and the desktop itself never count."""
+    from pyxi import windows
+
+    if not windows.available():
+        return None
+    open_now = [
+        (h, t, exe)
+        for h, t, exe in windows.open_windows(minimized=True)
+        if Path(exe).name.lower() not in _OWN_EXES and t != "Program Manager"
+    ]
+    if target.lower().endswith(".exe"):
+        want = Path(target).name.lower()
+        return next((h for h, _t, exe in open_now if Path(exe).name.lower() == want), None)
+    return windows.named_window(name, open_now)
+
+
 async def open_app(name: str) -> str:
     target = app_target(name)
     if target == "spotify:":
@@ -332,6 +364,15 @@ async def open_app(name: str) -> str:
                 "what it's called there if the name may have been misheard."
             )
         name, target = found
+    # Already open: bring it to the front, and start nothing. Live, 4 December: "open Google
+    # Chrome", said three times with Chrome already open on Google Sheets, opened three new
+    # empty Chrome windows over it.
+    hwnd = await asyncio.to_thread(running_window, name, target)
+    if hwnd is not None:
+        from pyxi import windows
+
+        if await asyncio.to_thread(windows.focus, hwnd):
+            return f"Brought {name} to the front: it was already open, so nothing new was started."
     try:
         await asyncio.to_thread(os.startfile, target)  # type: ignore[attr-defined]
     except (OSError, AttributeError):
@@ -355,14 +396,23 @@ _GOOGLE_HOSTS = ("docs.google.com", "drive.google.com", "mail.google.com", "cale
 def in_account(url: str, email: str | None) -> str:
     """Open a Google page in the account Pyxi is connected to, not whichever account the browser
     signs in first: a sheet made in another account is one Pyxi's Ledger can't edit."""
-    if not email:
-        return url
     parsed = urlparse(url)
     host = parsed.netloc.lower().removeprefix("www.")
+    if host in _NEW_GOOGLE_FILE and parsed.path in ("", "/") and "authuser=" in parsed.query:
+        # An account named on the shortcut itself ("a blank sheet on this Google account").
+        # Google's .new shortcuts don't take one: live, sheets.new?authuser=... landed on
+        # google.com twice and no sheet was made. The address behind the shortcut does take it,
+        # and the account they named is the one used, connected to Pyxi or not.
+        return f"{_NEW_GOOGLE_FILE[host]}?{parsed.query}"
+    if not email:
+        return url
     if host in _NEW_GOOGLE_FILE and parsed.path in ("", "/"):
         url, host = _NEW_GOOGLE_FILE[host], "docs.google.com"
         parsed = urlparse(url)
-    if host not in _GOOGLE_HOSTS or "authuser=" in parsed.query:
+    # A new event's own link is google.com/calendar/event?eid=...: live, 5 December, opened
+    # without the account it was "Could not find the requested event" in the first one.
+    calendar_link = host == "google.com" and parsed.path.startswith("/calendar")
+    if (host not in _GOOGLE_HOSTS and not calendar_link) or "authuser=" in parsed.query:
         return url
     if host == "mail.google.com" and parsed.path in ("", "/"):
         url, parsed = "https://mail.google.com/mail/", urlparse("https://mail.google.com/mail/")

@@ -10,11 +10,25 @@ from __future__ import annotations
 from datetime import datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+# Every zone that has been asked for, kept. ZoneInfo itself keeps only the last eight, and the
+# note for a turn names twelve: so each round of each turn read four or more zones afresh. In
+# the installed app the zone data is inside a packed archive, and that cost 0.9 to 1.1 s a
+# round (measured in the app's own Python, 1 December): "clock 0.9s" in every slow-turn line.
+_ZONES: dict[str, ZoneInfo] = {}
+
+
+def _zone(name: str) -> ZoneInfo:
+    """ZoneInfo(name), read once. Raises as ZoneInfo does for a name there is no zone for."""
+    found = _ZONES.get(name)
+    if found is None:
+        found = _ZONES[name] = ZoneInfo(name)
+    return found
+
 
 def zone(name: str | None) -> tzinfo:
     if name:
         try:
-            return ZoneInfo(name)
+            return _zone(name)
         except (ZoneInfoNotFoundError, ValueError):
             pass
     return datetime.now().astimezone().tzinfo  # the PC's own zone
@@ -47,7 +61,7 @@ def elsewhere(now: datetime) -> str:
     bits = []
     for label, name in ELSEWHERE:
         try:
-            there = now.astimezone(ZoneInfo(name)).utcoffset() or timedelta(0)
+            there = now.astimezone(_zone(name)).utcoffset() or timedelta(0)
         except (ZoneInfoNotFoundError, ValueError):
             continue
         minutes = int((there - here).total_seconds() // 60)

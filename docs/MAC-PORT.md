@@ -105,6 +105,21 @@ Settings.
 
 ## What's stubbed or reduced on a Mac
 
+Since 0.1.26 (everything `main` gained after 0.1.15, checked on 16 December 2026):
+
+- **Running a command** (`run_command`, `companion/shell.py`, and Patch's re-run after a fix)
+  doesn't work on a Mac: its safety rules (what may run, what needs an OK, what is refused) are
+  written for PowerShell and Command Prompt, and zsh needs its own before anything runs. Pyxi
+  says so in one sentence (`shell.MAC_NOTE`) and runs nothing.
+- **Steering a running job by voice, the job's plan checklist, keep listening, the tool groups**:
+  nothing Windows-specific, they work the same.
+- **Closing keys and terminals** (`companion/operator.py`): Cmd+W counts as closing one tab, and
+  Terminal, iTerm2, Warp, Ghostty, kitty and the like are known as terminals by their Mac app
+  names. Every command typed into a Mac terminal asks first: the rules that tell a harmless
+  read from a change are PowerShell's, so none is taken as harmless there.
+- **A text file with no app** (Quill's .md drafts) opens in TextEdit (`open -e`) where Windows
+  uses Notepad.
+
 Since 0.1.15 (everything `main` gained after 0.1.11, checked on 27 November 2026):
 
 - **Meeting notes and live captions** (`companion/listening.py`, `pyxi/listen/`) don't work on a

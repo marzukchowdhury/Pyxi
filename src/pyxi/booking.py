@@ -27,7 +27,10 @@ FIELDS = {
     "email": "Email",
     "phone": "Phone",
     "date_of_birth": "Date of birth",
-    "city": "City or postal code",
+    "city": "City",
+    # Their own field since the welcome tour asks for it (pyxi/onboarding.py): it also tells
+    # the chat model where "near me" is. A "city" saved before that may still hold one.
+    "postal_code": "Postal code",
     "preferences": "Preferences (e.g. mornings, aisle seats, Dr. Lee)",
 }
 # Approving these buttons is approving the booking: they always get an Allow card.
@@ -53,6 +56,15 @@ RULES = """You're booking this for the user, in a browser they can watch. Rules:
 - Cinemas: seats side by side, middle rows (not the first three), unless they said otherwise.
 - The final button (Book appointment, Confirm, Reserve): click it. The user is asked to approve
   that click first, so don't ask them separately.
+- Right after the final click, read the page before anything else, and believe what it says.
+  A thank-you or confirmation ("Thanks for contacting us", "We will get in touch", "request
+  received", a confirmation number) means it went in: finish at once and quote it. Only an
+  error on the page itself means it didn't. Never reload or leave the page after the final
+  click, and never click it again unless the page shows an error: a second send is a second
+  booking.
+- A site that only takes a request (the clinic calls or emails to confirm): once it thanks
+  you, finish with success=true and data {"booked": false, "requested": true, "confirmation":
+  <its words>, "what", "where", "when"}, and say they will be contacted to confirm.
 - Payment: when you reach a page asking for card details, stop. Call ask_human with
   "HANDOVER: <what's held, the total, how long it's held>. Pay in this browser window, then
   press Done." When they answer, look at the page (reload it if needed): if it shows a
@@ -83,6 +95,9 @@ FORM_RULES = """You're filling in this form for the user, in a browser they can 
 - Before the final Submit, check every field once against the details below. Then click
   Submit (or Send application, Apply): the user is asked to approve that click, so don't ask
   them separately.
+- Right after Submit, read the page before anything else, and believe what it says: a thank-you
+  or confirmation means it went in, so finish at once and quote it. Never reload or leave the
+  page after Submit, and never submit again unless the page shows an error.
 - Finish with success=true only when the site confirms it went in, and data:
   {"submitted": true, "what": ..., "where": ..., "confirmation": ..., "left_for_you": [fields
   you left empty that they may want to fill]} (leave out what you don't know). If it couldn't
@@ -143,7 +158,7 @@ def shared_labels(profile: dict[str, str]) -> str:
         labels.append("name")
     labels += [
         FIELDS[k].lower().split(" (")[0]
-        for k in ("email", "phone", "date_of_birth", "city")
+        for k in ("email", "phone", "date_of_birth", "city", "postal_code")
         if profile.get(k)
     ]
     if len(labels) > 1:

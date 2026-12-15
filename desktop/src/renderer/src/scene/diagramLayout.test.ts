@@ -310,6 +310,42 @@ describe("typed diagrams: tidy by construction", () => {
     expect(l.nodes[0].y).toBeLessThan(l.nodes[1].y); // top to bottom
   });
 
+  it("bars: every bar on the line, scaled to the tallest, names and figures clear of each other", () => {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const sums = [5908, 4505, 13633, 8941, 10351, 11154, 2348, 6788, 42764, 8482, 12111, 13065];
+    for (const n of [2, 3, 5, 9, 12]) {
+      for (const figures of [true, false]) {
+        const l = layoutDiagram(spec("bars", months.slice(0, n).map((m, i) => ({ id: m, label: m, step: 0, value: sums[i], focus: i === 6 || i === 8, when: figures ? `$${sums[i].toLocaleString("en-US")}` : null }))));
+        expect(l.notes).toEqual([]);
+        expect(l.nodes).toHaveLength(n);
+        const base = Math.max(...l.nodes.map((b) => b.y + b.h));
+        const top = Math.max(...sums.slice(0, n));
+        const tallest = Math.max(...l.nodes.map((b) => b.h));
+        l.nodes.forEach((b, i) => {
+          expect(b.shape).toBe("bar");
+          expect(b.y + b.h).toBeCloseTo(base, 5);
+          expect(b.h / tallest).toBeCloseTo(Math.max(sums[i] / top, 0.5 / tallest), 5);
+          expect(b.x).toBeGreaterThanOrEqual(3);
+          expect(b.x + b.w).toBeLessThanOrEqual(FRAME_W - 3);
+        });
+        expect(l.h).toBeLessThanOrEqual(H_MAX);
+        // no words on words, no words on a bar that isn't their own, all on the board
+        for (const [i, a] of l.texts.entries()) {
+          expect(within(a, { x: 0, y: 0, w: FRAME_W, h: l.h })).toBe(true);
+          for (const b of l.texts.slice(i + 1)) expect(overlap(inset(a, 0.05), inset(b, 0.05))).toBe(false);
+          for (const b of l.nodes) if (b.item !== a.item) expect(overlap(inset(a, 0.05), b)).toBe(false);
+        }
+        // the bars that matter keep their figures
+        if (figures && n > 8) for (const k of [6, 8]) expect(l.texts.some((t) => t.role === "when" && t.item === k)).toBe(true);
+        expect(l.texts.filter((t) => t.role === "label")).toHaveLength(n);
+      }
+    }
+    // more than twelve: twelve are shown, and it says so
+    const many = layoutDiagram(spec("bars", Array.from({ length: 15 }, (_, i) => ({ id: `b${i}`, label: `W${i}`, step: 0, value: i + 1 }))));
+    expect(many.nodes).toHaveLength(12);
+    expect(many.notes).toEqual(["showing 12 of 15 items"]);
+  });
+
   it("outside the limits it still never collides: it cuts and says so", () => {
     const wild = ["Supercalifragilisticexpialidocious", "WWWWWWWWWWWWWW MMMMMMMMMMMMMM WWWWWWWWWWWWWW", "a b c d e f g h i j k l m n o p q r s t u v w x y z", "x"];
     const rand = rng(5);

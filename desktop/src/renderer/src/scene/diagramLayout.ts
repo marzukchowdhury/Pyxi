@@ -22,7 +22,7 @@ export interface Rect { x: number; y: number; w: number; h: number }
 
 export interface DNode extends Rect {
   item: number; // index into the spec's items
-  shape: "box" | "pill" | "decision" | "dot" | "plain";
+  shape: "box" | "pill" | "decision" | "dot" | "plain" | "bar";
   step: number;
   focus: boolean;
 }
@@ -58,6 +58,7 @@ export const FRAME_W = 100;
 export const H_MAX = 92;
 export const H_EASY = 66; // a board this tall or less is tried first: wide, like the freehand board
 export const MAX_ITEMS = 9;
+export const MAX_BARS = 12; // a year of months
 export const SIZES = [3.1, 2.85, 2.6]; // label sizes tried first, in frame units
 export const SMALL = [2.4, 2.2]; // only when the longest labels allowed leave no other way
 const H_MIN = 26; // a two-box diagram still gets a board, not a ribbon
@@ -206,9 +207,10 @@ export function layoutDiagram(raw: DiagramSpec): DiagramLayout {
   const items = (raw.items ?? [])
     .map((it, i) => ({ ...it, id: String(it?.id ?? i + 1), label: String(it?.label ?? "").trim(), step: Math.max(0, Math.floor(Number(it?.step) || 0)) }))
     .filter((it) => it.label && !seen.has(it.id) && seen.add(it.id));
-  if (items.length > MAX_ITEMS) notes.push(`showing ${MAX_ITEMS} of ${items.length} items`);
+  const limit = raw.type === "bars" ? MAX_BARS : MAX_ITEMS;
+  if (items.length > limit) notes.push(`showing ${limit} of ${items.length} items`);
   let focal = 0;
-  const kept = items.slice(0, MAX_ITEMS).map((it) => ({ ...it, focus: !!it.focus && ++focal <= 2 }));
+  const kept = items.slice(0, limit).map((it) => ({ ...it, focus: !!it.focus && ++focal <= 2 }));
   const spec: DiagramSpec = { ...raw, items: kept, links: raw.links ?? [] };
   const attempts = ATTEMPTS[spec.type]?.(spec) ?? stepsAttempts(spec);
   let found: DiagramLayout | null = null;
@@ -329,6 +331,50 @@ function timelineAttempts(spec: DiagramSpec): Attempt[] {
     });
     return out;
   });
+}
+
+// ---------------------------------------------------------------- bars
+
+/** Figures side by side: bars standing on one line, each with its name under it and, where
+ * there is room, its figure over it. The tallest bar sets the scale. A bar's own figure is
+ * never dropped from a focus bar; on the others it goes when a neighbour's would touch it. */
+function barsAttempts(spec: DiagramSpec): Attempt[] {
+  return [(size, clip, maxH) => {
+    const items = spec.items;
+    const n = items.length;
+    const span = FRAME_W - 2 * M;
+    const slot = Math.min(16, span / n);
+    const left = M + (span - slot * n) / 2;
+    const bw = Math.min(8, slot * 0.62);
+    const lines = fitLabels(items.map((i) => i.label), slot - 0.8, 2, size, clip);
+    if (!lines) return null;
+    const values = items.map((i) => Math.max(0, Number(i.value) || 0));
+    const top = Math.max(...values, 1e-9);
+    const figure = (i: number) => (items[i].when ?? "").trim();
+    const figureH = items.some((_, i) => figure(i)) ? linesH(1, SMALL_TEXT) + 0.8 : 0;
+    const labelH = linesH(most(lines), size);
+    const room = Math.min(34, maxH - 2 * M - figureH - labelH - 1.6);
+    if (room < 14 && !clip) return null;
+    const tall = Math.max(room, 14);
+    const base = M + figureH + tall;
+    const out = empty(size, base + 1.6 + labelH + M);
+    out.wires.push(rule([[M, base], [FRAME_W - M, base]]));
+    let taken = -Infinity; // the right edge of the last figure drawn
+    items.forEach((it, i) => {
+      const cx = left + slot * (i + 0.5);
+      const h = Math.max(0.5, (values[i] / top) * tall);
+      out.nodes.push({ x: cx - bw / 2, y: base - h, w: bw, h, item: i, shape: "bar", step: it.step, focus: !!it.focus });
+      out.texts.push(block(lines[i], size, cx, base + 1.6, "middle", "label", it.step, !!it.focus, i));
+      const text = figure(i);
+      if (!text) return;
+      const w = textWidth(text, SMALL_TEXT);
+      const x0 = Math.max(M, Math.min(FRAME_W - M - w, cx - w / 2));
+      if (!it.focus && (x0 < taken + 0.8 || items.some((o, k) => k > i && o.focus && figure(k) && Math.abs(left + slot * (k + 0.5) - cx) < (w + textWidth(figure(k), SMALL_TEXT)) / 2 + 0.8))) return;
+      out.texts.push(block([text], SMALL_TEXT, x0 + w / 2, base - h - linesH(1, SMALL_TEXT) - 0.5, "middle", "when", it.step, !!it.focus, i));
+      taken = x0 + w;
+    });
+    return out;
+  }];
 }
 
 // ---------------------------------------------------------------- comparison
@@ -900,6 +946,7 @@ const ATTEMPTS: Record<string, (spec: DiagramSpec) => Attempt[]> = {
   comparison: comparisonAttempts,
   tree: treeAttempts,
   loop: loopAttempts,
+  bars: barsAttempts,
 };
 
 // ---------------------------------------------------------------- inking order

@@ -13,13 +13,31 @@ import { PICTURE_ALONE, useChatPicture } from "../shared/pictureInput";
 import type { Agent, Job } from "../shared/protocol";
 import { brain } from "../shared/socket";
 import { answer, getJson, usePanel } from "./store";
-import { Connections, Routines } from "./Connections";
+import { Routines } from "./Connections";
+import { Integrations } from "./Integrations";
+import { useMoodChoice } from "../shared/mood";
+import { MOOD_CHOICES, type MoodChoice } from "../shared/moodChoice";
 import { FileAccess } from "./FileAccess";
+import { KeptModel } from "./KeptModel";
+import { PlanNote } from "./PlanNote";
 import { PriceChecks } from "./PriceChecks";
 import { VoiceStudio } from "./VoiceStudio";
+import { offlineLabel } from "../shared/waking";
 
-export type Tab = "chat" | "team" | "routines" | "palace" | "activity" | "gallery" | "voice" | "settings";
-export const TABS: [Tab, string][] = [["chat", "Chat"], ["team", "Team"], ["routines", "Routines"], ["palace", "Memory"], ["activity", "Activity"], ["gallery", "3D"], ["voice", "Voice"], ["settings", "Settings"]];
+export type Tab = "chat" | "team" | "routines" | "palace" | "activity" | "gallery" | "voice" | "integrations" | "settings";
+export const TABS: [Tab, string][] = [["chat", "Chat"], ["team", "Team"], ["routines", "Routines"], ["palace", "Memory"], ["activity", "Activity"], ["gallery", "3D"], ["voice", "Voice"], ["integrations", "Integrations"], ["settings", "Settings"]];
+export const isTab = (id: unknown): id is Tab => TABS.some(([t]) => t === id);
+
+/** An area asked for from inside another one (Settings' "Open Integrations"): turn to it, once. */
+export function useGoTo(go: (tab: Tab) => void): void {
+  const goTo = usePanel((s) => s.goTo);
+  useEffect(() => {
+    if (!goTo) return;
+    usePanel.setState({ goTo: null });
+    if (isTab(goTo)) go(goTo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goTo]);
+}
 const STATE_LABEL: Record<string, string> = {
   idle: "Ready when you are", listening: "Listening…", transcribing: "Catching that…", looking: "Taking a look…",
   thinking: "Thinking…", speaking: "Talking",
@@ -28,13 +46,14 @@ const STATE_LABEL: Record<string, string> = {
 export function Panel() {
   const [tab, setTab] = useState<Tab>("chat");
   const { connected, hello, state, spentToday, requests } = usePanel();
+  useGoTo(setTab);
   return (
     <div className="panel">
       <header className="titlebar">
         <div className={`mark state-${state}`}><Mark size={22} /></div>
         <div className="who">
           <div className="name">Pyxi</div>
-          <div className="status">{connected ? STATE_LABEL[state] ?? state : "Brain offline: run pyxi serve"}</div>
+          <div className="status">{connected ? STATE_LABEL[state] ?? state : offlineLabel(import.meta.env.DEV)}</div>
         </div>
         <div className="spacer" />
         {hello && (
@@ -49,8 +68,8 @@ export function Panel() {
         <div className="demo-banner">
           {hello.beta?.can_join
             ? hello.account?.offered
-              ? <>Demo mode: Pyxi is using a scripted brain. Sign in from <b>Settings</b> to start your 3-day trial.</>
-              : <>Demo mode: Pyxi is using a scripted brain. Have an invite code? Join the beta in <b>Settings</b>.</>
+              ? <>Demo mode: Pyxi is using a scripted brain. Sign in from <b>Settings</b> to start your 7-day trial.</>
+              : <>Demo mode: Pyxi is using a scripted brain. Have an invite code? Type it in <b>Settings</b>.</>
             : <>Demo mode: no API key found, so Pyxi uses a scripted brain. Add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to <code>.env</code>, or run <code>pyxi serve --local</code>.</>}
         </div>
       )}
@@ -77,6 +96,7 @@ export function Panel() {
         {tab === "activity" && <Activity />}
         {tab === "gallery" && <Gallery />}
         {tab === "voice" && <VoiceStudio />}
+        {tab === "integrations" && <Integrations />}
         {tab === "settings" && <Settings />}
       </main>
     </div>
@@ -374,7 +394,9 @@ const DETAILS: [string, string, string][] = [
   ["email", "Email", "email"],
   ["phone", "Phone", "tel"],
   ["date_of_birth", "Date of birth (YYYY-MM-DD)", "bday"],
-  ["city", "City or postal code", "postal-code"],
+  ["city", "City", "address-level2"],
+  // Also tells the chat model where "near me" is (pyxi/onboarding.py, basics): docs/PRIVACY.md.
+  ["postal_code", "Postal code (so answers fit where you are)", "postal-code"],
   ["preferences", "Preferences (mornings, aisle seats, Dr. Lee)", "off"],
 ];
 
@@ -382,7 +404,7 @@ const DETAILS: [string, string, string][] = [
 function TourSettings() {
   return (
     <div className="tour-settings">
-      <p className="muted">The firefly's tour of Pyxi takes about two minutes. What you told it stays on this PC: your name, email and date of birth are in Booking details below, and what you like is in the Memory tab.</p>
+      <p className="muted">The firefly's tour of Pyxi takes about two minutes. What you told it stays on this PC: your name, email, date of birth and postal code are in Booking details below, and what you like is in the Memory tab.</p>
       <div className="booking-row">
         <button className="primary" onClick={() => brain.send({ type: "onboarding", action: "replay" })}>Replay the tour</button>
         <button className="ghost" onClick={() => brain.send({ type: "onboarding", action: "forget" })}>Delete what I told the tour</button>
@@ -454,8 +476,8 @@ function BetaCard() {
   if (joined)
     return (
       <div className="beta-card joined">
-        <b>Pyxi beta</b>
-        <p>{left === null ? "You're in the beta." : `You're in the beta. $${left.toFixed(2)} of today's allowance left; it resets at midnight UTC.`}</p>
+        <b>Invite code</b>
+        <p>{left === null ? "You're in with an invite code." : `You're in with an invite code. $${left.toFixed(2)} of today's allowance left; it resets at midnight UTC.`}</p>
         {ownKey && (
           <div className="beta-row">
             <button type="button" onClick={() => { setMessage(null); brain.send({ type: "beta_leave" }); }}>Use my own key instead</button>
@@ -466,9 +488,9 @@ function BetaCard() {
     );
   return (
     <form className="beta-card" onSubmit={(e) => { e.preventDefault(); setMessage(null); brain.send({ type: "beta_join", code }); }}>
-      <b>Join the Pyxi beta</b>
+      <b>Have an invite code?</b>
       <p>{ownKey
-        ? "Pyxi is using an AI key already on this PC, so that key pays. Type your invite code to use the Pyxi beta instead; you can switch back here any time."
+        ? "Pyxi is using an AI key already on this PC, so that key pays. Type your invite code to use Pyxi's own instead; you can switch back here any time."
         : "Type the invite code you were given. No API key or payment needed."}</p>
       <div className="beta-row">
         <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Invite code" autoComplete="off" spellCheck={false} />
@@ -491,6 +513,8 @@ export function Gallery() {
   const { hello } = usePanel();
   return (
     <div className="gallery">
+      <PlanNote feature="models_3d">The ready-made scenes below are in every plan. This is for a model I build for you.</PlanNote>
+      <KeptModel />
       <p className="muted">Ready-made scenes that show off the 3D layer. Click one and it floats over your screen with narration. Orbit with the mouse, step with the arrows.</p>
       {Object.entries(hello?.gallery ?? {}).map(([name, title]) => (
         <button key={name} className={`scene-card s-${name}`} onClick={() => brain.send({ type: "show_scene", name })}>
@@ -534,6 +558,44 @@ const DICTATION_KEYS: { id: DictationPrefs["keys"]; name: string }[] = ON_MAC
       { id: "alt+win", name: "Alt + Windows" },
       { id: "shift+win", name: "Shift + Windows" },
     ];
+
+/** Updates also take builds that are still being tested, or only public releases (the usual). */
+function EarlyBuildsToggle() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    void bridge.earlyBuilds().then(setOn);
+    return bridge.onEarlyBuilds(setOn);
+  }, []);
+  return (
+    <>
+      <label>
+        <input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); bridge.setEarlyBuilds(e.target.checked); }} /> Get early builds
+      </label>
+      <p className="muted">Early builds are still being tested and may have faults. Turn this off to go back to the public version at its next release.</p>
+    </>
+  );
+}
+
+/** The opened panel's mood: light, lights off, or whatever Windows is set to. Kept by the app
+ * with its other interface settings. */
+function MoodSetting() {
+  const [choice, setChoice] = useMoodChoice();
+  return (
+    <>
+      <label className="select-row">
+        <span>Pyxi's panel</span>
+        <select value={choice} onChange={(e) => setChoice(e.target.value as MoodChoice)}>
+          {MOOD_CHOICES.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+      </label>
+      <p className="muted">
+        {choice === "system"
+          ? "Light when Windows is light, lights off when Windows is dark."
+          : choice === "light" ? "Always light, whatever Windows is set to." : "Always lights off, whatever Windows is set to."}
+      </p>
+    </>
+  );
+}
 
 /** Dictation: on or off, which keys, hold or press, and whether a model may tidy long ones. */
 function DictationSettings({ available }: { available: boolean }) {
@@ -620,7 +682,7 @@ export function Settings() {
     }, 120);
     return () => window.clearTimeout(t);
   }, [section, ready]);
-  if (!hello) return <p className="muted">Waiting for Pyxi's brain…</p>;
+  if (!hello) return <p className="muted">Pyxi is waking up…</p>;
   const set = (key: string, value: unknown) => brain.send({ type: "set", key, value });
   return (
     <div className="settings">
@@ -632,6 +694,8 @@ export function Settings() {
       <label><input type="checkbox" checked={hello.privacy_paused} onChange={(e) => set("privacy_paused", e.target.checked)} /> Pause screen sharing (Ctrl+Alt+P)</label>
       <label><input type="checkbox" defaultChecked onChange={(e) => set("jobs_headed", e.target.checked)} /> Show teammates' browser windows</label>
       <ShareToggle />
+      <h4>Look</h4>
+      <MoodSetting />
       <h4>The tour</h4>
       <TourSettings />
       <h4>Booking details</h4>
@@ -647,7 +711,12 @@ export function Settings() {
       <h4>Shopping</h4>
       <PriceChecks />
       <h4 id="settings-accounts">Connected accounts</h4>
-      <Connections />
+      {/* They moved to their own area. The brain's own words still send people here
+          ("Settings, under Connected accounts"), so this says where they went. */}
+      <div className="moved">
+        <p className="muted">Google and your other accounts are in Integrations now: connect, disconnect, and what each one can read and do.</p>
+        <button type="button" className="primary" onClick={() => usePanel.setState({ goTo: "integrations" })}>Open Integrations</button>
+      </div>
       <h4>Hotkeys</h4>
       {keys.hold && <div className="kv"><span>Talk (hold, release to send)</span><kbd>{k("hold")}</kbd></div>}
       {keys.dictate && <div className="kv"><span>Dictate (types where your cursor is)</span><kbd>{k("dictate")}</kbd></div>}
@@ -662,6 +731,15 @@ export function Settings() {
       <DictationSettings available={!!keys.hold} />
       <h4>Privacy</h4>
       <p className="muted">Pyxi only looks at your screen when you talk to it, plus lightweight UI metadata for the Memory Palace. Password managers, banking and password fields are never captured. Everything is stored locally in <code>.pyxi/</code>. Pyxi v{hello.version}.</p>
+      <h4>Updates</h4>
+      <EarlyBuildsToggle />
+      <h4>Help</h4>
+      <p className="muted">Stuck, want a refund, or want your account deleted? Email <b className="selectable">support@heypyxi.com</b> from the address you signed in with.</p>
+      <div className="beta-row">
+        <button type="button" className="ghost" onClick={() => bridge.openExternal("https://www.heypyxi.com/faq")}>Questions and answers</button>
+        <button type="button" className="ghost" onClick={() => bridge.openExternal("https://www.heypyxi.com/terms")}>Terms</button>
+        <button type="button" className="ghost" onClick={() => bridge.openExternal("https://www.heypyxi.com/privacy")}>Privacy policy</button>
+      </div>
     </div>
   );
 }

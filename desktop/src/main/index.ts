@@ -13,12 +13,15 @@ import { existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync 
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dictationPrefs, type DictationPrefs } from "./dictationPrefs";
+import { earlyBuildsPref } from "./earlyBuilds";
+import { coveredOn, FrontWindow, titleOf } from "./frontWindow";
 import { chordLabel, chordsFrom, dictationChord, dictationState, pasteText, startHoldToTalk, stopHoldToTalk } from "./holdToTalk";
 import { MAC_HOTKEYS, MAC_RUNNABLE, macKeyName, needsPermissions, permissionRows, settingsUrl, trayTemplatePng } from "./mac";
+import { OpenOnce } from "./openOnce";
 import { tableClip } from "./tableClip";
 import { TRAY_PNG_16, TRAY_PNG_32, TRAY_PNG_64 } from "./trayImage";
 import { trayTemplate } from "./trayMenu";
-import { checkNow, startUpdates } from "./updates";
+import { checkNow, setEarlyBuilds, startUpdates } from "./updates";
 import { windowsPageUrl } from "./windowsSettings";
 import {
   app,
@@ -128,11 +131,35 @@ function loadDictation(): DictationPrefs {
 }
 let dictation = loadDictation();
 
-/** Both settings in ui.json, written together so neither wipes the other. */
+// The opened panel's mood: "system" follows Windows' light or dark setting, or Settings picks
+// light or lights off. Kept in the same file.
+type MoodChoice = "system" | "light" | "dark";
+const moodChoice = (raw: unknown): MoodChoice => (raw === "light" || raw === "dark" ? raw : "system");
+function loadMood(): MoodChoice {
+  try {
+    return moodChoice(JSON.parse(readFileSync(UI_PREFS, "utf-8")).mood);
+  } catch {
+    return "system";
+  }
+}
+let mood = loadMood();
+
+// "Get early builds" (Settings): off unless it was turned on. With it on, updates also take
+// builds that are still being tested (updates.ts, earlyBuilds.ts). Kept in the same file.
+function loadEarlyBuilds(): boolean {
+  try {
+    return earlyBuildsPref(JSON.parse(readFileSync(UI_PREFS, "utf-8")).earlyBuilds);
+  } catch {
+    return false;
+  }
+}
+let earlyBuilds = loadEarlyBuilds();
+
+/** Every setting in ui.json, written together so none wipes another. */
 function saveUiPrefs(): void {
   try {
     mkdirSync(join(HOME, ".pyxi"), { recursive: true });
-    writeFileSync(UI_PREFS, JSON.stringify({ shareVisible, dictation }));
+    writeFileSync(UI_PREFS, JSON.stringify({ shareVisible, dictation, mood, earlyBuilds }));
   } catch (err) {
     console.warn("[pyxi] couldn't save the interface settings:", err);
   }
@@ -220,12 +247,15 @@ function ownPage(url: string): boolean {
   }
 }
 
+const opened = new OpenOnce();
+
 /** Opens a link in the user's browser: http and https only (never file:, ms-settings:, etc.). */
 function openExternalSafe(url: unknown): void {
   if (typeof url !== "string") return;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") void shell.openExternal(parsed.toString());
+    // One press, one tab (openOnce.ts): the same address again within a few seconds is dropped.
+    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && opened.allow(parsed.toString())) void shell.openExternal(parsed.toString());
   } catch {
     /* not a URL */
   }
@@ -703,7 +733,7 @@ app.whenReady().then(async () => {
   if (!app.hasSingleInstanceLock()) return;
   // A Mac menu bar helper: no Dock icon (the menu bar icon and the notch are the interface).
   if (IS_MAC) app.dock?.hide();
-  startUpdates(broadcast, brainBusy);
+  startUpdates(broadcast, brainBusy, earlyBuilds);
   // The microphone, for Pyxi's own pages only; nothing else (camera, location, notifications...).
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
     cb(permission === "media" && ownPage(details.requestingUrl ?? "")),
@@ -777,12 +807,19 @@ app.whenReady().then(async () => {
 });
 
 // Overlay asks to catch the mouse while you hover its interactive bits.
+// The page says this on every change and again a few times a second (Interactive.tsx), so a
+// window that fell out of step with its page is put right within half a second. Taking or
+// passing clicks is set every time; the keyboard side only when it changes.
+const takesMouse = new Map<number, boolean>();
 ipcMain.on("set-interactive", (e, interactive: boolean) => {
   const win = BrowserWindow.fromWebContents(e.sender);
-  win?.setIgnoreMouseEvents(!interactive, { forward: true });
-  if (win && interactive) win.setFocusable(true);
+  if (!win || win.isDestroyed()) return;
+  win.setIgnoreMouseEvents(!interactive, { forward: true });
+  const changed = takesMouse.get(e.sender.id) !== interactive;
+  takesMouse.set(e.sender.id, interactive);
+  if (interactive && (changed || !win.isFocusable())) win.setFocusable(true);
   // Keep the keyboard while the notch's text box is in use, even after the mouse leaves it.
-  if (win && !interactive && !win.isFocused()) win.setFocusable(false);
+  if (!interactive && changed && !win.isFocused()) win.setFocusable(false);
 });
 ipcMain.on("toggle-panel", togglePanel);
 // The preload asks for the launch key once per page; only Pyxi's own pages get it.
@@ -809,6 +846,77 @@ ipcMain.on("voice-stop", (e, ids?: string[]) => {
 ipcMain.on("say-started", (e, key: string) => {
   for (const win of liveOverlays()) if (win.webContents.id !== e.sender.id) win.webContents.send("say-started", key);
 });
+// The first-run tour's lights: the screen it plays on says how dark its room is, and the other
+// screens dim with it. (The pages also try a BroadcastChannel; this reaches them either way.)
+ipcMain.on("tour-room", (e, level: unknown) => {
+  if (typeof level !== "number" || !Number.isFinite(level)) return;
+  const heard = Math.max(0, Math.min(1, level));
+  for (const win of liveOverlays()) if (win.webContents.id !== e.sender.id) win.webContents.send("tour-room", heard);
+});
+
+// What is in front, for the tour (frontWindow.ts). Asked by Pyxi's own overlay pages only, read
+// on this PC, and handed to that page alone: the title is never logged or sent anywhere else.
+const frontWindow = new FrontWindow(join(app.getPath("userData"), "helpers"));
+const overlayDisplay = (sender: Electron.WebContents): number | null => {
+  for (const [id, win] of overlays) if (!win.isDestroyed() && win.webContents.id === sender.id) return id;
+  return null;
+};
+/** Which display a point in physical screen px is on. */
+function displayAtPhysical(x: number, y: number): number | null {
+  try {
+    const at = process.platform === "win32" ? screen.screenToDipPoint({ x: Math.round(x), y: Math.round(y) }) : { x, y };
+    return screen.getDisplayNearestPoint(at).id;
+  } catch {
+    return null;
+  }
+}
+async function screenCovered(sender: Electron.WebContents): Promise<boolean> {
+  const asking = overlayDisplay(sender);
+  if (asking === null) return false;
+  return coveredOn(await frontWindow.ask(), asking, displayAtPhysical);
+}
+ipcMain.handle("foreground-title", async (e) => {
+  if (!ownPage(e.senderFrame?.url ?? "") || overlayDisplay(e.sender) === null) return null;
+  return titleOf(await frontWindow.ask(), [process.pid]);
+});
+ipcMain.handle("screen-covered", async (e) => (ownPage(e.senderFrame?.url ?? "") ? screenCovered(e.sender) : false));
+// While a page is watching (the tour is up), it is told when that changes.
+const COVER_WATCH_MS = 2000;
+const coverWatchers = new Map<number, { count: number; last: boolean | null }>();
+let coverTimer: NodeJS.Timeout | null = null;
+async function checkCover(): Promise<void> {
+  for (const [id, watcher] of coverWatchers) {
+    const sender = webContents.fromId(id);
+    if (!sender || sender.isDestroyed()) {
+      coverWatchers.delete(id);
+      continue;
+    }
+    const covered = await screenCovered(sender);
+    if (covered !== watcher.last && coverWatchers.get(id) === watcher && !sender.isDestroyed()) {
+      watcher.last = covered;
+      sender.send("screen-covered", covered);
+    }
+  }
+  if (!coverWatchers.size && coverTimer) {
+    clearInterval(coverTimer);
+    coverTimer = null;
+  }
+}
+ipcMain.on("watch-screen-covered", (e, on: unknown) => {
+  if (!ownPage(e.senderFrame?.url ?? "")) return;
+  const id = e.sender.id;
+  const watcher = coverWatchers.get(id);
+  if (on) {
+    if (watcher) watcher.count += 1;
+    else coverWatchers.set(id, { count: 1, last: null });
+    coverTimer ??= setInterval(() => void checkCover(), COVER_WATCH_MS);
+  } else if (watcher && --watcher.count <= 0) coverWatchers.delete(id);
+});
+// The tour is about to start: have the helper up before its first question.
+ipcMain.on("warm-front-window", (e) => {
+  if (ownPage(e.senderFrame?.url ?? "")) frontWindow.warm();
+});
+
 // After typing to Pyxi, the keyboard goes back to the app you were in.
 ipcMain.on("release-focus", (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
@@ -985,9 +1093,26 @@ ipcMain.on("drag-file", (e, path: unknown) => {
 // Opening runs whatever Windows associates with the file, so programs and scripts are never
 // opened, even inside Pyxi's folders (a downloaded attachment could be one): shown in Explorer.
 const RUNNABLE = /\.(exe|com|bat|cmd|scr|pif|cpl|msi|msp|msc|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|url|reg|jar|appx|appref-ms|application|gadget|scf|inf|chm|dll|sys)$/i;
+// Text Pyxi writes (Quill's drafts are .md) that Windows may have no app for.
+const PLAIN_TEXT = /\.(md|markdown|txt|csv|tsv|json|log)$/i;
 function openSafe(file: string): void {
-  if (RUNNABLE.test(file) || (IS_MAC && MAC_RUNNABLE.test(file))) shell.showItemInFolder(file);
-  else void shell.openPath(file);
+  if (RUNNABLE.test(file) || (IS_MAC && MAC_RUNNABLE.test(file))) {
+    shell.showItemInFolder(file);
+    return;
+  }
+  // Live, 6 December: "Open file" on Quill's .md draft did nothing at all. No app on the PC
+  // opens .md, and openPath's error was dropped. Text opens in Notepad (TextEdit on a Mac);
+  // anything else is shown in its folder, so the button always does something.
+  void shell.openPath(file).then((err) => {
+    if (!err) return;
+    if (PLAIN_TEXT.test(file)) {
+      const child = IS_MAC
+        ? spawn("open", ["-e", file], { detached: true, stdio: "ignore" })
+        : spawn(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "notepad.exe"), [file], { detached: true, stdio: "ignore" });
+      child.on("error", () => shell.showItemInFolder(file));
+      child.unref();
+    } else shell.showItemInFolder(file);
+  });
 }
 ipcMain.on("open-file", (_e, path: unknown) => {
   const file = pyxiFile(path);
@@ -1011,6 +1136,23 @@ ipcMain.on("set-share-visible", (_e, value: boolean) => {
   liveFirefly()?.setContentProtection(!shareVisible);
   saveUiPrefs();
   broadcast("share-visible", shareVisible);
+});
+// The opened panel's mood (light, lights off, or whatever Windows is set to).
+ipcMain.handle("mood", () => mood);
+ipcMain.on("set-mood", (e, value: unknown) => {
+  if (!ownPage(e.senderFrame?.url ?? "")) return;
+  mood = moodChoice(value);
+  saveUiPrefs();
+  broadcast("mood", mood);
+});
+// "Get early builds": Settings reads and changes it; the updater follows at once.
+ipcMain.handle("early-builds", () => earlyBuilds);
+ipcMain.on("set-early-builds", (e, value: unknown) => {
+  if (!ownPage(e.senderFrame?.url ?? "")) return;
+  earlyBuilds = earlyBuildsPref(value);
+  saveUiPrefs();
+  setEarlyBuilds(earlyBuilds);
+  broadcast("early-builds", earlyBuilds);
 });
 // Dictation: Settings reads and changes it; the keyboard hook reads it at every key press.
 ipcMain.handle("dictation-prefs", () => dictation);
@@ -1087,6 +1229,8 @@ ipcMain.on("focus-overlay", (e) => {
 
 app.on("before-quit", () => {
   stopHoldToTalk();
+  frontWindow.stop();
+  if (coverTimer) clearInterval(coverTimer);
   (app as unknown as { quitting?: boolean }).quitting = true;
   globalShortcut.unregisterAll();
   brain?.kill();
