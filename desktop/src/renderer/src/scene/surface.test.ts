@@ -27,17 +27,21 @@ describe("a surface tile: colour, bumps and shine as plain numbers", () => {
     for (const data of [t.color, t.normal, t.shine]) expect(data.length).toBe(t.px * t.px * 4);
     let detail = 0, up = 0;
     const first = at(t.color, t.px, 0, 0);
-    for (let i = 0; i < t.px * t.px; i++) {
+    // Checked as plain numbers and reported once: an expect per pixel (some 260,000 of them)
+    // made this slow enough to time out on a slow machine.
+    const bad: string[] = [];
+    for (let i = 0; i < t.px * t.px && bad.length < 5; i++) {
       const n = [t.normal[i * 4] / 255 * 2 - 1, t.normal[i * 4 + 1] / 255 * 2 - 1, t.normal[i * 4 + 2] / 255 * 2 - 1];
       // Every bump is a real direction: a unit vector (to a byte's rounding), never facing down
       // or lying flat in the surface.
-      expect(Math.hypot(n[0], n[1], n[2])).toBeGreaterThan(0.97);
-      expect(Math.hypot(n[0], n[1], n[2])).toBeLessThan(1.03);
-      expect(n[2]).toBeGreaterThan(0.2);
+      const len = Math.hypot(n[0], n[1], n[2]);
+      if (!(len > 0.97 && len < 1.03)) bad.push(`pixel ${i}: bump length ${len}`);
+      if (!(n[2] > 0.2)) bad.push(`pixel ${i}: bump lies flat or faces down (${n[2]})`);
       if (n[2] > 0.995) up++;
-      expect(t.color[i * 4 + 3]).toBe(255);
+      if (t.color[i * 4 + 3] !== 255) bad.push(`pixel ${i}: not opaque (${t.color[i * 4 + 3]})`);
       if (Math.abs(t.color[i * 4] - first[0]) + Math.abs(t.color[i * 4 + 1] - first[1]) + Math.abs(t.color[i * 4 + 2] - first[2]) > 6) detail++;
     }
+    expect(bad).toEqual([]);
     // There is something drawn, and something turns the light: not a flat colour.
     expect(detail).toBeGreaterThan(t.px * t.px * 0.02);
     expect(up).toBeLessThan(t.px * t.px);
