@@ -114,19 +114,21 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
 .explain { position: fixed; z-index: 30; pointer-events: auto !important; display: flex; flex-direction: column; justify-content: space-between; animation: emerge .55s var(--spring); }
 .plate { position: absolute; inset: 0; border-radius: var(--r-xl); background:
     radial-gradient(90% 55% at 50% 64%, rgba(158,203,255,.10), transparent 70%),
-    linear-gradient(180deg, rgba(10,12,18,0) 0%, rgba(10,12,18,0) 46%, rgba(10,12,18,.82) 64%, rgba(8,10,15,.95) 100%);
+    linear-gradient(180deg, rgba(10,12,18,.5) 0%, rgba(10,12,18,.66) 40%, rgba(10,12,18,.86) 64%, rgba(8,10,15,.95) 100%);
   border: 1px solid var(--hair);
   box-shadow: 0 1px 0 var(--hair-hi) inset, 0 50px 120px rgba(0,0,0,.42), 0 0 0 .5px rgba(0,0,0,.4);
   backdrop-filter: blur(26px) saturate(150%);
-  /* the top edge dissolves, so the content reads as rising out of the desktop */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0%, transparent 40%, #000 60%);
-  mask-image: linear-gradient(180deg, transparent 0%, transparent 40%, #000 60%); }
+  /* Only the top edge dissolves, so the content still reads as rising out of the desktop. The
+     3D drawing sits on dark glass: with the top 40% clear it floated over the page underneath,
+     labels and all, and read as stickers on whatever was open (live, 15 December). */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 16%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 16%); }
 .horizon { position: absolute; left: 8%; right: 8%; height: 1px; z-index: 1; background: linear-gradient(90deg, transparent, rgba(158,203,255,.55), transparent); box-shadow: 0 0 14px rgba(158,203,255,.5); pointer-events: none; }
 .corner-tools { position: absolute; right: 18px; top: 16px; z-index: 3; animation: fade .4s .2s both; }
 .explain-text { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; justify-content: flex-end; }
 .explain-text .explain-head { padding: 0 24px 12px; }
 .explain-text .explain-title { font-size: 19px; margin-top: 4px; }
-.explain-canvas { position: absolute; left: 0; right: 0; z-index: 1; }
+.explain-canvas { position: absolute; left: 0; right: 0; z-index: 1; overflow: hidden; } /* labels stay on the plate, never over the page */
 @keyframes emerge { from { opacity: 0; transform: scale(.86); filter: blur(6px); } 60% { filter: blur(0); } }
 .anchor-tether { position: fixed; inset: 0; z-index: 29; overflow: visible; animation: fade .4s var(--ease); }
 .anchor-frame { fill: rgba(158,203,255,.05); stroke: rgba(234,243,255,.55); stroke-width: 1; filter: drop-shadow(0 0 8px rgba(158,203,255,.5)); }
