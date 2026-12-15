@@ -1,5 +1,6 @@
 // Overlay state. Every overlay window (one per display) receives every brain event; only the
 // primary display's overlay plays audio and records the microphone, so nothing doubles up.
+import { type PlanStep, planSteps } from "./jobPlan";
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
 import { bridge, currentDisplay, onThisDisplay, toLocal } from "../shared/bridge";
@@ -129,6 +130,7 @@ interface OverlayState {
   jobs: Record<string, Job>;
   jobStatus: Record<string, string>;
   jobFrames: Record<string, string>; // the latest look at each teammate's browser
+  jobPlans: Record<string, PlanStep[]>; // each teammate's plan, ticked off as it goes
   handoff: { source: string; target: string; at: number } | null;
   requests: Request[];
   pins: Pin[];
@@ -143,6 +145,8 @@ interface OverlayState {
   seeing: string;
   /** Show Pyxi's words in the notch while it talks (voice settings). */
   captions: boolean;
+  /** After a spoken answer the microphone opens again briefly for a follow-up (Voice settings). */
+  keepListening: boolean;
   /** The note card on screen; `revealed` holds the point numbers written so far. */
   notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number } | null;
   /** The answer card (a pick, or a teammate's result). Not tied to a window: it stays when the page changes. */
@@ -209,6 +213,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   jobs: {},
   jobStatus: {},
   jobFrames: {},
+  jobPlans: {},
   handoff: null,
   requests: [],
   pins: [],
@@ -219,6 +224,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   notice: null,
   seeing: "",
   captions: true,
+  keepListening: false,
   notes: null,
   answerCard: null,
   places: null,
@@ -426,7 +432,7 @@ brain.on((e: BrainEvent) => {
       // The first-run tour is due (only "hello" says so): the main screen asks for it (overlay/onboarding).
       if (e.onboarding) useOverlay.setState({ tourDue: e.onboarding.due || e.onboarding.active });
       if (e.type === "hello") useOverlay.setState({ beta: e.beta ?? null, demo: !!e.demo });
-      useOverlay.setState({ state: e.state, paused: e.privacy_paused, watching: !!e.ambient_memory && !e.privacy_paused, captions: e.voice?.captions ?? true, jobs: Object.fromEntries(e.jobs.map((j) => [j.id, j])) });
+      useOverlay.setState({ state: e.state, paused: e.privacy_paused, watching: !!e.ambient_memory && !e.privacy_paused, captions: e.voice?.captions ?? true, keepListening: !!e.voice?.keep_listening, jobs: Object.fromEntries(e.jobs.map((j) => [j.id, j])) });
       break;
     case "state":
       useOverlay.setState({ state: e.state });
@@ -559,6 +565,8 @@ brain.on((e: BrainEvent) => {
     case "job_event":
       if (e.event === "status" && typeof e.data.message === "string")
         useOverlay.setState((s) => ({ jobStatus: { ...s.jobStatus, [e.job_id]: e.data.message as string } }));
+      else if (e.event === "plan" && Array.isArray(e.data.steps))
+        useOverlay.setState((s) => ({ jobPlans: { ...s.jobPlans, [e.job_id]: planSteps(e.data.steps as unknown[]) } }));
       break;
     case "job_frame":
       useOverlay.setState((s) => ({ jobFrames: { ...s.jobFrames, [e.job_id]: e.image } }));
@@ -675,3 +683,4 @@ brain.on((e: BrainEvent) => {
       break;
   }
 });
+

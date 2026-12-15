@@ -79,6 +79,7 @@ VOICE_KEYS = {
     "voice_language": "language",
     "captions": "captions",
     "listen_here": "listen_here",
+    "keep_listening": "keep_listening",
 }
 
 

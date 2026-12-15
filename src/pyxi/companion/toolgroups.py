@@ -1,0 +1,145 @@
+"""Tools for less everyday work ride along only when the request is about that work.
+
+Every round used to carry all of Pyxi's tools: some 94,000 characters of descriptions, about
+40,000 tokens, on "what's this?" as much as on "split the dinner bill". The model reads all of
+it each round, so it was the largest part of every request (Skydive's launch, 14 December:
+"if any one part is slow, the whole thing is slow").
+
+A group comes along when the words asked, the window in front, or the last couple of requests
+are about it. When a group is needed that didn't come, ``more_tools`` brings it into the next
+round: a missing group costs one round, never a "Pyxi can't do that". Everyday turns all get
+the same core set, so its cache stays warm.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from otto.llm.base import ToolSpec
+
+
+@dataclass(frozen=True)
+class Group:
+    tools: frozenset[str]
+    asks: re.Pattern[str]
+    what: str  # one line, for more_tools
+
+
+_W = re.IGNORECASE
+
+GROUPS: dict[str, Group] = {
+    "money": Group(
+        frozenset({"money", "split_bill", "subscriptions", "returns"}),
+        re.compile(
+            r"\b(money|spen[dt]|spending|budget|bills?|split|owe[sd]?|subscri\w*|refunds?|returns?|"
+            r"receipts?|bank|transactions?|expenses?|penny|paid|pay(ing)?|cost me|afford|savings?)\b",
+            _W,
+        ),
+        "money: spending, bills, splitting a bill, subscriptions, returns and refunds",
+    ),
+    "travel": Group(
+        frozenset({"find_fares", "check_in_flight", "travel"}),
+        re.compile(
+            r"\b(flights?|fares?|airlines?|airport|check.?in|boarding|trips?|travel\w*|itinerar\w*|"
+            r"hotels?|holiday|vacation|getaway)\b",
+            _W,
+        ),
+        "travel: flight fares, flight check-in, planning a trip",
+    ),
+    "listening": Group(
+        frozenset({"captions", "live_notes", "meeting_notes"}),
+        re.compile(
+            r"\b(captions?|subtitles?|transcri\w*|meetings?|lectures?|minutes|take notes|"
+            r"notes (of|from|on) (the|this)|listen(ing)? to (the|this|my) (call|meeting|class|lecture|video))\b",
+            _W,
+        ),
+        "listening: live captions, live notes, meeting notes",
+    ),
+    "code": Group(
+        frozenset({"run_command", "fix_code"}),
+        re.compile(
+            r"\b(commands?|terminal|powershell|cmd|scripts?|code|coding|errors?|bugs?|compile\w*|"
+            r"install\w*|npm|pip|python|git|stack ?trace|exceptions?|programs?|debug\w*)\b",
+            _W,
+        ),
+        "code: run a command, fix code",
+    ),
+    "study": Group(
+        frozenset({"quiz", "make_flashcards"}),
+        re.compile(r"\b(quiz\w*|flash ?cards?|study\w*|revis\w*|exams?|test me|memori[sz]e)\b", _W),
+        "study: quizzes and flashcards",
+    ),
+    "routines": Group(
+        frozenset({"schedule_routine", "cancel_routine", "list_routines"}),
+        re.compile(
+            r"\b(routines?|every (day|morning|evening|night|week|weekday|monday|tuesday|wednesday|"
+            r"thursday|friday|saturday|sunday)|each (day|morning|week)|daily|weekly|schedul\w*|recurring)\b",
+            _W,
+        ),
+        "routines: something done on a schedule (every morning, each week)",
+    ),
+    "teach": Group(
+        frozenset({"watch_me", "causal_replay", "time_travel", "create_agent", "start_walkthrough"}),
+        re.compile(
+            r"\b(watch me|show you how|learn (this|how)|record\w*|replay|time.?travel|what was i (doing|on)|"
+            r"earlier on (my|the) screen|go back to|walk ?through|new (agent|teammate)|create an? (agent|teammate))\b",
+            _W,
+        ),
+        "teach and look back: learn a task by watching, replay or go back to earlier screens, "
+        "new teammates, recorded walkthroughs",
+    ),
+    "windows": Group(
+        frozenset({"arrange_windows"}),
+        re.compile(
+            r"\b(arrange|side by side|split (the )?screen|snap|tile|windows?|monitors?|screens? (left|right)|"
+            r"(move|put) (this|that|it|the) (window|app))\b",
+            _W,
+        ),
+        "windows: arrange windows side by side, across screens",
+    ),
+}
+
+# Windows whose work is a group's own: a terminal in front means code, whatever the words.
+_WINDOW_GROUPS: dict[str, re.Pattern[str]] = {
+    "code": re.compile(
+        r"(visual studio|vs ?code|pycharm|intellij|terminal|powershell|cmd\.exe|windowsterminal|"
+        r"\bcode\.exe|github|stack overflow|jupyter)",
+        _W,
+    ),
+    "money": re.compile(r"(bank|paypal|statement|invoice|receipt|budget|expenses?)", _W),
+    "travel": re.compile(r"(flight|airline|airways|expedia|booking\.com|kayak|skyscanner|hotel)", _W),
+    "listening": re.compile(r"(zoom|teams|meet|webex|lecture)", _W),
+}
+
+GATED = frozenset().union(*(g.tools for g in GROUPS.values()))
+
+MORE_TOOLS = ToolSpec(
+    name="more_tools",
+    description=(
+        "Bring in a group of tools that isn't loaded this round, then do the task with them in "
+        "the next round. Only when the request needs that group; never to tell them you can't. "
+        "Groups: " + "; ".join(g.what for g in GROUPS.values()) + "."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {"group": {"type": "string", "enum": sorted(GROUPS)}},
+        "required": ["group"],
+    },
+)
+
+
+def wanted(words: str, window: str = "", earlier: str = "", extra: set[str] | frozenset[str] = frozenset()) -> set[str]:
+    """The groups this turn calls for: by its words, the last requests' words, or the window."""
+    text = f"{words}\n{earlier}"
+    groups = {name for name, g in GROUPS.items() if g.asks.search(text)}
+    groups |= {name for name, pattern in _WINDOW_GROUPS.items() if window and pattern.search(window)}
+    return groups | {g for g in extra if g in GROUPS}
+
+
+def keep(tools: list, groups: set[str]) -> list:
+    """The tools without the groups not called for, and more_tools when any group is left out."""
+    allowed = set().union(*(GROUPS[g].tools for g in groups)) if groups else set()
+    kept = [t for t in tools if t.name not in GATED or t.name in allowed]
+    left_out = any(t.name in GATED and t.name not in allowed for t in tools)
+    return [*kept, MORE_TOOLS] if left_out else kept

@@ -208,6 +208,16 @@ export function VoiceStudio() {
           : "Pyxi hears you through its cloud model, which gets names and accents right. Your voice is sent to be written down, and Pyxi does not keep it. Offline, this PC listens instead."}
       </p>
 
+      <label className="toggle-row">
+        <span>Keep listening after Pyxi answers</span>
+        <input type="checkbox" className="switch" checked={!!live.keep_listening} onChange={(e) => set("keep_listening", e.target.checked)} />
+      </label>
+      <p className="muted">
+        {live.keep_listening
+          ? "After a spoken answer the microphone stays on for a few seconds, so you can ask the next thing without a key. Say nothing and it closes."
+          : "Press the talk key for each question."}
+      </p>
+
       <h4>Captions</h4>
       <label className="toggle-row">
         <span>Show what Pyxi says in the notch while it talks</span>

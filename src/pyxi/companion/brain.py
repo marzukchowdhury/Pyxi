@@ -74,6 +74,7 @@ from pyxi.companion import (
     specialists,
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
+    toolgroups,  # less everyday tools only when asked about
 )
 from pyxi.companion.actions import (
     app_target,
@@ -429,6 +430,7 @@ class Brain:
 
         text = wakename.normalize(text)  # "Your pixxit split my screen" -> "Pyxi, split my screen"
         await self.hub.emit("transcript", text=text, seconds=round(took, 2))
+        self._heard_s = took  # the speech-to-text part of this question's wait (turn timing)
         if self.heard_hook is not None and await self.heard_hook(text):
             # The first-run tour's "say hello" (pyxi/onboarding.py): the tour answers it.
             self._prefetch = None
@@ -2409,7 +2411,16 @@ class Brain:
             # words or in the model, never on the screen behind.
             tools = [t for t in tools if t.name not in _SCREEN_MARKS]
         tools += tabwork.tools(self)  # read_tab and use_tab, only while a browser is connected
-        return tools
+        # Less everyday tools (money, travel, code...) only when the request is about them
+        # (toolgroups.py): every round reads every tool it is sent.
+        window = ""
+        if (ctx := getattr(self, "_ctx", None)) is not None and getattr(ctx, "window", None) is not None:
+            window = f"{ctx.window.title} {ctx.window.process}"
+        earlier = " ".join(u for u, _ in (getattr(self, "history", None) or [])[-2:])
+        groups = toolgroups.wanted(
+            self._user_text or "", window, earlier, getattr(self, "_more_groups", set())
+        )
+        return toolgroups.keep(tools, groups)
 
     def _controls(self):
         """What lets the hands do a thing to a control itself (set a field, choose a row by
@@ -4173,6 +4184,7 @@ class Brain:
             self._card_sent_back = False  # an explaining call with nothing in it: asked again once
             self._started: dict[str, int] = {}  # teammate tools started this turn, and in which round
             self._started_sent_back: set[str] = set()  # ... a second start was sent back once
+            self._more_groups: set[str] = set()  # tool groups brought in this turn (toolgroups.py)
             self._round_kind = "answer"  # what the model is doing this round: see _note_kind
             self._answer_before_round = 0
             from pyxi import onboarding as _tour
@@ -4450,10 +4462,19 @@ class Brain:
             }
         )
         took = time.monotonic() - started
+        heard = getattr(self, "_heard_s", None)
+        self._heard_s = None
+        timing = self._where_the_time_went()
+        if heard is not None:
+            timing = f"heard {heard:.1f}s, " + timing
         if took >= 10:
             # Where a long wait went, kept for support (live: the first answer after every
             # start took over half a minute, and nothing recorded which part of it).
-            log.warning("slow turn (%.1fs): %s", took, self._where_the_time_went())
+            log.warning("slow turn (%.1fs): %s", took, timing)
+        else:
+            # Every turn's stages, so each one's speed can be watched (Skydive lesson: the
+            # whole is as slow as its slowest part, so each part is measured on its own).
+            log.info("turn timing (%.1fs): %s", took, timing)
 
     # ================================================================== graph
     def _build_graph(self) -> Any:
@@ -5383,6 +5404,34 @@ class Brain:
             "for a second, different one, call it again."
         )
 
+    def _tell_job(self, args: dict[str, Any]) -> str:
+        """What they say to a job while it runs reaches it (Skydive, 14 December: "no, pause it
+        when he's on stage" steered the task in hand). Before, the only way was a text box in
+        Settings; said aloud, it started the job again or was lost."""
+        job = self.jobs.running_one(str(args.get("job") or ""))
+        if job is None:
+            return "tell_job: no job of that name is running now. If they want something new, start it."
+        action = str(args.get("action") or "message").strip().lower()
+        message = " ".join(str(args.get("message") or "").split())
+        if action not in {"message", "pause", "resume", "stop"}:
+            action = "message"
+        if action == "message" and not message:
+            return "tell_job: what should it be told?"
+        if action != "stop" and not self.jobs.steerable(job.id):
+            return (
+                f"tell_job: {job.agent_name} can't take changes while it works; it finishes on "
+                "its own in a moment. Say so in a few words, and make the change once it's done."
+            )
+        self.jobs.control(job.id, action, message)
+        self.audit.add("steered", f"Told {job.agent_name} ({job.id}): {action} {message}".strip())
+        done = {
+            "message": f"{job.agent_name} has it and changes course at its next step",
+            "pause": f"{job.agent_name} is paused",
+            "resume": f"{job.agent_name} carries on",
+            "stop": f"{job.agent_name} is stopping",
+        }[action]
+        return f"Told {job.id}: {done}. Confirm in two or three words."
+
     def _note_started(self, name: str, args: dict[str, Any], note: str | None) -> None:
         """A teammate that really started (not refused) is remembered for _started_again."""
         key = _start_key(name, args)
@@ -5849,6 +5898,17 @@ class Brain:
                     )
                 await self.show_scene(scene)
             return None
+        if name == "tell_job":
+            return self._tell_job(args)
+        if name == "more_tools":
+            group = str(args.get("group") or "").strip().lower()
+            if group not in toolgroups.GROUPS:
+                return f"more_tools: there is no group {group!r}. Groups: {', '.join(toolgroups.GROUPS)}."
+            if not hasattr(self, "_more_groups"):
+                self._more_groups = set()
+            self._more_groups.add(group)
+            # Said back as a note that sends the turn on: the next round has the tools.
+            return f"more_tools: the {group} tools are here now. Do the task with them in this round."
         if name == "delegate":
             # A file that isn't there is said, not dropped: with the path mistyped by one
             # letter, Quill was started with no file at all, wrote a "draft" from the task
@@ -6570,6 +6630,7 @@ class Brain:
                 return
             if i == 0:
                 await self.set_state("speaking")
+                self._mark("first sound")  # how long they waited to hear anything
             await self.hub.emit(
                 "say",
                 agent=agent,

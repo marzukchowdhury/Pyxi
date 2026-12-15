@@ -369,6 +369,6 @@ def test_the_talk_key_does_not_send_a_stop_before_it_listens():
     overlay = (Path(__file__).parents[1] / "desktop/src/renderer/src/overlay/Overlay.tsx").read_text(encoding="utf-8")
     lines = [ln.strip() for ln in overlay.splitlines()]
     starts = [i for i, ln in enumerate(lines) if 'type: "ptt_start"' in ln]
-    assert len(starts) == 2  # the toggle key and the hold keys
+    assert len(starts) == 3  # the toggle key, the hold keys, and keep listening's follow-up
     for i in starts:
         assert not any('type: "interrupt"' in ln for ln in lines[i - 4 : i])

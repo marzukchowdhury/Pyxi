@@ -311,6 +311,9 @@ class VoicePrefs(BaseModel):
     language: str = "en"  # Automatic is opt-in: it downloads a bigger multilingual model
     captions: bool = True
     listen_here: bool = False  # True: speech is turned into text on this PC only (less accurate)
+    # True: after a spoken answer the microphone stays open a few seconds for a follow-up,
+    # so a conversation needs no key press between questions. Silence closes it.
+    keep_listening: bool = False
 
 
 def pyxi_voice() -> tuple[str, str] | None:

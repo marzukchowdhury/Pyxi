@@ -619,7 +619,8 @@ CONSENT = f"Let Pyxi click and type on {SITE} in your browser?"
 # ====================================================================== offered only when connected
 async def test_nothing_changes_until_a_browser_is_connected(settings):
     brain = _brain(settings)
-    names = {t.name for t in COMPANION_TOOLS}
+    # (more_tools stands in for the tool groups an everyday turn leaves out: toolgroups.py)
+    names = {t.name for t in COMPANION_TOOLS} | {"more_tools"}
     assert not tabwork.TOOLS & names  # never in the standing list
     # With no browser connected the model's tools are what they always were, except in a
     # turn that is about the browser: then one small tool, to set the extension up.

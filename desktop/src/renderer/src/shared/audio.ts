@@ -225,15 +225,19 @@ export class Recorder {
   peak = 0;
   ms = 0;
   capped = false;
+  /** Whether speech was heard in the last recording (louder than the room for a moment). */
+  spoke = false;
   private startedAt = 0;
 
-  async start(onDone: (b64: string, mime: string) => void, autoStop = true, maxMs = 60000): Promise<void> {
+  /** ``giveUpMs``: with nobody speaking by then, stop (a follow-up the person didn't take). */
+  async start(onDone: (b64: string, mime: string) => void, autoStop = true, maxMs = 60000, giveUpMs = 0): Promise<void> {
     if (this.active || this.starting) return; // a second press while the mic opens is ignored
     this.starting = true;
     this.stopAsked = false;
     this.peak = 0;
     this.ms = 0;
     this.capped = false;
+    this.spoke = false;
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } finally {
@@ -256,7 +260,7 @@ export class Recorder {
     };
     this.startedAt = performance.now();
     this.rec.start(250);
-    this.watchSilence(autoStop, maxMs);
+    this.watchSilence(autoStop, maxMs, giveUpMs);
     // Released while the mic was still opening (a quick tap): stop now, don't record a minute.
     if (this.stopAsked) {
       this.stopAsked = false;
@@ -269,7 +273,7 @@ export class Recorder {
     else if (this.active) this.rec?.stop();
   }
 
-  private watchSilence(autoStop: boolean, maxMs: number): void {
+  private watchSilence(autoStop: boolean, maxMs: number, giveUpMs: number): void {
     const ac = audioCtx();
     const src = ac.createMediaStreamSource(this.stream!);
     const an = ac.createAnalyser();
@@ -289,12 +293,14 @@ export class Recorder {
       const now = performance.now();
       if (this.level > 0.12) {
         spoke = true;
+        this.spoke = true;
         quietSince = now;
       }
       if (now - started > maxMs) {
         this.capped = true;
         this.stop();
       } else if (autoStop && spoke && now - quietSince > 1200) this.stop();
+      else if (giveUpMs && !spoke && now - started > giveUpMs) this.stop();
       else this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
