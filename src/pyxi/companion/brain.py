@@ -124,7 +124,7 @@ from pyxi.companion.notes import (
 from pyxi.companion.operator import Operator, Outcome
 from pyxi.companion.paperwork import PAPER_TOOLS
 from pyxi.companion.tools import BUILD_BRIEF, COMPANION_TOOLS, INFO_TOOLS
-from pyxi.companion.turns import TurnStore
+from pyxi.companion.turns import TurnStore, speed_line
 from pyxi.config import PyxiSettings
 from pyxi.connectors import Connectors, Outgoing
 from pyxi.connectors.google import GOOGLE_EXPIRED
@@ -405,6 +405,7 @@ class Brain:
         return names
 
     async def hear(self, audio: bytes) -> None:
+        let_go = time.monotonic()  # their last word: the turn's speed is counted from here
         await self.set_state("transcribing")
         try:
             self.stt.hints = await asyncio.to_thread(self._names_in_reach)
@@ -460,6 +461,7 @@ class Brain:
                     self._half_said = (text, time.monotonic())
                     return
         self._heard_text = text  # said, not typed: the address check shows "I heard: ..."
+        self._let_go_at = let_go
         await self.turn(text)
 
     async def _set_alarm(self, alarm: alarms.Alarm) -> None:
@@ -4143,6 +4145,7 @@ class Brain:
         address in it never counts as the user naming that person). ``picture``: a picture they
         put in the chat box with these words (a scenes.photo.Picture); ``picture_problem``: why
         the one they put there could not be used, in words."""
+        let_go, self._let_go_at = getattr(self, "_let_go_at", None), None  # said: when they let go
         if getattr(self, "_object_shut", False) and _PART_CLICKED.match(user_text or ""):
             return  # a click on a model they have since closed
         if not synthetic and self._guide is not None and step_said_done(user_text):
@@ -4225,6 +4228,11 @@ class Brain:
             self._turn_id = turn_id
             started = time.monotonic()
             self._stages = [("start", started)]
+            # Their wait is counted from their last word (typed: from the send), and the
+            # first thing they see or hear happen is noted (_moved). Pyxi's own follow-ups
+            # (a routine, a guide step) had nobody waiting, so they are not timed.
+            self._from = None if synthetic else (let_go if let_go and let_go <= started else started)
+            self._first_move: tuple[str, float] | None = None
             if not synthetic:
                 self._release_hands(user_text)
                 self._stop_tab_work(user_text)
@@ -4424,6 +4432,7 @@ class Brain:
             self._record_turn(turn_id, user_text, started, error)
             if self._speech:
                 await asyncio.gather(self._speech, return_exceptions=True)
+            self._timed(turn_id)
             await self.hub.emit(
                 "turn_done",
                 turn_id=turn_id,
@@ -5080,6 +5089,8 @@ class Brain:
                     # Drawn wrong and sent back: it was never shown, and the turn's record says
                     # so (live, a refused diagram and its second try read as two diagrams).
                     entry["outcome"], entry["note"] = "refused", note[:200]
+                if not lookup and call.name != "say" and not entry.get("outcome"):
+                    self._moved(call.name)  # done on screen (a lookup shows them nothing yet)
                 if (
                     call.name == "arrange_windows"
                     and not note
@@ -6499,6 +6510,7 @@ class Brain:
         if note:
             log.info("instant route didn't work (%s), asking the model", note)
             return False
+        self._moved(f"quick_action {hit.action}")
         if hit.action != "media":  # music stopping or skipping says it all
             self._speak(hit.line or "On it.")
         return True
@@ -6508,6 +6520,39 @@ class Brain:
         stages = getattr(self, "_stages", None)
         if stages is not None and len(stages) < 40:
             stages.append((stage, time.monotonic()))
+
+    def _moved(self, how: str) -> None:
+        """The first thing they saw or heard happen in this turn: something done on screen
+        (a click, a window opened, a mark drawn), the first word shown or the first sound.
+        Skydive (OpenAI, December 2026) clicks about a second after the last word; this is
+        how far Pyxi is from that, every turn, live and in the replays."""
+        if getattr(self, "_from", None) is not None and getattr(self, "_first_move", None) is None:
+            self._first_move = (how, time.monotonic())
+
+    def _timed(self, turn_id: str) -> None:
+        """The turn's speed from their last word: to the first thing that happened, and to
+        the end of it (all done and said). Logged, kept on the turn's record, and left on
+        ``last_speed`` for the replays."""
+        start, self._from = getattr(self, "_from", None), None
+        if start is None:
+            return
+        move = getattr(self, "_first_move", None)
+        speed = {
+            "first": move[0] if move else None,
+            "first_s": round(move[1] - start, 2) if move else None,
+            "done_s": round(time.monotonic() - start, 2),
+        }
+        self.last_speed = speed
+        try:
+            self.turns.timed(
+                turn_id,
+                None if speed["first_s"] is None else int(speed["first_s"] * 1000),
+                int(speed["done_s"] * 1000),
+                speed["first"],
+            )
+        except Exception:  # the history is never in the way of the answer
+            log.debug("couldn't keep the turn's speed", exc_info=True)
+        log.info("speed from their last word: %s", speed_line(speed))
 
     def _lap(self, stage: str) -> None:
         """A piece of getting a round ready, noted only when it was slow (a quarter of a
@@ -6623,6 +6668,7 @@ class Brain:
                     annotations=anns,
                     notes=notes,
                 )
+                self._moved("first words")  # shown, not spoken
                 self._follow(anns, ctx, life_s=20.0)
                 continue
             speech = await ahead.pop(i) if i in ahead else await self.tts.synthesize(clean, voice)
@@ -6631,6 +6677,7 @@ class Brain:
             if i == 0:
                 await self.set_state("speaking")
                 self._mark("first sound")  # how long they waited to hear anything
+                self._moved("first sound")
             await self.hub.emit(
                 "say",
                 agent=agent,

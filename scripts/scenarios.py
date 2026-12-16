@@ -30,6 +30,7 @@ from specialist_scenarios import problems as specialist_problems
 
 from pyxi import files_access, tidy, windows
 from pyxi.companion.brain import Brain
+from pyxi.companion.turns import speed_line
 from pyxi.config import PyxiSettings
 from pyxi.hub import Hub
 from pyxi.screen.context import ScreenContext, UIElement, WindowInfo
@@ -1279,6 +1280,7 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
         "problems": problems,
         "tools": tools,
         "secs": round(took, 1),
+        "speed": getattr(brain, "last_speed", None),  # from the send to the first move and the end
         "cost": round(brain.turns.spent_today(), 4),
         "said": said[:220],
         "background": background,
@@ -1380,11 +1382,31 @@ async def main() -> None:
             print(
                 f"{mark} {res['name']:18s} {res['secs']:5.1f}s ${res['cost']:.4f} {res['tools']} {res['problems']}"
             )
+            if res.get("speed"):
+                print("      speed:", speed_line(res["speed"]))
             if not res["ok"] or os.environ.get("SCEN_VERBOSE"):
                 print("      said:", res["said"])
                 print("      background:", res["background"])
     passed = sum(r["ok"] for r in results)
     print(f"\n{passed}/{len(results)} passed, total ${sum(r['cost'] for r in results):.3f}")
+    print(speed_summary([r.get("speed") for r in results]))
+
+
+def speed_summary(speeds: list[dict | None]) -> str:
+    """The run's speed in one line: the middle and the slowest wait for the first move and
+    for the end. (Skydive, OpenAI's, clicks about a second after the last word.)"""
+    import statistics
+
+    firsts = sorted(s["first_s"] for s in speeds if s and s.get("first_s") is not None)
+    dones = sorted(s["done_s"] for s in speeds if s)
+    if not dones:
+        return "speed: nothing timed"
+    line = f"speed: done in {statistics.median(dones):.1f}s middle, {dones[-1]:.1f}s slowest"
+    if firsts:
+        line += f"; first move in {statistics.median(firsts):.1f}s middle, {firsts[-1]:.1f}s slowest"
+    if len(firsts) < len(dones):
+        line += f"; {len(dones) - len(firsts)} with nothing seen or heard before the end"
+    return line
 
 
 if __name__ == "__main__":
