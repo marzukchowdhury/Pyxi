@@ -73,6 +73,7 @@ from pyxi.companion import (
     sheetsource,  # a sheet question's rows, wherever the sheet is open
     shell,  # one command in PowerShell, cmd or Python, after a card
     specialists,
+    stale,  # an answer about the request before, not the one just asked
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
     toolgroups,  # less everyday tools only when asked about
@@ -4663,6 +4664,10 @@ class Brain:
                 # Streamed: start talking the moment the spoken line is complete, while the cue
                 # card and drawings are still arriving. ``card``: a cue card that talks through
                 # its own points follows, so only the opener's first sentence is said.
+                if stale_hit["on"] or (
+                    call.name == "say" and gone_stale(str(call.arguments.get("text", "")))
+                ):
+                    return  # about the request before: asked again below, nothing said
                 if call.name == "say" and not first_round:
                     held["say"] = call  # may be lookup chatter; only said if a card follows
                     return
@@ -4698,7 +4703,10 @@ class Brain:
                         await self._act("say", {"text": text})
 
             async def as_it_streams(i: int, name: str, raw: str) -> None:
-                if self._speech_gen != self._turn_gen:
+                if self._speech_gen != self._turn_gen or stale_hit["on"]:
+                    return
+                top = partial_string(raw, "title") if name in CARD_TOOLS else None
+                if top and top[1] and gone_stale(top[0]):
                     return
                 self._note_kind(name, {t.spec.name for t in connector_tools if t.info})
                 if claim["say"] is not None and name != "say":
@@ -4724,6 +4732,7 @@ class Brain:
                     # before a search is not said at all.)
                     if (
                         first
+                        and not gone_stale(first)
                         and not claims_work(first)
                         and len(first.split()) <= EARLY_WORDS
                         and not pages.live(first)  # a price or a rating waits for the card that checks it
@@ -4794,6 +4803,21 @@ class Brain:
                 | self._tasted_tools()
             )
             first_round = state.get("round", 0) == 0
+            # An answer about the request before, not this one (companion/stale.py): first
+            # round of their own request only, so the second answer is taken as it is.
+            before = self.history[-1][0] if self.history else ""
+            watch_stale = (
+                first_round
+                and self._from is not None
+                and stale.stands_alone(cfg["user_text"], before)
+            )
+            stale_hit = {"on": False}
+
+            def gone_stale(text: str) -> bool:
+                if watch_stale and not stale_hit["on"]:
+                    stale_hit["on"] = stale.repeats_before(text, cfg["user_text"], before)
+                return stale_hit["on"]
+
             said_from = len(self._said)  # anything past this was said in this round
             self._round_kind = "answer"
             self._answer_before_round = getattr(self, "_spoken", {}).get("answer", 0)
@@ -4817,6 +4841,23 @@ class Brain:
                 # They pressed talk while this was thinking: drop it, the new question wins.
                 self._cut_short = True
                 return {"round": round_no, "stop": "interrupted", "needs_more": False}
+            answer = " ".join(
+                [response.text or ""]
+                + [
+                    str(c.arguments.get("text") or c.arguments.get("title") or "")
+                    for c in response.tool_calls
+                    if c.name == "say" or c.name in CARD_TOOLS
+                ]
+            )
+            if watch_stale and (stale_hit["on"] or gone_stale(answer)):
+                # Live, 17 December: a headset question got the interview card from the turn
+                # before. Nothing of it was said or shown; the model is asked again.
+                log.warning("answered the request before again (%r): asked once more", answer[:80])
+                return {
+                    "round": round_no,
+                    "needs_more": True,
+                    "notes": [*state.get("notes", []), stale.note(cfg["user_text"], before)],
+                }
             if not response.tool_calls:
                 text, promised = drop_false_promises(response.text or "")
                 if promised and not text and round_no < self.settings.budget.max_tool_rounds:
@@ -7644,6 +7685,7 @@ _MULTI_SCREEN_NOTE = (
 
 # Words from a turn they talked over are carried into their next turn only this soon after.
 _CARRY_S = 90.0
+CARD_TOOLS = frozenset({"explain_on_screen", "explain_on_picture", "show_answer", "show_places"})
 # "Don't talk": kept to, for this long or until they say she can talk again. Live, three times
 # in one evening: "Stop, stop. Don't talk. You're still talking too much", "It's done. Just
 # don't talk", and "Why are you talking? I don't want you to talk", which was answered
