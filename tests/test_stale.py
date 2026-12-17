@@ -108,3 +108,29 @@ async def test_a_right_answer_is_asked_once(settings):
     brain.history = [(EMAIL, "Opening the interview email from Carlos now.")]
     await brain.turn(HEADSET)
     assert len(llm.prompts) == 1
+
+
+async def test_a_card_that_is_not_read_aloud_keeps_its_whole_line(settings):
+    # Live, 17 December: the line was cut to its first sentence for points that were never said.
+    line = "Opening the interview email from Carlos now. It's the AI Developer one, at 7:03 PM."
+    llm = Scripted([say(line), card("Interview invitation, AI Developer")])
+    brain, _ = make_brain(settings, llm)
+    await brain.turn("Bring what's written in the interview email into a card over here")
+    said = " ".join(brain._said)
+    assert "7:03 PM" in said
+
+
+async def test_an_explanation_card_still_says_only_its_opener_then_its_points(settings):
+    llm = Scripted([say("This is a GPU. It has many cores and memory beside it."), card("What a GPU is")])
+    brain, _ = make_brain(settings, llm)
+    await brain.turn("explain what this is")
+    said = " ".join(brain._said)
+    assert "This is a GPU." in said and "many cores" not in said
+    assert "It's Monday." in said  # the point's own sentence
+
+
+def test_the_history_says_a_card_was_shown():
+    from pyxi.companion.brain import did_note
+
+    note = did_note([{"tool": "explain_on_screen", "arguments": {"title": "Interview invitation", "items": []}}])
+    assert note == "(did: showed a card: Interview invitation)"

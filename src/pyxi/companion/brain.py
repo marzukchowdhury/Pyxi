@@ -2311,6 +2311,14 @@ class Brain:
         words, most of them the card read out."""
         return bool(getattr(self, "_long_form", True))
 
+    def _card_talks(self, items: Any) -> bool:
+        """Will a cue card's points be said, so the line before it is cut to its first
+        sentence? Only when the points have sentences and this card is read aloud. Live, 17
+        December: a card of an email's details (not an explanation, so not read) had its
+        line cut to "Opening the interview email now." and its points never said: the rest of
+        the answer was lost, and the next turn took the request as never done."""
+        return card_talks(items) and self._card_is_read()
+
     def _builder_on(self) -> bool:
         return bool(self.settings.model_3d) and not self.settings.local_mode
 
@@ -4723,7 +4731,7 @@ class Brain:
                         await speak_early(waiting, wait=False)  # no card follows: say all of it
                     elif points := complete_items(raw):  # its first point is in: we know now
                         waiting, rest["say"] = rest["say"], None
-                        await speak_early(waiting, wait=False, card=card_talks(points))
+                        await speak_early(waiting, wait=False, card=self._card_talks(points))
                 if name == "say" and first_round and not early and not head["text"]:
                     # The first sentence goes to the voice as soon as it's written.
                     got = partial_string(raw, "text")
@@ -4768,7 +4776,7 @@ class Brain:
                         )
                         words = str(call.arguments.get("text", ""))
                         await self._act(
-                            "say", {"text": opener_only(words) if card_talks(points) else words}
+                            "say", {"text": opener_only(words) if self._card_talks(points) else words}
                         )
                     # A picture: start finding its parts the moment we know which picture.
                     head_args = picture_head(raw, on_picture=name == "explain_on_picture")
@@ -5092,7 +5100,7 @@ class Brain:
                     args["text"] = unsaid_part(call)  # its start may be spoken already (a held claim)
                     if any(
                         c.name in ("explain_on_screen", "explain_on_picture")
-                        and card_talks(c.arguments.get("items"))
+                        and self._card_talks(c.arguments.get("items"))
                         for c in calls
                     ):
                         # A cue card that talks through its own points comes with it: the
@@ -9004,6 +9012,11 @@ _DID_NOTE = re.compile(r"\s*\((?:did|refused): .*\)\s*$", re.S)
 def _did_one(call: dict[str, Any]) -> str:
     """One tool call in a few words: its name and its key values ("quick_action open_app Firefox")."""
     args = call.get("arguments") or {}
+    if call.get("tool") in CARD_TOOLS and args.get("title"):
+        # "showed a card: Interview invitation": shown and done. A bare tool name read as
+        # nothing having happened yet (live, 17 December, the next request was answered
+        # with the same card again).
+        return f"showed a card: {' '.join(str(args['title']).split())[:60]}"
     vals = [" ".join(str(args[k]).split())[:40] for k in _DID_KEYS if args.get(k) not in (None, "", [])]
     return " ".join([str(call.get("tool")), *vals[:2]])
 
