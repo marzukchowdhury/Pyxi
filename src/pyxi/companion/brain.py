@@ -151,6 +151,7 @@ from pyxi.screen import ScreenContext, ScreenReader, uia
 from pyxi.stream_llm import StreamingChat, cache_for
 from pyxi.timecontext import now_block
 from pyxi.voice import Transcriber, make_tts, split_sentences
+from pyxi.voice.stt import same_words
 from pyxi.voice.studio import LANGUAGES, VoiceStudio
 from pyxi.voice.tts import FallbackTTS
 from pyxi.walkthrough import build_walkthrough
@@ -413,9 +414,25 @@ class Brain:
             self.stt.hints = await asyncio.to_thread(self._names_in_reach)
             studio = self.studio
             self.stt.on_this_pc = bool(studio and studio.prefs.listen_here)
-            text, took, spoken = await self.stt.transcribe(
-                audio, studio.prefs.language if studio else "en"
-            )
+            from pyxi.wakename import normalize as _wake
+
+            final = None  # the words to use, still coming (the PC's came first)
+            if callable(early := getattr(self.stt, "early", None)):
+                text, final, took, spoken = await early(
+                    audio, studio.prefs.language if studio else "en"
+                )
+            else:
+                text, took, spoken = await self.stt.transcribe(
+                    audio, studio.prefs.language if studio else "en"
+                )
+            if final is not None and (
+                self.heard_hook is not None
+                or _HALF_SAID.search(text.strip())
+                or not self._to_model(_wake(text))
+            ):
+                # A quick route (open, stop, an alarm), an answer to a card that waits, the
+                # tour: these act at once, so they wait for the final words, as before.
+                text, final = (await final) or text, None
             if studio:
                 studio.detected_language = spoken
         except Exception as exc:
@@ -464,7 +481,20 @@ class Brain:
                     return
         self._heard_text = text  # said, not typed: the address check shows "I heard: ..."
         self._let_go_at = let_go
+        if final is not None:
+            # Started on the PC's words (well under a second) while the cloud's come (two to
+            # three seconds): nothing is said, shown or done until they agree (_words_hold).
+            self._words_verdict = (final, text)
         await self.turn(text)
+        changed, self._words_changed = getattr(self, "_words_changed", None), None
+        if changed:
+            # The cloud heard other words (a name, say): that start is dropped, unsaid, and
+            # the turn is begun again on them, timed from the same let-go.
+            log.info("heard again: %r, not %r", changed[:80], text[:80])
+            await self.hub.emit("transcript", text=changed, seconds=round(took, 2))
+            self._heard_text = changed
+            self._let_go_at = let_go
+            await self.turn(changed)
 
     async def _set_alarm(self, alarm: alarms.Alarm) -> None:
         """'Set an alarm for 7am': one of Pyxi's routines, set at once, rung by Pyxi itself."""
@@ -4047,6 +4077,59 @@ class Brain:
             "else and name that one part plainly, in a few words, at the end of your line."
         )
 
+    def _to_model(self, text: str) -> bool:
+        """Would these words go to the model, with nothing done before it answers? Then the
+        turn may start on the PC's words while the cloud's are still coming. Anything that
+        acts at once (the instant routes, alarms, stop, the fast path) or answers something
+        waiting (a card, a guide, the address check) waits for the final words instead.
+        (Mirrors the routes in ``turn``: a route missed here only means acting on the PC's
+        words, as when the cloud can't be reached.)"""
+        if not text.strip() or self._lock.locked() or self._guide is not None:
+            return False
+        if getattr(self.hub, "_pending", None) or self._ditto_watching() or self._quiet():
+            return False
+        if addresscheck.waiting(self) or sheetsource.offered(self) is not None:
+            return False
+        if getattr(self, "_object_shut", False) and _PART_CLICKED.match(text):
+            return False
+        if asks_quiet(text) or only_polite(text) or instant.noise(text) or instant.is_stop(text):
+            return False
+        if listening.command(self, text) is not None:
+            return False
+        if (
+            alarms.reminder_request(text) is not None
+            or alarms.list_request(text)
+            or alarms.cancel_request(text) is not None
+            or alarms.alarm_request(text) is not None
+            or alarms.timer_request(text) is not None
+        ):
+            return False
+        if instant.match(text) or weather.simple_question(text) or instant.play_request(text):
+            return False
+        return fastpath.parse(text) is None
+
+    async def _words_hold(self) -> bool:
+        """Started on the PC's words: wait for the final ones. True when they agree (or there
+        was nothing to wait for), and the request is shown in the chat then. False when the
+        cloud heard something else: the turn stops, having said and done nothing, and
+        ``hear`` begins it again on the final words."""
+        v = getattr(self, "_turn_verdict", None)
+        if v is None:
+            return getattr(self, "_words_changed", None) is None
+        task, heard = v
+        try:
+            final = await asyncio.shield(task)
+        except Exception:
+            final = None
+        ok = not (final or "").strip() or same_words(final, heard)
+        if ok:
+            if (event := getattr(self, "_user_event", None)) is not None:
+                self._user_event = None
+                await self.hub.emit("user", **event)
+        else:
+            self._words_changed = final
+        return ok
+
     def _misheard(self, user_text: str) -> str:
         """What to say to a word or two that asks for nothing ('' when the words mean
         something): with work under way they are taken as "are you done?", else Pyxi asks
@@ -4156,6 +4239,7 @@ class Brain:
         put in the chat box with these words (a scenes.photo.Picture); ``picture_problem``: why
         the one they put there could not be used, in words."""
         let_go, self._let_go_at = getattr(self, "_let_go_at", None), None  # said: when they let go
+        verdict, self._words_verdict = getattr(self, "_words_verdict", None), None  # see hear
         if getattr(self, "_object_shut", False) and _PART_CLICKED.match(user_text or ""):
             return  # a click on a model they have since closed
         if not synthetic and self._guide is not None and step_said_done(user_text):
@@ -4186,6 +4270,7 @@ class Brain:
             self._visual_retry = False
             self._user_text = user_text
             self._synthetic = synthetic
+            self._turn_verdict, self._user_event = verdict, None
             self._attached, self._attached_problem = picture, picture_problem
             if not synthetic:
                 self._guide_fresh = True  # a new request: a guide in it counts from step 1
@@ -4246,7 +4331,10 @@ class Brain:
             if not synthetic:
                 self._release_hands(user_text)
                 self._stop_tab_work(user_text)
-            await self.hub.emit("user", text=shown or user_text, turn_id=turn_id)
+            if verdict is not None:  # shown once the final words agree (_words_hold)
+                self._user_event = {"text": shown or user_text, "turn_id": turn_id}
+            else:
+                await self.hub.emit("user", text=shown or user_text, turn_id=turn_id)
             error = None
             cut_off: list[str] = []  # what a turn they talked over had already done, if it had
             if not synthetic:
@@ -4415,8 +4503,12 @@ class Brain:
                 # A step that was refused (not found on screen, or the same one again) is no
                 # next step either: the old one stayed live and deaf to every click and Done.
                 await self._end_guide()
+            misheard = not await self._words_hold()
+            self._turn_verdict = None
             said = " ".join(self._said)
-            if not error and self._speech_gen != self._turn_gen and (not said or self._cut_short):
+            if misheard:
+                error = f"heard again as: {str(self._words_changed)[:120]}"
+            elif not error and self._speech_gen != self._turn_gen and (not said or self._cut_short):
                 # They spoke again (or pressed talk) before the answer came: the answer was
                 # dropped on purpose, so a silent or half-answered turn isn't a bug then.
                 error = "interrupted"
@@ -4446,7 +4538,7 @@ class Brain:
                 # said. Live, 3 December: "are you done?" after "Opening Facebook in Firefox"
                 # couldn't tell that only Firefox had opened.
                 heard = f"{heard} {note}".strip()
-            if heard is not None:
+            if heard is not None and not misheard:  # a start on misheard words is not kept
                 self.history = [*self.history[-11:], (user_text, heard)]
             self._record_turn(turn_id, user_text, started, error)
             if self._speech:
@@ -4831,7 +4923,16 @@ class Brain:
             self._answer_before_round = getattr(self, "_spoken", {}).get("answer", 0)
             extra: dict[str, Any] = {}
             if isinstance(self.llm, StreamingChat):
-                extra = {"on_call": speak_early, "on_partial": as_it_streams}
+
+                async def held_call(call: ToolCall, *a: Any, **k: Any) -> None:
+                    if await self._words_hold():  # nothing said on words not yet final
+                        await speak_early(call, *a, **k)
+
+                async def held_partial(i: int, name: str, raw: str) -> None:
+                    if await self._words_hold():
+                        await as_it_streams(i, name, raw)
+
+                extra = {"on_call": held_call, "on_partial": held_partial}
             self._mark("got ready")
             self._model_asked_at = time.monotonic()
             response = await self._chat_llm().complete(
@@ -4849,6 +4950,9 @@ class Brain:
                 # They pressed talk while this was thinking: drop it, the new question wins.
                 self._cut_short = True
                 return {"round": round_no, "stop": "interrupted", "needs_more": False}
+            if not await self._words_hold():
+                # The cloud heard other words: none of this answer is said or done (hear()).
+                return {"round": round_no, "stop": "heard again", "needs_more": False}
             answer = " ".join(
                 [response.text or ""]
                 + [

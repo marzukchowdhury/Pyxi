@@ -456,6 +456,62 @@ class Transcriber:
             else self.config.stt_multilingual_model
         )
 
+    async def early(
+        self, audio: bytes, language: str = "en"
+    ) -> tuple[str, asyncio.Task[str | None] | None, float, str]:
+        """The PC's words at once, and the words to use, still coming: (words, final, seconds
+        taken, language spoken). ``final`` is None when the words are already final (the cloud
+        doesn't listen, or the PC heard nothing). Otherwise it gives the cloud's words when
+        they come in time, else the PC's (as ``transcribe``): the brain starts on the PC's
+        and acts once ``final`` agrees (Brain.hear). Measured 17 December: the PC's words in
+        0.06 to 0.5 s, the cloud's in 1.9 to 3.5 s, on every question."""
+        started = time.monotonic()
+        if language in ("bn", "auto") or not self.listens_in_the_cloud():
+            text, took, spoken = await self.transcribe(audio, language)
+            return text, None, took, spoken
+        samples = await asyncio.to_thread(decode_audio, audio)
+        if len(samples) > MAX_CLOUD_SECONDS * 16000:
+            text, took, spoken = await self.transcribe(audio, language)
+            return text, None, took, spoken
+        pc = asyncio.create_task(self._pc_words(samples, language))
+        cloud_ask = asyncio.create_task(self.ears.transcribe(samples, language, self.hints))
+        mine = await pc
+        if not (mine or "").strip():  # the PC heard nothing: the cloud's words, as before
+            text = await self._settle(cloud_ask, pc, len(samples), started)
+            if text is None:
+                raise RuntimeError("neither the cloud nor this PC could make out the words")
+            return text, None, time.monotonic() - started, language
+        final = asyncio.create_task(self._settle(cloud_ask, pc, len(samples), started))
+        return mine, final, time.monotonic() - started, language
+
+    async def _settle(
+        self, cloud_ask: asyncio.Task, pc: asyncio.Task, n: int, started: float
+    ) -> str | None:
+        """The cloud's words when they come within CLOUD_WAIT_S of ``started``, else the PC's.
+        None when neither could listen (the cloud failed and the PC has no words)."""
+        wait = CLOUD_WAIT_S + CLOUD_WAIT_PER_S * n / 16000
+        try:
+            text = await asyncio.wait_for(
+                asyncio.shield(cloud_ask), max(0.05, wait - (time.monotonic() - started))
+            )
+            if not pc.done():
+                pc.cancel()
+            return text
+        except TimeoutError:
+            mine = await pc
+            if mine is not None:
+                cloud_ask.cancel()
+                log.warning("cloud listening took over %.1f s; the PC's words were used", wait)
+                return mine
+            try:  # the PC couldn't either: the cloud, however long it takes
+                return await cloud_ask
+            except Exception as exc:
+                log.warning("cloud listening failed (%s)", str(exc) or type(exc).__name__)
+                raise
+        except Exception as exc:
+            log.warning("cloud listening failed (%s); listening on this PC", str(exc) or type(exc).__name__)
+            return await pc
+
     async def _pc_words(self, samples, language: str) -> str | None:
         """The PC's transcript, beside the cloud's: None when the PC can't listen."""
         name = self.model_for(language)
@@ -603,27 +659,9 @@ class Transcriber:
             # words are used.
             pc = asyncio.create_task(self._pc_words(samples, language))
             cloud_ask = asyncio.create_task(self.ears.transcribe(samples, language, self.hints))
-            wait = CLOUD_WAIT_S + CLOUD_WAIT_PER_S * len(samples) / 16000
-            try:
-                text = await asyncio.wait_for(asyncio.shield(cloud_ask), wait)
-                pc.cancel()
+            text = await self._settle(cloud_ask, pc, len(samples), started)
+            if text is not None:
                 return text, time.monotonic() - started, language
-            except TimeoutError:
-                mine = await pc
-                if mine is not None:
-                    cloud_ask.cancel()
-                    log.warning("cloud listening took over %.1f s; the PC's words were used", wait)
-                    return mine, time.monotonic() - started, language
-                try:  # the PC couldn't either: the cloud, however long it takes
-                    return await cloud_ask, time.monotonic() - started, language
-                except Exception as exc:
-                    log.warning("cloud listening failed (%s)", str(exc) or type(exc).__name__)
-                    raise
-            except Exception as exc:
-                log.warning("cloud listening failed (%s); listening on this PC", str(exc) or type(exc).__name__)
-                mine = await pc
-                if mine is not None:
-                    return mine, time.monotonic() - started, language
         name = self.model_for(language)
         lang = "en" if name.endswith(".en") else language
         try:
@@ -637,3 +675,19 @@ class Transcriber:
             log.warning("listening on this PC failed (%s); the cloud listens", str(exc) or type(exc).__name__)
             text, spoken = await self.ears.transcribe(samples, language, self.hints), language
         return text, time.monotonic() - started, spoken
+
+
+_FILLER = frozenset({"a", "an", "the", "uh", "um", "er", "erm", "ah", "oh", "hmm"})
+
+
+def same_words(a: str, b: str) -> bool:
+    """Do two transcripts say the same thing? Case, punctuation, "a"/"the" and fillers aside
+    ("Opening new tab for you." and "opening a new tab for you" are the same; "Marzuk" and
+    "Marzuq" are not, nor "7:03" and "7:30")."""
+
+    def norm(t: str) -> list[str]:
+        t = re.sub(r"(?i)(\d)\s*([ap])\.?\s?m\b\.?", r"\1 \2m", t or "")  # 7.03pm, 7:03 p.m.
+        t = re.sub(r"(\d)[:.](\d)", r"\1\2", t)
+        return [w for w in re.findall(r"[a-z0-9']+", t.lower()) if w.strip("'") and w not in _FILLER]
+
+    return norm(a) == norm(b)
