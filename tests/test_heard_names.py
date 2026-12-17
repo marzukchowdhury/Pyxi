@@ -8,6 +8,8 @@ fixed one. It now gets the programs and pages that are open and what is on the d
 
 from __future__ import annotations
 
+import asyncio
+
 from pyxi.voice import stt
 
 
@@ -58,14 +60,16 @@ async def test_the_brain_gives_the_ears_what_is_open_and_on_the_desktop(settings
 class _Cloud:
     """The model that listens, as far as the ears use it."""
 
-    def __init__(self, text: str = "Find earphones on this website.", fail: bool = False) -> None:
-        self.text, self.fail, self.heard = text, fail, []
+    def __init__(self, text: str = "Find earphones on this website.", fail: bool = False, slow: float = 0.0) -> None:
+        self.text, self.fail, self.heard, self.slow = text, fail, [], slow
 
     def available(self) -> bool:
         return True
 
     async def transcribe(self, samples, language, hints=None):
         self.heard.append((language, list(hints or [])))
+        if self.slow:
+            await asyncio.sleep(self.slow)
         if self.fail:
             raise RuntimeError("HTTP 503: no connection")
         return self.text
@@ -94,11 +98,12 @@ def _ears(monkeypatch, cloud: _Cloud, **config):
 async def test_speech_is_written_down_by_the_cloud_model_with_the_names_in_reach(monkeypatch):
     """The founder's choice, after a day of "earphones" heard as "Airphones"."""
     cloud = _Cloud()
-    t, local = _ears(monkeypatch, cloud)
+    t, _ = _ears(monkeypatch, cloud)
     t.hints = ["GenOffice", "TechLand BD"]
     text, _, spoken = await t.transcribe(b"clip", "en")
     assert text == "Find earphones on this website." and spoken == "en"
-    assert cloud.heard == [("en", ["GenOffice", "TechLand BD"])] and local == []
+    # (The PC listens beside it, for when the cloud is slow: its words are not used here.)
+    assert cloud.heard == [("en", ["GenOffice", "TechLand BD"])]
     # The words it is told to expect are for spelling only, and the standing ones are there too.
     said = stt.CloudEars.prompt("en", t.hints)
     assert "GenOffice" in said and "Pyxi" in said and "never add a word they did not say" in said
@@ -156,3 +161,36 @@ def test_english_listening_says_nothing_of_bengali():
     # could not make out (4 December). Bengali and Automatic still get it.
     assert "\u09AA" not in stt.CloudEars.prompt("en") and "Bengali" not in stt.CloudEars.prompt("en")
     assert "Bengali" in stt.CloudEars.prompt("bn")
+
+
+async def test_a_slow_cloud_never_holds_the_question_the_pc_words_are_used(monkeypatch):
+    """Live, 17 December: the cloud once took 12.3 s, and a question waited 16.8 s."""
+    monkeypatch.setattr(stt, "CLOUD_WAIT_S", 0.05)
+    monkeypatch.setattr(stt, "CLOUD_WAIT_PER_S", 0.0)
+    cloud = _Cloud(slow=5.0)
+    t, local = _ears(monkeypatch, cloud)
+    text, took, _ = await t.transcribe(b"clip", "en")
+    assert text == "Find airphones on this website." and local == ["base.en"]
+    assert took < 1.0
+
+
+async def test_a_cloud_in_time_is_used_over_the_pc(monkeypatch):
+    monkeypatch.setattr(stt, "CLOUD_WAIT_S", 2.0)
+    cloud = _Cloud(slow=0.05)
+    t, _ = _ears(monkeypatch, cloud)
+    text, _, _ = await t.transcribe(b"clip", "en")
+    assert text == "Find earphones on this website."
+
+
+async def test_a_slow_cloud_is_waited_for_when_the_pc_cannot_listen(monkeypatch):
+    monkeypatch.setattr(stt, "CLOUD_WAIT_S", 0.05)
+    monkeypatch.setattr(stt, "CLOUD_WAIT_PER_S", 0.0)
+    cloud = _Cloud(slow=0.3)
+    t, _ = _ears(monkeypatch, cloud)
+
+    async def broken(name, samples, language):
+        raise RuntimeError("no speech model on this PC")
+
+    monkeypatch.setattr(t, "_local", broken)
+    text, _, _ = await t.transcribe(b"clip", "en")
+    assert text == "Find earphones on this website."

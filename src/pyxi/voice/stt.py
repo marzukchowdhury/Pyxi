@@ -121,6 +121,12 @@ def _cuda_usable() -> bool:
 LOCAL_LANGUAGES = {"en", "es", "fr", "hi", "it", "pt", "ja", "zh"}
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 MAX_CLOUD_SECONDS = 80  # a push-to-talk question is far shorter; keeps every request small
+# How long a question waits for the cloud's words before the PC's are used. Measured on
+# clips of 2 to 16 seconds, 17 December: the cloud took 1.9 to 3.5 s, and once 12.3 s
+# (a question then waited 16.8 s before anything happened); the PC took 0.06 to 0.5 s.
+# A longer clip gets a little longer: the cloud's time grows with it.
+CLOUD_WAIT_S = 3.5
+CLOUD_WAIT_PER_S = 0.1
 
 
 def _bengali_script(text: str) -> bool:
@@ -399,11 +405,9 @@ class Transcriber:
 
     def warm(self, language: str = "en", *, here: bool = False) -> None:
         """The talk key went down: load the model now, while they speak. Never blocks.
-        Not when the cloud listens: the model on the PC is only its fallback then, and loading
-        it at every press would cost the PC for nothing. ``here``: this one will be heard on
-        the PC whatever the setting (dictation), so the model is loaded."""
-        if language not in ("bn", "auto") and self.listens_in_the_cloud() and not here:
-            return
+        When the cloud listens too: the PC listens beside it, and its words are used when the
+        cloud is slow (CLOUD_WAIT_S). ``here``: this one is heard on the PC whatever the
+        setting (dictation)."""
         if language == "bn" and (self.ears.available() or not self.bengali_offline()):
             return
         name = self.model_for(language)
@@ -451,6 +455,16 @@ class Transcriber:
             if language == "en" or not english_only
             else self.config.stt_multilingual_model
         )
+
+    async def _pc_words(self, samples, language: str) -> str | None:
+        """The PC's transcript, beside the cloud's: None when the PC can't listen."""
+        name = self.model_for(language)
+        try:
+            text, _ = await self._local(name, samples, "en" if name.endswith(".en") else language)
+            return text
+        except Exception:
+            log.debug("the PC couldn't listen beside the cloud", exc_info=True)
+            return None
 
     async def _get(self, name: str):
         async with self._lock:
@@ -584,11 +598,32 @@ class Transcriber:
             # afternoon: "earphones" as "Airphones", "GenOffice" as "Jen Office", "Gmail.com"
             # as "Chimeel.com", "SAFAR" as "Supper"). The model that listens gets it right,
             # and is told the names in reach. Offline, or when it fails, the PC takes over.
+            # The PC listens at the same time (well under a second), so a slow cloud answer
+            # (12 s, once in fifteen) never holds the question: past CLOUD_WAIT_S the PC's
+            # words are used.
+            pc = asyncio.create_task(self._pc_words(samples, language))
+            cloud_ask = asyncio.create_task(self.ears.transcribe(samples, language, self.hints))
+            wait = CLOUD_WAIT_S + CLOUD_WAIT_PER_S * len(samples) / 16000
             try:
-                text = await self.ears.transcribe(samples, language, self.hints)
+                text = await asyncio.wait_for(asyncio.shield(cloud_ask), wait)
+                pc.cancel()
                 return text, time.monotonic() - started, language
+            except TimeoutError:
+                mine = await pc
+                if mine is not None:
+                    cloud_ask.cancel()
+                    log.warning("cloud listening took over %.1f s; the PC's words were used", wait)
+                    return mine, time.monotonic() - started, language
+                try:  # the PC couldn't either: the cloud, however long it takes
+                    return await cloud_ask, time.monotonic() - started, language
+                except Exception as exc:
+                    log.warning("cloud listening failed (%s)", str(exc) or type(exc).__name__)
+                    raise
             except Exception as exc:
                 log.warning("cloud listening failed (%s); listening on this PC", str(exc) or type(exc).__name__)
+                mine = await pc
+                if mine is not None:
+                    return mine, time.monotonic() - started, language
         name = self.model_for(language)
         lang = "en" if name.endswith(".en") else language
         try:
