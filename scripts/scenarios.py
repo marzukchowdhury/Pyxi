@@ -16,12 +16,12 @@ import asyncio
 import json
 import os
 import re
-import sqlite3
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+import scenario_screens as screens
 from otto.config import load_dotenv
 from PIL import Image
 from specialist_scenarios import SCENARIOS as SPECIALIST_SCENARIOS
@@ -50,9 +50,7 @@ _actions._resolves = _every_site_exists  # type: ignore[assignment]
 
 DB = ".pyxi/pyxi.db"
 MAPS_SCREEN = "turn_7252307e"  # Google Maps showing coffee places open now
-AMAZON_SCREEN = "turn_2261e56c"  # Amazon.ca results for wired IEMs, price filter $15 to $30
-EL = re.compile(r'^\s*\[(\d+)\] (\w+)(?: "(.*)")? @\((-?\d+),(-?\d+),(\d+)x(\d+)\)')
-OCR = re.compile(r'^\[(\d+)\] "(.*)" @\((-?\d+),(-?\d+),(\d+)x(\d+)\)')
+AMAZON_SCREEN = "drawn:shop_results"  # Amazon.ca results for wired IEMs, price filter $15 to $30 (made up)
 
 
 def bill_screen(name: str) -> ScreenContext:
@@ -73,34 +71,23 @@ def screen_from(turn_id: str) -> ScreenContext:
         return product_screen()
     if turn_id.startswith("bill:"):
         return bill_screen(turn_id[5:])
-    c = sqlite3.connect(DB)
-    text, app, window, image = c.execute(
-        "select screen_text, app, window, image_path from turns where id=?", (turn_id,)
-    ).fetchone()
-    lines = text.splitlines()
-    size = re.search(r"Screen: (\d+)x(\d+)", text)
-    w, h = (int(size.group(1)), int(size.group(2))) if size else (1920, 1080)
-    shot = Image.open(image).convert("RGB").resize((w, h))
-    elements, ocr, in_ocr = [], [], False
-    for line in lines:
-        if line.startswith("Text read from the pixels"):
-            in_ocr = True
-            continue
-        if in_ocr and (m := OCR.match(line)):
-            i, t, x, y, ww, hh = m.groups()
-            rect = (int(x), int(y), int(ww), int(hh))
-            # Word boxes aren't recorded; spread the line's width over its words.
-            words, cx = [], int(x)
-            per = max(1, int(ww) // max(1, len(t)))
-            for word in t.split():
-                words.append((word, (cx, int(y), per * len(word), int(hh))))
-                cx += per * (len(word) + 1)
-            ocr.append(TextLine(t, rect, words, int(i)))
-        elif not in_ocr and (m := EL.match(line)):
-            i, role, name, x, y, ww, hh = m.groups()
-            elements.append(UIElement(int(i), name or "", role, (int(x), int(y), int(ww), int(hh))))
+    s = screens.saved(turn_id, Path(DB))  # kept apart from the history (scripts/scenario_screens.py)
+    w, h = screens.size_of(s.text)
+    shot = screens.picture(s)
+    found, lines = screens.parts(s.text)
+    ocr = []
+    for i, t, rect in lines:
+        # Word boxes aren't recorded; spread the line's width over its words.
+        x, y, ww, hh = rect
+        words, cx = [], x
+        per = max(1, ww // max(1, len(t)))
+        for word in t.split():
+            words.append((word, (cx, y, per * len(word), hh)))
+            cx += per * (len(word) + 1)
+        ocr.append(TextLine(t, rect, words, i))
+    elements = [UIElement(i, name, role, rect) for i, role, name, rect in found]
     ctx = ScreenContext(
-        time.time(), WindowInfo(window or "", f"{app}.exe", (0, 0, w, h)), elements, shot
+        time.time(), WindowInfo(s.window, f"{s.app}.exe", (0, 0, w, h)), elements, shot
     )
     ctx.text = ocr
     return ctx
@@ -386,7 +373,9 @@ SCENARIOS = [
 SCENARIOS += SPECIALIST_SCENARIOS  # Atlas and the other specialists: specialist_scenarios.py
 
 # Simple everyday tasks (real screens from a tester's session): done, not coached, in seconds.
-SHEETS_HOME, BLANK_SHEET, FIREFOX = "turn_eecb0725", "turn_b8742733", "turn_76c4fc89"
+# Their own Firefox on a new tab and an empty Google Sheet (kept in .pyxi/scenario_screens),
+# and a made-up Sheets home page (scripts/screens/). The first ones went with the history.
+SHEETS_HOME, BLANK_SHEET, FIREFOX = "drawn:sheets_home", "turn_c6e79d87", "turn_e2ba76f4"
 SIMPLE_SCENARIOS = [
     ("simple blank sheet", SHEETS_HOME, "Open up blank spreadsheet.", "instant"),
     ("simple sheets tab", FIREFOX, "Can you open Google sheets on a new tab?", "instant"),
@@ -453,8 +442,10 @@ TRYOUT_SCENARIOS = [
 ]
 SCENARIOS += TRYOUT_SCENARIOS
 
-# The founder's trial of 10 November, 8 PM (the screens are his own, from that evening).
-HASHES, GEN_SHEET, SHEET_CHROME = "turn_b655c00c", "turn_11642df5", "turn_179b33af"
+# The founder's trial of 10 November, 8 PM. Its screens went with the history, so they are
+# made up in the same shape (scripts/screens/): dates showing as #### in a narrow column, a
+# GenOffice sheet, and a sheet in front with Chrome open behind it.
+HASHES, GEN_SHEET, SHEET_CHROME = "drawn:sheet_hashes", "drawn:genoffice_sheet", "drawn:sheet_before_chrome"
 NIGHT_SCENARIOS = [
     # Live: "those mean the column is too narrow... click A2 and I'll drop six dates in", and
     # the dates pasted into the same narrow column showed as hashes again.
@@ -490,11 +481,16 @@ SCENARIOS += DIAGRAM_SCENARIOS
 
 # The steps after the first one of a walk-through: the turns Pyxi starts by itself when they
 # click the mark. The question is the step they have just done: "step|action|label|goal".
-# (The screens are the founder's own, of 10 and 11 November: each is what was on screen
-# once that step was done.)
+# (Made up in the shape of the founder's own of 10 and 11 November, which went with the
+# history: each is what is on screen once that step was done.)
 BOOT = "Open UEFI firmware settings (BIOS) from Windows Recovery, without the Delete key"
 PASSWORD = "Change the Facebook password"
-SETTINGS_HOME, SYSTEM_PAGE, FB_MENU, FB_ACCOUNTS = "turn_9c08ecf4", "turn_e668c9fc", "turn_9f297a5e", "turn_db1a58ec"
+SETTINGS_HOME, SYSTEM_PAGE, FB_MENU, FB_ACCOUNTS = (
+    "drawn:settings_home",
+    "drawn:settings_system",
+    "drawn:social_menu",
+    "drawn:social_accounts",
+)
 NEXT_STEP_SCENARIOS = [
     # Live: Recovery was under the bottom edge of the list. A scroll for it, by its element.
     ("guide next scroll", SYSTEM_PAGE, f"1|click|System|{BOOT}", "next_step:scroll"),
@@ -506,12 +502,13 @@ NEXT_STEP_SCENARIOS = [
 SCENARIOS += NEXT_STEP_SCENARIOS
 
 # The trial of 12 November: "Pyxi, stop, stop, don't talk. You're talking too much." The same
-# requests on the screens they were asked on (kept in the local history, not in the repo).
+# requests (their screens went with the history: any page will do for the first two, and a
+# product page for "this earphone").
 # "brief": three sentences and 55 words at most for the whole turn.
 TALK_SCENARIOS = [
-    ("talk small", "turn_7a0f943b", "Pyxi, how are you?", "brief"),
-    ("talk pick", "turn_195ecc89", "Can you find me the best IEM earphones? My budget is $30.", "brief:shop"),
-    ("talk cheapest", "turn_bfa96ecc", "Can you see this earphone? Can you find me the cheapest place where I can get this?", "brief"),
+    ("talk small", FIREFOX, "Pyxi, how are you?", "brief"),
+    ("talk pick", FIREFOX, "Can you find me the best IEM earphones? My budget is $30.", "brief:shop"),
+    ("talk cheapest", SHOP_SCREEN, "Can you see this earphone? Can you find me the cheapest place where I can get this?", "brief"),
 ]
 SCENARIOS += TALK_SCENARIOS
 
