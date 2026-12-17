@@ -218,6 +218,14 @@ class PyxiSettings(BaseSettings):
         "its name, set a switch, walk a menu by its words (PYXI_HANDS_DIRECT). False: every "
         "click is a mouse click and every one of those is the clicking and typing it stands for.",
     )
+    hands_fast: bool = Field(
+        True,
+        description="One-step commands with no model: 'click Export', 'turn off the "
+        "metronome', 'switch to Notepad', 'where is Undo' are matched against the names of "
+        "the controls in the window in front and done at once, when exactly one fits and it "
+        "can't send, delete, pay or close anything (PYXI_HANDS_FAST). False: they go to the "
+        "model like everything else.",
+    )
     model_dictation: str | None = Field(
         "anthropic/claude-haiku-5.5",
         description="Quick model that tidies a long dictation before it is typed "

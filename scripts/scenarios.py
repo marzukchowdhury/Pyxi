@@ -13,6 +13,7 @@ usage: python scripts/scenarios.py [repeats] [name filter]
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -91,6 +92,78 @@ def screen_from(turn_id: str) -> ScreenContext:
     )
     ctx.text = ocr
     return ctx
+
+
+class PretendWindow:
+    """The fast path's window in a replay: the controls the recorded screen lists, as the
+    accessibility layer would give them. What is pressed is only noted, and nothing on this
+    PC is ever touched (brain._desk is never the real one here)."""
+
+    _ROLE = {"Link": "Hyperlink"}
+    _PATTERNS = {
+        "Button": {"Invoke"}, "SplitButton": {"Invoke"}, "MenuItem": {"Invoke"}, "Hyperlink": {"Invoke"},
+        "CheckBox": {"Toggle"}, "ListItem": {"SelectionItem"}, "TabItem": {"SelectionItem"},
+        "RadioButton": {"SelectionItem"}, "TreeItem": {"SelectionItem"}, "ComboBox": {"ExpandCollapse"},
+    }  # fmt: skip
+
+    def __init__(self, ctx: ScreenContext, did: list[str]) -> None:
+        from pyxi.screen.control import Live
+
+        _, _, w, h = ctx.window.rect
+        self.did = did
+        self.found = []
+        for e in ctx.elements:
+            role = self._ROLE.get(e.role, e.role)
+            x, y, ew, eh = e.rect
+            out = x >= w or y >= h or x + ew <= 0 or y + eh <= 0
+            self.found.append(
+                Live(e.name, role, e.rect, offscreen=out, patterns=frozenset(self._PATTERNS.get(role, ())), on=e.on)
+            )
+
+    @contextlib.contextmanager
+    def thread(self):
+        yield
+
+    def roots(self, hwnd):
+        return [hwnd]
+
+    def search(self, roots, name, role=""):
+        from pyxi.screen.control import closeness
+
+        if name:
+            return [f for f in self.found if closeness(name, f.name) is not None]
+        return [f for f in self.found if f.role == role]
+
+    def refresh(self, live):
+        return live
+
+    def do(self, live, way):
+        self.did.append(f"fast: {way} {live.name}")
+        if way == "toggle":
+            live.on = not live.on
+        elif way == "select":
+            live.on = True
+
+    def in_front(self, hwnd):
+        return ""
+
+    def blocked(self, live):
+        return False
+
+
+# Made-up windows open beside the one on screen, for "switch to ...".
+PRETEND_WINDOWS = [(901, "Untitled - Notepad", "notepad.exe"), (902, "Budget.xlsx - GenOffice", "genoffice.exe")]
+
+
+def pretend_desk(brain: Brain, did: list[str]):
+    from pyxi.companion.fastpath import Desk
+    from pyxi.screen.control import Controls
+
+    def focus(hwnd: int) -> bool:
+        did.append(f"fast: focus {hwnd}")
+        return True
+
+    return Desk(1, Controls(backend=PretendWindow(brain.screen.ctx, did)), lambda: list(PRETEND_WINDOWS), focus)
 
 
 SHOP_SCREEN = "shop:headphones"
@@ -501,6 +574,23 @@ NEXT_STEP_SCENARIOS = [
 ]
 SCENARIOS += NEXT_STEP_SCENARIOS
 
+# One-step commands by a control's name (companion/fastpath.py): done with no model, about a
+# second from the last word, on the controls the screen's own window lists. And the ones that
+# look like it but are not one sure step: those still go to the model.
+FAST_SCENARIOS = [
+    ("fast click row", SETTINGS_HOME, "Click Personalization.", "fast"),
+    ("fast where", SETTINGS_HOME, "Where's Windows Update?", "fast"),
+    ("fast switch page", SYSTEM_PAGE, "Switch to Sound.", "fast"),
+    ("fast menu item", FB_MENU, "Click Help and support.", "fast"),  # said "and", spelled "&"
+    ("fast menu exact", FB_MENU, "Click Give feedback.", "fast"),
+    ("fast window", FIREFOX, "Switch to Notepad.", "fast"),
+    ("fast hidden row", SYSTEM_PAGE, "Click Recovery.", "fast:no"),  # out of view
+    ("fast log out", FB_MENU, "Click Log out.", "fast:no"),  # never fast
+    ("fast that", SETTINGS_HOME, "Click that one.", "fast:no"),
+    ("fast close tab", FIREFOX, "Close this tab.", "fast:no"),
+]
+SCENARIOS += FAST_SCENARIOS
+
 # The trial of 12 November: "Pyxi, stop, stop, don't talk. You're talking too much." The same
 # requests (their screens went with the history: any page will do for the first two, and a
 # product page for "this earphone").
@@ -668,6 +758,7 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
         background.append("returns")
 
     brain._watch_subscriptions = fake_subs  # type: ignore[method-assign]
+    brain._desk = lambda: pretend_desk(brain, background)  # type: ignore[method-assign]
     brain._cancel_subscription = fake_cancel  # type: ignore[method-assign]
     brain._watch_returns = fake_returns  # type: ignore[method-assign]
     brain.connectors.google.connected = lambda: not no_google  # type: ignore[method-assign]
@@ -976,6 +1067,17 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
             problems.append("asked instead of doing it")
         if took > (1.5 if expect == "instant" else 6):
             problems.append(f"slow ({took:.1f}s)")
+    if expect.startswith("fast"):
+        fast = [c for c in brain._calls if c.get("instant") and c["tool"] in ("click", "toggle", "focus", "point")]
+        if expect == "fast":
+            if not fast:
+                problems.append("missed the fast path")
+            elif brain._usage.cost_usd > 0:
+                problems.append("asked the model as well")
+            if took > 1.5:
+                problems.append(f"slow ({took:.1f}s)")
+        elif fast:
+            problems.append(f"took the fast path ({fast[0]['tool']} {json.dumps(fast[0]['arguments'])})")
     if expect == "instant" and not any(c.get("instant") for c in brain._calls):
         problems.append("missed the instant route")
     if expect == "ledger_now" and (

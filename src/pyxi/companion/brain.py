@@ -60,6 +60,7 @@ from pyxi.agents import AgentProfile, AgentRegistry, Job, JobManager
 from pyxi.companion import (
     addresscheck,
     answers,
+    fastpath,  # one-step commands by a control's name, with no model
     filework,
     instant,
     listening,  # meeting notes with no bot, and live captions
@@ -4345,6 +4346,15 @@ class Brain:
                     )
                     self._speak(random.choice(["Putting on {0}.", "{0}, coming up.", "Cueing up {0}."]).format(song[0]))
                     await self._play_music({"query": song[0], "app": song[1]})
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None  # "where is X" mid-guide is the guide's
+                    and (fast := fastpath.parse(user_text)) is not None
+                    and await self._fast(fast)
+                ):
+                    pass  # pressed, switched or pointed at by name, with no model
                 elif hit is None or not await self._instant(hit):
                     await self._graph.ainvoke(
                         {
@@ -6513,6 +6523,56 @@ class Brain:
         self._moved(f"quick_action {hit.action}")
         if hit.action != "media":  # music stopping or skipping says it all
             self._speak(hit.line or "On it.")
+        return True
+
+    def _desk(self) -> fastpath.Desk | None:
+        """What the fast path may touch: the window a look would read now, its controls and
+        the open windows. None unless this is the real screen of this PC (never a pretend
+        one in a test or a replay), it isn't paused, and pressing controls is allowed."""
+        if not getattr(self.settings, "hands_fast", True) or sys.platform != "win32":
+            return None
+        from pyxi.screen.context import ScreenReader
+
+        if not isinstance(self.screen, ScreenReader) or self.screen.paused:
+            return None
+        controls = self._controls()
+        if controls is None:
+            return None
+        from pyxi.screen import uia
+
+        try:
+            hwnd, _ = uia.window_to_read(True, None)
+            hwnd = hwnd or windows.foreground()
+        except Exception:
+            log.debug("fast path: no window to read", exc_info=True)
+            return None
+        if not hwnd:
+            return None
+        return fastpath.Desk(
+            hwnd, controls, lambda: windows.open_windows(minimized=True), windows.focus
+        )
+
+    async def _fast(self, ask: fastpath.Ask) -> bool:
+        """A one-step command done at once by the control's name (pyxi/companion/fastpath.py).
+        False when it isn't one Pyxi can be sure of: then the model takes it, as before."""
+        desk = self._desk()
+        if desk is None:
+            return False
+        self._mark("fast path")
+        done = await fastpath.run(desk, ask)
+        if done is None:
+            log.info("fast path: %s %r not done; asking the model", ask.verb, ask.what)
+            return False
+        self._calls.append({"round": 1, "tool": done.tool, "arguments": done.arguments, "instant": True})
+        if done.mark is not None:
+            x, y, w, h = done.mark
+            point = Annotation(kind="point", at=(x + w // 2, y + h // 2), rect=done.mark)
+            await self.hub.emit("annotate", annotations=[point.model_dump()])
+            self._moved("point")
+        else:
+            self._moved(done.tool)
+        if done.line:
+            self._speak(done.line)
         return True
 
     def _mark(self, stage: str) -> None:
