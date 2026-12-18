@@ -2091,6 +2091,53 @@ class Brain:
             None,
         )
 
+    def _first_name(self) -> str:
+        """Their first name from their saved details, read once (strip_filler)."""
+        if (name := getattr(self, "_name_cache", None)) is None:
+            try:
+                from pyxi import booking
+
+                name = str(booking.load(self.settings.data_dir).get("first_name") or "").strip()
+            except Exception:
+                name = ""
+            self._name_cache = name
+        return name
+
+    STILL_LOOKING_S = 150  # how long "this post" can still mean the one just talked about
+
+    def _still_looking_at(self, text: str, ctx: ScreenContext | None) -> int | None:
+        """The window their last ask was about, when this ask points back at it ("explain this
+        post", "what's it about") and the mouse has only wandered to another screen. Live, 17
+        December: on two screens, "explain this post" a minute after talking about a Facebook
+        post read the Claude window under the mouse, twice, and explained that instead."""
+        was, at = getattr(self, "_seen_window", (0, 0.0))
+        if not was or ctx is None or not _POINTS_BACK.search(text or ""):
+            return None
+        if time.monotonic() - at > self.STILL_LOOKING_S or not ctx.window.hwnd or ctx.window.hwnd == was:
+            return None
+        if not windows.available():
+            return None
+        try:
+            if windows.is_minimized(was):
+                return None
+            then, now = windows.rect_of(was), windows.rect_of(ctx.window.hwnd)
+            all_screens = windows.screens()
+            if not then or not now or len(all_screens) < 2:
+                return None
+            a, b = windows.screen_of(then, all_screens), windows.screen_of(now, all_screens)
+            if a is None or b is None or a["n"] == b["n"]:
+                return None  # on the same screen they moved to it: that one is meant
+            on_top = getattr(self.screen, "window_at_point", None)
+            if on_top is not None:
+                x, y, w, h = then
+                top = on_top(x + w // 2, y + h // 2)
+                if top and top != was and not windows.same_app(top, was):
+                    return None  # covered since: no longer what they see there
+        except Exception:
+            log.warning("couldn't check the window last talked about", exc_info=True)
+            return None
+        return was
+
     def _named_window(self, text: str, ctx: ScreenContext | None) -> int | None:
         """The window the request names ("...in Notepad"), when it isn't the one Pyxi is already
         looking at. With two monitors the mouse is often on the other screen (a chat, a video),
@@ -4613,6 +4660,7 @@ class Brain:
                     log.warning("screen prefetch failed; capturing again")
             if ctx is None:
                 ctx = await self._capture()
+            self._carried = ""
             if named := self._named_window(state.get("user_text", ""), ctx):
                 if windows.is_minimized(named):  # "...in Notepad" with Notepad tucked away
                     windows.snap(named, "restore")
@@ -4623,6 +4671,17 @@ class Brain:
                 # round instead of two, about 5 s sooner).
                 ctx = await self._capture(hwnd=top)
                 self._shown_screen, self._screens_text = self._named_screen, None
+            elif (was := self._still_looking_at(state.get("user_text", ""), ctx)) is not None:
+                # "Explain this post" a moment after talking about it, with the mouse left on
+                # the other screen: the post they mean, not the window under the mouse.
+                pointer = ctx.window.title
+                ctx = await self._capture(hwnd=was)
+                self._carried = (
+                    f"This look is of {ctx.window.title[:80]!r}, what their last ask was about, still "
+                    f"open on their other screen. Their mouse is on {pointer[:80]!r}: only when the ask "
+                    "is plainly about that window, look_again with that screen."
+                )
+            self._seen_window = (ctx.window.hwnd, time.monotonic())
             self._ctx = ctx
             await answers.take_down_if_moved_on(self)  # a pick's card from another page goes
             await self.hub.emit(
@@ -4715,6 +4774,7 @@ class Brain:
                 memories=memories,
                 notes=[
                     *([self._whole_page] if getattr(self, "_whole_page", "") else []),
+                    *([self._carried] if getattr(self, "_carried", "") else []),
                     *state.get("notes", []),
                 ],
                 manner=(
@@ -6614,7 +6674,7 @@ class Brain:
                 spoken["all"] += n
                 spoken["answer"] += n if kind == "answer" else 0
             text = trim_chatter(text, said_before=bool(self._said))
-            text = strip_filler(text)  # "There you go, I have done this."
+            text = strip_filler(text, self._first_name())  # "There you go, I have done this."
             text = hide_secrets(text)
             if not result:
                 text = drop_repeats(text, self._said)
@@ -8315,9 +8375,14 @@ def drop_false_promises(text: str) -> tuple[str, bool]:
     return " ".join(kept).strip(), promised
 
 
-def strip_filler(text: str) -> str:
-    """Drop stock openers ("There you go, I have done this.") when there's a real sentence after."""
+def strip_filler(text: str, name: str = "") -> str:
+    """Drop stock openers ("There you go, I have done this.") when there's a real sentence after.
+    ``name``: their first name. "Sure, Sam. The post is..." lost its "Sure," and was said "Sam."
+    on its own, like a question (live, 17 December): the name goes with its opener. Only
+    their name: "Sure, Paris. That's the capital." keeps its answer."""
     rest = _FILLER_LEAD.sub("", text, count=1)
+    if rest != text and name.strip():
+        rest = re.sub(rf"^\s*{re.escape(name.strip())}\s*[.!?]\s+(?=\S)", "", rest, count=1, flags=re.I)
     return rest[0].upper() + rest[1:] if rest.strip() and rest != text else text
 
 
@@ -8803,6 +8868,10 @@ _ASKS_LONG = re.compile(
     r"how|why|what happened)|(?:walk|talk) me through|read (?:it|this|that|them|me|out)|"
     r"what does (?:it|this|that|he|she|they) say|how (?:do|does|did|can|could|should|would|to)|"
     r"why|what happened|compare|difference|pros and cons|in detail|details|elaborate|go on|"
+    # A comparison is two halves: live, 17 December, "is it close to what I've made?" was cut
+    # after the half about the other product, and what was said of theirs went unsaid.
+    r"(?:close|similar|related|comparable) to|same as|better than|worse than|versus|vs\.?|"
+    r"how (?:is|does) (?:it|this|that) (?:differ|compare)|"
     r"teach me|step by step|steps|understand|meaning|what am i looking at|"
     # Live, 2 December: "what's on my screen?" got "It's a Facebook feed." and nothing more,
     # its card's points left unsaid: it asks the same as "what am I looking at".
@@ -8969,6 +9038,16 @@ def drop_self_talk(text: str) -> str:
         or not (_SELF_TALK.search(s) or any(w in _TOOL_NAMES for w in re.findall(r"\b[a-z]+(?:_[a-z0-9]+)+\b", s)))
     ]
     return " ".join(kept) if len(kept) < len(sentences) else text
+
+
+# An ask that points back at what was just talked about, not at whatever the mouse is on.
+_POINTS_BACK = re.compile(
+    # Named things and "it". Never "this page", "over here" or a bare "this": those are where
+    # the mouse is, and moving it there is how they say so.
+    r"(?i)\b(?:this|that|the)\s+(?:[a-z]+\s+){0,2}?(?:post|article|video|ad|tweet|thread|comment|reel|story|"
+    r"picture|photo|image|email|product|feature|news)\b|"
+    r"\b(?:explain|about|of|on)\s+it\b"
+)
 
 
 def trim_chatter(text: str, said_before: bool) -> str:

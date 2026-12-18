@@ -102,3 +102,43 @@ def test_pyxi_never_says_its_own_workings_aloud():
         "Saved as sales_report.xlsx in your Downloads.",
     ):
         assert drop_self_talk(fine) == fine
+
+
+def test_this_post_is_the_one_just_talked_about_not_the_window_under_the_mouse(monkeypatch):
+    """Live, 17 December, two screens: "explain this post" a minute after talking about a
+    Facebook post read the Claude window the mouse had wandered to, and explained that."""
+    import time
+    from types import SimpleNamespace
+
+    from pyxi import windows
+    from pyxi.companion.brain import Brain
+
+    screens = [{"n": 1, "name": "left", "rect": (0, 0, 1920, 1080)}, {"n": 2, "name": "right", "rect": (1920, 0, 1920, 1080)}]
+    rects = {11: (0, 0, 1900, 1000), 22: (1920, 0, 1900, 1000), 33: (100, 100, 800, 600)}
+    monkeypatch.setattr(windows, "available", lambda: True)
+    monkeypatch.setattr(windows, "screens", lambda: screens)
+    monkeypatch.setattr(windows, "rect_of", lambda h: rects.get(h))
+    monkeypatch.setattr(windows, "is_minimized", lambda h: False)
+    monkeypatch.setattr(windows, "same_app", lambda a, b: a == b)
+    on_top = {11: 11}
+    me = SimpleNamespace(
+        _seen_window=(11, time.monotonic() - 30),  # Facebook, on the left, 30 s ago
+        screen=SimpleNamespace(window_at_point=lambda x, y: on_top.get(11)),
+        STILL_LOOKING_S=Brain.STILL_LOOKING_S,
+    )
+    now_on = SimpleNamespace(window=SimpleNamespace(hwnd=22))  # the mouse: Claude, on the right
+
+    def check(text, ctx=now_on):
+        return Brain._still_looking_at(me, text, ctx)
+
+    assert check("Explain me this post, what type of product is this?") == 11
+    assert check("how does this new feature of Claude work?") == 11
+    # Where the mouse is meant: "this page", "over here", a bare "this".
+    assert check("explain what's on this page") is None and check("what is this") is None
+    # Moved on: the same screen, a minute too late, or covered since.
+    assert check("explain this post", SimpleNamespace(window=SimpleNamespace(hwnd=33))) is None
+    me._seen_window = (11, time.monotonic() - 400)
+    assert check("explain this post") is None
+    me._seen_window = (11, time.monotonic() - 30)
+    on_top[11] = 44
+    assert check("explain this post") is None

@@ -276,7 +276,12 @@ passport?") is `steps`, or a `flowchart` when it turns on a decision ("what happ
 miss a payment?"); an order of events ("how did the internet start?") is a `timeline`; "X \
 or Y?", "compare", "pros and cons" is a `comparison`; who reports to whom or what belongs \
 to what is a `tree`; a cycle that feeds itself (the water cycle, how a habit forms) is a \
-`loop`; figures side by side ("chart revenue by month", "which region sold most?", any \
+`loop`; how a piece of software or AI works inside ("the LLM flow of it", "how does \
+dictation work?", "what happens under the hood", "the architecture") is `steps` or a \
+`flowchart` of what the data goes through, each part named for what it is (microphone audio, \
+a speech-to-text model, a language model that tidies the words, the app the text lands in), \
+never the steps the person takes (hold a key, speak): they asked what happens after that; \
+figures side by side ("chart revenue by month", "which region sold most?", any \
 "graph" or "chart" of numbers you have) are `bars`: one item a figure, its number in \
 `value`, how it reads in `when` ("$42,764"), up to twelve, with `focus` on the one the \
 answer turns on (the worst month, the outlier). Only real figures: never a bar for a \
@@ -376,7 +381,10 @@ with that page's address and ?authuser=<the account's email> on the end \
 through the account menu takes a minute. Google Sheets, Docs or Slides work (data, formulas, a pivot table, a \
 chart or moving one, headings, a table or filling one in, slides) is `edit_document` with \
 google ["this sheet"] (or "this doc", "this deck") when it's open on screen (or the file's \
-link), which edits it live in seconds; never `use_computer` or `guide` for that. The same \
+link), which edits it live in seconds; never `use_computer` or `guide` for that. A chart of \
+something in the world they gave no figures for ("a chart of how fast AI is growing") gets \
+real figures in the task: the well-known published ones you know, each with its year, and \
+where they come from (a named report or source); never "illustrative" or made-up ones. The same \
 work in the Microsoft Excel, Word or PowerPoint app on this PC (the foreground app is \
 EXCEL, WINWORD or POWERPNT, not a browser) is `edit_document` with app "excel", "word" or \
 "powerpoint" and no files: it changes the workbook, document or deck that is open, right \
