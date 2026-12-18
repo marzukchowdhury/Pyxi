@@ -287,6 +287,8 @@ export interface Sketchboard {
   id: string;
   title: string;
   subtitle: string | null;
+  /** The big idea, on a sticky note once the drawing is done. */
+  takeaway?: string | null;
   shapes: SketchShape[];
   steps: { narration: string; title: string | null }[];
   anchor: { element_id: number | null; quote: string | null; rect: [number, number, number, number] | null } | null;

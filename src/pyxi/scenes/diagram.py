@@ -106,6 +106,7 @@ class Diagram(BaseModel):
     type: DiagramType
     title: str
     subtitle: str | None = None
+    takeaway: str | None = None  # the sticky note
     items: list[Item]
     links: list[Link] = Field(default_factory=list)
     columns: tuple[str, str] | None = None
@@ -126,6 +127,7 @@ class Diagram(BaseModel):
             "id": self.id,
             "title": self.title,
             "subtitle": self.subtitle,
+            "takeaway": self.takeaway,
             "shapes": [],
             "steps": [s.model_dump(mode="json") for s in self.steps],
             "anchor": self.anchor.model_dump(mode="json") if self.anchor else None,
@@ -449,6 +451,10 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
             "side as a bar chart (revenue by month, votes by party).",
         },
         "title": {"type": "string", "description": "The idea in 2-5 words."},
+        "takeaway": {
+            "type": "string",
+            "description": "The big idea in 3-7 words, written on a sticky note once the drawing is done, e.g. 'Fight sound with its mirror'. Not a repeat of the title.",
+        },
         "items": {
             "type": "array",
             "description": "2-9 items in the order you tell them (a loop: at most 8; "

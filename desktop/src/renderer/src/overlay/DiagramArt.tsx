@@ -7,6 +7,10 @@ import type { DNode, DText, DWire, DiagramLayout, Pt } from "../scene/diagramLay
 import { POINT } from "../scene/diagramLayout";
 import { smooth } from "../scene/sketchPaths";
 
+/** Labels are handwritten (the whiteboard): Caveat is narrow, so it is set larger to take about
+ * the room Inter would, and every label still fits the place laid out for it. */
+export const HAND = 1.2;
+
 const LINE = 1.22;
 const f = (n: number) => n.toFixed(1);
 
@@ -107,7 +111,7 @@ export function DiagramArt({ layout, scale, step, delays, onAsk }: Props) {
 }
 
 function Words({ text, scale, style, accent, filled, onAsk }: { text: DText; scale: number; style: React.CSSProperties; accent: boolean; filled: boolean; onAsk: (item: number) => void }) {
-  const size = text.size * scale;
+  const size = text.size * scale * (text.role === "label" ? HAND : 1);
   const ask = text.role === "label" && text.item != null;
   return (
     <g className={`sk-text dg ${text.role}${accent ? " accent" : ""}${filled ? " on-fill" : ""}${text.focus ? " focus" : ""}${ask ? " ask" : ""}`} onClick={ask ? () => onAsk(text.item!) : undefined}>
