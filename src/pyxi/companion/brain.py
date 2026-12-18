@@ -80,6 +80,7 @@ from pyxi.companion import (
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
     toolgroups,  # less everyday tools only when asked about
+    triage,  # say it now, hold it for later, or stay quiet; quiet hours
     workflows,  # a request saved by a name, run again with new words
 )
 from pyxi.companion.actions import (
@@ -340,6 +341,7 @@ class Brain:
         self.stop_ear = StopEar(self)  # "stop" heard while she talks or works (nothing starts)
         self.guide_mode = guidemode.GuideMode(settings.data_dir)
         self.workflows = workflows.Workflows(settings.data_dir)
+        self.triage = triage.Triage.load(settings.data_dir)
         # Set by the server for the first-run tour (pyxi/onboarding.py): given what was just
         # heard, it answers True when the tour takes those words for itself.
         self.heard_hook: Any = None
@@ -3397,6 +3399,17 @@ class Brain:
 
         return self.offer_retry(job.id, f"{job.agent_name}: {job.task}", again)
 
+    async def tell_held(self, now: datetime | None = None) -> bool:
+        """Quiet hours are over: say, once, what came in meanwhile (the cards have it all)."""
+        tri = getattr(self, "triage", None)
+        if tri is None or self._lock.locked() or self.state != "idle":
+            return False
+        line = tri.due(now)
+        if not line:
+            return False
+        self._spawn(self._say_when_free(hide_secrets(line)))
+        return True
+
     async def run_due_routines(self, now: datetime | None = None) -> int:
         """Run routines that are due, one at a time, when Pyxi isn't in the middle of something."""
         ran, skipped = 0, False
@@ -4388,7 +4401,7 @@ class Brain:
             return False
         if asks_quiet(text) or only_polite(text) or instant.noise(text) or instant.is_stop(text):
             return False
-        if guidemode.asks(text) is not None:
+        if guidemode.asks(text) is not None or triage.parse(text) is not None:
             return False
         if (
             workflows.save_ask(text) is not None
@@ -4676,7 +4689,14 @@ class Brain:
                 voice_back = not synthetic and self._quiet() and asks_voice(user_text)
                 if voice_back:
                     self._quiet_until = 0.0  # from this turn on, whatever else it asks for
-                if not synthetic and asks_quiet(user_text):
+                sorting = None if synthetic else triage.parse(user_text)
+                if sorting is not None:
+                    # Quiet hours and "tell me right away when ...": kept, said back, no model.
+                    self._calls.append(
+                        {"round": 1, "tool": "triage", "arguments": {"kind": sorting.kind, "words": sorting.words}, "instant": True}
+                    )
+                    self._speak(self.triage.apply(sorting) or "Okay.")
+                elif not synthetic and asks_quiet(user_text):
                     # Kept to from now on: her words are shown, not spoken, and nothing is said
                     # for the sake of saying something. "Stop" in the same breath still stops.
                     self._quiet_until = time.monotonic() + QUIET_FOR_S
@@ -8096,6 +8116,18 @@ class Brain:
         """_say_when_free's work; the caller takes ``entry`` off the waiting list after."""
         if self._quiet():
             return  # they asked her not to talk: the notice and the card carry it
+        tri = getattr(self, "triage", None)
+        if tri is not None:
+            # Sorted first: a line they don't want is never said, and in quiet hours it
+            # waits, card and all, until they're over (tell_held).
+            decision = tri.decide(" ".join([line, about, result]))
+            if decision == "silent":
+                log.info("not saying %r: they asked not to hear about it", line[:80])
+                return
+            if decision == "later":
+                log.info("holding %r for after quiet hours", line[:80])
+                tri.hold(line)
+                return
         batch: list[dict[str, Any]] = []
         voiced_in = ""  # the turn that was the latest when the line was cut off
         for attempt in range(2):

@@ -159,6 +159,7 @@ def create_app(
             await asyncio.sleep(10)  # an alarm rings within ten seconds of its time
             try:
                 await brain.run_due_routines()
+                await brain.tell_held()
             except Exception:
                 log.exception("routine failed")
 
