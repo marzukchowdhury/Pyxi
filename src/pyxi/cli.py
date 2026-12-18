@@ -94,6 +94,17 @@ def serve(
     uvicorn.run(app_, host=s.host, port=s.port, log_level="warning")
 
 
+@app.command()
+def mcp(
+    data_dir: str = typer.Option(None, "--data-dir", help="Pyxi's data folder (where mcp.json is)."),
+) -> None:
+    """The MCP server for coding tools (Claude Code, Cursor), over stdio. Turn it on in Pyxi
+    first: "let coding tools use Pyxi"."""
+    from pyxi.mcp_stdio import serve as serve_mcp
+
+    serve_mcp(data_dir)
+
+
 @app.command("setup-voice")
 def setup_voice(
     bengali: bool = typer.Option(

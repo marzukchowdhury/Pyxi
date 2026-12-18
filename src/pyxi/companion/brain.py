@@ -47,6 +47,7 @@ from pyxi import (
     alarms,
     booking,
     hands,
+    mcpbridge,  # "let coding tools use Pyxi"
     media,
     plainwords,
     safety,
@@ -4401,7 +4402,7 @@ class Brain:
             return False
         if asks_quiet(text) or only_polite(text) or instant.noise(text) or instant.is_stop(text):
             return False
-        if guidemode.asks(text) is not None or triage.parse(text) is not None:
+        if guidemode.asks(text) is not None or triage.parse(text) is not None or mcpbridge.asks(text) is not None:
             return False
         if (
             workflows.save_ask(text) is not None
@@ -4696,6 +4697,23 @@ class Brain:
                         {"round": 1, "tool": "triage", "arguments": {"kind": sorting.kind, "words": sorting.words}, "instant": True}
                     )
                     self._speak(self.triage.apply(sorting) or "Okay.")
+                elif not synthetic and (bridged := mcpbridge.asks(user_text)) is not None:
+                    # "Let coding tools use Pyxi": the MCP bridge on or off (pyxi/mcpbridge.py).
+                    self._calls.append({"round": 1, "tool": "mcp_bridge", "arguments": {"on": bridged}, "instant": True})
+                    if bridged:
+                        command = mcpbridge.enable(self.settings.data_dir, self.settings.host, self.settings.port)
+                        await self._notify(
+                            "mcp_bridge",
+                            ok=True,
+                            title="Coding tools can use Pyxi",
+                            body="Run this once in a terminal to add me to Claude Code. You'll see each thing a "
+                            "tool asks me, and anything that sends, pays or deletes still waits for you.",
+                            changes=[command],
+                        )
+                        self._speak("Done. Coding tools can use my eyes and hands now. The command to add me is on the card.")
+                    else:
+                        was = mcpbridge.disable(self.settings.data_dir)
+                        self._speak("Okay, coding tools can't use me any more." if was else "They weren't able to.")
                 elif not synthetic and asks_quiet(user_text):
                     # Kept to from now on: her words are shown, not spoken, and nothing is said
                     # for the sake of saying something. "Stop" in the same breath still stops.
