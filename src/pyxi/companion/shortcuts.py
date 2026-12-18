@@ -62,6 +62,10 @@ KEYS: dict[str, list[str]] = {
     "downloads": ["ctrl+j"],
     "history": ["ctrl+h"],
     "bookmark": ["ctrl+d"],
+    # in a video (YouTube, Netflix, any player): the arrow keys seek; YouTube moves 5 s a press.
+    # Live, "skip ahead 30 seconds" pressed Page Down, which scrolls the page under the video.
+    "skip ahead": ["right"],
+    "skip back": ["left"],
 }
 # These change their work or what is on the clipboard: asked about first (see above).
 CHANGES = {
@@ -69,8 +73,10 @@ CHANGES = {
     "underline", "print", "new window", "rename", "bookmark", "screenshot",
 }  # fmt: skip
 # These repeat sensibly ("zoom in 3", "page down twice", "undo the last two").
-REPEATS = {"zoom in", "zoom out", "page down", "page up", "undo", "redo", "back", "forward"}
+REPEATS = {"zoom in", "zoom out", "page down", "page up", "undo", "redo", "back", "forward", "skip ahead", "skip back"}
 MAX_REPEAT = 8
+SEEK_S = 5  # seconds one arrow press moves a YouTube video
+MAX_SEEK = 36  # three minutes of presses at most; longer is a click on the bar
 # The Windows key acts on whatever is in front and on the desktop: no window needs the focus.
 ANYWHERE = {"show desktop", "screenshot"}
 
@@ -96,6 +102,8 @@ _ALIASES = {
     "screenshot": ("snip", "screen snip", "take a screenshot"),
     "address bar": ("url bar", "focus address bar"),
     "bookmark": ("bookmark this", "add bookmark"),
+    "skip ahead": ("skip forward", "fast forward", "seek forward", "jump ahead", "forward the video", "skip"),
+    "skip back": ("rewind", "skip backward", "seek back", "jump back", "go back in the video"),
 }
 _BY_ALIAS = {alias: name for name, aliases in _ALIASES.items() for alias in aliases}
 _WORDS = {"once": 1, "twice": 2, "two": 2, "three": 3, "thrice": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "a few": 3, "a couple": 2, "a lot": 5, "a bit": 1, "a little": 1}  # fmt: skip
@@ -107,8 +115,10 @@ def parse(value: str) -> tuple[str, list[str]] | None:
     said = " ".join(str(value or "").lower().replace("_", " ").split()).strip(" .!")
     if not said:
         return None
-    count = 1
-    if m := re.search(r"(?:\s+|^)(?:x\s*)?(\d{1,2})(?:\s*(?:times|x))?$", said):
+    count, seconds = 1, None
+    if m := re.search(r"\s*(?:by\s+)?(\d{1,3})\s*(?:s|secs?|seconds?)$", said):
+        seconds, said = int(m.group(1)), said[: m.start()].strip()  # "skip ahead 30 seconds"
+    elif m := re.search(r"(?:\s+|^)(?:x\s*)?(\d{1,2})(?:\s*(?:times|x))?$", said):
         count, said = int(m.group(1)), said[: m.start()].strip()
     else:
         for word, n in sorted(_WORDS.items(), key=lambda kv: -len(kv[0])):
@@ -118,6 +128,11 @@ def parse(value: str) -> tuple[str, list[str]] | None:
     name = said if said in KEYS else _BY_ALIAS.get(said)
     if name is None:
         return None
+    if name in ("skip ahead", "skip back"):
+        presses = -(-seconds // SEEK_S) if seconds else count
+        return name, KEYS[name] * max(1, min(presses, MAX_SEEK))
+    if seconds is not None:
+        return None  # seconds only mean something in a video
     if name not in REPEATS:
         count = 1
     return name, KEYS[name] * max(1, min(count, MAX_REPEAT))
