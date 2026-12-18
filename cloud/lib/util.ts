@@ -31,6 +31,18 @@ export async function sameSecret(a: string, b: string): Promise<boolean> {
   return sameBytes(new Uint8Array(ha), new Uint8Array(hb));
 }
 
+/**
+ * OpenRouter's routing rule for every request Pyxi sends: only providers that do not store
+ * what they are sent or train on it (its default lets them). The privacy policy promises that
+ * nothing Pyxi sends, Google Workspace data above all, is used to train AI models; this is
+ * what makes that true whichever provider answers. Any other routing the app asked for is
+ * kept, but it cannot switch this off.
+ */
+export function noTraining(provider: unknown): Record<string, unknown> {
+  const asked = provider && typeof provider === "object" && !Array.isArray(provider) ? (provider as Record<string, unknown>) : {};
+  return { ...asked, data_collection: "deny", zdr: true };
+}
+
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }

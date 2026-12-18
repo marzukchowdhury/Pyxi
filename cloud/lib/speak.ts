@@ -8,7 +8,7 @@
 import { type Config, admit, record } from "./beta.js";
 import type { Stripe } from "./stripe.js";
 import type { Store } from "./store.js";
-import { json } from "./util.js";
+import { json, noTraining } from "./util.js";
 import { alert } from "./alert.js";
 
 /** The voices the speech model has (Google's names). Anything else is refused here, so a
@@ -70,7 +70,7 @@ export async function speak(
       "HTTP-Referer": "https://pyxi.app",
       "X-Title": "Pyxi",
     },
-    body: JSON.stringify({ model: cfg.voiceModel, input, voice, response_format: "wav", ...(instructions ? { instructions } : {}) }),
+    body: JSON.stringify({ model: cfg.voiceModel, input, voice, response_format: "wav", provider: noTraining(null), ...(instructions ? { instructions } : {}) }),
   });
   if ([401, 402, 403].includes(upstream.status))
     await alert(store, cfg.alertUrl, "model_key", `OpenRouter refused the server's key (${upstream.status}). Nobody can get a reply. Check the key's credit and its limit.`, 3600, fetchImpl);

@@ -562,7 +562,7 @@ describe("the cloud voice", () => {
     expect(asked).toHaveLength(1);
     expect(asked[0].url).toBe("https://openrouter.ai/api/v1/audio/speech");
     expect(asked[0].headers.Authorization).toBe("Bearer sk-or-test"); // the founder's key, never the device's token
-    expect(asked[0].body).toEqual({ model: "google/gemini-3.8-flash-lite-tts", input: LINE.input, voice: "Achird", response_format: "wav", instructions: "Say it warmly." });
+    expect(asked[0].body).toEqual({ model: "google/gemini-3.8-flash-lite-tts", input: LINE.input, voice: "Achird", response_format: "wav", provider: { data_collection: "deny", zdr: true }, instructions: "Say it warmly." });
     // two seconds of audio and 28 characters, at the configured rates, off the allowance
     const used = ((await account(store, token)).allowance as { used_usd: number }).used_usd;
     expect(used).toBeCloseTo(2 * paidCfg.voiceUsdPerSecond + (28 / 1000) * paidCfg.voiceUsdPer1kChars, 8);
@@ -621,5 +621,37 @@ describe("the cloud voice", () => {
     expect(third.status).toBe(429);
     // spoken lines have their own count: a chat call still goes through
     expect((await ask(store2, token2, few)).status).toBe(200);
+  });
+});
+
+describe("nothing sent is used to train a model", () => {
+  /** A fetch that keeps the body of every chat request sent to OpenRouter. */
+  function bodies() {
+    const sent: Record<string, unknown>[] = [];
+    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+      if (String(url).startsWith("https://openrouter.ai/api/v1/chat")) sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ usage: { cost: 0.001 } }));
+    }) as unknown as typeof fetch;
+    return { fetchImpl, sent };
+  }
+  const send = (store: MemoryStore, token: string, body: Record<string, unknown>, fetchImpl: typeof fetch) =>
+    chat(store, paidCfg, post("/api/v1/chat/completions", { model: MODEL, ...body }, as(token)), fetchImpl);
+
+  it("asks OpenRouter for providers that don't keep or train on data, on every request", async () => {
+    const store = new MemoryStore();
+    const token = await signedIn(store);
+    const { fetchImpl, sent } = bodies();
+    expect((await send(store, token, {}, fetchImpl)).status).toBe(200);
+    expect(sent[0].provider).toEqual({ data_collection: "deny", zdr: true });
+  });
+
+  it("keeps any other routing the app asked for, and a request can't switch the rule off", async () => {
+    const store = new MemoryStore();
+    const token = await signedIn(store);
+    const { fetchImpl, sent } = bodies();
+    await send(store, token, { provider: { sort: "latency", data_collection: "allow", zdr: false } }, fetchImpl);
+    await send(store, token, { provider: "anything" }, fetchImpl);
+    expect(sent[0].provider).toEqual({ sort: "latency", data_collection: "deny", zdr: true });
+    expect(sent[1].provider).toEqual({ data_collection: "deny", zdr: true });
   });
 });
