@@ -47,6 +47,7 @@ from pyxi import (
     alarms,
     booking,
     hands,
+    mcpbridge,  # "let coding tools use Pyxi"
     media,
     plainwords,
     safety,
@@ -60,10 +61,13 @@ from pyxi.agents import AgentProfile, AgentRegistry, Job, JobManager
 from pyxi.companion import (
     addresscheck,
     answers,
+    appnotes,  # what they told Pyxi about one app, brought up only there
     fastpath,  # one-step commands by a control's name, with no model
     filework,
+    guidemode,  # Pyxi shows and never does, until they say so
     instant,
     listening,  # meeting notes with no bot, and live captions
+    numbers,  # "show numbers", then "click 3"
     pages,  # if the answer lives on a page, Pyxi reads the page
     paperwork,
     photomodel,  # a photo made into a 3D model
@@ -77,6 +81,8 @@ from pyxi.companion import (
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
     toolgroups,  # less everyday tools only when asked about
+    triage,  # say it now, hold it for later, or stay quiet; quiet hours
+    workflows,  # a request saved by a name, run again with new words
 )
 from pyxi.companion.actions import (
     app_target,
@@ -148,6 +154,7 @@ from pyxi.scenes.objects import ObjectEdit, ObjectScene, apply_edit, object_summ
 from pyxi.scenes.sketch import Sketchboard, steps_from_speech
 from pyxi.scenes.spec import SceneAnchor
 from pyxi.screen import ScreenContext, ScreenReader, uia
+from pyxi.screen.press import PRESSABLE
 from pyxi.stream_llm import StreamingChat, cache_for
 from pyxi.timecontext import now_block
 from pyxi.voice import Transcriber, make_tts, split_sentences
@@ -330,6 +337,12 @@ class Brain:
         self.mailwatch = MailWatchStore(settings.data_dir / "mailwatch.json")
         tabwork.setup(self)  # Pyxi in your browser: self.browser, the extension's bridge
         listening.setup(self)  # meeting notes and live captions: self.listening (nothing starts)
+        from pyxi.companion.stopear import StopEar
+
+        self.stop_ear = StopEar(self)  # "stop" heard while she talks or works (nothing starts)
+        self.guide_mode = guidemode.GuideMode(settings.data_dir)
+        self.workflows = workflows.Workflows(settings.data_dir)
+        self.triage = triage.Triage.load(settings.data_dir)
         # Set by the server for the first-run tour (pyxi/onboarding.py): given what was just
         # heard, it answers True when the tour takes those words for itself.
         self.heard_hook: Any = None
@@ -338,6 +351,16 @@ class Brain:
     async def set_state(self, state: State) -> None:
         self.state = state
         await self.hub.emit("state", state=state)
+        ear = getattr(self, "stop_ear", None)
+        if ear is not None:
+            ear.poke()
+
+    async def stop_by_voice(self, words: str) -> None:
+        """They said "stop" while Pyxi was talking or working, without the talk key
+        (companion/stopear.py): the same as the Stop everything key, and one word back."""
+        log.info("stopped by voice: %r", words.strip()[:40])
+        message = await self.stop_everything()
+        self._speak("Stopped." if "Nothing was running" not in message else "Okay.")
 
     def begin_listening(self) -> None:
         """Push-to-talk pressed: capture the screen *now*, while the user starts speaking."""
@@ -1759,21 +1782,26 @@ class Brain:
             )
         return None
 
-    async def _keys(self, value: str) -> str | None:
+    async def _keys(
+        self, value: str, *, target: int | None = None, keys: list[str] | None = None
+    ) -> str | None:
         """One of the everyday shortcuts (companion/shortcuts.py), pressed in the window they
-        mean. Live: "zoom in on this page a bit" went to the mouse and took 48 seconds."""
+        mean. Live: "zoom in on this page a bit" went to the mouse and took 48 seconds.
+        ``target`` and ``keys``: the window and the presses already known (an "again", or a
+        request that was only the shortcut). ``self._pressed`` counts the presses made."""
         from pyxi.companion import shortcuts
 
+        self._pressed = 0
         got = shortcuts.parse(value)
         if got is None:
             return (
                 f"keys: {value!r} isn't one of the shortcuts I press ({shortcuts.offered()}). "
                 "Do it with use_computer instead, in this reply."
             )
-        name, keys = got
+        name, keys = got[0], keys or got[1]
         if not (windows.available() and hands.available()):
             return "keys: this only works on Windows."
-        target = self._named_window(self._user_text or "", None) or (
+        target = target or self._named_window(self._user_text or "", None) or (
             self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
         )
         if name not in shortcuts.ANYWHERE:
@@ -1828,9 +1856,228 @@ class Brain:
                 await asyncio.to_thread(typist.press, key)
             except hands.Interrupted:
                 return "keys: they moved the mouse just then, so I stopped."
+            self._pressed += 1
             await asyncio.sleep(0.1)
         self.audit.add("clicked", f"Pressed {' '.join(keys)} ({name})", agent="Pyxi (mouse and keyboard)")
+        # What "again" or "a bit more" means for the next request (Brain._said_keys).
+        self._last_keys = (name, list(keys), target, time.monotonic())
         return None
+
+    def _view_window(self) -> int | None:
+        """The window a request with no name means, read the way the fast path reads it: only
+        on this PC's real screen, not paused, with one-step commands allowed."""
+        if not getattr(self.settings, "hands_fast", True) or sys.platform != "win32":
+            return None
+        from pyxi.screen.context import ScreenReader
+
+        if not isinstance(self.screen, ScreenReader) or self.screen.paused:
+            return None
+        from pyxi.screen import uia
+
+        try:
+            hwnd, _ = uia.window_to_read(True, None)
+            return hwnd or windows.foreground() or None
+        except Exception:
+            log.debug("keys: no window to read", exc_info=True)
+            return None
+
+    def _app_notes(self) -> list[str]:
+        """What they told Pyxi about the app in front (companion/appnotes.py), as a note."""
+        if self._ctx is None or self._ctx.excluded:
+            return []
+        try:
+            name, notes = appnotes.notes_for(self.memory, self._ctx.window)
+        except Exception:
+            log.debug("app notes: couldn't read them", exc_info=True)
+            return []
+        return [appnotes.note(name, notes)] if notes else []
+
+    # ================================================================== saved workflows
+    async def _save_workflow(self, name: str) -> None:
+        """"Save that as YouTube search": the request before this one, kept under that name,
+        with the words in it that would change from run to run (companion/workflows.py)."""
+        self._calls.append({"round": 1, "tool": "workflows", "arguments": {"save": name}, "instant": True})
+        before = next(
+            (asked for asked, _ in reversed(self.history) if asked and not asked.startswith("(Routine:")),
+            "",
+        )
+        if not before or workflows.save_ask(before) is not None:
+            self._speak("Ask me for it first, then say save that as, and a name.")
+            return
+        slot = ""
+        try:
+            response = await self.llm.complete(
+                system=workflows.SLOT_SYSTEM, messages=[Message.user(before)], max_tokens=600
+            )
+            self.turns.add_spend("workflow", getattr(response.usage, "cost_usd", 0.0) or 0.0)
+            slot = workflows.slot_from(response.text, before)
+        except Exception:
+            log.info("workflow: no changing part picked; kept as it is", exc_info=True)
+        flow = self.workflows.add(name, before, slot)
+        self._speak(
+            f'Saved as {flow.name}. Say "{flow.name} for" and new words to run it again.'
+            if slot
+            else f'Saved as {flow.name}. Say "run {flow.name}" any time.'
+        )
+
+    # ================================================================== "show numbers"
+    def _numbers_on(self) -> bool:
+        shown = getattr(self, "_numbers", None)
+        return shown is not None and shown.live()
+
+    async def _show_numbers(self, *, say: bool) -> bool:
+        """Put a number on every control of the window being read (companion/numbers.py)."""
+        ctx = await self._capture()
+        if ctx.excluded:
+            self._numbers = None
+            if say:
+                self._speak("That's one of your private apps, so no numbers there.")
+            return True
+        win = ctx.window
+        own = [e for e in ctx.elements if not e.hwnd or e.hwnd == win.hwnd]
+        found = numbers.numbered(own, win.rect if win.rect[2] and win.rect[3] else None)
+        await self.hub.emit("clear")
+        if not found:
+            self._numbers = None
+            if say:
+                self._speak("I can't find anything to number in this window.")
+            return True
+        self._numbers = numbers.Shown(win.hwnd, {i + 1: e for i, e in enumerate(found)})
+        marks = [
+            Annotation(kind="number", rect=e.rect, label=str(i + 1), ttl_s=numbers.KEEP_S).model_dump()
+            for i, e in enumerate(found)
+        ]
+        await self.hub.emit("annotate", annotations=marks)
+        self._moved("numbers")
+        if say:
+            self._speak(f"{len(found)} numbers. Say one to press it.")
+        return True
+
+    async def _numbers_turn(self, ask: numbers.Ask, notes: list[str]) -> bool:
+        """"Show numbers", "hide numbers", "click 3". False: the model takes it (a number
+        whose control can send, delete, pay or close, told to it by name in ``notes``)."""
+        self._calls.append({"round": 1, "tool": "numbers", "arguments": {"kind": ask.kind, "n": ask.n}, "instant": True})
+        if ask.kind == "show":
+            return await self._show_numbers(say=True)
+        if ask.kind == "hide":
+            self._numbers = None
+            await self.hub.emit("clear")
+            self._speak("Numbers off.")
+            return True
+        shown = self._numbers
+        item = shown.items.get(ask.n) if shown else None
+        if shown is None or item is None:
+            self._speak(f"There's no {ask.n} on screen.")
+            return True
+        name = (item.name or "").strip()
+        from pyxi.companion.operator import RISKY
+        from pyxi.companion.tabwork import RISKY_WEB
+
+        if name and (RISKY.search(name) or RISKY_WEB.search(name)):
+            self._calls.pop()
+            notes.append(
+                f'They said a number: {ask.n} is the "{name[:60]}" {item.role} on screen. They want to '
+                f"{'double-click' if ask.verb == 'double' else 'right-click' if ask.verb == 'right' else 'click'} it. "
+                "It can send, delete, pay or close something: do it the usual way, with its card."
+            )
+            return False
+        shown.at = time.monotonic()
+        if self.guide_mode.on:
+            x, y, w, h = item.rect
+            mark = Annotation(kind="point", at=(x + w // 2, y + h // 2), rect=item.rect)
+            await self.hub.emit("annotate", annotations=[mark.model_dump()])
+            self._moved("point")
+            self._speak(f"That's {name[:40]}. Go ahead and click it." if name else "That one. Go ahead and click it.")
+            return True
+        pressed = await self._press_numbered(shown.hwnd, item, ask.verb)
+        if not pressed:
+            self._speak(f"I couldn't press {ask.n}.")
+            return True
+        self._moved("click")
+        await asyncio.sleep(0.7)  # the screen changes: the numbers are read again
+        if self._numbers is shown:
+            await self._show_numbers(say=False)
+        return True
+
+    async def _press_numbered(self, hwnd: int, item: Any, verb: str) -> bool:
+        """Press one numbered control: by the accessibility layer when it can be (no mouse),
+        else a mouse click at its middle in its own window."""
+        from pyxi.screen.control import Aim
+
+        if verb == "click" and item.name and item.role in PRESSABLE:
+            controls = self._controls()
+            if controls is not None:
+                aim = Aim(hwnd, name=item.name, role=item.role, rect=item.rect)
+                try:
+                    done = await asyncio.to_thread(controls.click, aim)
+                except Exception:
+                    log.debug("numbers: press by name failed", exc_info=True)
+                    done = None
+                if done is not None and done.how:
+                    self.audit.add("clicked", f"Pressed {item.name[:60]}", agent="Pyxi (by number)")
+                    return True
+        if not (windows.available() and hands.available()):
+            return False
+        if hwnd and windows.foreground() != hwnd:
+            windows.focus(hwnd)
+            await asyncio.sleep(0.15)
+            if windows.foreground() != hwnd:
+                return False
+        x, y = item.center
+        try:
+            await asyncio.to_thread(
+                hands.Hands().click, x, y, "right" if verb == "right" else "left", 2 if verb == "double" else 1
+            )
+        except hands.Interrupted:
+            return False
+        self.audit.add("clicked", f"Clicked {(item.name or item.role)[:60]}", agent="Pyxi (by number)")
+        return True
+
+    async def _said_keys(self, text: str, last: tuple[str, list[str], int | None, float] | None) -> bool:
+        """A request that is only a shortcut, done at once with no model: "scroll down", "zoom
+        in twice", or "again", "a bit more", "the other way" after one (companion/shortcuts.py).
+        False when it isn't one, or nothing was pressed: then the model takes it."""
+        from pyxi.companion import shortcuts
+
+        if self.guide_mode.on:
+            return False  # guide mode: the model shows the step instead
+        value, keys, target = "", None, None
+        if (more := shortcuts.again(text)) is not None:
+            if last is None or time.monotonic() - last[3] > shortcuts.AGAIN_S:
+                return False
+            n, other = more
+            name, pressed, target = last[0], last[1], last[2]
+            if other:
+                if name not in shortcuts.OPPOSITE:
+                    return False
+                value = shortcuts.OPPOSITE[name]
+                keys = shortcuts.KEYS[value] * max(1, len(pressed) // max(1, len(shortcuts.KEYS[name])))
+            else:
+                if name not in shortcuts.REPEATS:
+                    return False
+                value = name
+                # "Again" is the same again; "twice more" and "a bit more" are that many presses.
+                same = re.search(r"(?i)\bagain\b|\bonce more\b|\bone more\b|\bkeep\b|\bgo on\b", text) and n == 1
+                keys = list(pressed) if same else shortcuts.KEYS[name] * n
+            if target and target not in {h for h, _, _ in windows.open_windows(minimized=False)}:
+                return False  # that window has gone: the model looks at what is there now
+        elif (got := shortcuts.said(text)) is not None:
+            target = self._view_window()
+            if not target:
+                return False
+            value, keys = got[0], got[1]
+        else:
+            return False
+        self._mark("keys at once")
+        note = await self._keys(value, target=target, keys=keys)
+        if note is not None and not getattr(self, "_pressed", 0):
+            log.info("keys at once: %s not pressed (%s); asking the model", value, note)
+            return False
+        self._calls.append(
+            {"round": 1, "tool": "keys", "arguments": {"value": value, "presses": len(keys)}, "instant": True}
+        )
+        self._moved("keys")
+        return True
 
     def _paste_target(self) -> int | None:
         """The window a paste is meant for: the one the request names ("in Notepad"), else the
@@ -3153,6 +3400,17 @@ class Brain:
 
         return self.offer_retry(job.id, f"{job.agent_name}: {job.task}", again)
 
+    async def tell_held(self, now: datetime | None = None) -> bool:
+        """Quiet hours are over: say, once, what came in meanwhile (the cards have it all)."""
+        tri = getattr(self, "triage", None)
+        if tri is None or self._lock.locked() or self.state != "idle":
+            return False
+        line = tri.due(now)
+        if not line:
+            return False
+        self._spawn(self._say_when_free(hide_secrets(line)))
+        return True
+
     async def run_due_routines(self, now: datetime | None = None) -> int:
         """Run routines that are due, one at a time, when Pyxi isn't in the middle of something."""
         ran, skipped = 0, False
@@ -4144,6 +4402,15 @@ class Brain:
             return False
         if asks_quiet(text) or only_polite(text) or instant.noise(text) or instant.is_stop(text):
             return False
+        if guidemode.asks(text) is not None or triage.parse(text) is not None or mcpbridge.asks(text) is not None:
+            return False
+        if (
+            workflows.save_ask(text) is not None
+            or workflows.list_ask(text)
+            or workflows.delete_ask(text) is not None
+            or self.workflows.match(text) is not None
+        ):
+            return False  # the saved request is what runs, so the final words are waited for
         if listening.command(self, text) is not None:
             return False
         if (
@@ -4155,6 +4422,12 @@ class Brain:
         ):
             return False
         if instant.match(text) or weather.simple_question(text) or instant.play_request(text):
+            return False
+        from pyxi.companion import shortcuts
+
+        if numbers.parse(text, self._numbers_on()) is not None:
+            return False
+        if shortcuts.said(text) is not None or (shortcuts.again(text) is not None and getattr(self, "_last_keys", None)):
             return False
         return fastpath.parse(text) is None
 
@@ -4395,6 +4668,17 @@ class Brain:
                 user_text, cut_off = self._pick_up(user_text, behind)
                 self._user_text = user_text
                 self._wants_told = asks_told(user_text)
+                if (flow := self.workflows.match(user_text)) is not None:
+                    user_text = flow[0].with_words(flow[1])
+                    self._user_text = user_text
+                    self._wants_told = asks_told(user_text)
+                    self.workflows.ran(flow[0])
+                    log.info("workflow %r: %r", flow[0].name, user_text)
+            # "Again" means the shortcut of the request just before, and only that one: any
+            # other request in between (or a routine) and it means something else.
+            last_keys, self._last_keys = getattr(self, "_last_keys", None), None
+            if synthetic:
+                self._last_keys, last_keys = last_keys, None
             try:
                 hit = None if synthetic else instant.match(user_text)
                 asked = None if synthetic or hit else weather.simple_question(user_text)
@@ -4406,7 +4690,31 @@ class Brain:
                 voice_back = not synthetic and self._quiet() and asks_voice(user_text)
                 if voice_back:
                     self._quiet_until = 0.0  # from this turn on, whatever else it asks for
-                if not synthetic and asks_quiet(user_text):
+                sorting = None if synthetic else triage.parse(user_text)
+                if sorting is not None:
+                    # Quiet hours and "tell me right away when ...": kept, said back, no model.
+                    self._calls.append(
+                        {"round": 1, "tool": "triage", "arguments": {"kind": sorting.kind, "words": sorting.words}, "instant": True}
+                    )
+                    self._speak(self.triage.apply(sorting) or "Okay.")
+                elif not synthetic and (bridged := mcpbridge.asks(user_text)) is not None:
+                    # "Let coding tools use Pyxi": the MCP bridge on or off (pyxi/mcpbridge.py).
+                    self._calls.append({"round": 1, "tool": "mcp_bridge", "arguments": {"on": bridged}, "instant": True})
+                    if bridged:
+                        command = mcpbridge.enable(self.settings.data_dir, self.settings.host, self.settings.port)
+                        await self._notify(
+                            "mcp_bridge",
+                            ok=True,
+                            title="Coding tools can use Pyxi",
+                            body="Run this once in a terminal to add me to Claude Code. You'll see each thing a "
+                            "tool asks me, and anything that sends, pays or deletes still waits for you.",
+                            changes=[command],
+                        )
+                        self._speak("Done. Coding tools can use my eyes and hands now. The command to add me is on the card.")
+                    else:
+                        was = mcpbridge.disable(self.settings.data_dir)
+                        self._speak("Okay, coding tools can't use me any more." if was else "They weren't able to.")
+                elif not synthetic and asks_quiet(user_text):
                     # Kept to from now on: her words are shown, not spoken, and nothing is said
                     # for the sake of saying something. "Stop" in the same breath still stops.
                     self._quiet_until = time.monotonic() + QUIET_FOR_S
@@ -4443,6 +4751,32 @@ class Brain:
                     # three more rounds were spent on the sheet question before it.
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": line}, "instant": True})
                     self._speak(line)
+                elif not synthetic and (named := workflows.save_ask(user_text)) is not None:
+                    await self._save_workflow(named)
+                elif not synthetic and workflows.list_ask(user_text):
+                    self._calls.append({"round": 1, "tool": "workflows", "arguments": {}, "instant": True})
+                    self._speak(self.workflows.spoken())
+                elif not synthetic and (gone := workflows.delete_ask(user_text)) is not None:
+                    self._calls.append({"round": 1, "tool": "workflows", "arguments": {"delete": gone}, "instant": True})
+                    self._speak(
+                        f"Deleted the {gone} workflow." if self.workflows.remove(gone) else f"I don't have a workflow called {gone}."
+                    )
+                elif not synthetic and (guiding := guidemode.asks(user_text)) is not None:
+                    self.guide_mode.set(guiding)
+                    await self._notify(
+                        "guide_mode",
+                        ok=True,
+                        title="Guide mode on" if guiding else "Guide mode off",
+                        body='I point and teach, and you click. Say "guide mode off" when you want me to do things again.'
+                        if guiding
+                        else "I can click and type for you again.",
+                    )
+                    self._calls.append({"round": 1, "tool": "guide_mode", "arguments": {"on": guiding}, "instant": True})
+                    self._speak(
+                        "Guide mode's on. I'll show you where things are and leave the clicking to you."
+                        if guiding
+                        else "Guide mode's off. I can click for you again."
+                    )
                 elif not synthetic and (heard_cmd := listening.command(self, user_text)) is not None:
                     # "Take notes on this meeting", "caption this", "stop the captions": at
                     # once and with no model call (and no voice into the call).
@@ -4494,6 +4828,23 @@ class Brain:
                     )
                     self._speak(random.choice(["Putting on {0}.", "{0}, coming up.", "Cueing up {0}."]).format(song[0]))
                     await self._play_music({"query": song[0], "app": song[1]})
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None
+                    and (numbered := numbers.parse(user_text, self._numbers_on())) is not None
+                    and await self._numbers_turn(numbered, cut_off)
+                ):
+                    pass  # "show numbers", "click 3": done, with no model
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None
+                    and await self._said_keys(user_text, last_keys)
+                ):
+                    pass  # "scroll down", "again", "a bit more": pressed, with no model
                 elif (
                     hit is None
                     and not synthetic
@@ -4775,6 +5126,8 @@ class Brain:
                 notes=[
                     *([self._whole_page] if getattr(self, "_whole_page", "") else []),
                     *([self._carried] if getattr(self, "_carried", "") else []),
+                    *([guidemode.NOTE] if self.guide_mode.on else []),
+                    *self._app_notes(),
                     *state.get("notes", []),
                 ],
                 manner=(
@@ -5691,6 +6044,8 @@ class Brain:
             args = {**extra, **args}
         if (again := self._started_again(name, args)) is not None:
             return again
+        if (shown := self.guide_mode.refuses(name, str(args.get("action") or ""))) is not None:
+            return shown  # guide mode: Pyxi shows, it doesn't click
         if name in ANOTHER_ANSWER:
             # A new answer of another kind: "open it" / "the best one" now means this one, not
             # an earlier shop pick. Live, 2 December: after a diagram of free movie sites, "open
@@ -6289,8 +6644,12 @@ class Brain:
         if name == "remember":
             from pyxi.memory_guard import SensitiveMemory
 
+            app = str(args.get("app") or "").strip()
+            if app.lower() in ("this app", "this site", "here", "this", "it") and self._ctx is not None:
+                app = self._ctx.window.app  # "remember this for this app"
+            where = appnotes.scope(app) if appnotes.key(app) else "agent:pyxi"
             try:
-                self.memory.remember("agent:pyxi", str(args["key"]), str(args["content"]))
+                self.memory.remember(where, str(args["key"]), str(args["content"]))
             except SensitiveMemory as exc:
                 return f"remember: {exc} Tell them, briefly."
             if not any(c["tool"] == "say" for c in self._calls):
@@ -6318,10 +6677,14 @@ class Brain:
                 else ""
             ) if found or elsewhere else "You don't remember anything about them yet."
         if name == "forget":
-            if args.get("everything"):
-                n = self.memory.forget("agent:pyxi")
+            app = str(args.get("app") or "").strip()
+            if app.lower() in ("this app", "this site", "here", "this", "it") and self._ctx is not None:
+                app = self._ctx.window.app
+            where = appnotes.scope(app) if appnotes.key(app) else "agent:pyxi"
+            if args.get("everything") or (where != "agent:pyxi" and not args.get("key")):
+                n = self.memory.forget(where)  # everything, or every note for that app
             elif args.get("key"):
-                n = self.memory.forget("agent:pyxi", str(args["key"]))
+                n = self.memory.forget(where, str(args["key"]))
             else:
                 return "forget: say which key, or everything=true."
             return f"Forgot {n} memor{'y' if n == 1 else 'ies'}."
@@ -6817,6 +7180,10 @@ class Brain:
         desk = self._desk()
         if desk is None:
             return False
+        if self.guide_mode.on and ask.verb != "where":
+            if ask.verb == "switch":
+                return False
+            ask = fastpath.Ask("where", ask.what)  # guide mode: shown, not pressed
         self._mark("fast path")
         done = await fastpath.run(desk, ask)
         if done is None:
@@ -7767,6 +8134,18 @@ class Brain:
         """_say_when_free's work; the caller takes ``entry`` off the waiting list after."""
         if self._quiet():
             return  # they asked her not to talk: the notice and the card carry it
+        tri = getattr(self, "triage", None)
+        if tri is not None:
+            # Sorted first: a line they don't want is never said, and in quiet hours it
+            # waits, card and all, until they're over (tell_held).
+            decision = tri.decide(" ".join([line, about, result]))
+            if decision == "silent":
+                log.info("not saying %r: they asked not to hear about it", line[:80])
+                return
+            if decision == "later":
+                log.info("holding %r for after quiet hours", line[:80])
+                tri.hold(line)
+                return
         batch: list[dict[str, Any]] = []
         voiced_in = ""  # the turn that was the latest when the line was cut off
         for attempt in range(2):

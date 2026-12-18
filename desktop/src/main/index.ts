@@ -14,6 +14,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dictationAccelerator, dictationPrefs, type DictationPrefs } from "./dictationPrefs";
 import { earlyBuildsPref } from "./earlyBuilds";
+import { madeFiles } from "./madeFiles";
 import { coveredOn, FrontWindow, titleOf } from "./frontWindow";
 import { dictationState, pasteText, startHoldToTalk, stopHoldToTalk } from "./holdToTalk";
 import { OpenOnce } from "./openOnce";
@@ -927,14 +928,17 @@ ipcMain.on("action", async (_e, kind: string, value: string) => {
 function madeByPyxi(full: string): boolean {
   try {
     const list = JSON.parse(readFileSync(join(HOME, ".pyxi", "made.json"), "utf-8"));
-    return Array.isArray(list) && list.some((p) => typeof p === "string" && resolve(p).toLowerCase() === full.toLowerCase());
+    return Array.isArray(list) && list.some((p) => typeof p === "string" && resolve(HOME, p).toLowerCase() === full.toLowerCase());
   } catch {
     return false;
   }
 }
 function pyxiFile(path: unknown): string | null {
   if (typeof path !== "string" || !path) return null;
-  const full = resolve(path);
+  // The brain runs in HOME and may name a file from there (".pyxi\outputs\..."). Resolved from
+  // this process's own folder instead, Open file, Open file location, the card's size and the
+  // drag all found nothing and did nothing (live, 18 December).
+  const full = resolve(HOME, path);
   const allowed = [join(app.getPath("documents"), "Pyxi"), join(HOME, ".pyxi", "outputs")].map((d) => resolve(d).toLowerCase());
   const inside = allowed.some((d) => full.toLowerCase().startsWith(d + "\\") || full.toLowerCase().startsWith(d + "/"));
   return (inside || madeByPyxi(full)) && existsSync(full) ? full : null;
@@ -1002,6 +1006,8 @@ ipcMain.on("open-file", (_e, path: unknown) => {
   const file = pyxiFile(path);
   if (file) openSafe(file);
 });
+// The panel's Files tab: every document Pyxi made that is still on the PC, newest first.
+ipcMain.handle("made-files", () => madeFiles(HOME, app.getPath("documents")));
 ipcMain.on("show-in-folder", (_e, path: unknown) => {
   const file = pyxiFile(path);
   if (file) shell.showItemInFolder(file);

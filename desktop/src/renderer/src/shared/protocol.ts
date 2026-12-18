@@ -5,7 +5,7 @@ export type BrainState = "idle" | "listening" | "transcribing" | "looking" | "th
 
 export interface Annotation {
   id: string;
-  kind: "point" | "circle" | "highlight" | "arrow" | "click";
+  kind: "point" | "circle" | "highlight" | "arrow" | "click" | "number";
   rect: Rect | null;
   at: [number, number] | null;
   to: [number, number] | null;

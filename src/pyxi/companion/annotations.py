@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from pyxi.screen import ScreenContext
 
-Kind = Literal["point", "circle", "highlight", "arrow", "click"]
+Kind = Literal["point", "circle", "highlight", "arrow", "click", "number"]  # number: "show numbers"
 # [point:12] etc. draw on element 12; [note:2] reveals point 2 of the note card on that sentence.
 MARKER = re.compile(r"\[(point|circle|highlight|note):(\d+)\]", re.IGNORECASE)
 
