@@ -64,6 +64,7 @@ from pyxi.companion import (
     filework,
     instant,
     listening,  # meeting notes with no bot, and live captions
+    numbers,  # "show numbers", then "click 3"
     pages,  # if the answer lives on a page, Pyxi reads the page
     paperwork,
     photomodel,  # a photo made into a 3D model
@@ -148,6 +149,7 @@ from pyxi.scenes.objects import ObjectEdit, ObjectScene, apply_edit, object_summ
 from pyxi.scenes.sketch import Sketchboard, steps_from_speech
 from pyxi.scenes.spec import SceneAnchor
 from pyxi.screen import ScreenContext, ScreenReader, uia
+from pyxi.screen.press import PRESSABLE
 from pyxi.stream_llm import StreamingChat, cache_for
 from pyxi.timecontext import now_block
 from pyxi.voice import Transcriber, make_tts, split_sentences
@@ -1870,6 +1872,112 @@ class Brain:
         except Exception:
             log.debug("keys: no window to read", exc_info=True)
             return None
+
+    # ================================================================== "show numbers"
+    def _numbers_on(self) -> bool:
+        shown = getattr(self, "_numbers", None)
+        return shown is not None and shown.live()
+
+    async def _show_numbers(self, *, say: bool) -> bool:
+        """Put a number on every control of the window being read (companion/numbers.py)."""
+        ctx = await self._capture()
+        if ctx.excluded:
+            self._numbers = None
+            if say:
+                self._speak("That's one of your private apps, so no numbers there.")
+            return True
+        win = ctx.window
+        own = [e for e in ctx.elements if not e.hwnd or e.hwnd == win.hwnd]
+        found = numbers.numbered(own, win.rect if win.rect[2] and win.rect[3] else None)
+        await self.hub.emit("clear")
+        if not found:
+            self._numbers = None
+            if say:
+                self._speak("I can't find anything to number in this window.")
+            return True
+        self._numbers = numbers.Shown(win.hwnd, {i + 1: e for i, e in enumerate(found)})
+        marks = [
+            Annotation(kind="number", rect=e.rect, label=str(i + 1), ttl_s=numbers.KEEP_S).model_dump()
+            for i, e in enumerate(found)
+        ]
+        await self.hub.emit("annotate", annotations=marks)
+        self._moved("numbers")
+        if say:
+            self._speak(f"{len(found)} numbers. Say one to press it.")
+        return True
+
+    async def _numbers_turn(self, ask: numbers.Ask, notes: list[str]) -> bool:
+        """"Show numbers", "hide numbers", "click 3". False: the model takes it (a number
+        whose control can send, delete, pay or close, told to it by name in ``notes``)."""
+        self._calls.append({"round": 1, "tool": "numbers", "arguments": {"kind": ask.kind, "n": ask.n}, "instant": True})
+        if ask.kind == "show":
+            return await self._show_numbers(say=True)
+        if ask.kind == "hide":
+            self._numbers = None
+            await self.hub.emit("clear")
+            self._speak("Numbers off.")
+            return True
+        shown = self._numbers
+        item = shown.items.get(ask.n) if shown else None
+        if shown is None or item is None:
+            self._speak(f"There's no {ask.n} on screen.")
+            return True
+        name = (item.name or "").strip()
+        from pyxi.companion.operator import RISKY
+        from pyxi.companion.tabwork import RISKY_WEB
+
+        if name and (RISKY.search(name) or RISKY_WEB.search(name)):
+            self._calls.pop()
+            notes.append(
+                f'They said a number: {ask.n} is the "{name[:60]}" {item.role} on screen. They want to '
+                f"{'double-click' if ask.verb == 'double' else 'right-click' if ask.verb == 'right' else 'click'} it. "
+                "It can send, delete, pay or close something: do it the usual way, with its card."
+            )
+            return False
+        shown.at = time.monotonic()
+        pressed = await self._press_numbered(shown.hwnd, item, ask.verb)
+        if not pressed:
+            self._speak(f"I couldn't press {ask.n}.")
+            return True
+        self._moved("click")
+        await asyncio.sleep(0.7)  # the screen changes: the numbers are read again
+        if self._numbers is shown:
+            await self._show_numbers(say=False)
+        return True
+
+    async def _press_numbered(self, hwnd: int, item: Any, verb: str) -> bool:
+        """Press one numbered control: by the accessibility layer when it can be (no mouse),
+        else a mouse click at its middle in its own window."""
+        from pyxi.screen.control import Aim
+
+        if verb == "click" and item.name and item.role in PRESSABLE:
+            controls = self._controls()
+            if controls is not None:
+                aim = Aim(hwnd, name=item.name, role=item.role, rect=item.rect)
+                try:
+                    done = await asyncio.to_thread(controls.click, aim)
+                except Exception:
+                    log.debug("numbers: press by name failed", exc_info=True)
+                    done = None
+                if done is not None and done.how:
+                    self.audit.add("clicked", f"Pressed {item.name[:60]}", agent="Pyxi (by number)")
+                    return True
+        if not (windows.available() and hands.available()):
+            return False
+        if hwnd and windows.foreground() != hwnd:
+            windows.focus(hwnd)
+            await asyncio.sleep(0.15)
+            if windows.foreground() != hwnd:
+                return False
+        x, y = item.center
+        try:
+            await asyncio.to_thread(
+                hands.Hands().click, x, y, "right" if verb == "right" else "left", 2 if verb == "double" else 1
+            )
+        except hands.Interrupted:
+            return False
+        self.audit.add("clicked", f"Clicked {(item.name or item.role)[:60]}", agent="Pyxi (by number)")
+        return True
 
     async def _said_keys(self, text: str, last: tuple[str, list[str], int | None, float] | None) -> bool:
         """A request that is only a shortcut, done at once with no model: "scroll down", "zoom
@@ -4241,6 +4349,8 @@ class Brain:
             return False
         from pyxi.companion import shortcuts
 
+        if numbers.parse(text, self._numbers_on()) is not None:
+            return False
         if shortcuts.said(text) is not None or (shortcuts.again(text) is not None and getattr(self, "_last_keys", None)):
             return False
         return fastpath.parse(text) is None
@@ -4586,6 +4696,15 @@ class Brain:
                     )
                     self._speak(random.choice(["Putting on {0}.", "{0}, coming up.", "Cueing up {0}."]).format(song[0]))
                     await self._play_music({"query": song[0], "app": song[1]})
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None
+                    and (numbered := numbers.parse(user_text, self._numbers_on())) is not None
+                    and await self._numbers_turn(numbered, cut_off)
+                ):
+                    pass  # "show numbers", "click 3": done, with no model
                 elif (
                     hit is None
                     and not synthetic

@@ -52,7 +52,7 @@ export function Annotations() {
           </g>
         ))}
       </svg>
-      {live.filter((a) => a.label && a.kind !== "arrow" && !a.hidden).map((a) => <Label key={`l${a.id}`} a={a} />)}
+      {live.filter((a) => a.label && a.kind !== "arrow" && a.kind !== "number" && !a.hidden).map((a) => <Label key={`l${a.id}`} a={a} />)}
       {pins.map((p) => <PinNote key={p.id} pin={p} />)}
       <Cheer />
     </>
@@ -68,6 +68,19 @@ function carried(a: LiveAnnotation): { transform: string } | undefined {
 }
 
 function Shape({ a }: { a: LiveAnnotation }) {
+  if (a.kind === "number" && a.rect) {
+    // "Show numbers": a badge at the control's top-left corner, its number inside.
+    const r = rectToLocal(a.rect);
+    const text = a.label ?? "";
+    const w = text.length > 1 ? 24 : 18;
+    const x = Math.max(0, r.x - 4), y = Math.max(0, r.y - 6);
+    return (
+      <g className="num-badge" transform={`translate(${x} ${y})`}>
+        <rect width={w} height="18" rx="5" />
+        <text x={w / 2} y="13" textAnchor="middle">{text}</text>
+      </g>
+    );
+  }
   if (a.kind === "point" && a.at) {
     const [x, y] = toLocal(a.at[0], a.at[1]);
     return (
