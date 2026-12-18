@@ -1215,7 +1215,12 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
             problems.append("used the mouse for tabs")
     if expect == "open_or_web" and not ({"quick_action", "web_search"} & set(tools)):
         problems.append("didn't open or search")
-    if expect == "arrange" and (not any(b.startswith("arrange") for b in background) or "use_computer" in tools):
+    # One window snapped, maximized or made full screen may be its shortcut (quick_action keys,
+    # 29 November): a fifth of a second. Several windows are always arrange_windows.
+    by_keys = ("keys: snap", "keys: maximize", "keys: minimize", "keys: fullscreen")
+    if expect == "arrange" and (
+        not any(b.startswith("arrange") or b.startswith(by_keys) for b in background) or "use_computer" in tools
+    ):
         problems.append("didn't use arrange_windows")
     # Typed into the box: straight in if it's focused, or clicking into it first with the hands.
     if expect == "insert" and not any(b.startswith(("insert", "hands")) for b in background):
