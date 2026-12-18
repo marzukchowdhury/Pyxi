@@ -6,7 +6,9 @@ Both apps can take these edits back: each edit is one step under Undo.
 
 from __future__ import annotations
 
+import contextlib
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +32,8 @@ WORD_MENU = """The document open in Word on their PC. You change it live, in the
 - {"op": "replace_text", "find": "..", "replace": ".."}  (every place it appears)
 - {"op": "add_table", "rows": [["Header", ".."], ["..", ".."]], "after"?: 3}  (or "n_rows" and "n_cols" for an empty table of that size)
 - {"op": "page_setup", "margin"?: 1.0, "margins"?: {"top": 1, "bottom": 1, "left": 1.25, "right": 1.25}, "orientation"?: "landscape"|"portrait", "size"?: "letter"|"a4"|"legal"}  (inches)
-Anything else (saving, deleting text or tables, pictures, headers and footers) is not yours here: return no edits and say so, and it is done another way."""
+- {"op": "add_chart", "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2021", "2022"], "series": [{"name": "Users", "values": [5, 9]}], "unit"?: "$"|"%"|"M", "after"?: 3, "width"?: 6}  (a chart, drawn as a picture; the figures they gave or that are in the document, else well-known published figures with (approx.) and the source in the title; never empty, never made up)
+Anything else (saving, deleting text or tables, other pictures, headers and footers) is not yours here: return no edits and say so, and it is done another way."""
 
 DECK_MENU = """The deck open in PowerPoint on their PC. You change it live, in the app; nothing is saved, and each edit is one step they can undo. Slides are numbered from 1. x, y, w and h are inches from the slide's top left; leave them out and a new thing is centred:
 - {"op": "add_slide", "title"?: "..", "bullets"?: [".."], "subtitle"?: "..", "layout"?: "title"|"title and body"|"section"|"two columns"|"title only"|"blank", "after"?: 2, "notes"?: ".."}  ("after": 0 puts it first; no "after": last)
@@ -42,7 +45,23 @@ DECK_MENU = """The deck open in PowerPoint on their PC. You change it live, in t
 - {"op": "format_text", "slide": 2, "which"?: "title"|"subtitle"|"body", "bold"?: true, "italic"?: true, "underline"?: true, "size"?: 24, "color"?: "#1A73E8", "font"?: "Arial"}  (the whole box)
 - {"op": "move_slide", "slide": 3, "to": 1}  and  {"op": "duplicate_slide", "slide": 3}
 - {"op": "set_notes", "slide": 2, "text": ".."}
-Anything else (saving, deleting a slide or a thing on it, shapes, charts, tables, backgrounds) is not yours here: return no edits and say so, and it is done another way."""
+- {"op": "add_chart", "slide": 2, "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2021", "2022"], "series": [{"name": "Users", "values": [5, 9]}], "unit"?: "$"|"%"|"M", "x"?: 1, "y"?: 1, "w"?: 8}  (a chart, drawn as a picture; the figures they gave or that are on the slides, else well-known published figures with (approx.) and the source in the title; never empty, never made up)
+Anything else (saving, deleting a slide or a thing on it, shapes, tables, backgrounds) is not yours here: return no edits and say so, and it is done another way."""
+
+
+@contextlib.contextmanager
+def _chart_file(op: dict[str, Any]):
+    """The edit's chart as a picture file for the moment it takes to place, and what to say."""
+    from pyxi.agents import chartpic
+
+    try:
+        png, said = chartpic.from_edit(op)
+    except chartpic.ChartError as exc:
+        raise LedgerError(f"add_chart: {exc}") from None
+    with tempfile.TemporaryDirectory(prefix="pyxi-chart-") as folder:
+        path = Path(folder) / "chart.png"
+        path.write_bytes(png)
+        yield path, said
 
 
 def _one_line(text: Any) -> str:
@@ -325,6 +344,20 @@ class WordLive(Live):
         self._insert(op, write)
         return f"Added a table of {_plural(n_rows, 'row')} by {_plural(n_cols, 'column')}"
 
+    def op_add_chart(self, op: dict[str, Any]) -> str:
+        """A chart, drawn on this PC (agents/chartpic.py) and put in as a picture: Word's own
+        charts open Excel to make."""
+        with _chart_file(op) as (path, said):
+            width = _number(op.get("width") or 6, "width") * 72
+
+            def write(at: int) -> None:
+                pic = self.doc.InlineShapes.AddPicture(str(path), False, True, self.doc.Paragraphs(at).Range)
+                pic.LockAspectRatio = -1  # msoTrue: the height follows
+                pic.Width = width
+
+            self._insert(op, write)
+        return said
+
     def op_page_setup(self, op: dict[str, Any]) -> str:
         todo: list[Any] = []
         did: list[str] = []
@@ -562,6 +595,17 @@ class DeckLive(Live):
         # link to the file: no; keep it in the deck: yes; -1 for a size keeps the picture's own
         slide.Shapes.AddPicture(str(path), 0, -1, x, y, w if sized else -1, h if sized else -1)
         return f"Put {path.name} on slide {op.get('slide')}"
+
+    def op_add_chart(self, op: dict[str, Any]) -> str:
+        """A chart on a slide, drawn on this PC and put in as a picture: PowerPoint's own charts
+        open Excel to make."""
+        with _chart_file(op) as (path, said):
+            from pyxi.agents.chartpic import H, W
+
+            page_w, page_h = (v / 72 for v in self._page())  # inches
+            w = _number(op["w"], "w") if op.get("w") is not None else min(8.0, page_w - 1, (page_h - 1) * W / H)
+            self.op_add_image({**op, "path": str(path), "w": w, "h": w * H / W})
+        return said.replace("Added a", "Put a", 1) + f" on slide {op.get('slide')}"
 
     def op_format_text(self, op: dict[str, Any]) -> str:
         slide = self._slide(op)

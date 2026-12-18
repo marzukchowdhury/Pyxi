@@ -1515,6 +1515,30 @@ class DocExtras:
         await self._send({"insertInlineImage": req})
         return "Added the picture"
 
+    async def x_add_chart(self, op: dict[str, Any]) -> str:
+        """A chart in a Doc, which has no chart of its own: drawn on this PC (agents/chartpic.py)
+        and placed as a picture. Docs only places a picture it can fetch openly, so it is put
+        in their Drive as Pyxi's own file, open by link for the moment it takes, then closed
+        and binned: the document keeps its own copy."""
+        from pyxi.agents import chartpic
+
+        try:
+            png, said = chartpic.from_edit(op)
+        except chartpic.ChartError as exc:
+            raise LedgerError(f"add_chart: {exc}") from None
+        name = str(op.get("title") or "").strip() or "chart"
+        file_id, perm, url = await self.google.picture_for_docs(png, f"Chart - {name}.png")
+        try:
+            req: dict[str, Any] = {"uri": url, "objectSize": {"width": _pt(_n(op.get("width") or 6, "width") * 72)}}
+            if op.get("after") is not None:
+                req["location"] = {"index": self._at(op)}
+            else:
+                req["endOfSegmentLocation"] = {}
+            await self._send({"insertInlineImage": req})
+        finally:
+            await self.google.picture_done(file_id, perm)
+        return said
+
     async def x_page_setup(self, op: dict[str, Any]) -> str:
         style: dict[str, Any] = {}
         said = []

@@ -47,6 +47,7 @@ from pyxi import (
     alarms,
     booking,
     hands,
+    mcpbridge,  # "let coding tools use Pyxi"
     media,
     plainwords,
     safety,
@@ -60,9 +61,13 @@ from pyxi.agents import AgentProfile, AgentRegistry, Job, JobManager
 from pyxi.companion import (
     addresscheck,
     answers,
+    appnotes,  # what they told Pyxi about one app, brought up only there
+    fastpath,  # one-step commands by a control's name, with no model
     filework,
+    guidemode,  # Pyxi shows and never does, until they say so
     instant,
     listening,  # meeting notes with no bot, and live captions
+    numbers,  # "show numbers", then "click 3"
     pages,  # if the answer lives on a page, Pyxi reads the page
     paperwork,
     photomodel,  # a photo made into a 3D model
@@ -72,9 +77,12 @@ from pyxi.companion import (
     sheetsource,  # a sheet question's rows, wherever the sheet is open
     shell,  # one command in PowerShell, cmd or Python, after a card
     specialists,
+    stale,  # an answer about the request before, not the one just asked
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
     toolgroups,  # less everyday tools only when asked about
+    triage,  # say it now, hold it for later, or stay quiet; quiet hours
+    workflows,  # a request saved by a name, run again with new words
 )
 from pyxi.companion.actions import (
     app_target,
@@ -124,7 +132,7 @@ from pyxi.companion.notes import (
 from pyxi.companion.operator import Operator, Outcome
 from pyxi.companion.paperwork import PAPER_TOOLS
 from pyxi.companion.tools import BUILD_BRIEF, COMPANION_TOOLS, INFO_TOOLS
-from pyxi.companion.turns import TurnStore
+from pyxi.companion.turns import TurnStore, speed_line
 from pyxi.config import PyxiSettings
 from pyxi.connectors import Connectors, Outgoing
 from pyxi.connectors.google import GOOGLE_EXPIRED
@@ -146,9 +154,11 @@ from pyxi.scenes.objects import ObjectEdit, ObjectScene, apply_edit, object_summ
 from pyxi.scenes.sketch import Sketchboard, steps_from_speech
 from pyxi.scenes.spec import SceneAnchor
 from pyxi.screen import ScreenContext, ScreenReader, uia
+from pyxi.screen.press import PRESSABLE
 from pyxi.stream_llm import StreamingChat, cache_for
 from pyxi.timecontext import now_block
 from pyxi.voice import Transcriber, make_tts, split_sentences
+from pyxi.voice.stt import same_words
 from pyxi.voice.studio import LANGUAGES, VoiceStudio
 from pyxi.voice.tts import FallbackTTS
 from pyxi.walkthrough import build_walkthrough
@@ -327,6 +337,12 @@ class Brain:
         self.mailwatch = MailWatchStore(settings.data_dir / "mailwatch.json")
         tabwork.setup(self)  # Pyxi in your browser: self.browser, the extension's bridge
         listening.setup(self)  # meeting notes and live captions: self.listening (nothing starts)
+        from pyxi.companion.stopear import StopEar
+
+        self.stop_ear = StopEar(self)  # "stop" heard while she talks or works (nothing starts)
+        self.guide_mode = guidemode.GuideMode(settings.data_dir)
+        self.workflows = workflows.Workflows(settings.data_dir)
+        self.triage = triage.Triage.load(settings.data_dir)
         # Set by the server for the first-run tour (pyxi/onboarding.py): given what was just
         # heard, it answers True when the tour takes those words for itself.
         self.heard_hook: Any = None
@@ -335,6 +351,16 @@ class Brain:
     async def set_state(self, state: State) -> None:
         self.state = state
         await self.hub.emit("state", state=state)
+        ear = getattr(self, "stop_ear", None)
+        if ear is not None:
+            ear.poke()
+
+    async def stop_by_voice(self, words: str) -> None:
+        """They said "stop" while Pyxi was talking or working, without the talk key
+        (companion/stopear.py): the same as the Stop everything key, and one word back."""
+        log.info("stopped by voice: %r", words.strip()[:40])
+        message = await self.stop_everything()
+        self._speak("Stopped." if "Nothing was running" not in message else "Okay.")
 
     def begin_listening(self) -> None:
         """Push-to-talk pressed: capture the screen *now*, while the user starts speaking."""
@@ -405,14 +431,31 @@ class Brain:
         return names
 
     async def hear(self, audio: bytes) -> None:
+        let_go = time.monotonic()  # their last word: the turn's speed is counted from here
         await self.set_state("transcribing")
         try:
             self.stt.hints = await asyncio.to_thread(self._names_in_reach)
             studio = self.studio
             self.stt.on_this_pc = bool(studio and studio.prefs.listen_here)
-            text, took, spoken = await self.stt.transcribe(
-                audio, studio.prefs.language if studio else "en"
-            )
+            from pyxi.wakename import normalize as _wake
+
+            final = None  # the words to use, still coming (the PC's came first)
+            if callable(early := getattr(self.stt, "early", None)):
+                text, final, took, spoken = await early(
+                    audio, studio.prefs.language if studio else "en"
+                )
+            else:
+                text, took, spoken = await self.stt.transcribe(
+                    audio, studio.prefs.language if studio else "en"
+                )
+            if final is not None and (
+                self.heard_hook is not None
+                or _HALF_SAID.search(text.strip())
+                or not self._to_model(_wake(text))
+            ):
+                # A quick route (open, stop, an alarm), an answer to a card that waits, the
+                # tour: these act at once, so they wait for the final words, as before.
+                text, final = (await final) or text, None
             if studio:
                 studio.detected_language = spoken
         except Exception as exc:
@@ -460,7 +503,21 @@ class Brain:
                     self._half_said = (text, time.monotonic())
                     return
         self._heard_text = text  # said, not typed: the address check shows "I heard: ..."
+        self._let_go_at = let_go
+        if final is not None:
+            # Started on the PC's words (well under a second) while the cloud's come (two to
+            # three seconds): nothing is said, shown or done until they agree (_words_hold).
+            self._words_verdict = (final, text)
         await self.turn(text)
+        changed, self._words_changed = getattr(self, "_words_changed", None), None
+        if changed:
+            # The cloud heard other words (a name, say): that start is dropped, unsaid, and
+            # the turn is begun again on them, timed from the same let-go.
+            log.info("heard again: %r, not %r", changed[:80], text[:80])
+            await self.hub.emit("transcript", text=changed, seconds=round(took, 2))
+            self._heard_text = changed
+            self._let_go_at = let_go
+            await self.turn(changed)
 
     async def _set_alarm(self, alarm: alarms.Alarm) -> None:
         """'Set an alarm for 7am': one of Pyxi's routines, set at once, rung by Pyxi itself."""
@@ -1725,21 +1782,26 @@ class Brain:
             )
         return None
 
-    async def _keys(self, value: str) -> str | None:
+    async def _keys(
+        self, value: str, *, target: int | None = None, keys: list[str] | None = None
+    ) -> str | None:
         """One of the everyday shortcuts (companion/shortcuts.py), pressed in the window they
-        mean. Live: "zoom in on this page a bit" went to the mouse and took 48 seconds."""
+        mean. Live: "zoom in on this page a bit" went to the mouse and took 48 seconds.
+        ``target`` and ``keys``: the window and the presses already known (an "again", or a
+        request that was only the shortcut). ``self._pressed`` counts the presses made."""
         from pyxi.companion import shortcuts
 
+        self._pressed = 0
         got = shortcuts.parse(value)
         if got is None:
             return (
                 f"keys: {value!r} isn't one of the shortcuts I press ({shortcuts.offered()}). "
                 "Do it with use_computer instead, in this reply."
             )
-        name, keys = got
+        name, keys = got[0], keys or got[1]
         if not (windows.available() and hands.available()):
             return "keys: this only works on Windows."
-        target = self._named_window(self._user_text or "", None) or (
+        target = target or self._named_window(self._user_text or "", None) or (
             self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
         )
         if name not in shortcuts.ANYWHERE:
@@ -1794,9 +1856,228 @@ class Brain:
                 await asyncio.to_thread(typist.press, key)
             except hands.Interrupted:
                 return "keys: they moved the mouse just then, so I stopped."
+            self._pressed += 1
             await asyncio.sleep(0.1)
         self.audit.add("clicked", f"Pressed {' '.join(keys)} ({name})", agent="Pyxi (mouse and keyboard)")
+        # What "again" or "a bit more" means for the next request (Brain._said_keys).
+        self._last_keys = (name, list(keys), target, time.monotonic())
         return None
+
+    def _view_window(self) -> int | None:
+        """The window a request with no name means, read the way the fast path reads it: only
+        on this PC's real screen, not paused, with one-step commands allowed."""
+        if not getattr(self.settings, "hands_fast", True) or sys.platform != "win32":
+            return None
+        from pyxi.screen.context import ScreenReader
+
+        if not isinstance(self.screen, ScreenReader) or self.screen.paused:
+            return None
+        from pyxi.screen import uia
+
+        try:
+            hwnd, _ = uia.window_to_read(True, None)
+            return hwnd or windows.foreground() or None
+        except Exception:
+            log.debug("keys: no window to read", exc_info=True)
+            return None
+
+    def _app_notes(self) -> list[str]:
+        """What they told Pyxi about the app in front (companion/appnotes.py), as a note."""
+        if self._ctx is None or self._ctx.excluded:
+            return []
+        try:
+            name, notes = appnotes.notes_for(self.memory, self._ctx.window)
+        except Exception:
+            log.debug("app notes: couldn't read them", exc_info=True)
+            return []
+        return [appnotes.note(name, notes)] if notes else []
+
+    # ================================================================== saved workflows
+    async def _save_workflow(self, name: str) -> None:
+        """"Save that as YouTube search": the request before this one, kept under that name,
+        with the words in it that would change from run to run (companion/workflows.py)."""
+        self._calls.append({"round": 1, "tool": "workflows", "arguments": {"save": name}, "instant": True})
+        before = next(
+            (asked for asked, _ in reversed(self.history) if asked and not asked.startswith("(Routine:")),
+            "",
+        )
+        if not before or workflows.save_ask(before) is not None:
+            self._speak("Ask me for it first, then say save that as, and a name.")
+            return
+        slot = ""
+        try:
+            response = await self.llm.complete(
+                system=workflows.SLOT_SYSTEM, messages=[Message.user(before)], max_tokens=600
+            )
+            self.turns.add_spend("workflow", getattr(response.usage, "cost_usd", 0.0) or 0.0)
+            slot = workflows.slot_from(response.text, before)
+        except Exception:
+            log.info("workflow: no changing part picked; kept as it is", exc_info=True)
+        flow = self.workflows.add(name, before, slot)
+        self._speak(
+            f'Saved as {flow.name}. Say "{flow.name} for" and new words to run it again.'
+            if slot
+            else f'Saved as {flow.name}. Say "run {flow.name}" any time.'
+        )
+
+    # ================================================================== "show numbers"
+    def _numbers_on(self) -> bool:
+        shown = getattr(self, "_numbers", None)
+        return shown is not None and shown.live()
+
+    async def _show_numbers(self, *, say: bool) -> bool:
+        """Put a number on every control of the window being read (companion/numbers.py)."""
+        ctx = await self._capture()
+        if ctx.excluded:
+            self._numbers = None
+            if say:
+                self._speak("That's one of your private apps, so no numbers there.")
+            return True
+        win = ctx.window
+        own = [e for e in ctx.elements if not e.hwnd or e.hwnd == win.hwnd]
+        found = numbers.numbered(own, win.rect if win.rect[2] and win.rect[3] else None)
+        await self.hub.emit("clear")
+        if not found:
+            self._numbers = None
+            if say:
+                self._speak("I can't find anything to number in this window.")
+            return True
+        self._numbers = numbers.Shown(win.hwnd, {i + 1: e for i, e in enumerate(found)})
+        marks = [
+            Annotation(kind="number", rect=e.rect, label=str(i + 1), ttl_s=numbers.KEEP_S).model_dump()
+            for i, e in enumerate(found)
+        ]
+        await self.hub.emit("annotate", annotations=marks)
+        self._moved("numbers")
+        if say:
+            self._speak(f"{len(found)} numbers. Say one to press it.")
+        return True
+
+    async def _numbers_turn(self, ask: numbers.Ask, notes: list[str]) -> bool:
+        """"Show numbers", "hide numbers", "click 3". False: the model takes it (a number
+        whose control can send, delete, pay or close, told to it by name in ``notes``)."""
+        self._calls.append({"round": 1, "tool": "numbers", "arguments": {"kind": ask.kind, "n": ask.n}, "instant": True})
+        if ask.kind == "show":
+            return await self._show_numbers(say=True)
+        if ask.kind == "hide":
+            self._numbers = None
+            await self.hub.emit("clear")
+            self._speak("Numbers off.")
+            return True
+        shown = self._numbers
+        item = shown.items.get(ask.n) if shown else None
+        if shown is None or item is None:
+            self._speak(f"There's no {ask.n} on screen.")
+            return True
+        name = (item.name or "").strip()
+        from pyxi.companion.operator import RISKY
+        from pyxi.companion.tabwork import RISKY_WEB
+
+        if name and (RISKY.search(name) or RISKY_WEB.search(name)):
+            self._calls.pop()
+            notes.append(
+                f'They said a number: {ask.n} is the "{name[:60]}" {item.role} on screen. They want to '
+                f"{'double-click' if ask.verb == 'double' else 'right-click' if ask.verb == 'right' else 'click'} it. "
+                "It can send, delete, pay or close something: do it the usual way, with its card."
+            )
+            return False
+        shown.at = time.monotonic()
+        if self.guide_mode.on:
+            x, y, w, h = item.rect
+            mark = Annotation(kind="point", at=(x + w // 2, y + h // 2), rect=item.rect)
+            await self.hub.emit("annotate", annotations=[mark.model_dump()])
+            self._moved("point")
+            self._speak(f"That's {name[:40]}. Go ahead and click it." if name else "That one. Go ahead and click it.")
+            return True
+        pressed = await self._press_numbered(shown.hwnd, item, ask.verb)
+        if not pressed:
+            self._speak(f"I couldn't press {ask.n}.")
+            return True
+        self._moved("click")
+        await asyncio.sleep(0.7)  # the screen changes: the numbers are read again
+        if self._numbers is shown:
+            await self._show_numbers(say=False)
+        return True
+
+    async def _press_numbered(self, hwnd: int, item: Any, verb: str) -> bool:
+        """Press one numbered control: by the accessibility layer when it can be (no mouse),
+        else a mouse click at its middle in its own window."""
+        from pyxi.screen.control import Aim
+
+        if verb == "click" and item.name and item.role in PRESSABLE:
+            controls = self._controls()
+            if controls is not None:
+                aim = Aim(hwnd, name=item.name, role=item.role, rect=item.rect)
+                try:
+                    done = await asyncio.to_thread(controls.click, aim)
+                except Exception:
+                    log.debug("numbers: press by name failed", exc_info=True)
+                    done = None
+                if done is not None and done.how:
+                    self.audit.add("clicked", f"Pressed {item.name[:60]}", agent="Pyxi (by number)")
+                    return True
+        if not (windows.available() and hands.available()):
+            return False
+        if hwnd and windows.foreground() != hwnd:
+            windows.focus(hwnd)
+            await asyncio.sleep(0.15)
+            if windows.foreground() != hwnd:
+                return False
+        x, y = item.center
+        try:
+            await asyncio.to_thread(
+                hands.Hands().click, x, y, "right" if verb == "right" else "left", 2 if verb == "double" else 1
+            )
+        except hands.Interrupted:
+            return False
+        self.audit.add("clicked", f"Clicked {(item.name or item.role)[:60]}", agent="Pyxi (by number)")
+        return True
+
+    async def _said_keys(self, text: str, last: tuple[str, list[str], int | None, float] | None) -> bool:
+        """A request that is only a shortcut, done at once with no model: "scroll down", "zoom
+        in twice", or "again", "a bit more", "the other way" after one (companion/shortcuts.py).
+        False when it isn't one, or nothing was pressed: then the model takes it."""
+        from pyxi.companion import shortcuts
+
+        if self.guide_mode.on:
+            return False  # guide mode: the model shows the step instead
+        value, keys, target = "", None, None
+        if (more := shortcuts.again(text)) is not None:
+            if last is None or time.monotonic() - last[3] > shortcuts.AGAIN_S:
+                return False
+            n, other = more
+            name, pressed, target = last[0], last[1], last[2]
+            if other:
+                if name not in shortcuts.OPPOSITE:
+                    return False
+                value = shortcuts.OPPOSITE[name]
+                keys = shortcuts.KEYS[value] * max(1, len(pressed) // max(1, len(shortcuts.KEYS[name])))
+            else:
+                if name not in shortcuts.REPEATS:
+                    return False
+                value = name
+                # "Again" is the same again; "twice more" and "a bit more" are that many presses.
+                same = re.search(r"(?i)\bagain\b|\bonce more\b|\bone more\b|\bkeep\b|\bgo on\b", text) and n == 1
+                keys = list(pressed) if same else shortcuts.KEYS[name] * n
+            if target and target not in {h for h, _, _ in windows.open_windows(minimized=False)}:
+                return False  # that window has gone: the model looks at what is there now
+        elif (got := shortcuts.said(text)) is not None:
+            target = self._view_window()
+            if not target:
+                return False
+            value, keys = got[0], got[1]
+        else:
+            return False
+        self._mark("keys at once")
+        note = await self._keys(value, target=target, keys=keys)
+        if note is not None and not getattr(self, "_pressed", 0):
+            log.info("keys at once: %s not pressed (%s); asking the model", value, note)
+            return False
+        self._calls.append(
+            {"round": 1, "tool": "keys", "arguments": {"value": value, "presses": len(keys)}, "instant": True}
+        )
+        self._moved("keys")
+        return True
 
     def _paste_target(self) -> int | None:
         """The window a paste is meant for: the one the request names ("in Notepad"), else the
@@ -2057,6 +2338,53 @@ class Brain:
             None,
         )
 
+    def _first_name(self) -> str:
+        """Their first name from their saved details, read once (strip_filler)."""
+        if (name := getattr(self, "_name_cache", None)) is None:
+            try:
+                from pyxi import booking
+
+                name = str(booking.load(self.settings.data_dir).get("first_name") or "").strip()
+            except Exception:
+                name = ""
+            self._name_cache = name
+        return name
+
+    STILL_LOOKING_S = 150  # how long "this post" can still mean the one just talked about
+
+    def _still_looking_at(self, text: str, ctx: ScreenContext | None) -> int | None:
+        """The window their last ask was about, when this ask points back at it ("explain this
+        post", "what's it about") and the mouse has only wandered to another screen. Live, 17
+        December: on two screens, "explain this post" a minute after talking about a Facebook
+        post read the Claude window under the mouse, twice, and explained that instead."""
+        was, at = getattr(self, "_seen_window", (0, 0.0))
+        if not was or ctx is None or not _POINTS_BACK.search(text or ""):
+            return None
+        if time.monotonic() - at > self.STILL_LOOKING_S or not ctx.window.hwnd or ctx.window.hwnd == was:
+            return None
+        if not windows.available():
+            return None
+        try:
+            if windows.is_minimized(was):
+                return None
+            then, now = windows.rect_of(was), windows.rect_of(ctx.window.hwnd)
+            all_screens = windows.screens()
+            if not then or not now or len(all_screens) < 2:
+                return None
+            a, b = windows.screen_of(then, all_screens), windows.screen_of(now, all_screens)
+            if a is None or b is None or a["n"] == b["n"]:
+                return None  # on the same screen they moved to it: that one is meant
+            on_top = getattr(self.screen, "window_at_point", None)
+            if on_top is not None:
+                x, y, w, h = then
+                top = on_top(x + w // 2, y + h // 2)
+                if top and top != was and not windows.same_app(top, was):
+                    return None  # covered since: no longer what they see there
+        except Exception:
+            log.warning("couldn't check the window last talked about", exc_info=True)
+            return None
+        return was
+
     def _named_window(self, text: str, ctx: ScreenContext | None) -> int | None:
         """The window the request names ("...in Notepad"), when it isn't the one Pyxi is already
         looking at. With two monitors the mouse is often on the other screen (a chat, a video),
@@ -2305,7 +2633,18 @@ class Brain:
         marks an answer (three sets of earphones under $30), no: the verdict is said and the
         points are there to read. Live, 12 November, a pick with three marked options was 134
         words, most of them the card read out."""
-        return bool(getattr(self, "_long_form", True))
+        # Or when they asked to be told: live, 17 December, "tell me what I have on my
+        # screen, what this video is about" got its card, "I'll explain it on screen", and
+        # then silence, the points never said ("tell me what" was not an explanation).
+        return bool(getattr(self, "_long_form", True) or getattr(self, "_wants_told", False))
+
+    def _card_talks(self, items: Any) -> bool:
+        """Will a cue card's points be said, so the line before it is cut to its first
+        sentence? Only when the points have sentences and this card is read aloud. Live, 17
+        December: a card of an email's details (not an explanation, so not read) had its
+        line cut to "Opening the interview email now." and its points never said: the rest of
+        the answer was lost, and the next turn took the request as never done."""
+        return card_talks(items) and self._card_is_read()
 
     def _builder_on(self) -> bool:
         return bool(self.settings.model_3d) and not self.settings.local_mode
@@ -3060,6 +3399,17 @@ class Brain:
             )
 
         return self.offer_retry(job.id, f"{job.agent_name}: {job.task}", again)
+
+    async def tell_held(self, now: datetime | None = None) -> bool:
+        """Quiet hours are over: say, once, what came in meanwhile (the cards have it all)."""
+        tri = getattr(self, "triage", None)
+        if tri is None or self._lock.locked() or self.state != "idle":
+            return False
+        line = tri.due(now)
+        if not line:
+            return False
+        self._spawn(self._say_when_free(hide_secrets(line)))
+        return True
 
     async def run_due_routines(self, now: datetime | None = None) -> int:
         """Run routines that are due, one at a time, when Pyxi isn't in the middle of something."""
@@ -4035,6 +4385,74 @@ class Brain:
             "else and name that one part plainly, in a few words, at the end of your line."
         )
 
+    def _to_model(self, text: str) -> bool:
+        """Would these words go to the model, with nothing done before it answers? Then the
+        turn may start on the PC's words while the cloud's are still coming. Anything that
+        acts at once (the instant routes, alarms, stop, the fast path) or answers something
+        waiting (a card, a guide, the address check) waits for the final words instead.
+        (Mirrors the routes in ``turn``: a route missed here only means acting on the PC's
+        words, as when the cloud can't be reached.)"""
+        if not text.strip() or self._lock.locked() or self._guide is not None:
+            return False
+        if getattr(self.hub, "_pending", None) or self._ditto_watching() or self._quiet():
+            return False
+        if addresscheck.waiting(self) or sheetsource.offered(self) is not None:
+            return False
+        if getattr(self, "_object_shut", False) and _PART_CLICKED.match(text):
+            return False
+        if asks_quiet(text) or only_polite(text) or instant.noise(text) or instant.is_stop(text):
+            return False
+        if guidemode.asks(text) is not None or triage.parse(text) is not None or mcpbridge.asks(text) is not None:
+            return False
+        if (
+            workflows.save_ask(text) is not None
+            or workflows.list_ask(text)
+            or workflows.delete_ask(text) is not None
+            or self.workflows.match(text) is not None
+        ):
+            return False  # the saved request is what runs, so the final words are waited for
+        if listening.command(self, text) is not None:
+            return False
+        if (
+            alarms.reminder_request(text) is not None
+            or alarms.list_request(text)
+            or alarms.cancel_request(text) is not None
+            or alarms.alarm_request(text) is not None
+            or alarms.timer_request(text) is not None
+        ):
+            return False
+        if instant.match(text) or weather.simple_question(text) or instant.play_request(text):
+            return False
+        from pyxi.companion import shortcuts
+
+        if numbers.parse(text, self._numbers_on()) is not None:
+            return False
+        if shortcuts.said(text) is not None or (shortcuts.again(text) is not None and getattr(self, "_last_keys", None)):
+            return False
+        return fastpath.parse(text) is None
+
+    async def _words_hold(self) -> bool:
+        """Started on the PC's words: wait for the final ones. True when they agree (or there
+        was nothing to wait for), and the request is shown in the chat then. False when the
+        cloud heard something else: the turn stops, having said and done nothing, and
+        ``hear`` begins it again on the final words."""
+        v = getattr(self, "_turn_verdict", None)
+        if v is None:
+            return getattr(self, "_words_changed", None) is None
+        task, heard = v
+        try:
+            final = await asyncio.shield(task)
+        except Exception:
+            final = None
+        ok = not (final or "").strip() or same_words(final, heard)
+        if ok:
+            if (event := getattr(self, "_user_event", None)) is not None:
+                self._user_event = None
+                await self.hub.emit("user", **event)
+        else:
+            self._words_changed = final
+        return ok
+
     def _misheard(self, user_text: str) -> str:
         """What to say to a word or two that asks for nothing ('' when the words mean
         something): with work under way they are taken as "are you done?", else Pyxi asks
@@ -4143,6 +4561,8 @@ class Brain:
         address in it never counts as the user naming that person). ``picture``: a picture they
         put in the chat box with these words (a scenes.photo.Picture); ``picture_problem``: why
         the one they put there could not be used, in words."""
+        let_go, self._let_go_at = getattr(self, "_let_go_at", None), None  # said: when they let go
+        verdict, self._words_verdict = getattr(self, "_words_verdict", None), None  # see hear
         if getattr(self, "_object_shut", False) and _PART_CLICKED.match(user_text or ""):
             return  # a click on a model they have since closed
         if not synthetic and self._guide is not None and step_said_done(user_text):
@@ -4173,6 +4593,8 @@ class Brain:
             self._visual_retry = False
             self._user_text = user_text
             self._synthetic = synthetic
+            self._turn_verdict, self._user_event = verdict, None
+            self._whole_page = ""  # all of what is in front, when they ask about all of it
             self._attached, self._attached_problem = picture, picture_problem
             if not synthetic:
                 self._guide_fresh = True  # a new request: a guide in it counts from step 1
@@ -4225,10 +4647,18 @@ class Brain:
             self._turn_id = turn_id
             started = time.monotonic()
             self._stages = [("start", started)]
+            # Their wait is counted from their last word (typed: from the send), and the
+            # first thing they see or hear happen is noted (_moved). Pyxi's own follow-ups
+            # (a routine, a guide step) had nobody waiting, so they are not timed.
+            self._from = None if synthetic else (let_go if let_go and let_go <= started else started)
+            self._first_move: tuple[str, float] | None = None
             if not synthetic:
                 self._release_hands(user_text)
                 self._stop_tab_work(user_text)
-            await self.hub.emit("user", text=shown or user_text, turn_id=turn_id)
+            if verdict is not None:  # shown once the final words agree (_words_hold)
+                self._user_event = {"text": shown or user_text, "turn_id": turn_id}
+            else:
+                await self.hub.emit("user", text=shown or user_text, turn_id=turn_id)
             error = None
             cut_off: list[str] = []  # what a turn they talked over had already done, if it had
             if not synthetic:
@@ -4238,6 +4668,17 @@ class Brain:
                 user_text, cut_off = self._pick_up(user_text, behind)
                 self._user_text = user_text
                 self._wants_told = asks_told(user_text)
+                if (flow := self.workflows.match(user_text)) is not None:
+                    user_text = flow[0].with_words(flow[1])
+                    self._user_text = user_text
+                    self._wants_told = asks_told(user_text)
+                    self.workflows.ran(flow[0])
+                    log.info("workflow %r: %r", flow[0].name, user_text)
+            # "Again" means the shortcut of the request just before, and only that one: any
+            # other request in between (or a routine) and it means something else.
+            last_keys, self._last_keys = getattr(self, "_last_keys", None), None
+            if synthetic:
+                self._last_keys, last_keys = last_keys, None
             try:
                 hit = None if synthetic else instant.match(user_text)
                 asked = None if synthetic or hit else weather.simple_question(user_text)
@@ -4249,7 +4690,31 @@ class Brain:
                 voice_back = not synthetic and self._quiet() and asks_voice(user_text)
                 if voice_back:
                     self._quiet_until = 0.0  # from this turn on, whatever else it asks for
-                if not synthetic and asks_quiet(user_text):
+                sorting = None if synthetic else triage.parse(user_text)
+                if sorting is not None:
+                    # Quiet hours and "tell me right away when ...": kept, said back, no model.
+                    self._calls.append(
+                        {"round": 1, "tool": "triage", "arguments": {"kind": sorting.kind, "words": sorting.words}, "instant": True}
+                    )
+                    self._speak(self.triage.apply(sorting) or "Okay.")
+                elif not synthetic and (bridged := mcpbridge.asks(user_text)) is not None:
+                    # "Let coding tools use Pyxi": the MCP bridge on or off (pyxi/mcpbridge.py).
+                    self._calls.append({"round": 1, "tool": "mcp_bridge", "arguments": {"on": bridged}, "instant": True})
+                    if bridged:
+                        command = mcpbridge.enable(self.settings.data_dir, self.settings.host, self.settings.port)
+                        await self._notify(
+                            "mcp_bridge",
+                            ok=True,
+                            title="Coding tools can use Pyxi",
+                            body="Run this once in a terminal to add me to Claude Code. You'll see each thing a "
+                            "tool asks me, and anything that sends, pays or deletes still waits for you.",
+                            changes=[command],
+                        )
+                        self._speak("Done. Coding tools can use my eyes and hands now. The command to add me is on the card.")
+                    else:
+                        was = mcpbridge.disable(self.settings.data_dir)
+                        self._speak("Okay, coding tools can't use me any more." if was else "They weren't able to.")
+                elif not synthetic and asks_quiet(user_text):
                     # Kept to from now on: her words are shown, not spoken, and nothing is said
                     # for the sake of saying something. "Stop" in the same breath still stops.
                     self._quiet_until = time.monotonic() + QUIET_FOR_S
@@ -4286,6 +4751,32 @@ class Brain:
                     # three more rounds were spent on the sheet question before it.
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": line}, "instant": True})
                     self._speak(line)
+                elif not synthetic and (named := workflows.save_ask(user_text)) is not None:
+                    await self._save_workflow(named)
+                elif not synthetic and workflows.list_ask(user_text):
+                    self._calls.append({"round": 1, "tool": "workflows", "arguments": {}, "instant": True})
+                    self._speak(self.workflows.spoken())
+                elif not synthetic and (gone := workflows.delete_ask(user_text)) is not None:
+                    self._calls.append({"round": 1, "tool": "workflows", "arguments": {"delete": gone}, "instant": True})
+                    self._speak(
+                        f"Deleted the {gone} workflow." if self.workflows.remove(gone) else f"I don't have a workflow called {gone}."
+                    )
+                elif not synthetic and (guiding := guidemode.asks(user_text)) is not None:
+                    self.guide_mode.set(guiding)
+                    await self._notify(
+                        "guide_mode",
+                        ok=True,
+                        title="Guide mode on" if guiding else "Guide mode off",
+                        body='I point and teach, and you click. Say "guide mode off" when you want me to do things again.'
+                        if guiding
+                        else "I can click and type for you again.",
+                    )
+                    self._calls.append({"round": 1, "tool": "guide_mode", "arguments": {"on": guiding}, "instant": True})
+                    self._speak(
+                        "Guide mode's on. I'll show you where things are and leave the clicking to you."
+                        if guiding
+                        else "Guide mode's off. I can click for you again."
+                    )
                 elif not synthetic and (heard_cmd := listening.command(self, user_text)) is not None:
                     # "Take notes on this meeting", "caption this", "stop the captions": at
                     # once and with no model call (and no voice into the call).
@@ -4337,6 +4828,32 @@ class Brain:
                     )
                     self._speak(random.choice(["Putting on {0}.", "{0}, coming up.", "Cueing up {0}."]).format(song[0]))
                     await self._play_music({"query": song[0], "app": song[1]})
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None
+                    and (numbered := numbers.parse(user_text, self._numbers_on())) is not None
+                    and await self._numbers_turn(numbered, cut_off)
+                ):
+                    pass  # "show numbers", "click 3": done, with no model
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None
+                    and await self._said_keys(user_text, last_keys)
+                ):
+                    pass  # "scroll down", "again", "a bit more": pressed, with no model
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None  # "where is X" mid-guide is the guide's
+                    and (fast := fastpath.parse(user_text)) is not None
+                    and await self._fast(fast)
+                ):
+                    pass  # pressed, switched or pointed at by name, with no model
                 elif hit is None or not await self._instant(hit):
                     await self._graph.ainvoke(
                         {
@@ -4388,8 +4905,12 @@ class Brain:
                 # A step that was refused (not found on screen, or the same one again) is no
                 # next step either: the old one stayed live and deaf to every click and Done.
                 await self._end_guide()
+            misheard = not await self._words_hold()
+            self._turn_verdict = None
             said = " ".join(self._said)
-            if not error and self._speech_gen != self._turn_gen and (not said or self._cut_short):
+            if misheard:
+                error = f"heard again as: {str(self._words_changed)[:120]}"
+            elif not error and self._speech_gen != self._turn_gen and (not said or self._cut_short):
                 # They spoke again (or pressed talk) before the answer came: the answer was
                 # dropped on purpose, so a silent or half-answered turn isn't a bug then.
                 error = "interrupted"
@@ -4419,11 +4940,12 @@ class Brain:
                 # said. Live, 3 December: "are you done?" after "Opening Facebook in Firefox"
                 # couldn't tell that only Firefox had opened.
                 heard = f"{heard} {note}".strip()
-            if heard is not None:
+            if heard is not None and not misheard:  # a start on misheard words is not kept
                 self.history = [*self.history[-11:], (user_text, heard)]
             self._record_turn(turn_id, user_text, started, error)
             if self._speech:
                 await asyncio.gather(self._speech, return_exceptions=True)
+            self._timed(turn_id)
             await self.hub.emit(
                 "turn_done",
                 turn_id=turn_id,
@@ -4489,6 +5011,7 @@ class Brain:
                     log.warning("screen prefetch failed; capturing again")
             if ctx is None:
                 ctx = await self._capture()
+            self._carried = ""
             if named := self._named_window(state.get("user_text", ""), ctx):
                 if windows.is_minimized(named):  # "...in Notepad" with Notepad tucked away
                     windows.snap(named, "restore")
@@ -4499,6 +5022,17 @@ class Brain:
                 # round instead of two, about 5 s sooner).
                 ctx = await self._capture(hwnd=top)
                 self._shown_screen, self._screens_text = self._named_screen, None
+            elif (was := self._still_looking_at(state.get("user_text", ""), ctx)) is not None:
+                # "Explain this post" a moment after talking about it, with the mouse left on
+                # the other screen: the post they mean, not the window under the mouse.
+                pointer = ctx.window.title
+                ctx = await self._capture(hwnd=was)
+                self._carried = (
+                    f"This look is of {ctx.window.title[:80]!r}, what their last ask was about, still "
+                    f"open on their other screen. Their mouse is on {pointer[:80]!r}: only when the ask "
+                    "is plainly about that window, look_again with that screen."
+                )
+            self._seen_window = (ctx.window.hwnd, time.monotonic())
             self._ctx = ctx
             await answers.take_down_if_moved_on(self)  # a pick's card from another page goes
             await self.hub.emit(
@@ -4523,6 +5057,7 @@ class Brain:
                 )
                 if image := ctx.model_image(self.settings.screen.model_image_width):
                     self._images = [image]
+                self._whole_page = await self._whole_of(state.get("user_text", ""), ctx)
             self._mark("looked")
             return {}
 
@@ -4588,7 +5123,13 @@ class Brain:
                 + self._screens_note(),
                 jobs=jobs,
                 memories=memories,
-                notes=state.get("notes", []),
+                notes=[
+                    *([self._whole_page] if getattr(self, "_whole_page", "") else []),
+                    *([self._carried] if getattr(self, "_carried", "") else []),
+                    *([guidemode.NOTE] if self.guide_mode.on else []),
+                    *self._app_notes(),
+                    *state.get("notes", []),
+                ],
                 manner=(
                     "They told you not to talk. Your words are shown, not spoken: answer in the "
                     "fewest words that do the job (a fact is the fact alone; work is done "
@@ -4644,6 +5185,10 @@ class Brain:
                 # Streamed: start talking the moment the spoken line is complete, while the cue
                 # card and drawings are still arriving. ``card``: a cue card that talks through
                 # its own points follows, so only the opener's first sentence is said.
+                if stale_hit["on"] or (
+                    call.name == "say" and gone_stale(str(call.arguments.get("text", "")))
+                ):
+                    return  # about the request before: asked again below, nothing said
                 if call.name == "say" and not first_round:
                     held["say"] = call  # may be lookup chatter; only said if a card follows
                     return
@@ -4679,7 +5224,10 @@ class Brain:
                         await self._act("say", {"text": text})
 
             async def as_it_streams(i: int, name: str, raw: str) -> None:
-                if self._speech_gen != self._turn_gen:
+                if self._speech_gen != self._turn_gen or stale_hit["on"]:
+                    return
+                top = partial_string(raw, "title") if name in CARD_TOOLS else None
+                if top and top[1] and gone_stale(top[0]):
                     return
                 self._note_kind(name, {t.spec.name for t in connector_tools if t.info})
                 if claim["say"] is not None and name != "say":
@@ -4696,15 +5244,16 @@ class Brain:
                         await speak_early(waiting, wait=False)  # no card follows: say all of it
                     elif points := complete_items(raw):  # its first point is in: we know now
                         waiting, rest["say"] = rest["say"], None
-                        await speak_early(waiting, wait=False, card=card_talks(points))
+                        await speak_early(waiting, wait=False, card=self._card_talks(points))
                 if name == "say" and first_round and not early and not head["text"]:
                     # The first sentence goes to the voice as soon as it's written.
                     got = partial_string(raw, "text")
-                    first = first_chunk(got[0]) if got and not got[1] else ""
+                    first = first_chunk(got[0], final=False) if got and not got[1] else ""
                     # (A long one waits until what follows shows what it is: a thought said
                     # before a search is not said at all.)
                     if (
                         first
+                        and not gone_stale(first)
                         and not claims_work(first)
                         and len(first.split()) <= EARLY_WORDS
                         and not pages.live(first)  # a price or a rating waits for the card that checks it
@@ -4740,7 +5289,7 @@ class Brain:
                         )
                         words = str(call.arguments.get("text", ""))
                         await self._act(
-                            "say", {"text": opener_only(words) if card_talks(points) else words}
+                            "say", {"text": opener_only(words) if self._card_talks(points) else words}
                         )
                     # A picture: start finding its parts the moment we know which picture.
                     head_args = picture_head(raw, on_picture=name == "explain_on_picture")
@@ -4775,12 +5324,36 @@ class Brain:
                 | self._tasted_tools()
             )
             first_round = state.get("round", 0) == 0
+            # An answer about the request before, not this one (companion/stale.py): first
+            # round of their own request only, so the second answer is taken as it is.
+            before = self.history[-1][0] if self.history else ""
+            watch_stale = (
+                first_round
+                and self._from is not None
+                and stale.stands_alone(cfg["user_text"], before)
+            )
+            stale_hit = {"on": False}
+
+            def gone_stale(text: str) -> bool:
+                if watch_stale and not stale_hit["on"]:
+                    stale_hit["on"] = stale.repeats_before(text, cfg["user_text"], before)
+                return stale_hit["on"]
+
             said_from = len(self._said)  # anything past this was said in this round
             self._round_kind = "answer"
             self._answer_before_round = getattr(self, "_spoken", {}).get("answer", 0)
             extra: dict[str, Any] = {}
             if isinstance(self.llm, StreamingChat):
-                extra = {"on_call": speak_early, "on_partial": as_it_streams}
+
+                async def held_call(call: ToolCall, *a: Any, **k: Any) -> None:
+                    if await self._words_hold():  # nothing said on words not yet final
+                        await speak_early(call, *a, **k)
+
+                async def held_partial(i: int, name: str, raw: str) -> None:
+                    if await self._words_hold():
+                        await as_it_streams(i, name, raw)
+
+                extra = {"on_call": held_call, "on_partial": held_partial}
             self._mark("got ready")
             self._model_asked_at = time.monotonic()
             response = await self._chat_llm().complete(
@@ -4798,6 +5371,26 @@ class Brain:
                 # They pressed talk while this was thinking: drop it, the new question wins.
                 self._cut_short = True
                 return {"round": round_no, "stop": "interrupted", "needs_more": False}
+            if not await self._words_hold():
+                # The cloud heard other words: none of this answer is said or done (hear()).
+                return {"round": round_no, "stop": "heard again", "needs_more": False}
+            answer = " ".join(
+                [response.text or ""]
+                + [
+                    str(c.arguments.get("text") or c.arguments.get("title") or "")
+                    for c in response.tool_calls
+                    if c.name == "say" or c.name in CARD_TOOLS
+                ]
+            )
+            if watch_stale and (stale_hit["on"] or gone_stale(answer)):
+                # Live, 17 December: a headset question got the interview card from the turn
+                # before. Nothing of it was said or shown; the model is asked again.
+                log.warning("answered the request before again (%r): asked once more", answer[:80])
+                return {
+                    "round": round_no,
+                    "needs_more": True,
+                    "notes": [*state.get("notes", []), stale.note(cfg["user_text"], before)],
+                }
             if not response.tool_calls:
                 text, promised = drop_false_promises(response.text or "")
                 if promised and not text and round_no < self.settings.budget.max_tool_rounds:
@@ -4851,7 +5444,7 @@ class Brain:
                 and answers.shop_results_page(str(c.arguments.get("value") or ""))
                 and not (card and card.button and card.button.url == c.arguments.get("value"))
                 for c in calls
-            ) and not _JUST_OPEN.match(self._user_text or ""):
+            ) and not _JUST_OPEN.match(request_part(self._user_text or "")):
                 # Opening their shop's search to read its results is a lookup like a web
                 # search: the answer isn't known yet, so a line said beside it is a remark
                 # (one short line, else "On it."), never a thought about what to look for.
@@ -5032,7 +5625,7 @@ class Brain:
                     args["text"] = unsaid_part(call)  # its start may be spoken already (a held claim)
                     if any(
                         c.name in ("explain_on_screen", "explain_on_picture")
-                        and card_talks(c.arguments.get("items"))
+                        and self._card_talks(c.arguments.get("items"))
                         for c in calls
                     ):
                         # A cue card that talks through its own points comes with it: the
@@ -5080,6 +5673,8 @@ class Brain:
                     # Drawn wrong and sent back: it was never shown, and the turn's record says
                     # so (live, a refused diagram and its second try read as two diagrams).
                     entry["outcome"], entry["note"] = "refused", note[:200]
+                if not lookup and call.name != "say" and not entry.get("outcome"):
+                    self._moved(call.name)  # done on screen (a lookup shows them nothing yet)
                 if (
                     call.name == "arrange_windows"
                     and not note
@@ -5187,7 +5782,7 @@ class Brain:
                 shop_url
                 and not pick_opened
                 and shop_url not in self._shops_read
-                and not _JUST_OPEN.match(self._user_text or "")
+                and not _JUST_OPEN.match(request_part(self._user_text or ""))
                 and round_no < self.settings.budget.max_tool_rounds
                 and (listing := await answers.read_shop(self, shop_url))
             ):
@@ -5214,8 +5809,8 @@ class Brain:
                     pick_opened
                     or second
                     or (
-                        not _JUST_OPEN.match(self._user_text or "")
-                        and _WANTS_ANSWER.search(self._user_text or "")
+                        not _JUST_OPEN.match(request_part(self._user_text or ""))
+                        and _WANTS_ANSWER.search(request_part(self._user_text or ""))
                     )
                 )
                 and round_no < self.settings.budget.max_tool_rounds
@@ -5449,6 +6044,8 @@ class Brain:
             args = {**extra, **args}
         if (again := self._started_again(name, args)) is not None:
             return again
+        if (shown := self.guide_mode.refuses(name, str(args.get("action") or ""))) is not None:
+            return shown  # guide mode: Pyxi shows, it doesn't click
         if name in ANOTHER_ANSWER:
             # A new answer of another kind: "open it" / "the best one" now means this one, not
             # an earlier shop pick. Live, 2 December: after a diagram of free movie sites, "open
@@ -6047,8 +6644,12 @@ class Brain:
         if name == "remember":
             from pyxi.memory_guard import SensitiveMemory
 
+            app = str(args.get("app") or "").strip()
+            if app.lower() in ("this app", "this site", "here", "this", "it") and self._ctx is not None:
+                app = self._ctx.window.app  # "remember this for this app"
+            where = appnotes.scope(app) if appnotes.key(app) else "agent:pyxi"
             try:
-                self.memory.remember("agent:pyxi", str(args["key"]), str(args["content"]))
+                self.memory.remember(where, str(args["key"]), str(args["content"]))
             except SensitiveMemory as exc:
                 return f"remember: {exc} Tell them, briefly."
             if not any(c["tool"] == "say" for c in self._calls):
@@ -6076,10 +6677,14 @@ class Brain:
                 else ""
             ) if found or elsewhere else "You don't remember anything about them yet."
         if name == "forget":
-            if args.get("everything"):
-                n = self.memory.forget("agent:pyxi")
+            app = str(args.get("app") or "").strip()
+            if app.lower() in ("this app", "this site", "here", "this", "it") and self._ctx is not None:
+                app = self._ctx.window.app
+            where = appnotes.scope(app) if appnotes.key(app) else "agent:pyxi"
+            if args.get("everything") or (where != "agent:pyxi" and not args.get("key")):
+                n = self.memory.forget(where)  # everything, or every note for that app
             elif args.get("key"):
-                n = self.memory.forget("agent:pyxi", str(args["key"]))
+                n = self.memory.forget(where, str(args["key"]))
             else:
                 return "forget: say which key, or everything=true."
             return f"Forgot {n} memor{'y' if n == 1 else 'ies'}."
@@ -6417,6 +7022,8 @@ class Brain:
         """Queue speech behind anything already being said. ``record=False`` for background
         lines (a finished build, an error) that aren't part of the current turn. ``result``:
         what came of a job, which is never dropped as a repeat of the line that started it."""
+        if agent == "Pyxi":
+            text = drop_self_talk(text)
         if record and agent == "Pyxi":
             kind = "answer" if result else getattr(self, "_round_kind", "answer")
             if kind == "action" and getattr(self, "_wants_told", False):
@@ -6430,7 +7037,7 @@ class Brain:
                 spoken["all"] += n
                 spoken["answer"] += n if kind == "answer" else 0
             text = trim_chatter(text, said_before=bool(self._said))
-            text = strip_filler(text)  # "There you go, I have done this."
+            text = strip_filler(text, self._first_name())  # "There you go, I have done this."
             text = hide_secrets(text)
             if not result:
                 text = drop_repeats(text, self._said)
@@ -6499,8 +7106,99 @@ class Brain:
         if note:
             log.info("instant route didn't work (%s), asking the model", note)
             return False
+        self._moved(f"quick_action {hit.action}")
         if hit.action != "media":  # music stopping or skipping says it all
             self._speak(hit.line or "On it.")
+        return True
+
+    async def _whole_of(self, user_text: str, ctx: ScreenContext) -> str:
+        """All of what is open in front of them, when they ask to have it summarised,
+        explained, gone through or checked: the page or document the window holds, the parts
+        scrolled out of sight too (screen/pagetext.py). '' otherwise.
+
+        Live, 17 December, twice in a row: "summarize everything ChatGPT wrote me here" and
+        "go through the entire thing" were answered from the lines on screen ("the rest is
+        further down"). The window had the whole chat, 15,777 characters, readable in 0.09 s."""
+        if getattr(self, "_synthetic", False) or not _WHOLE_ASK.search(user_text or ""):
+            return ""
+        if sys.platform != "win32" or not isinstance(self.screen, ScreenReader) or self.screen.paused:
+            return ""
+        window = getattr(ctx, "window", None)
+        hwnd = getattr(window, "hwnd", None)
+        if not hwnd:
+            return ""
+        from pyxi.screen import pagetext
+
+        try:
+            text = await asyncio.wait_for(asyncio.to_thread(pagetext.read, hwnd, window.title), 3)
+        except Exception:
+            return ""
+        text = (text or "").strip()
+        if len(text) < WHOLE_MIN_CHARS:  # no more than the screen shows: nothing to add
+            return ""
+        self._turn_reads.append((safety.SOURCE_LABEL["read_tab"], text))
+        log.info("read all of %r: %d characters", window.title[:60], len(text))
+        return (
+            "ALL OF WHAT IS OPEN IN FRONT OF THEM, read just now from the window itself (every "
+            "part, the ones scrolled out of sight too). Answer from all of it, never only the "
+            "part on screen, and never say the rest is further down. Counted here, for a "
+            f"question about its length: {words_in(text)} words, {len(text)} characters (the page's "
+            "own menus and buttons included; a document's text alone is a little less):\n"
+            + safety.fence("read_tab", text[:WHOLE_MAX_CHARS])
+        )
+
+    def _desk(self) -> fastpath.Desk | None:
+        """What the fast path may touch: the window a look would read now, its controls and
+        the open windows. None unless this is the real screen of this PC (never a pretend
+        one in a test or a replay), it isn't paused, and pressing controls is allowed."""
+        if not getattr(self.settings, "hands_fast", True) or sys.platform != "win32":
+            return None
+        from pyxi.screen.context import ScreenReader
+
+        if not isinstance(self.screen, ScreenReader) or self.screen.paused:
+            return None
+        controls = self._controls()
+        if controls is None:
+            return None
+        from pyxi.screen import uia
+
+        try:
+            hwnd, _ = uia.window_to_read(True, None)
+            hwnd = hwnd or windows.foreground()
+        except Exception:
+            log.debug("fast path: no window to read", exc_info=True)
+            return None
+        if not hwnd:
+            return None
+        return fastpath.Desk(
+            hwnd, controls, lambda: windows.open_windows(minimized=True), windows.focus
+        )
+
+    async def _fast(self, ask: fastpath.Ask) -> bool:
+        """A one-step command done at once by the control's name (pyxi/companion/fastpath.py).
+        False when it isn't one Pyxi can be sure of: then the model takes it, as before."""
+        desk = self._desk()
+        if desk is None:
+            return False
+        if self.guide_mode.on and ask.verb != "where":
+            if ask.verb == "switch":
+                return False
+            ask = fastpath.Ask("where", ask.what)  # guide mode: shown, not pressed
+        self._mark("fast path")
+        done = await fastpath.run(desk, ask)
+        if done is None:
+            log.info("fast path: %s %r not done; asking the model", ask.verb, ask.what)
+            return False
+        self._calls.append({"round": 1, "tool": done.tool, "arguments": done.arguments, "instant": True})
+        if done.mark is not None:
+            x, y, w, h = done.mark
+            point = Annotation(kind="point", at=(x + w // 2, y + h // 2), rect=done.mark)
+            await self.hub.emit("annotate", annotations=[point.model_dump()])
+            self._moved("point")
+        else:
+            self._moved(done.tool)
+        if done.line:
+            self._speak(done.line)
         return True
 
     def _mark(self, stage: str) -> None:
@@ -6508,6 +7206,39 @@ class Brain:
         stages = getattr(self, "_stages", None)
         if stages is not None and len(stages) < 40:
             stages.append((stage, time.monotonic()))
+
+    def _moved(self, how: str) -> None:
+        """The first thing they saw or heard happen in this turn: something done on screen
+        (a click, a window opened, a mark drawn), the first word shown or the first sound.
+        Skydive (OpenAI, December 2026) clicks about a second after the last word; this is
+        how far Pyxi is from that, every turn, live and in the replays."""
+        if getattr(self, "_from", None) is not None and getattr(self, "_first_move", None) is None:
+            self._first_move = (how, time.monotonic())
+
+    def _timed(self, turn_id: str) -> None:
+        """The turn's speed from their last word: to the first thing that happened, and to
+        the end of it (all done and said). Logged, kept on the turn's record, and left on
+        ``last_speed`` for the replays."""
+        start, self._from = getattr(self, "_from", None), None
+        if start is None:
+            return
+        move = getattr(self, "_first_move", None)
+        speed = {
+            "first": move[0] if move else None,
+            "first_s": round(move[1] - start, 2) if move else None,
+            "done_s": round(time.monotonic() - start, 2),
+        }
+        self.last_speed = speed
+        try:
+            self.turns.timed(
+                turn_id,
+                None if speed["first_s"] is None else int(speed["first_s"] * 1000),
+                int(speed["done_s"] * 1000),
+                speed["first"],
+            )
+        except Exception:  # the history is never in the way of the answer
+            log.debug("couldn't keep the turn's speed", exc_info=True)
+        log.info("speed from their last word: %s", speed_line(speed))
 
     def _lap(self, stage: str) -> None:
         """A piece of getting a round ready, noted only when it was slow (a quarter of a
@@ -6623,6 +7354,7 @@ class Brain:
                     annotations=anns,
                     notes=notes,
                 )
+                self._moved("first words")  # shown, not spoken
                 self._follow(anns, ctx, life_s=20.0)
                 continue
             speech = await ahead.pop(i) if i in ahead else await self.tts.synthesize(clean, voice)
@@ -6631,6 +7363,7 @@ class Brain:
             if i == 0:
                 await self.set_state("speaking")
                 self._mark("first sound")  # how long they waited to hear anything
+                self._moved("first sound")
             await self.hub.emit(
                 "say",
                 agent=agent,
@@ -7401,6 +8134,18 @@ class Brain:
         """_say_when_free's work; the caller takes ``entry`` off the waiting list after."""
         if self._quiet():
             return  # they asked her not to talk: the notice and the card carry it
+        tri = getattr(self, "triage", None)
+        if tri is not None:
+            # Sorted first: a line they don't want is never said, and in quiet hours it
+            # waits, card and all, until they're over (tell_held).
+            decision = tri.decide(" ".join([line, about, result]))
+            if decision == "silent":
+                log.info("not saying %r: they asked not to hear about it", line[:80])
+                return
+            if decision == "later":
+                log.info("holding %r for after quiet hours", line[:80])
+                tri.hold(line)
+                return
         batch: list[dict[str, Any]] = []
         voiced_in = ""  # the turn that was the latest when the line was cut off
         for attempt in range(2):
@@ -7537,6 +8282,26 @@ _MULTI_SCREEN_NOTE = (
 
 # Words from a turn they talked over are carried into their next turn only this soon after.
 _CARRY_S = 90.0
+# Asked about all of what is open: summarise it, explain it, go through it, check it.
+_WHOLE_ASK = re.compile(
+    r"(?i)\b(?:summar(?:y|ise|ize|ies)|sum (?:it|this|that) up|tl;?dr|gist|recap|"
+    r"explain|go (?:through|over)|read (?:through|it|this|that|all|everything|the (?:whole|entire))|"
+    r"entire|whole|everything (?:it|he|she|they|gpt|chatgpt) (?:said|says|wrote|gave)|"
+    r"key points|main points|break (?:it|this|that) down|what (?:does|did) (?:it|this|that|he|she|they|\w+) "
+    r"(?:say|write|give|mean)|what is (?:it|this|that) (?:about|saying)|review|proofread|"
+    r"(?:check|look) (?:it|this|that) (?:over|for)|analy[sz]e|critique|feedback on|"
+    # Live sweep, 17 Dec: "how many words is this document?" went to the spreadsheet tool.
+    r"how many (?:words|characters|paragraphs|pages)|word count|how long is (?:it|this|that))\b"
+)
+WHOLE_MIN_CHARS = 600
+
+
+def words_in(text: str) -> int:
+    """Words as a word processor counts them: runs of letters or digits."""
+    return len(re.findall(r"[\w'\u2019-]+", text or ""))
+
+WHOLE_MAX_CHARS = 40_000
+CARD_TOOLS = frozenset({"explain_on_screen", "explain_on_picture", "show_answer", "show_places"})
 # "Don't talk": kept to, for this long or until they say she can talk again. Live, three times
 # in one evening: "Stop, stop. Don't talk. You're still talking too much", "It's done. Just
 # don't talk", and "Why are you talking? I don't want you to talk", which was answered
@@ -7847,6 +8612,31 @@ _SECOND_PART = re.compile(
     r"(?i)\b(?:and|then)\s+(?:then\s+)?(?:look for|look up|search|find|add|click|check|buy|"
     r"order|book|play|sort|filter|type|fill|sign|log|pick|choose|select|scroll|download)\b"
 )
+# "How are you?", "hope you're well", "what's up": small talk said with a request. Live, "how
+# are you? Also open a blank spreadsheet" counted as a question, so the opened sheet was looked
+# at and answered from, three rounds and 15 s, and the line that said it was opening was lost.
+_SMALL_TALK = re.compile(
+    r"(?i)\b(?:hi|hello|hey|yo|good (?:morning|afternoon|evening))\b[,.!]?\s*"
+    r"|\b(?:how (?:are|r) (?:you|u)(?: doing)?|how'?s it going|how is everything|how'?s everything|"
+    r"how have you been|what'?s up|hope you'?re (?:well|good|doing well))"
+    r"(?: (?:today|tonight|this morning|buddy|pyxi))?\s*(?:[.?!,]+\s*|$)"
+)
+
+
+# Pyxi's answer to that small talk: "Doing well, thanks for asking.", "I'm good, thanks!"
+_SMALL_REPLY = re.compile(
+    r"(?i)^\W*(?:(?:i'?m|all|doing|i'?m doing|all's|everything's)\s+(?:really\s+|pretty\s+)?"
+    r"(?:well|good|great|fine)|(?:well|good|great|fine|not bad),?\s+(?:thanks|thank you))\b"
+    r"(?:[^.!?\d]{0,40})[.!?]+\s*$"
+)
+
+
+def request_part(text: str) -> str:
+    """What they asked for, without the small talk around it ('' when it is only small talk)."""
+    rest = _SMALL_TALK.sub(" ", text or "").strip()
+    return re.sub(r"(?i)^(?:also|and|so|now|then)\b,?\s*", "", rest) if rest != (text or "").strip() else rest
+
+
 _WANTS_ANSWER = re.compile(
     r"\b(find|best|which|what|where|who|when|how|show me|tell me|near me|nearby|cheapest|"
     r"compare|reviews?|open now|rating|price|look up|search|check)\b",
@@ -7964,9 +8754,14 @@ def drop_false_promises(text: str) -> tuple[str, bool]:
     return " ".join(kept).strip(), promised
 
 
-def strip_filler(text: str) -> str:
-    """Drop stock openers ("There you go, I have done this.") when there's a real sentence after."""
+def strip_filler(text: str, name: str = "") -> str:
+    """Drop stock openers ("There you go, I have done this.") when there's a real sentence after.
+    ``name``: their first name. "Sure, Sam. The post is..." lost its "Sure," and was said "Sam."
+    on its own, like a question (live, 17 December): the name goes with its opener. Only
+    their name: "Sure, Paris. That's the capital." keeps its answer."""
     rest = _FILLER_LEAD.sub("", text, count=1)
+    if rest != text and name.strip():
+        rest = re.sub(rf"^\s*{re.escape(name.strip())}\s*[.!?]\s+(?=\S)", "", rest, count=1, flags=re.I)
     return rest[0].upper() + rest[1:] if rest.strip() and rest != text else text
 
 
@@ -8360,7 +9155,7 @@ def undone_promise(
         for c in did
     ):
         return None
-    if opened and _JUST_OPEN.match(user_text):
+    if opened and _JUST_OPEN.match(request_part(user_text)):
         return None  # opening it was the whole request
     if did and all((c.get("arguments") or {}).get("action") in ("media", "keys") for c in did) and not re.search(
         r"(?i)\b(?:and|then)\b", user_text
@@ -8452,6 +9247,10 @@ _ASKS_LONG = re.compile(
     r"how|why|what happened)|(?:walk|talk) me through|read (?:it|this|that|them|me|out)|"
     r"what does (?:it|this|that|he|she|they) say|how (?:do|does|did|can|could|should|would|to)|"
     r"why|what happened|compare|difference|pros and cons|in detail|details|elaborate|go on|"
+    # A comparison is two halves: live, 17 December, "is it close to what I've made?" was cut
+    # after the half about the other product, and what was said of theirs went unsaid.
+    r"(?:close|similar|related|comparable) to|same as|better than|worse than|versus|vs\.?|"
+    r"how (?:is|does) (?:it|this|that) (?:differ|compare)|"
     r"teach me|step by step|steps|understand|meaning|what am i looking at|"
     # Live, 2 December: "what's on my screen?" got "It's a Facebook feed." and nothing more,
     # its card's points left unsaid: it asks the same as "what am I looking at".
@@ -8460,6 +9259,8 @@ _ASKS_LONG = re.compile(
 )
 
 
+# Said beside a job: where its result went, when that is somewhere they can't see.
+_WHERE_PART = re.compile(r"(?i)\b(?:copied|clipboard|paste it|ready to paste|in your downloads|saved (?:it )?(?:to|in))\b")
 # Said beside a job that started: the part of the request that is out of reach.
 _CANT_PART = re.compile(
     r"(?i)\b(?:can'?t|cannot|couldn'?t|won'?t be able to|not able to|unable to|"
@@ -8559,11 +9360,22 @@ def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool) ->
             return "On it.", 1
     elif kind == "action":
         keep = plain[:1] if room > 0 or not spoken.get("all", 0) else []
+        if keep and len(plain) > 1 and _SMALL_REPLY.match(parts[plain[0]]):
+            # "Doing well, thanks for asking. Opening a blank spreadsheet now.": the answer to
+            # "how are you?" is not the job's line. Live, only that was said, twice, and what
+            # was being done went unsaid.
+            keep.append(plain[1])
         # ...and the one part of the request that can't be done, when the line names it: that
         # is not chatter. Live, "the screenshot is the one part I can't take" was cut off a
         # line whose first sentence said the workbook was being built.
         if keep and (cant := next((i for i in plain[1:] if _CANT_PART.search(parts[i])), None)) is not None:
             keep.append(cant)
+        # ...and where the result is, when only that says it ("I've copied it, ready to paste"):
+        # live, "Here's the first paragraph in French." was all that was said, and nothing showed.
+        if keep and not _WHERE_PART.search(parts[keep[0]]) and (
+            where := next((i for i in plain[1:] if i not in keep and _WHERE_PART.search(parts[i])), None)
+        ) is not None:
+            keep.append(where)
     else:
         n = min(of_answer - spoken.get("answer", 0), room)
         if spoken.get("answer", 0) == 0:
@@ -8573,6 +9385,48 @@ def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool) ->
         return text, len(keep)
     kept = set(keep)
     return " ".join(part for i, part in enumerate(parts) if i in kept or i not in plain), len(keep)
+
+
+# Pyxi talking about its own workings: a tool called, a line "already said", a note it was
+# given. Live, 17 December: "Getting Netflix cancellation started. The 'Getting Netflix
+# cancellation started' line was already said, and the subscriptions tool has been called."
+_SELF_TALK = re.compile(
+    # Never "function": explaining code, "this function was called with null" is the answer.
+    r"\btools?\b[^.!?]{0,40}\b(?:has|have|had|was|were)\s+(?:already\s+)?(?:been\s+)?(?:called|invoked)\b"
+    r"|\b(?:called|calling|invoked|invoking)\s+(?:the\s+)?[\w\"' -]{0,30}?\btool\b"
+    r"|\b(?:line|sentence|opener)\s+(?:was|has\s+been|is|had\s+been)\s+already\s+(?:been\s+)?(?:said|spoken)\b"
+    r"|\balready\s+(?:said|spoken)\s+(?:aloud\s+)?this\s+turn\b"
+    r"|\b(?:system\s+(?:note|prompt)|internal\s+(?:note|prompt|instruction))s?\b"
+    r"|\bthis\s+turn\b[^.!?]{0,30}\b(?:tool|round|nudge)\b",
+    re.IGNORECASE,
+)
+_TOOL_NAMES: set[str] = set()
+
+
+def drop_self_talk(text: str) -> str:
+    """The sentences of a line that talk about Pyxi's own workings (its tools, its notes,
+    what it "already said"), taken out: they are never meant for their ears. A sentence with
+    a marker stays; the rest of the line is said as it was."""
+    if not _TOOL_NAMES:
+        names = [getattr(t, "name", t) for t in [*COMPANION_TOOLS, *INFO_TOOLS]]
+        _TOOL_NAMES.update(n for n in names if isinstance(n, str) and "_" in n)
+    sentences = split_sentences(text)
+    kept = [
+        s for s in sentences
+        if MARKER.search(s)
+        or not (_SELF_TALK.search(s) or any(w in _TOOL_NAMES for w in re.findall(r"\b[a-z]+(?:_[a-z0-9]+)+\b", s)))
+    ]
+    return " ".join(kept) if len(kept) < len(sentences) else text
+
+
+# An ask that points back at what was just talked about, not at whatever the mouse is on.
+_POINTS_BACK = re.compile(
+    # Named things and "it". Never "this page", "over here" or a bare "this": those are where
+    # the mouse is, and moving it there is how they say so.
+    r"(?i)\b(?:this|that|the)\s+(?:[a-z]+\s+){0,2}?(?:post|article|video|ad|tweet|thread|comment|reel|story|"
+    r"picture|photo|image|email|product|feature|news)\b|"
+    r"\b(?:explain|about|of|on)\s+it\b"
+)
 
 
 def trim_chatter(text: str, said_before: bool) -> str:
@@ -8855,6 +9709,11 @@ _DID_NOTE = re.compile(r"\s*\((?:did|refused): .*\)\s*$", re.S)
 def _did_one(call: dict[str, Any]) -> str:
     """One tool call in a few words: its name and its key values ("quick_action open_app Firefox")."""
     args = call.get("arguments") or {}
+    if call.get("tool") in CARD_TOOLS and args.get("title"):
+        # "showed a card: Interview invitation": shown and done. A bare tool name read as
+        # nothing having happened yet (live, 17 December, the next request was answered
+        # with the same card again).
+        return f"showed a card: {' '.join(str(args['title']).split())[:60]}"
     vals = [" ".join(str(args[k]).split())[:40] for k in _DID_KEYS if args.get(k) not in (None, "", [])]
     return " ".join([str(call.get("tool")), *vals[:2]])
 

@@ -28,6 +28,13 @@ describe("the new-file card's words", () => {
     expect(cleanBody("Added a Total row.")).toBe("Added a Total row.");
   });
 
+  it("shows a Markdown summary as plain words", () => {
+    expect(cleanBody("**Interview Prep Brief: Northwind** **Company overview** Northwind is a _small_ firm in `Leeds`.")).toBe(
+      "Interview Prep Brief: Northwind Company overview Northwind is a small firm in Leeds.",
+    );
+    expect(cleanBody("## Summary\n- one [link](https://example.com)\n- 2 * 3 = 6")).toBe("Summary\none link\n2 * 3 = 6");
+  });
+
   it("says sizes the way people do", () => {
     expect(sizeText(900)).toBe("900 bytes");
     expect(sizeText(248_000)).toBe("242 KB");

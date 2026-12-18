@@ -33,5 +33,16 @@ export function readyTitle(files: string[]): string {
 
 /** The summary minus what the card already shows (where it is). */
 export function cleanBody(body: string): string {
-  return body.replace(/\s*(It's|They're) in [A-Z]:\\[^\n]*?\.(?=\s|$)/g, "").trim();
+  return plainText(body.replace(/\s*(It's|They're) in [A-Z]:\\[^\n]*?\.(?=\s|$)/g, "")).trim();
+}
+
+/** A summary written in Markdown, as words: live, a Word brief's card read
+ * "**Interview Prep Brief: NetEngine** **Company overview** ...". */
+export function plainText(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*|__(.+?)__/g, (_m, a, b) => a ?? b)
+    .replace(/(^|\s)[*_](\S(?:.*?\S)?)[*_](?=\s|[.,;:!?]|$)/g, "$1$2")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s?)/gm, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
 }

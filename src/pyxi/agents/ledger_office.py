@@ -1433,6 +1433,23 @@ class WordExtras:
             self._place(self.doc.paragraphs[-1]._p, anchor, [])
         return f"Added the picture {path.name}"
 
+    def op_add_chart(self, op: dict[str, Any]) -> str:
+        """A chart in a Word file: drawn on this PC (agents/chartpic.py) and put in as a picture.
+        Word's own charts need Excel to make; a picture of the figures is what was asked for."""
+        import tempfile
+
+        from pyxi.agents import chartpic
+
+        try:
+            png, said = chartpic.from_edit(op)
+        except chartpic.ChartError as exc:
+            raise LedgerError(f"add_chart: {exc}") from None
+        with tempfile.TemporaryDirectory(prefix="pyxi-chart-") as folder:
+            path = Path(folder) / "chart.png"
+            path.write_bytes(png)
+            self.op_add_image({"path": str(path), "after": op.get("after"), "width": op.get("width") or 6})
+        return said
+
     def op_page_setup(self, op: dict[str, Any]) -> str:
         from docx.enum.section import WD_ORIENT
         from docx.shared import Inches

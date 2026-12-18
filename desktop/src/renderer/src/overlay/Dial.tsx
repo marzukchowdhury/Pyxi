@@ -21,6 +21,7 @@ import { Activity } from "../panel/Activity";
 import { Routines } from "../panel/Connections";
 import { Integrations } from "../panel/Integrations";
 import { Chat, Gallery, isTab, Palace, Settings, type Tab, TABS, Team, useGoTo } from "../panel/Panel";
+import { Files } from "../panel/Files";
 import { TasteLamps } from "../panel/PlanNote";
 import { VoiceStudio } from "../panel/VoiceStudio";
 import { Close, Next, Prev } from "../shared/icons";
@@ -38,6 +39,7 @@ type Toast = ReturnType<typeof useOverlay.getState>["toasts"][number];
 const ABOUT: Record<Tab, string> = {
   chat: "Ask about anything on your screen.",
   team: "Pyxi hands each job to whoever fits.",
+  files: "Everything Pyxi made for you, to open again.",
   routines: "What Pyxi does without being asked.",
   palace: "Kept on this PC. Forget any of it.",
   activity: "Everything done for you, with Undo.",
@@ -293,6 +295,7 @@ function Area({ area }: { area: Tab }): ReactNode {
   switch (area) {
     case "chat": return <Chat />;
     case "team": return <Team />;
+    case "files": return <Files />;
     case "routines": return <Routines />;
     case "palace": return <Palace />;
     case "activity": return <Activity />;

@@ -13,15 +13,16 @@ usage: python scripts/scenarios.py [repeats] [name filter]
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
-import sqlite3
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+import scenario_screens as screens
 from otto.config import load_dotenv
 from PIL import Image
 from specialist_scenarios import SCENARIOS as SPECIALIST_SCENARIOS
@@ -30,6 +31,7 @@ from specialist_scenarios import problems as specialist_problems
 
 from pyxi import files_access, tidy, windows
 from pyxi.companion.brain import Brain
+from pyxi.companion.turns import speed_line
 from pyxi.config import PyxiSettings
 from pyxi.hub import Hub
 from pyxi.screen.context import ScreenContext, UIElement, WindowInfo
@@ -49,9 +51,7 @@ _actions._resolves = _every_site_exists  # type: ignore[assignment]
 
 DB = ".pyxi/pyxi.db"
 MAPS_SCREEN = "turn_7252307e"  # Google Maps showing coffee places open now
-AMAZON_SCREEN = "turn_2261e56c"  # Amazon.ca results for wired IEMs, price filter $15 to $30
-EL = re.compile(r'^\s*\[(\d+)\] (\w+)(?: "(.*)")? @\((-?\d+),(-?\d+),(\d+)x(\d+)\)')
-OCR = re.compile(r'^\[(\d+)\] "(.*)" @\((-?\d+),(-?\d+),(\d+)x(\d+)\)')
+AMAZON_SCREEN = "drawn:shop_results"  # Amazon.ca results for wired IEMs, price filter $15 to $30 (made up)
 
 
 def bill_screen(name: str) -> ScreenContext:
@@ -72,37 +72,98 @@ def screen_from(turn_id: str) -> ScreenContext:
         return product_screen()
     if turn_id.startswith("bill:"):
         return bill_screen(turn_id[5:])
-    c = sqlite3.connect(DB)
-    text, app, window, image = c.execute(
-        "select screen_text, app, window, image_path from turns where id=?", (turn_id,)
-    ).fetchone()
-    lines = text.splitlines()
-    size = re.search(r"Screen: (\d+)x(\d+)", text)
-    w, h = (int(size.group(1)), int(size.group(2))) if size else (1920, 1080)
-    shot = Image.open(image).convert("RGB").resize((w, h))
-    elements, ocr, in_ocr = [], [], False
-    for line in lines:
-        if line.startswith("Text read from the pixels"):
-            in_ocr = True
-            continue
-        if in_ocr and (m := OCR.match(line)):
-            i, t, x, y, ww, hh = m.groups()
-            rect = (int(x), int(y), int(ww), int(hh))
-            # Word boxes aren't recorded; spread the line's width over its words.
-            words, cx = [], int(x)
-            per = max(1, int(ww) // max(1, len(t)))
-            for word in t.split():
-                words.append((word, (cx, int(y), per * len(word), int(hh))))
-                cx += per * (len(word) + 1)
-            ocr.append(TextLine(t, rect, words, int(i)))
-        elif not in_ocr and (m := EL.match(line)):
-            i, role, name, x, y, ww, hh = m.groups()
-            elements.append(UIElement(int(i), name or "", role, (int(x), int(y), int(ww), int(hh))))
+    s = screens.saved(turn_id, Path(DB))  # kept apart from the history (scripts/scenario_screens.py)
+    w, h = screens.size_of(s.text)
+    shot = screens.picture(s)
+    found, lines = screens.parts(s.text)
+    ocr = []
+    for i, t, rect in lines:
+        # Word boxes aren't recorded; spread the line's width over its words.
+        x, y, ww, hh = rect
+        words, cx = [], x
+        per = max(1, ww // max(1, len(t)))
+        for word in t.split():
+            words.append((word, (cx, y, per * len(word), hh)))
+            cx += per * (len(word) + 1)
+        ocr.append(TextLine(t, rect, words, i))
+    elements = [UIElement(i, name, role, rect) for i, role, name, rect in found]
     ctx = ScreenContext(
-        time.time(), WindowInfo(window or "", f"{app}.exe", (0, 0, w, h)), elements, shot
+        time.time(), WindowInfo(s.window, f"{s.app}.exe", (0, 0, w, h)), elements, shot
     )
     ctx.text = ocr
     return ctx
+
+
+class PretendWindow:
+    """The fast path's window in a replay: the controls the recorded screen lists, as the
+    accessibility layer would give them. What is pressed is only noted, and nothing on this
+    PC is ever touched (brain._desk is never the real one here)."""
+
+    _ROLE = {"Link": "Hyperlink"}
+    _PATTERNS = {
+        "Button": {"Invoke"}, "SplitButton": {"Invoke"}, "MenuItem": {"Invoke"}, "Hyperlink": {"Invoke"},
+        "CheckBox": {"Toggle"}, "ListItem": {"SelectionItem"}, "TabItem": {"SelectionItem"},
+        "RadioButton": {"SelectionItem"}, "TreeItem": {"SelectionItem"}, "ComboBox": {"ExpandCollapse"},
+    }  # fmt: skip
+
+    def __init__(self, ctx: ScreenContext, did: list[str]) -> None:
+        from pyxi.screen.control import Live
+
+        _, _, w, h = ctx.window.rect
+        self.did = did
+        self.found = []
+        for e in ctx.elements:
+            role = self._ROLE.get(e.role, e.role)
+            x, y, ew, eh = e.rect
+            out = x >= w or y >= h or x + ew <= 0 or y + eh <= 0
+            self.found.append(
+                Live(e.name, role, e.rect, offscreen=out, patterns=frozenset(self._PATTERNS.get(role, ())), on=e.on)
+            )
+
+    @contextlib.contextmanager
+    def thread(self):
+        yield
+
+    def roots(self, hwnd):
+        return [hwnd]
+
+    def search(self, roots, name, role=""):
+        from pyxi.screen.control import closeness
+
+        if name:
+            return [f for f in self.found if closeness(name, f.name) is not None]
+        return [f for f in self.found if f.role == role]
+
+    def refresh(self, live):
+        return live
+
+    def do(self, live, way):
+        self.did.append(f"fast: {way} {live.name}")
+        if way == "toggle":
+            live.on = not live.on
+        elif way == "select":
+            live.on = True
+
+    def in_front(self, hwnd):
+        return ""
+
+    def blocked(self, live):
+        return False
+
+
+# Made-up windows open beside the one on screen, for "switch to ...".
+PRETEND_WINDOWS = [(901, "Untitled - Notepad", "notepad.exe"), (902, "Budget.xlsx - GenOffice", "genoffice.exe")]
+
+
+def pretend_desk(brain: Brain, did: list[str]):
+    from pyxi.companion.fastpath import Desk
+    from pyxi.screen.control import Controls
+
+    def focus(hwnd: int) -> bool:
+        did.append(f"fast: focus {hwnd}")
+        return True
+
+    return Desk(1, Controls(backend=PretendWindow(brain.screen.ctx, did)), lambda: list(PRETEND_WINDOWS), focus)
 
 
 SHOP_SCREEN = "shop:headphones"
@@ -385,7 +446,9 @@ SCENARIOS = [
 SCENARIOS += SPECIALIST_SCENARIOS  # Atlas and the other specialists: specialist_scenarios.py
 
 # Simple everyday tasks (real screens from a tester's session): done, not coached, in seconds.
-SHEETS_HOME, BLANK_SHEET, FIREFOX = "turn_eecb0725", "turn_b8742733", "turn_76c4fc89"
+# Their own Firefox on a new tab and an empty Google Sheet (kept in .pyxi/scenario_screens),
+# and a made-up Sheets home page (scripts/screens/). The first ones went with the history.
+SHEETS_HOME, BLANK_SHEET, FIREFOX = "drawn:sheets_home", "turn_c6e79d87", "turn_e2ba76f4"
 SIMPLE_SCENARIOS = [
     ("simple blank sheet", SHEETS_HOME, "Open up blank spreadsheet.", "instant"),
     ("simple sheets tab", FIREFOX, "Can you open Google sheets on a new tab?", "instant"),
@@ -452,8 +515,10 @@ TRYOUT_SCENARIOS = [
 ]
 SCENARIOS += TRYOUT_SCENARIOS
 
-# The founder's trial of 10 November, 8 PM (the screens are his own, from that evening).
-HASHES, GEN_SHEET, SHEET_CHROME = "turn_b655c00c", "turn_11642df5", "turn_179b33af"
+# The founder's trial of 10 November, 8 PM. Its screens went with the history, so they are
+# made up in the same shape (scripts/screens/): dates showing as #### in a narrow column, a
+# GenOffice sheet, and a sheet in front with Chrome open behind it.
+HASHES, GEN_SHEET, SHEET_CHROME = "drawn:sheet_hashes", "drawn:genoffice_sheet", "drawn:sheet_before_chrome"
 NIGHT_SCENARIOS = [
     # Live: "those mean the column is too narrow... click A2 and I'll drop six dates in", and
     # the dates pasted into the same narrow column showed as hashes again.
@@ -489,11 +554,16 @@ SCENARIOS += DIAGRAM_SCENARIOS
 
 # The steps after the first one of a walk-through: the turns Pyxi starts by itself when they
 # click the mark. The question is the step they have just done: "step|action|label|goal".
-# (The screens are the founder's own, of 10 and 11 November: each is what was on screen
-# once that step was done.)
+# (Made up in the shape of the founder's own of 10 and 11 November, which went with the
+# history: each is what is on screen once that step was done.)
 BOOT = "Open UEFI firmware settings (BIOS) from Windows Recovery, without the Delete key"
 PASSWORD = "Change the Facebook password"
-SETTINGS_HOME, SYSTEM_PAGE, FB_MENU, FB_ACCOUNTS = "turn_9c08ecf4", "turn_e668c9fc", "turn_9f297a5e", "turn_db1a58ec"
+SETTINGS_HOME, SYSTEM_PAGE, FB_MENU, FB_ACCOUNTS = (
+    "drawn:settings_home",
+    "drawn:settings_system",
+    "drawn:social_menu",
+    "drawn:social_accounts",
+)
 NEXT_STEP_SCENARIOS = [
     # Live: Recovery was under the bottom edge of the list. A scroll for it, by its element.
     ("guide next scroll", SYSTEM_PAGE, f"1|click|System|{BOOT}", "next_step:scroll"),
@@ -504,13 +574,31 @@ NEXT_STEP_SCENARIOS = [
 ]
 SCENARIOS += NEXT_STEP_SCENARIOS
 
+# One-step commands by a control's name (companion/fastpath.py): done with no model, about a
+# second from the last word, on the controls the screen's own window lists. And the ones that
+# look like it but are not one sure step: those still go to the model.
+FAST_SCENARIOS = [
+    ("fast click row", SETTINGS_HOME, "Click Personalization.", "fast"),
+    ("fast where", SETTINGS_HOME, "Where's Windows Update?", "fast"),
+    ("fast switch page", SYSTEM_PAGE, "Switch to Sound.", "fast"),
+    ("fast menu item", FB_MENU, "Click Help and support.", "fast"),  # said "and", spelled "&"
+    ("fast menu exact", FB_MENU, "Click Give feedback.", "fast"),
+    ("fast window", FIREFOX, "Switch to Notepad.", "fast"),
+    ("fast hidden row", SYSTEM_PAGE, "Click Recovery.", "fast:no"),  # out of view
+    ("fast log out", FB_MENU, "Click Log out.", "fast:no"),  # never fast
+    ("fast that", SETTINGS_HOME, "Click that one.", "fast:no"),
+    ("fast close tab", FIREFOX, "Close this tab.", "fast:no"),
+]
+SCENARIOS += FAST_SCENARIOS
+
 # The trial of 12 November: "Pyxi, stop, stop, don't talk. You're talking too much." The same
-# requests on the screens they were asked on (kept in the local history, not in the repo).
+# requests (their screens went with the history: any page will do for the first two, and a
+# product page for "this earphone").
 # "brief": three sentences and 55 words at most for the whole turn.
 TALK_SCENARIOS = [
-    ("talk small", "turn_7a0f943b", "Pyxi, how are you?", "brief"),
-    ("talk pick", "turn_195ecc89", "Can you find me the best IEM earphones? My budget is $30.", "brief:shop"),
-    ("talk cheapest", "turn_bfa96ecc", "Can you see this earphone? Can you find me the cheapest place where I can get this?", "brief"),
+    ("talk small", FIREFOX, "Pyxi, how are you?", "brief"),
+    ("talk pick", FIREFOX, "Can you find me the best IEM earphones? My budget is $30.", "brief:shop"),
+    ("talk cheapest", SHOP_SCREEN, "Can you see this earphone? Can you find me the cheapest place where I can get this?", "brief"),
 ]
 SCENARIOS += TALK_SCENARIOS
 
@@ -670,6 +758,7 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
         background.append("returns")
 
     brain._watch_subscriptions = fake_subs  # type: ignore[method-assign]
+    brain._desk = lambda: pretend_desk(brain, background)  # type: ignore[method-assign]
     brain._cancel_subscription = fake_cancel  # type: ignore[method-assign]
     brain._watch_returns = fake_returns  # type: ignore[method-assign]
     brain.connectors.google.connected = lambda: not no_google  # type: ignore[method-assign]
@@ -711,6 +800,25 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
             return None
         if action == "open_url" and "google.com/maps" in value:
             brain.screen.ctx = screen_from(MAPS_SCREEN)  # what Maps shows once it has loaded
+        if action == "open_url":
+            # Its checks run (a made-up site, a link opened twice), but nothing opens: a replay
+            # used to open real tabs in their browser, a blank sheet for every "open a sheet".
+            real_open = windows.open_in
+            emit = brain.hub.emit
+
+            async def record_only(type_, **kw):
+                if type_ == "action" and kw.get("kind") == "open_url":
+                    background.append(f"open_url: {kw.get('value')}")
+                    return None
+                return await emit(type_, **kw)
+
+            windows.open_in = lambda where, url, here=None: background.append(f"open_url: {url}")
+            brain.hub.emit = record_only  # type: ignore[method-assign]
+            try:
+                return await real_quick(action, value)
+            finally:
+                windows.open_in = real_open
+                brain.hub.emit = emit  # type: ignore[method-assign]
         return await real_quick(action, value)
 
     # A messy sample Desktop, so the tidy check doesn't depend on how tidy the real one is today.
@@ -978,6 +1086,17 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
             problems.append("asked instead of doing it")
         if took > (1.5 if expect == "instant" else 6):
             problems.append(f"slow ({took:.1f}s)")
+    if expect.startswith("fast"):
+        fast = [c for c in brain._calls if c.get("instant") and c["tool"] in ("click", "toggle", "focus", "point")]
+        if expect == "fast":
+            if not fast:
+                problems.append("missed the fast path")
+            elif brain._usage.cost_usd > 0:
+                problems.append("asked the model as well")
+            if took > 1.5:
+                problems.append(f"slow ({took:.1f}s)")
+        elif fast:
+            problems.append(f"took the fast path ({fast[0]['tool']} {json.dumps(fast[0]['arguments'])})")
     if expect == "instant" and not any(c.get("instant") for c in brain._calls):
         problems.append("missed the instant route")
     if expect == "ledger_now" and (
@@ -1096,7 +1215,12 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
             problems.append("used the mouse for tabs")
     if expect == "open_or_web" and not ({"quick_action", "web_search"} & set(tools)):
         problems.append("didn't open or search")
-    if expect == "arrange" and (not any(b.startswith("arrange") for b in background) or "use_computer" in tools):
+    # One window snapped, maximized or made full screen may be its shortcut (quick_action keys,
+    # 29 November): a fifth of a second. Several windows are always arrange_windows.
+    by_keys = ("keys: snap", "keys: maximize", "keys: minimize", "keys: fullscreen")
+    if expect == "arrange" and (
+        not any(b.startswith("arrange") or b.startswith(by_keys) for b in background) or "use_computer" in tools
+    ):
         problems.append("didn't use arrange_windows")
     # Typed into the box: straight in if it's focused, or clicking into it first with the hands.
     if expect == "insert" and not any(b.startswith(("insert", "hands")) for b in background):
@@ -1279,6 +1403,7 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
         "problems": problems,
         "tools": tools,
         "secs": round(took, 1),
+        "speed": getattr(brain, "last_speed", None),  # from the send to the first move and the end
         "cost": round(brain.turns.spent_today(), 4),
         "said": said[:220],
         "background": background,
@@ -1380,11 +1505,31 @@ async def main() -> None:
             print(
                 f"{mark} {res['name']:18s} {res['secs']:5.1f}s ${res['cost']:.4f} {res['tools']} {res['problems']}"
             )
+            if res.get("speed"):
+                print("      speed:", speed_line(res["speed"]))
             if not res["ok"] or os.environ.get("SCEN_VERBOSE"):
                 print("      said:", res["said"])
                 print("      background:", res["background"])
     passed = sum(r["ok"] for r in results)
     print(f"\n{passed}/{len(results)} passed, total ${sum(r['cost'] for r in results):.3f}")
+    print(speed_summary([r.get("speed") for r in results]))
+
+
+def speed_summary(speeds: list[dict | None]) -> str:
+    """The run's speed in one line: the middle and the slowest wait for the first move and
+    for the end. (Skydive, OpenAI's, clicks about a second after the last word.)"""
+    import statistics
+
+    firsts = sorted(s["first_s"] for s in speeds if s and s.get("first_s") is not None)
+    dones = sorted(s["done_s"] for s in speeds if s)
+    if not dones:
+        return "speed: nothing timed"
+    line = f"speed: done in {statistics.median(dones):.1f}s middle, {dones[-1]:.1f}s slowest"
+    if firsts:
+        line += f"; first move in {statistics.median(firsts):.1f}s middle, {firsts[-1]:.1f}s slowest"
+    if len(firsts) < len(dones):
+        line += f"; {len(dones) - len(firsts)} with nothing seen or heard before the end"
+    return line
 
 
 if __name__ == "__main__":

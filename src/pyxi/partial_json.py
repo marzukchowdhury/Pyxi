@@ -81,12 +81,17 @@ def complete_items(src: str, key: str = "items") -> list[dict[str, Any]]:
 
 
 _SENTENCE_END = re.compile(r"[.!?](?:\s|$)")
+# Text still arriving: a full stop is only an end once something follows it. Live, "43.2.
+# That's 240 times 0." was said while "18" was on its way, and "from carlos." before
+# ".amador": the rest no longer matched what was said, and was lost.
+_SENTENCE_END_SO_FAR = re.compile(r"[.!?]\s")
 _PAUSE = re.compile(r"[,;:\u2014](?:\s)")
 
 
-def finished_sentences(text: str, min_words: int = 4) -> str:
-    """The leading part of ``text`` made of whole sentences (at least ``min_words`` words), or ''."""
-    for m in _SENTENCE_END.finditer(text):
+def finished_sentences(text: str, min_words: int = 4, final: bool = True) -> str:
+    """The leading part of ``text`` made of whole sentences (at least ``min_words`` words), or ''.
+    ``final=False``: the text is still arriving, so its last character ends nothing yet."""
+    for m in (_SENTENCE_END if final else _SENTENCE_END_SO_FAR).finditer(text):
         head = text[: m.end()].strip()
         if len(head.split()) >= min_words and not head.endswith(
             ("e.g.", "i.e.", "vs.", "Mr.", "Dr.", "St.")
@@ -95,12 +100,12 @@ def finished_sentences(text: str, min_words: int = 4) -> str:
     return ""
 
 
-def first_chunk(text: str, max_words: int = 24) -> str:
+def first_chunk(text: str, max_words: int = 24, final: bool = True) -> str:
     """What the voice can start on: the first whole sentence(s). A sentence is only split at a
     pause (a comma) when it's already very long, because a clause said on its own ("filtered
     to open now, ranked by the reviews.") sounds like a separate instruction, not the end of
     what Pyxi was saying."""
-    whole = finished_sentences(text)
+    whole = finished_sentences(text, final=final)
     if whole and len(whole.split()) <= max_words:
         return whole
     if whole:  # one very long sentence: start on it at its first pause

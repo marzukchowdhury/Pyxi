@@ -1,0 +1,28 @@
+Foreground app: firefox | window: 'Shop sales - Google Sheets - Mozilla Firefox'
+Screenshot: 1920x1080 px (every position below is in these screenshot px)
+UI elements (12 of 12, from the accessibility tree):
+  [1] TabItem "Shop sales - Google Sheets" @(0,0,240x34)
+  [2] Edit "Search with Google or enter address" @(220,40,900x32)
+  [3] Document "Shop sales - Google Sheets" @(0,80,1920x960)
+    [4] MenuItem "File" @(80,120,40x24)
+    [5] MenuItem "Edit" @(124,120,40x24)
+    [6] MenuItem "Insert" @(216,120,52x24)
+    [7] MenuItem "Data" @(336,120,44x24)
+    [8] ComboBox "Name Box" @(10,200,90x28)
+    [9] DataItem "A1" @(46,258,110x24)
+    [10] DataItem "B1" @(156,258,110x24)
+  [11] Button "Google Chrome - 1 running window" @(900,1046,40x34)
+  [12] Button "Firefox - 1 running window" @(944,1046,40x34)
+
+Text read from the pixels (OCR, top to bottom; includes text inside images, so frame or underline these, or quote their exact words):
+[30] "Shop sales - Google Sheets" @(30,10,200x16)
+[31] "docs.google.com/spreadsheets/d/example/edit" @(240,48,330x16)
+[32] "Shop sales" @(80,92,90x20)
+[33] "Region" @(50,262,60x16)
+[34] "Sales" @(160,262,44x16)
+[35] "North" @(50,286,46x16)
+[36] "2140" @(160,286,40x16)
+[37] "South" @(50,310,46x16)
+[38] "1940" @(160,310,40x16)
+[39] "East" @(50,334,36x16)
+[40] "2030" @(160,334,40x16)

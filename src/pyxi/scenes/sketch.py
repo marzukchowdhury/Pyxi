@@ -106,6 +106,7 @@ class Sketchboard(BaseModel):
     id: str = Field(default_factory=lambda: "sketch_" + uuid.uuid4().hex[:8])
     title: str
     subtitle: str | None = None
+    takeaway: str | None = None  # the sticky note
     shapes: list[Shape] = Field(min_length=1)
     steps: list[Step] = Field(min_length=1)
     anchor: SketchAnchor | None = None
@@ -115,6 +116,11 @@ class Sketchboard(BaseModel):
     @classmethod
     def _short(cls, v: Any) -> str | None:
         return str(v).strip()[:48] if v else None
+
+    @field_validator("takeaway", mode="before")
+    @classmethod
+    def _note(cls, v: Any) -> str | None:
+        return str(v).strip()[:60] or None if v else None
 
     @model_validator(mode="before")
     @classmethod
@@ -212,6 +218,10 @@ SKETCH_TOOL_SCHEMA: dict[str, Any] = {
             "description": "The idea in 2-5 words, e.g. 'Push air down, lift up'.",
         },
         "subtitle": {"type": "string", "description": "Optional, e.g. 'Side view, nose left'."},
+        "takeaway": {
+            "type": "string",
+            "description": "The big idea in 3-7 words, written on a sticky note once the drawing is done, e.g. 'Fight sound with its mirror'. Not a repeat of the title.",
+        },
         "anchor": {
             "type": "object",
             "description": "What on screen this is about (a video, photo, chart). A thread joins them.",

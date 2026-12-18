@@ -32,7 +32,7 @@ DECKS = {"pptx", "gslides", "pptx_live"}
 
 # Doc edits that add paragraphs after "after"; how many is measured (text after an empty line
 # fills it, and adds none).
-_DOC_ADDS = {"add_heading", "add_paragraph", "add_bullets", "page_break", "add_table", "add_image"}
+_DOC_ADDS = {"add_heading", "add_paragraph", "add_bullets", "page_break", "add_table", "add_image", "add_chart"}
 _DOC_ITEM_KEYS = ("i", "paragraph", "from", "to")
 # Sheet edits whose places are cells or ranges, by key.
 _CELL_KEYS = ("range", "cell", "at", "to", "from", "start")

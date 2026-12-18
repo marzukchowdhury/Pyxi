@@ -704,3 +704,9 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
   .file-tile, .file-glint, .file-spark { animation: none; }
   .file-glint { display: none; }
 }
+
+/* "Show numbers": one badge per control, readable on any page. */
+.annotations .num-badge rect { fill: #ffd84a; stroke: #111; stroke-width: 1.5; }
+.annotations .num-badge text { fill: #111; font: 800 11.5px/1 "Inter", ui-sans-serif, system-ui, sans-serif; }
+.annotations .num-badge { animation: num-in 0.18s ease-out both; }
+@keyframes num-in { from { opacity: 0; transform-box: fill-box; } to { opacity: 1; } }

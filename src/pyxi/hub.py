@@ -21,6 +21,9 @@ class Hub:
         self._clients: dict[str, Sender] = {}
         self._pending: dict[str, asyncio.Future[Any]] = {}
         self.history: list[dict[str, Any]] = []  # recent non-bulky events, replayed to new clients
+        # The lines sent out to be spoken, with when: (monotonic time, words, seconds long).
+        # The stop listener (companion/stopear.py) knows Pyxi's own voice by them.
+        self.voiced: list[tuple[float, str, float]] = []
 
     def connect(self, send: Sender) -> str:
         cid = secrets.token_hex(4)
@@ -36,6 +39,10 @@ class Hub:
 
     async def emit(self, type: str, **data: Any) -> None:
         event = {"type": type, "ts": time.time(), **data}
+        if type == "say" and data.get("audio"):
+            now = time.monotonic()
+            spoken = (now, str(data.get("text") or ""), float(data.get("duration_s") or 0.0))
+            self.voiced = [*(v for v in self.voiced[-11:] if now - v[0] < 120), spoken]
         if type not in _BULKY:
             self.history = [*self.history[-199:], event]
         text = json.dumps(event, default=str)

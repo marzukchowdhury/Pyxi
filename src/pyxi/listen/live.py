@@ -60,6 +60,8 @@ class _Sub:
     listener: Listener
     sources: set[str]
     partials: bool
+    quick: bool = False  # short stretches (a breath ends one), without the partial words
+    longest_s: float = 0.0  # longer stretches aren't transcribed for this one (0: any)
 
 
 @dataclass
@@ -151,7 +153,14 @@ class LiveEars:
         return time.monotonic() - heard if heard else float("inf")
 
     async def add(
-        self, listener: Listener, sources: set[str], *, partials: bool = False, language: str = ""
+        self,
+        listener: Listener,
+        sources: set[str],
+        *,
+        partials: bool = False,
+        language: str = "",
+        quick: bool = False,
+        longest_s: float = 0.0,
     ) -> _Sub:
         """Start hearing ``sources`` for ``listener``. Raises RuntimeError (a plain sentence)
         when the PC's sound can't be opened; a missing microphone is not fatal for a caller
@@ -160,7 +169,7 @@ class LiveEars:
             if language and language != self.language:
                 await self._set_language(language)
             await self._ensure_model()
-            sub = _Sub(listener, set(sources), partials)
+            sub = _Sub(listener, set(sources), partials, quick, longest_s)
             self._subs.append(sub)
             try:
                 for source in sorted(sources):
@@ -227,10 +236,11 @@ class LiveEars:
         for source, ch in self._channels.items():
             live = self._wants(source, partials=True)
             ch.segmenter.partials = live
+            quick = any(source in s.sources and s.quick for s in self._subs)
             # Captions: short stretches (a breath ends one, and nobody talks more than a few
             # seconds without being cut at a quiet moment), so the finished sentence, and
             # its translation, is never far behind. Notes alone: whole sentences.
-            ch.segmenter.tune(*(CAPTION_PACE if live else NOTES_PACE))
+            ch.segmenter.tune(*(CAPTION_PACE if live or quick else NOTES_PACE))
 
     async def _open(self, source: str) -> None:
         if source in self._channels:
@@ -294,6 +304,13 @@ class LiveEars:
                 not self._wants(ch.source, partials=True) or not ch.queue.empty()
             ):
                 continue
+            seconds = len(piece.samples) / 16000
+            takers = [
+                s for s in self._subs
+                if ch.source in s.sources and not (s.longest_s and seconds > s.longest_s)
+            ]
+            if not takers:
+                continue  # only wanted by listeners for short words, and this is long
             ch.busy = True  # type: ignore[attr-defined]
             try:
                 heard = await self._hear(ch, piece)
@@ -304,8 +321,8 @@ class LiveEars:
                 ch.busy = False  # type: ignore[attr-defined]
             if heard is None:
                 continue
-            for sub in list(self._subs):
-                if ch.source not in sub.sources or (not heard.final and not sub.partials):
+            for sub in takers:
+                if sub not in self._subs or (not heard.final and not sub.partials):
                     continue
                 try:
                     result = sub.listener(heard)

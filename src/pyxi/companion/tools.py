@@ -645,7 +645,17 @@ COMPANION_TOOLS: list[ToolSpec] = [
     _tool(
         "remember",
         "Save a fact about the user or their work for future conversations.",
-        {"key": {"type": "string"}, "content": {"type": "string"}},
+        {
+            "key": {"type": "string"},
+            "content": {"type": "string"},
+            "app": {
+                "type": "string",
+                "description": "Only when the fact is about how they work in one app or website "
+                "(\"in Excel I always use the Sales sheet\", \"on GitHub my main repo is pyxi\", "
+                "\"remember this for this app\"): that app's or site's name (Excel, Figma, GitHub). "
+                "Pyxi then brings it up whenever that app is in front, and nowhere else.",
+            },
+        },
         ["key", "content"],
     ),
     _tool(
@@ -732,7 +742,9 @@ COMPANION_TOOLS += [
         "refresh, find, top, bottom, page down, page up, back, forward, save, undo, redo, select "
         "all, copy, cut, paste, bold, italic, underline, print, new window, rename, maximize, "
         "minimize, snap left, snap right, show desktop, screenshot, address bar, downloads, "
-        "history, bookmark; add a number to repeat ('zoom in 3', 'undo 2')), "
+        "history, bookmark, skip ahead, skip back (a video: 'skip ahead 30 seconds', 'skip "
+        "back 10 seconds'; never page down, which scrolls the page); add a number to repeat "
+        "('zoom in 3', 'undo 2')), "
         "or listening (where their speech is turned into text: "
         "value 'this pc' keeps their voice on this PC so nothing they say is sent, 'cloud' is the "
         "usual way; for 'turn my speech into text on this PC only', 'stop sending my voice to "
@@ -1107,7 +1119,11 @@ COMPANION_TOOLS += [
     _tool(
         "forget",
         "Forget something you remembered about the user (by its key), or everything if they ask.",
-        {"key": {"type": "string"}, "everything": {"type": "boolean"}},
+        {
+            "key": {"type": "string"},
+            "everything": {"type": "boolean"},
+            "app": {"type": "string", "description": "A note kept for one app (remember's app): that app's name."},
+        },
     ),
     _tool(
         "get_activity",

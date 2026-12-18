@@ -26,6 +26,7 @@ from pyxi import (
     brainkey,
     cloud,
     files_access,
+    mcpbridge,  # coding tools (Claude Code, Cursor) using Pyxi's eyes and hands
     onboarding,
     plainwords,
 )
@@ -159,6 +160,7 @@ def create_app(
             await asyncio.sleep(10)  # an alarm rings within ten seconds of its time
             try:
                 await brain.run_due_routines()
+                await brain.tell_held()
             except Exception:
                 log.exception("routine failed")
 
@@ -366,6 +368,12 @@ def create_app(
         if not origin_allowed(origin):
             return JSONResponse({"detail": "not one of Pyxi's windows"}, status_code=403)
         authorized = keyed(request.headers, request.query_params)
+        if request.url.path.startswith(mcpbridge.PREFIX) and not authorized:
+            # A coding tool's MCP server (pyxi/mcp_stdio.py): its own key, which opens
+            # these routes only, and only while the bridge is on.
+            authorized = brainkey.matches(
+                mcpbridge.current_key(settings.data_dir), request.headers.get(mcpbridge.HEADER)
+            )
         request.state.authorized = authorized
         if request.method == "OPTIONS" and origin:
             response: Any = JSONResponse({})
@@ -422,6 +430,22 @@ def create_app(
             raise HTTPException(404)
         await brain.listening.on_message({"type": "listen", "what": what, "action": "toggle"})
         return {"ok": True, **brain.listening.public()}
+
+    @app.get("/api/mcp/look")
+    async def mcp_look() -> dict[str, Any]:
+        return await mcpbridge.look(brain)
+
+    @app.get("/api/mcp/screenshot")
+    async def mcp_screenshot() -> dict[str, Any]:
+        return await mcpbridge.screenshot(brain)
+
+    @app.post("/api/mcp/point")
+    async def mcp_point(body: dict[str, Any]) -> dict[str, Any]:
+        return await mcpbridge.point(brain, str(body.get("name", "")))
+
+    @app.post("/api/mcp/do")
+    async def mcp_do(body: dict[str, Any]) -> dict[str, Any]:
+        return await mcpbridge.do(brain, str(body.get("request", "")), str(body.get("client", "")))
 
     @app.get("/api/state")
     async def state() -> dict[str, Any]:

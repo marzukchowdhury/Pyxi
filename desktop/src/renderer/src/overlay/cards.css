@@ -28,6 +28,9 @@
 @font-face { font-family: "Inter Card"; font-style: normal; font-display: swap; font-weight: 500; src: url("@fontsource/inter/files/inter-latin-500-normal.woff2") format("woff2"); }
 @font-face { font-family: "Inter Card"; font-style: normal; font-display: swap; font-weight: 600; src: url("@fontsource/inter/files/inter-latin-600-normal.woff2") format("woff2"); }
 @font-face { font-family: "Inter Card"; font-style: normal; font-display: swap; font-weight: 700; src: url("@fontsource/inter/files/inter-latin-700-normal.woff2") format("woff2"); }
+/* The whiteboard's handwriting (part 8): Caveat, bundled, so it never waits on the internet. */
+@font-face { font-family: "Pyxi Hand"; font-style: normal; font-display: swap; font-weight: 500; src: url("@fontsource/caveat/files/caveat-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Pyxi Hand"; font-style: normal; font-display: swap; font-weight: 700; src: url("@fontsource/caveat/files/caveat-latin-700-normal.woff2") format("woff2"); }
 
 /* ============================================================ 1. tokens */
 .overlay {
@@ -356,6 +359,28 @@
 .overlay .pc-card .dg-bar-solid.focus { fill: var(--pc-butter); stroke: var(--pc-edge); }
 .overlay[data-cards="dark"] .pc-card .dg-bar-solid:not(.focus) { fill-opacity: 0.78; }
 @keyframes pc-bar-up { from { transform: scaleY(0); } }
+
+/* The whiteboard. Chosen by the founder from three looks on 17 Dec (whiteboard over a diagram
+   hero and a step strip): a board a teacher sketches on, labels in handwriting, the big idea on
+   a sticky note. Lights on it is a whiteboard with a faint grid; lights off it is a slate.
+   Titles, captions and figures stay in Inter: only what is written on the drawing is by hand. */
+.overlay .pc-card.pc-board {
+  background:
+    linear-gradient(color-mix(in srgb, var(--pc-ink) 5%, transparent) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, color-mix(in srgb, var(--pc-ink) 5%, transparent) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--pc-paper);
+}
+.overlay[data-cards="dark"] .pc-card.pc-board { --pc-paper: #1b201e; --pc-line: #333a36; }
+.overlay .pc-card .sk-text:not(.eq):not(.head):not(.center):not(.when):not(.axis) text {
+  font-family: "Pyxi Hand", "Segoe Print", cursive; font-weight: 700; letter-spacing: 0;
+}
+.overlay .pc-board .sketch-sticky {
+  flex: none; align-self: center; max-width: 210px; margin: -4px -6px -4px auto; padding: 9px 13px 10px;
+  background: #ffe066; color: #2e2400; border-radius: 3px; box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.28);
+  font: 700 26px/1 "Pyxi Hand", "Segoe Print", cursive; text-align: center; transform: rotate(2.5deg);
+  animation: pc-stick 0.45s var(--pc-spring) both;
+}
+@keyframes pc-stick { from { opacity: 0; transform: rotate(9deg) scale(0.6); } }
 
 /* The thread from the board to what it explains. */
 .overlay .sk-anchor { stroke: var(--pc-ring); stroke-width: 2.4; stroke-dasharray: 8 6; opacity: 1; filter: var(--pc-halo-f); }

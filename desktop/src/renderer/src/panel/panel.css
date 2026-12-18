@@ -418,3 +418,19 @@ button.ghost:hover { color: var(--ink); border-color: var(--hair-hi); }
 .moved { display: flex; align-items: center; gap: 12px; }
 .moved p { flex: 1; margin: 0; }
 .selectable { user-select: all; }
+
+/* ---------------------------------------------------------------- files Pyxi made (Files.tsx) */
+.files { display: flex; flex-direction: column; gap: 10px; }
+.files-search { width: 100%; height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hair-hi); background: var(--surface); color: var(--ink); font-size: 13px; }
+.files-group { display: flex; flex-direction: column; gap: 6px; }
+.files-group h4 { margin: 6px 0 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.file-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--hair); background: var(--surface); cursor: grab; }
+.file-row:hover { border-color: var(--hair-hi); }
+.file-row-badge { flex: none; display: grid; place-items: center; width: 34px; height: 40px; border-radius: 6px; background: var(--kind); color: #fff; font-size: 9.5px; font-weight: 800; letter-spacing: 0.04em; }
+.file-row-info { flex: 1; min-width: 0; }
+.file-row-name { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-row-meta { margin-top: 2px; font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-row-actions { flex: none; display: flex; gap: 6px; }
+.file-row-actions button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
+.file-row-actions button:not(.primary) { border: 1px solid var(--hair-hi); background: var(--surface); color: var(--ink-2); }
+.file-row-actions button:not(.primary):hover { color: var(--ink); }

@@ -14,7 +14,7 @@ import { GRID, drawShape, fitView, placeText, smooth, timeline } from "../scene/
 import { type Seated, seatLabels } from "../scene/sketchSeat";
 import { CardTab } from "./cardKit";
 import { boardBox } from "./cardPlace";
-import { DiagramArt } from "./DiagramArt";
+import { DiagramArt, HAND } from "./DiagramArt";
 import { Interactive } from "./Interactive";
 import { useLinger } from "./linger";
 import { useOverlay, voice } from "./store";
@@ -22,6 +22,7 @@ import { useOverlay, voice } from "./store";
 const AUDIO_WAIT_MS = 9000; // Pyxi's own voice for this step; after that the words show silently
 const CHROME = 170; // first guess at the title and caption around the drawing; then measured
 const WEIGHT = { thin: 1.3, normal: 2.1, bold: 3.1 };
+
 
 export function SketchBoard() {
   const sketch = useOverlay((s) => s.sketch);
@@ -196,6 +197,7 @@ export function SketchBoard() {
             {board.steps.map((_, i) => <i key={i} className={i < step || done ? "done" : i === step ? "on" : ""} />)}
           </div>
           <div className="sketch-caption" key={`${key}-${step}`}>{current.narration}</div>
+          {board.takeaway && (done || step === board.steps.length - 1) && <div className="sketch-sticky" key={`${key}-note`}>{board.takeaway}</div>}
         </div>
         </div>
       </Interactive>
@@ -222,7 +224,7 @@ function Stroke({ shape, index, scale, delay, onAsk }: { shape: SketchShape; ind
     return (
       <g className={`sk-text ${eq ? "eq" : "ask"} c-${shape.color} ${marked ? "marked" : ""}`} onClick={eq ? undefined : () => onAsk(shape)}>
         {marked && <path className="sk-swash" d={smooth([[p.x + 2, p.y - p.size * 0.3], [p.x + p.width * 0.5, p.y - p.size * 0.36], [p.x + p.width * small - 2, p.y - p.size * 0.32]])} style={{ ...t(0.2), strokeWidth: p.size * small * 1.02 }} pathLength={1} />}
-        <text x={seat != null ? seat * scale : p.x} y={p.y} textAnchor={seat != null ? "middle" : undefined} style={{ ...t(), fontSize: p.size * small, fill: marked ? "var(--sk-amber-text)" : ink }}>{shape.text}</text>
+        <text x={seat != null ? seat * scale : p.x} y={p.y} textAnchor={seat != null ? "middle" : undefined} style={{ ...t(), fontSize: p.size * small * (eq ? 1 : HAND), fill: marked ? "var(--sk-amber-text)" : ink }}>{shape.text}</text>
       </g>
     );
   }

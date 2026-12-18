@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import html
 import json
 import logging
@@ -799,6 +800,52 @@ class GoogleConnector(Connector):
         if r.status_code >= 400:
             raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
         return f"https://docs.google.com/document/d/{r.json()['id']}/edit"
+
+    async def picture_for_docs(self, png: bytes, name: str) -> tuple[str, str, str]:
+        """A picture Google Docs can place: uploaded to their Drive as Pyxi's own file and
+        opened to anyone with the link, because Docs only places pictures it can fetch openly.
+        Returns (file id, permission id, address). Call ``picture_done`` the moment it is
+        placed: the document keeps its own copy, and the link stops working. drive.file covers
+        all of it: the file is one Pyxi made."""
+        import json as _json
+
+        boundary = "pyxi" + uuid.uuid4().hex
+        meta = _json.dumps({"name": name, "mimeType": "image/png"})
+        body = (
+            f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n"
+            f"--{boundary}\r\nContent-Type: image/png\r\n\r\n"
+        ).encode() + png + f"\r\n--{boundary}--\r\n".encode()
+        headers = {
+            "Authorization": f"Bearer {await self._token()}",
+            "Content-Type": f"multipart/related; boundary={boundary}",
+        }
+        r = await self._client().request(
+            "POST",
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={"uploadType": "multipart", "fields": "id"},
+            headers=headers,
+            content=body,
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
+        file_id = r.json()["id"]
+        try:
+            perm = await self._api(
+                "POST", f"{DRIVE}/{file_id}/permissions", json={"role": "reader", "type": "anyone"}
+            )
+        except Exception:
+            await self.picture_done(file_id, "")
+            raise
+        return file_id, str(perm.get("id") or ""), f"https://drive.google.com/uc?export=view&id={file_id}"
+
+    async def picture_done(self, file_id: str, permission_id: str) -> None:
+        """The picture is in the document: its link is closed and the file goes to the Drive
+        bin (never deleted outright; the bin empties itself after 30 days)."""
+        if permission_id:
+            with contextlib.suppress(Exception):
+                await self._api("DELETE", f"{DRIVE}/{file_id}/permissions/{permission_id}")
+        with contextlib.suppress(Exception):
+            await self._api("PATCH", f"{DRIVE}/{file_id}", json={"trashed": True})
 
     # ------------------------------------------------------------------ gmail
     async def _now(self) -> datetime:

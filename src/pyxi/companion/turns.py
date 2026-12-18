@@ -19,6 +19,17 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 CREATE TABLE IF NOT EXISTS spend (ts REAL, source TEXT, cost_usd REAL);
 """
+# Added later: how long they waited, from their last word, for the first thing to happen
+# and for the whole turn. Older histories get the columns when they are opened.
+TIMING = {"first_ms": "INTEGER", "first_move": "TEXT", "waited_ms": "INTEGER"}
+
+
+def speed_line(speed: dict[str, Any]) -> str:
+    """'first move 1.2s (click), done 3.4s' for a turn's speed (Brain.last_speed)."""
+    done = f"done {speed['done_s']:.1f}s"
+    if speed.get("first_s") is None:
+        return f"nothing seen or heard before the end, {done}"
+    return f"first move {speed['first_s']:.1f}s ({speed['first']}), {done}"
 
 
 class TurnStore:
@@ -27,6 +38,10 @@ class TurnStore:
         self.turns_dir.mkdir(parents=True, exist_ok=True)
         with self._conn() as c:
             c.executescript(SCHEMA)
+            have = {r[1] for r in c.execute("PRAGMA table_info(turns)")}
+            for col, kind in TIMING.items():
+                if col not in have:
+                    c.execute(f"ALTER TABLE turns ADD COLUMN {col} {kind}")
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -89,6 +104,14 @@ class TurnStore:
                 [row[c] for c in cols],
             )
         self.add_spend("turn", row["cost_usd"] or 0.0)
+
+    def timed(self, turn_id: str, first_ms: int | None, waited_ms: int, first_move: str | None = None) -> None:
+        """How long they waited for this turn, from their last word (Brain._timed)."""
+        with self._conn() as c:
+            c.execute(
+                "UPDATE turns SET first_ms = ?, first_move = ?, waited_ms = ? WHERE id = ?",
+                (first_ms, first_move, waited_ms, turn_id),
+            )
 
     def add_spend(self, source: str, cost: float) -> None:
         if cost:

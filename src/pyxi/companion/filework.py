@@ -140,6 +140,11 @@ async def google_for_next(brain: Brain, then: Any) -> Any:
 
 
 _WANTS_DOC = re.compile(r"(?i)\bgoogle docs?\b|docs\.new|\bin (?:a|the|this) (?:new )?doc\b")
+_DOC_ID = re.compile(r"/document/d/([\w-]+)")
+# "Create a presentation for this", "turn it into slides", "make a deck": a deck to make.
+_MAKE_DECK = re.compile(
+    r"(?i)\b(?:create|make|build|turn|put|design|prepare)\b[^.]{0,80}?\b(?:slides?|deck|presentation)\b"
+)
 _SHEET_ID = re.compile(r"/spreadsheets/d/([\w-]+)")
 
 
@@ -172,7 +177,20 @@ async def writer_with_google(brain: Brain, task: str, then: Any) -> tuple[str, A
                 )[:12000]
         except Exception as exc:
             log.info("writer: couldn't read the sheet for Quill: %s", type(exc).__name__)
-    wants_doc = _WANTS_DOC.search(task) or _WANTS_DOC.search(str(getattr(brain, "_user_text", "") or ""))
+    # The Doc they are asked about (its link in the task, or the one open in front): its text
+    # goes into the task. Live, 17 December: "go through this statement of purpose and tell
+    # me what problems it has" went to Quill as "Read the open Google Doc", Quill answered
+    # "I can't open the Google Doc from here", and the review never came.
+    read_doc = await _doc_for_writer(brain, google, task)
+    if read_doc:
+        task += (
+            "\n\nThe Google Doc, read just now (its full text: this is the document, there is "
+            "nothing else to open):\n" + read_doc
+        )[:14000]
+    asked = str(getattr(brain, "_user_text", "") or "")
+    # Writing into a Doc is asked for in their words, or in a task that has no Doc to read:
+    # a task that names the Doc it reads ("Read the open Google Doc") wants no new one.
+    wants_doc = _WANTS_DOC.search(asked) or (not read_doc and _WANTS_DOC.search(task))
     if then is None and wants_doc and getattr(brain, "registry", None) is not None:
         from pyxi.agents.jobs import Handoff
 
@@ -188,6 +206,61 @@ async def writer_with_google(brain: Brain, task: str, then: Any) -> tuple[str, A
                 params={"google": [link if link and _GOOGLE_LINK.search(link) else "new doc"]},
             )
     return task, then
+
+
+async def _doc_for_writer(brain: Brain, google: Any, task: str) -> str:
+    """The text of the Google Doc a writer is given to read: the one linked in the task, or
+    the one open in front when the task speaks of the document. '' when there is none."""
+    ref = ""
+    if m := _DOC_ID.search(task):
+        ref = m.group(0)
+    else:
+        in_front = getattr(brain, "_google_in_front", None)
+        if callable(in_front) and in_front() == "this doc" and re.search(
+            r"(?i)\b(?:doc|document|statement|essay|letter|report|draft|text|this|it)\b", task
+        ):
+            ref = await _open_google_file(brain, "this doc")
+    if not ref or "/document/" not in ref:
+        return ""
+    try:
+        return str(await google.docs_read({"doc": ref}))
+    except Exception as exc:
+        log.info("writer: couldn't read the Doc for Quill: %s", type(exc).__name__)
+        return ""
+
+
+async def _deck_from_google(brain: Brain, sources: list[str], task: str) -> tuple[list[str], str]:
+    """A deck asked for with only the Doc it is made from given as the Google file. Live, 17
+    December: "create a presentation for this statement of purpose" went to Ledger with the
+    Doc's link alone, so Ledger was in the Doc, could make no deck there, and failed in a
+    second while Pyxi said the deck would open when ready. The Doc's text goes into the task,
+    and the deck is the blank one just opened (slides.new) or a new one."""
+    google = brain.connectors.google
+    texts, title = [], ""
+    for src in sources:
+        if "/document/" not in src:
+            continue
+        try:
+            text = str(await google.docs_read({"doc": src}))
+        except Exception as exc:
+            log.info("deck: couldn't read the Doc: %s", type(exc).__name__)
+            continue
+        texts.append(text)
+        if not title and (m := re.match(r"Google Doc '([^']+)'", text)):
+            title = m.group(1)
+    if texts:
+        task += (
+            "\n\nMake the deck from this, and nothing else (read just now; there is nothing "
+            "else to open):\n" + "\n\n".join(texts)
+        )[:14000]
+    opened = any(
+        c.get("tool") == "quick_action" and "slides.new" in str((c.get("arguments") or {}).get("value", ""))
+        for c in getattr(brain, "_calls", []) or []
+    )
+    target = await _open_google_file(brain, "this deck") if opened else ""
+    if not target or "/presentation/" not in target:
+        target = f"new slides: {title or 'Presentation'}"
+    return [target], task
 
 
 async def _open_google_file(brain: Brain, ref: str) -> str:
@@ -922,6 +995,14 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 "say a teammate is working on it, and don't call edit_document again in this reply."
             )
         google = [await _open_google_file(brain, g) for g in google]
+        if (
+            google
+            and "" not in google
+            and _MAKE_DECK.search(task)
+            and not any("/presentation/" in g or g.lower().startswith("new slides") for g in google)
+            and any("/document/" in g for g in google)
+        ):
+            google, task = await _deck_from_google(brain, google, task)
         if "" in google:
             return (
                 "edit_document: I can't tell which file they mean: none is open in a browser "

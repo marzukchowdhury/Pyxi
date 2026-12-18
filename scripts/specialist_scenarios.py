@@ -174,7 +174,7 @@ def install(brain: Any, background: list[str], name: str = "") -> None:
     specialists._fix_code = fake_fix  # type: ignore[assignment]
 
     async def fake_watch(brain_: Any, args: dict[str, Any]) -> str:
-        background.append("watch: " + json.dumps(args)[:200])
+        background.append("watch: " + json.dumps(args))
         if args.get("action") == "start":
             return "Watching now. They do one item the normal way and say 'done'."
         return "Started job_x: saw 6 steps; Ditto is working out the rest. Say one short line."
