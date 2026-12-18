@@ -294,6 +294,11 @@ def page(name, p):
         head.append(p["head"])
     # say.js brings the stylesheet and the font with it, so Vite bundles all three
     head.append('<script type="module" src="/src/say.js"></script>')
+    if not hidden:
+        # Vercel Web Analytics: counts visits, pages and where visitors came from, with no
+        # cookies and nothing that identifies a person (privacy policy, "This website"). Only
+        # on the public pages: the account, sign-in and welcome pages send nothing anywhere.
+        head.append('<script defer src="/_vercel/insights/script.js"></script>')
     body_attrs = f'data-page="{name}"' + (f" {p['body_attrs']}" if p.get("body_attrs") else "")
     end = keys(end_block(p["end"])) if p["end"] != "none" else ""
     return f"""<!doctype html>
