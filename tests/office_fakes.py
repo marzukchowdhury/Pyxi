@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
 from pyxi.agents import ledger_live
@@ -441,6 +442,19 @@ class Doc:
     @property
     def Tables(self) -> Tables:
         return Tables(self)
+
+    @property
+    def InlineShapes(self) -> Any:
+        doc = self
+
+        class InlineShapes:
+            def AddPicture(self, path: str, link: bool, keep: bool, where: Any) -> Rec:
+                # The file must be there while Word reads it: it is a temporary one.
+                seen = "a picture" if Path(path).read_bytes().startswith(b"\x89PNG") else "no picture"
+                doc.log.append(f"InlineShapes.AddPicture({seen}, {link}, {keep}, {show(where)})")
+                return Rec(doc.log, "Picture")
+
+        return InlineShapes()
 
     def Range(self, start: int, end: int) -> Rec:
         return Rec(self.log, f"Range({start}, {end})")
