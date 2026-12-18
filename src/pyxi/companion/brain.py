@@ -6599,6 +6599,8 @@ class Brain:
         """Queue speech behind anything already being said. ``record=False`` for background
         lines (a finished build, an error) that aren't part of the current turn. ``result``:
         what came of a job, which is never dropped as a repeat of the line that started it."""
+        if agent == "Pyxi":
+            text = drop_self_talk(text)
         if record and agent == "Pyxi":
             kind = "answer" if result else getattr(self, "_round_kind", "answer")
             if kind == "action" and getattr(self, "_wants_told", False):
@@ -8935,6 +8937,38 @@ def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool) ->
         return text, len(keep)
     kept = set(keep)
     return " ".join(part for i, part in enumerate(parts) if i in kept or i not in plain), len(keep)
+
+
+# Pyxi talking about its own workings: a tool called, a line "already said", a note it was
+# given. Live, 17 December: "Getting Netflix cancellation started. The 'Getting Netflix
+# cancellation started' line was already said, and the subscriptions tool has been called."
+_SELF_TALK = re.compile(
+    # Never "function": explaining code, "this function was called with null" is the answer.
+    r"\btools?\b[^.!?]{0,40}\b(?:has|have|had|was|were)\s+(?:already\s+)?(?:been\s+)?(?:called|invoked)\b"
+    r"|\b(?:called|calling|invoked|invoking)\s+(?:the\s+)?[\w\"' -]{0,30}?\btool\b"
+    r"|\b(?:line|sentence|opener)\s+(?:was|has\s+been|is|had\s+been)\s+already\s+(?:been\s+)?(?:said|spoken)\b"
+    r"|\balready\s+(?:said|spoken)\s+(?:aloud\s+)?this\s+turn\b"
+    r"|\b(?:system\s+(?:note|prompt)|internal\s+(?:note|prompt|instruction))s?\b"
+    r"|\bthis\s+turn\b[^.!?]{0,30}\b(?:tool|round|nudge)\b",
+    re.IGNORECASE,
+)
+_TOOL_NAMES: set[str] = set()
+
+
+def drop_self_talk(text: str) -> str:
+    """The sentences of a line that talk about Pyxi's own workings (its tools, its notes,
+    what it "already said"), taken out: they are never meant for their ears. A sentence with
+    a marker stays; the rest of the line is said as it was."""
+    if not _TOOL_NAMES:
+        names = [getattr(t, "name", t) for t in [*COMPANION_TOOLS, *INFO_TOOLS]]
+        _TOOL_NAMES.update(n for n in names if isinstance(n, str) and "_" in n)
+    sentences = split_sentences(text)
+    kept = [
+        s for s in sentences
+        if MARKER.search(s)
+        or not (_SELF_TALK.search(s) or any(w in _TOOL_NAMES for w in re.findall(r"\b[a-z]+(?:_[a-z0-9]+)+\b", s)))
+    ]
+    return " ".join(kept) if len(kept) < len(sentences) else text
 
 
 def trim_chatter(text: str, said_before: bool) -> str:

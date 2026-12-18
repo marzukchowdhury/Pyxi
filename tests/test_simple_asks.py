@@ -80,3 +80,25 @@ def test_both_boards_carry_a_sticky_note():
         }
     )
     assert diagram.as_board()["takeaway"] == "Fight sound with its mirror"
+
+
+def test_pyxi_never_says_its_own_workings_aloud():
+    """Live, 17 December: "...line was already said, and the subscriptions tool has been
+    called." was said to them, after the line it was about."""
+    from pyxi.companion.brain import drop_self_talk
+
+    leaked = (
+        'Getting Netflix cancellation started. The "Getting Netflix cancellation started" line '
+        "was already said, and the subscriptions tool has been called."
+    )
+    assert drop_self_talk(leaked) == "Getting Netflix cancellation started."
+    assert drop_self_talk("Opening it now. I called the show_answer tool already.") == "Opening it now."
+    assert drop_self_talk("Done. Per the system note, I kept it short.") == "Done."
+    # Talk about their code, their screen and their files is the answer, never workings.
+    for fine in (
+        "This function was called with a null value, so it crashes.",
+        "That system message means your disk is full.",
+        "Use the Snipping Tool to take a screenshot.",
+        "Saved as sales_report.xlsx in your Downloads.",
+    ):
+        assert drop_self_talk(fine) == fine
