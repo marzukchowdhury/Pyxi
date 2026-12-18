@@ -37,6 +37,7 @@ from pathlib import Path
 
 from pyxi import cloud
 from pyxi.config import VoiceConfig
+from pyxi.llm import NO_TRAINING
 
 log = logging.getLogger(__name__)
 
@@ -296,6 +297,7 @@ class CloudEars:
             "temperature": 0,
             "max_tokens": 600,
             "reasoning": _reasoning(self.model),
+            "provider": NO_TRAINING,
             "messages": [
                 {
                     "role": "user",

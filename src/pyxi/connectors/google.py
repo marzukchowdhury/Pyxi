@@ -30,7 +30,7 @@ from typing import Any
 
 import httpx
 
-from pyxi import secretstore
+from pyxi import privacy, secretstore
 from pyxi.connectors import Connector, Outgoing, Result, Status, Tool, tool
 from pyxi.timecontext import zone
 
@@ -759,6 +759,7 @@ class GoogleConnector(Connector):
             raise OfficeInGoogle(OFFICE_IN_GOOGLE)
         if r.status_code >= 400:
             raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
+        privacy.google_data_read()
         return r.json() if r.content else {}
 
     async def drive_download(self, file_id: str) -> bytes:
@@ -771,6 +772,7 @@ class GoogleConnector(Connector):
         )
         if r.status_code >= 400:
             raise RuntimeError(google_error(r.status_code, r.text, own_client=self.own_client()))
+        privacy.google_data_read()
         return r.content
 
     async def docx_to_doc(self, path: Path | str, title: str) -> str:

@@ -8,7 +8,7 @@ import { reconcile } from "./billing.js";
 import type { Stripe } from "./stripe.js";
 import type { Store } from "./store.js";
 import { mark, taste } from "./tastes.js";
-import { bearer, clientIp, json, randomToken, sameSecret, sha256 } from "./util.js";
+import { bearer, clientIp, json, noTraining, randomToken, sameSecret, sha256 } from "./util.js";
 
 export { clientIp, json };
 
@@ -551,6 +551,7 @@ export async function chat(
   const ceiling = ears ? EARS_MAX_TOKENS : cfg.maxTokens;
   body.max_tokens = Math.min(Number(body.max_tokens ?? ceiling), ceiling);
   body.usage = { include: true }; // OpenRouter reports the exact cost, which is what gets counted
+  body.provider = noTraining(body.provider);
 
   const upstream = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",

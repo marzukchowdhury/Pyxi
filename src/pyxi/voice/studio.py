@@ -42,7 +42,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from pyxi import secretstore
+from pyxi import privacy, secretstore
 from pyxi.config import VoiceConfig
 from pyxi.voice.bengali import VOICE_ID as BENGALI_VOICE
 from pyxi.voice.bengali import BengaliVoice, is_bengali
@@ -651,7 +651,20 @@ class VoiceStudio:
             if is_bengali(text):
                 return await self._bengali(text, self.prefs.speed * SPEED_BY_TONE.get(tone, 1.0))
             engine, own = "kokoro", LOCAL_DEFAULT_VOICE
+        if self.own_key_voice(engine) and privacy.google_data_recent():
+            # A voice service on a key of their own has its own terms, which may let it train
+            # on what it is sent. While what Pyxi says may carry their mail, calendar or
+            # files, the voice on this PC says it (see pyxi.privacy).
+            if is_bengali(text):
+                return await self._bengali(text, self.prefs.speed * SPEED_BY_TONE.get(tone, 1.0))
+            engine, own = "kokoro", LOCAL_DEFAULT_VOICE
         return await self.speak_as(engine, own, text, tone=tone)
+
+    def own_key_voice(self, engine: str) -> bool:
+        """Is this engine reached on a key of the user's own, outside Pyxi's no-training
+        routing? (Google's voice with no key goes through Pyxi's server, which asks only
+        providers that keep nothing.)"""
+        return engine == "elevenlabs" or (engine == "gemini" and bool(self.keys.get("gemini")))
 
     async def speak_as(
         self,

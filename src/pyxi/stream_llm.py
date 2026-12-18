@@ -28,6 +28,7 @@ from otto.llm.openai_provider import _to_openai
 from otto.types import LLMResponse, ToolCall, Usage
 
 from pyxi import cloud
+from pyxi.llm import NO_TRAINING
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +99,7 @@ class StreamingChat:
             ],
             "extra_body": {
                 "usage": {"include": True},
+                "provider": NO_TRAINING,
                 **({"reasoning": self.reasoning} if getattr(self, "reasoning", None) else {}),
             },
         }

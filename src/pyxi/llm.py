@@ -10,6 +10,13 @@ from otto.llm.base import LLMProvider
 
 from pyxi.config import PyxiSettings
 
+# OpenRouter's routing rule for every model request Pyxi makes: only providers that do not
+# train on what they are sent (data_collection) and keep none of it once they answer (zdr,
+# zero data retention). The privacy policy promises that nothing Pyxi sends,
+# Google Workspace data above all, trains an AI model; OpenRouter's default would allow it.
+# Pyxi's own server adds the same rule to everything that passes through it.
+NO_TRAINING = {"data_collection": "deny", "zdr": True}
+
 
 def otto_settings(
     settings: PyxiSettings, *, model: str | None = None, **overrides: object
@@ -30,7 +37,7 @@ def otto_settings(
             base_url=settings.local_base_url,
         )
     else:
-        base.update(model=model or settings.model)
+        base.update(model=model or settings.model, no_training=True)
         if beta := os.environ.get(
             "PYXI_OPENROUTER_URL"
         ):  # the beta server stands in for OpenRouter
