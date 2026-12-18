@@ -330,6 +330,9 @@ class Brain:
         self.mailwatch = MailWatchStore(settings.data_dir / "mailwatch.json")
         tabwork.setup(self)  # Pyxi in your browser: self.browser, the extension's bridge
         listening.setup(self)  # meeting notes and live captions: self.listening (nothing starts)
+        from pyxi.companion.stopear import StopEar
+
+        self.stop_ear = StopEar(self)  # "stop" heard while she talks or works (nothing starts)
         # Set by the server for the first-run tour (pyxi/onboarding.py): given what was just
         # heard, it answers True when the tour takes those words for itself.
         self.heard_hook: Any = None
@@ -338,6 +341,16 @@ class Brain:
     async def set_state(self, state: State) -> None:
         self.state = state
         await self.hub.emit("state", state=state)
+        ear = getattr(self, "stop_ear", None)
+        if ear is not None:
+            ear.poke()
+
+    async def stop_by_voice(self, words: str) -> None:
+        """They said "stop" while Pyxi was talking or working, without the talk key
+        (companion/stopear.py): the same as the Stop everything key, and one word back."""
+        log.info("stopped by voice: %r", words.strip()[:40])
+        message = await self.stop_everything()
+        self._speak("Stopped." if "Nothing was running" not in message else "Okay.")
 
     def begin_listening(self) -> None:
         """Push-to-talk pressed: capture the screen *now*, while the user starts speaking."""
@@ -1759,21 +1772,26 @@ class Brain:
             )
         return None
 
-    async def _keys(self, value: str) -> str | None:
+    async def _keys(
+        self, value: str, *, target: int | None = None, keys: list[str] | None = None
+    ) -> str | None:
         """One of the everyday shortcuts (companion/shortcuts.py), pressed in the window they
-        mean. Live: "zoom in on this page a bit" went to the mouse and took 48 seconds."""
+        mean. Live: "zoom in on this page a bit" went to the mouse and took 48 seconds.
+        ``target`` and ``keys``: the window and the presses already known (an "again", or a
+        request that was only the shortcut). ``self._pressed`` counts the presses made."""
         from pyxi.companion import shortcuts
 
+        self._pressed = 0
         got = shortcuts.parse(value)
         if got is None:
             return (
                 f"keys: {value!r} isn't one of the shortcuts I press ({shortcuts.offered()}). "
                 "Do it with use_computer instead, in this reply."
             )
-        name, keys = got
+        name, keys = got[0], keys or got[1]
         if not (windows.available() and hands.available()):
             return "keys: this only works on Windows."
-        target = self._named_window(self._user_text or "", None) or (
+        target = target or self._named_window(self._user_text or "", None) or (
             self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
         )
         if name not in shortcuts.ANYWHERE:
@@ -1828,9 +1846,74 @@ class Brain:
                 await asyncio.to_thread(typist.press, key)
             except hands.Interrupted:
                 return "keys: they moved the mouse just then, so I stopped."
+            self._pressed += 1
             await asyncio.sleep(0.1)
         self.audit.add("clicked", f"Pressed {' '.join(keys)} ({name})", agent="Pyxi (mouse and keyboard)")
+        # What "again" or "a bit more" means for the next request (Brain._said_keys).
+        self._last_keys = (name, list(keys), target, time.monotonic())
         return None
+
+    def _view_window(self) -> int | None:
+        """The window a request with no name means, read the way the fast path reads it: only
+        on this PC's real screen, not paused, with one-step commands allowed."""
+        if not getattr(self.settings, "hands_fast", True) or sys.platform != "win32":
+            return None
+        from pyxi.screen.context import ScreenReader
+
+        if not isinstance(self.screen, ScreenReader) or self.screen.paused:
+            return None
+        from pyxi.screen import uia
+
+        try:
+            hwnd, _ = uia.window_to_read(True, None)
+            return hwnd or windows.foreground() or None
+        except Exception:
+            log.debug("keys: no window to read", exc_info=True)
+            return None
+
+    async def _said_keys(self, text: str, last: tuple[str, list[str], int | None, float] | None) -> bool:
+        """A request that is only a shortcut, done at once with no model: "scroll down", "zoom
+        in twice", or "again", "a bit more", "the other way" after one (companion/shortcuts.py).
+        False when it isn't one, or nothing was pressed: then the model takes it."""
+        from pyxi.companion import shortcuts
+
+        value, keys, target = "", None, None
+        if (more := shortcuts.again(text)) is not None:
+            if last is None or time.monotonic() - last[3] > shortcuts.AGAIN_S:
+                return False
+            n, other = more
+            name, pressed, target = last[0], last[1], last[2]
+            if other:
+                if name not in shortcuts.OPPOSITE:
+                    return False
+                value = shortcuts.OPPOSITE[name]
+                keys = shortcuts.KEYS[value] * max(1, len(pressed) // max(1, len(shortcuts.KEYS[name])))
+            else:
+                if name not in shortcuts.REPEATS:
+                    return False
+                value = name
+                # "Again" is the same again; "twice more" and "a bit more" are that many presses.
+                same = re.search(r"(?i)\bagain\b|\bonce more\b|\bone more\b|\bkeep\b|\bgo on\b", text) and n == 1
+                keys = list(pressed) if same else shortcuts.KEYS[name] * n
+            if target and target not in {h for h, _, _ in windows.open_windows(minimized=False)}:
+                return False  # that window has gone: the model looks at what is there now
+        elif (got := shortcuts.said(text)) is not None:
+            target = self._view_window()
+            if not target:
+                return False
+            value, keys = got[0], got[1]
+        else:
+            return False
+        self._mark("keys at once")
+        note = await self._keys(value, target=target, keys=keys)
+        if note is not None and not getattr(self, "_pressed", 0):
+            log.info("keys at once: %s not pressed (%s); asking the model", value, note)
+            return False
+        self._calls.append(
+            {"round": 1, "tool": "keys", "arguments": {"value": value, "presses": len(keys)}, "instant": True}
+        )
+        self._moved("keys")
+        return True
 
     def _paste_target(self) -> int | None:
         """The window a paste is meant for: the one the request names ("in Notepad"), else the
@@ -4156,6 +4239,10 @@ class Brain:
             return False
         if instant.match(text) or weather.simple_question(text) or instant.play_request(text):
             return False
+        from pyxi.companion import shortcuts
+
+        if shortcuts.said(text) is not None or (shortcuts.again(text) is not None and getattr(self, "_last_keys", None)):
+            return False
         return fastpath.parse(text) is None
 
     async def _words_hold(self) -> bool:
@@ -4395,6 +4482,11 @@ class Brain:
                 user_text, cut_off = self._pick_up(user_text, behind)
                 self._user_text = user_text
                 self._wants_told = asks_told(user_text)
+            # "Again" means the shortcut of the request just before, and only that one: any
+            # other request in between (or a routine) and it means something else.
+            last_keys, self._last_keys = getattr(self, "_last_keys", None), None
+            if synthetic:
+                self._last_keys, last_keys = last_keys, None
             try:
                 hit = None if synthetic else instant.match(user_text)
                 asked = None if synthetic or hit else weather.simple_question(user_text)
@@ -4494,6 +4586,14 @@ class Brain:
                     )
                     self._speak(random.choice(["Putting on {0}.", "{0}, coming up.", "Cueing up {0}."]).format(song[0]))
                     await self._play_music({"query": song[0], "app": song[1]})
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None
+                    and await self._said_keys(user_text, last_keys)
+                ):
+                    pass  # "scroll down", "again", "a bit more": pressed, with no model
                 elif (
                     hit is None
                     and not synthetic

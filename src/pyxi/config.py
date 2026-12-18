@@ -226,6 +226,14 @@ class PyxiSettings(BaseSettings):
         "can't send, delete, pay or close anything (PYXI_HANDS_FAST). False: they go to the "
         "model like everything else.",
     )
+    stop_by_voice: bool = Field(
+        True,
+        description="While Pyxi is talking or working, say 'stop' (or 'cancel', 'never mind') "
+        "without the talk key and everything stops (PYXI_STOP_BY_VOICE). The microphone is "
+        "heard on this PC only, by the speech model push-to-talk uses: nothing is sent or "
+        "kept, and only a whole 'stop' does anything. Off while Pyxi is idle, paused, or "
+        "listening to a call. False: stop with the talk key, the Stop key or Esc.",
+    )
     model_dictation: str | None = Field(
         "anthropic/claude-haiku-5.5",
         description="Quick model that tidies a long dictation before it is typed "

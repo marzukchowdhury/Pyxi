@@ -141,3 +141,85 @@ def parse(value: str) -> tuple[str, list[str]] | None:
 def offered() -> str:
     """The names, for the tool's description and for a "not that one" note."""
     return ", ".join(KEYS)
+
+
+# ---------------------------------------------------------------------- said, with no model
+# "Again", "a bit more", "twice more", "the other way": the shortcut just pressed, pressed
+# again (or its opposite), at once. Freefall (December 2026) does "again" and "a little
+# more" in a millisecond; Pyxi sent each one to the model, which looked at the screen first.
+OPPOSITE = {
+    "zoom in": "zoom out", "zoom out": "zoom in", "page down": "page up", "page up": "page down",
+    "skip ahead": "skip back", "skip back": "skip ahead", "back": "forward", "forward": "back",
+    "undo": "redo", "redo": "undo", "top": "bottom", "bottom": "top",
+}  # fmt: skip
+AGAIN_S = 120.0  # an "again" this long after the shortcut still means that shortcut
+
+_POLITE = r"^\W*(?:(?:ok|okay|yeah|yes|now|and|just|hey|um|uh|pyxi|pixie|pixi)[,.!]?\s+)*(?:(?:can|could|would) you\s+|please\s+)?"
+_AFTER = r"(?:[,.!]?\s+(?:please|pyxi|now|for me|then))*[\s.!?]*$"
+_COUNT = r"once|twice|two|three|four|five|a couple(?: of)?|a few|\d{1,2}"
+_MORE = re.compile(
+    _POLITE
+    + r"(?:(?:do (?:it|that|this)|press (?:it|that)|same)\s+)?"
+    + rf"(?:(?P<a>{_COUNT})\s+more(?:\s+times?)?"
+    + r"|(?:a (?:bit|little|tiny bit|touch|little bit)|some|even|just a (?:bit|little))\s+(?:more|further|farther)"
+    + r"|(?:again|once more|one more(?: time)?|more|further|keep going|keep scrolling|keep zooming|go on)"
+    + rf"(?:\s+(?P<b>{_COUNT})(?:\s+times?)?)?)"
+    + r"(?:\s+(?:again|more))?"
+    + _AFTER,
+    re.I,
+)
+_LESS = re.compile(
+    _POLITE
+    + r"(?:no[,.]?\s+)?(?:(?:go\s+)?(?:back\s+)?(?:a (?:bit|little|touch)|slightly)\s+(?:less|back)"
+    + r"|(?:the )?other way|too (?:much|far)|(?:go )?back a (?:bit|little|touch)|less)"
+    + _AFTER,
+    re.I,
+)
+_N = {"once": 1, "twice": 2, "two": 2, "three": 3, "four": 4, "five": 5, "a couple": 2, "a couple of": 2, "a few": 3}
+
+
+def again(text: str) -> tuple[int, bool] | None:
+    """For words that only ask for the last shortcut once more: (how many times, the opposite
+    way). None for anything else ("again" with more words is a request of its own)."""
+    t = " ".join(str(text or "").split())
+    if not t or len(t) > 40:
+        return None
+    if m := _MORE.match(t):
+        n = (m.group("a") or m.group("b") or "").lower()
+        return max(1, min(int(n) if n.isdigit() else _N.get(n, 1), MAX_REPEAT)), False
+    if _LESS.match(t):
+        return 1, True
+    return None
+
+
+# Whole requests that are only a shortcut: "scroll down", "zoom in twice", "go back". A single
+# word is taken only when it can't be anything else ("start", "end", "up", "find", "skip",
+# "desktop" and the like are left to the model, which sees what they mean).
+_ONE_WORD = {"refresh", "reload", "bigger", "smaller", "rewind", "maximize", "maximise", "minimize", "minimise", "fullscreen"}  # fmt: skip
+_ASKED = re.compile(
+    _POLITE
+    + r"(?:(?:i (?:want|need) (?:you )?to|let'?s|go ahead and)\s+)?"
+    + r"(?P<what>[a-z0-9% '-]+?)"
+    + r"(?:\s+(?:on|in) (?:this|the) (?:page|window|screen|tab|app|video|document|doc))?"
+    + _AFTER,
+    re.I,
+)
+
+
+def said(text: str) -> tuple[str, list[str]] | None:
+    """The shortcut a whole request is, when it is only one that just changes the view
+    (never one that changes their work, and never one for the whole desktop)."""
+    t = " ".join(str(text or "").split())
+    if not t or len(t) > 50:
+        return None
+    m = _ASKED.match(t)
+    if m is None:
+        return None
+    what = m.group("what").strip().lower()
+    # A PDF's "next page" is a page down, a browser's is Forward: the model sees which.
+    if (" " not in what and what not in _ONE_WORD) or what in ("next page", "previous page"):
+        return None
+    got = parse(what)
+    if got is None or got[0] in CHANGES or got[0] in ANYWHERE:
+        return None
+    return got
