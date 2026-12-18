@@ -32,7 +32,7 @@ WORD_MENU = """The document open in Word on their PC. You change it live, in the
 - {"op": "replace_text", "find": "..", "replace": ".."}  (every place it appears)
 - {"op": "add_table", "rows": [["Header", ".."], ["..", ".."]], "after"?: 3}  (or "n_rows" and "n_cols" for an empty table of that size)
 - {"op": "page_setup", "margin"?: 1.0, "margins"?: {"top": 1, "bottom": 1, "left": 1.25, "right": 1.25}, "orientation"?: "landscape"|"portrait", "size"?: "letter"|"a4"|"legal"}  (inches)
-- {"op": "add_chart", "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2021", "2022"], "series": [{"name": "Users", "values": [5, 9]}], "unit"?: "$"|"%"|"M", "after"?: 3, "width"?: 6}  (a chart, drawn as a picture; the figures they gave or that are in the document, never made up)
+- {"op": "add_chart", "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2021", "2022"], "series": [{"name": "Users", "values": [5, 9]}], "unit"?: "$"|"%"|"M", "after"?: 3, "width"?: 6}  (a chart, drawn as a picture; the figures they gave or that are in the document, else well-known published figures with (approx.) and the source in the title; never empty, never made up)
 Anything else (saving, deleting text or tables, other pictures, headers and footers) is not yours here: return no edits and say so, and it is done another way."""
 
 DECK_MENU = """The deck open in PowerPoint on their PC. You change it live, in the app; nothing is saved, and each edit is one step they can undo. Slides are numbered from 1. x, y, w and h are inches from the slide's top left; leave them out and a new thing is centred:
@@ -45,7 +45,7 @@ DECK_MENU = """The deck open in PowerPoint on their PC. You change it live, in t
 - {"op": "format_text", "slide": 2, "which"?: "title"|"subtitle"|"body", "bold"?: true, "italic"?: true, "underline"?: true, "size"?: 24, "color"?: "#1A73E8", "font"?: "Arial"}  (the whole box)
 - {"op": "move_slide", "slide": 3, "to": 1}  and  {"op": "duplicate_slide", "slide": 3}
 - {"op": "set_notes", "slide": 2, "text": ".."}
-- {"op": "add_chart", "slide": 2, "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2021", "2022"], "series": [{"name": "Users", "values": [5, 9]}], "unit"?: "$"|"%"|"M", "x"?: 1, "y"?: 1, "w"?: 8}  (a chart, drawn as a picture; the figures they gave or that are on the slides, never made up)
+- {"op": "add_chart", "slide": 2, "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2021", "2022"], "series": [{"name": "Users", "values": [5, 9]}], "unit"?: "$"|"%"|"M", "x"?: 1, "y"?: 1, "w"?: 8}  (a chart, drawn as a picture; the figures they gave or that are on the slides, else well-known published figures with (approx.) and the source in the title; never empty, never made up)
 Anything else (saving, deleting a slide or a thing on it, shapes, tables, backgrounds) is not yours here: return no edits and say so, and it is done another way."""
 
 

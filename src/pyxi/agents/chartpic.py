@@ -83,6 +83,11 @@ def parse(labels: object, series: object) -> tuple[list[str], list[Series]]:
     for s in raw[:MAX_SERIES]:
         vals = [_num(v) for v in (s.get("values") or [])][: len(labs)]
         if len(vals) != len(labs):
+            if not vals:
+                raise ChartError(
+                    f"the chart had no figures for {s.get('name') or 'its bars'}. Give one number for each "
+                    "label: from the document or the task, or well-known published figures with their source."
+                )
             raise ChartError(f"Series {s.get('name') or 1} has {len(vals)} values for {len(labs)} labels.")
         out.append(Series(str(s.get("name") or "").strip()[:30], vals))
     if not out:

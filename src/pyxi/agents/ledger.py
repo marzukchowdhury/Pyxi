@@ -3050,7 +3050,7 @@ _DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph n
 - {"op": "make_bullets", "from": 3, "to": 6, "numbered"?: true}  and  {"op": "remove_bullets", "from": 3, "to": 6}  (lines already there)
 - {"op": "page_break", "after"?: 3}
 - {"op": "add_table", "rows": [["Header", ".."], ["..", ".."]], "after"?: 3}  (or "n_rows" and "n_cols" for an empty table of that size)
-- {"op": "add_chart", "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2020", "2021", ..], "series": [{"name": "Users (millions)", "values": [50, 90, ..]}], "unit"?: "$"|"%"|"..", "after"?: 3, "width"?: 6}  (a chart of figures, drawn as a picture: one value per label in each series, numbers only, up to 6 series; pie takes one series. Use the figures in the document or the task; never make figures up. When the task wants the numbers too, add_table with them and add_chart after it)
+- {"op": "add_chart", "kind": "bar"|"line"|"pie", "title": "..", "labels": ["2020", "2021", ..], "series": [{"name": "Users (millions)", "values": [50, 90, ..]}], "unit"?: "$"|"%"|"..", "after"?: 3, "width"?: 6}  (a chart of figures, drawn as a picture: one value per label in each series, numbers only, up to 6 series; pie takes one series. Use the figures in the document or the task. When neither has figures ("a chart of how fast AI is growing"), use well-known published figures you are sure of, say they are approximate in the title, and add_paragraph a short "Source: .." line after the chart naming where they come from. Never a series without values, and never made-up "illustrative" numbers. When the task wants the numbers too, add_table with them and add_chart after it)
 - {"op": "set_table_cells", "table"?: 1, "cells": {"A1": "Saturday", "B1": "Sunday"}}  (or "row": 1, "values": [..] for one row, or "rows": [[..], [..]] with "start"?: "A1" for a block. This fills a table that's already there, and it grows if it needs more rows)
 - {"op": "add_table_row", "table"?: 1, "after"?: 2, "count"?: 1, "values"?: [..]}  (no "after": at the bottom; 0: at the top)
 - {"op": "add_table_column", "table"?: 1, "after"?: "B", "values"?: [..]}
@@ -3821,10 +3821,8 @@ async def _run_ledger(
 
 
 _CHART_ASKED = re.compile(r"(?i)\b(?:bar|line|pie|column)?\s*(?:chart|graph|plot)s?\b")
-NO_CHART_IN_DOCS = (
-    "The chart didn't go into the document, so there is no chart: the figures are in a table. "
-    "Ask me again for the chart, or use Insert > Chart in the document."
-)
+NO_CHART_IN_DOCS = "The chart didn't go into the document, so there is no chart yet."
+_CHART_AFTER = " Ask me again for the chart, or use Insert > Chart in the document."
 
 
 def chart_not_drawn(task: str, targets: list[Any], changes: list[str]) -> str:
@@ -3835,4 +3833,6 @@ def chart_not_drawn(task: str, targets: list[Any], changes: list[str]) -> str:
         return ""
     if any(re.search(r"(?i)\b(?:image|picture|chart)\b", c) for c in changes):
         return ""  # a picture of a chart went in
-    return NO_CHART_IN_DOCS
+    # Live, 17 December: "the figures are in a table" was said when no table had gone in.
+    table = " The figures are in a table." if any(re.search(r"(?i)\btable\b", c) for c in changes) else ""
+    return NO_CHART_IN_DOCS + table + _CHART_AFTER
