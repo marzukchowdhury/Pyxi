@@ -800,6 +800,25 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
             return None
         if action == "open_url" and "google.com/maps" in value:
             brain.screen.ctx = screen_from(MAPS_SCREEN)  # what Maps shows once it has loaded
+        if action == "open_url":
+            # Its checks run (a made-up site, a link opened twice), but nothing opens: a replay
+            # used to open real tabs in their browser, a blank sheet for every "open a sheet".
+            real_open = windows.open_in
+            emit = brain.hub.emit
+
+            async def record_only(type_, **kw):
+                if type_ == "action" and kw.get("kind") == "open_url":
+                    background.append(f"open_url: {kw.get('value')}")
+                    return None
+                return await emit(type_, **kw)
+
+            windows.open_in = lambda where, url, here=None: background.append(f"open_url: {url}")
+            brain.hub.emit = record_only  # type: ignore[method-assign]
+            try:
+                return await real_quick(action, value)
+            finally:
+                windows.open_in = real_open
+                brain.hub.emit = emit  # type: ignore[method-assign]
         return await real_quick(action, value)
 
     # A messy sample Desktop, so the tidy check doesn't depend on how tidy the real one is today.
