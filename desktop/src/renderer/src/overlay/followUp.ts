@@ -4,6 +4,8 @@
 
 /** How long the reopened microphone waits for the first word. */
 export const FOLLOW_UP_WAIT_MS = 6000;
+/** In a hands-free session: two minutes with nobody speaking ends it. */
+export const HANDS_FREE_WAIT_MS = 120_000;
 
 export type FollowUpCheck = {
   /** The setting is on. */
@@ -18,14 +20,14 @@ export type FollowUpCheck = {
   micBusy: boolean;
   connected: boolean;
   paused: boolean;
+  /** A hands-free session is on: open again after every turn, spoken, typed or none. */
+  handsFree?: boolean;
 };
 
 /** Open the microphone again now? Only once Pyxi is quiet and idle, and never over anything. */
 export function listenAgain(c: FollowUpCheck): boolean {
   return (
-    c.keepListening &&
-    c.askedByVoice &&
-    c.answeredAloud &&
+    (c.handsFree || (c.keepListening && c.askedByVoice && c.answeredAloud)) &&
     c.state === "idle" &&
     !c.voiceBusy &&
     !c.micBusy &&

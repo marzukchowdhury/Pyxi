@@ -50,8 +50,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
+import json
 import logging
 import re
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -65,6 +68,7 @@ from pyxi.companion.actions import app_target, safe_url
 from pyxi.companion.aim import confirm_target
 from pyxi.companion.annotations import resolve_point, resolve_rect
 from pyxi.companion.learned import BROWSERS, Learned, place_of
+from pyxi.partial_json import complete_items
 from pyxi.screen import ScreenContext, uia
 from pyxi.screen import control as controls
 from pyxi.screen import press as presses
@@ -297,7 +301,8 @@ app's autocorrect or autocomplete can change it, and it cannot tell you what the
 These use no mouse, wait for the control, and each one tells you in "Done so far" what the \
 control says afterwards, so you need no look to check it:
   `set_value` puts `text` in a field in place of what it held (a form field, a file name, a \
-search box, the Name box): one action, not click, ctrl+a, type. Press enter after it if the \
+search box, the Name box): one action, not click, ctrl+a, type. On a slider it moves the \
+slider to the number in `text` ("0.5", "-20"), with no drag. Press enter after it if the \
 field needs it. Exact text you were given (a name, a path, a sentence to enter "exactly") \
 goes in with set_value, also into an empty document or note: typed, it can come out \
 changed. Only in a document that already has text you must keep, click and `type` \
@@ -388,6 +393,22 @@ went, say where it is in `done`. After you format a selection (a colour, bold, a
 highlight can hide the change: click an empty cell and look again before you judge it, and \
 take a status line like "Applied to the current selection" as done. Never press ctrl+z on \
 your own step unless the task asks for an undo.
+- Editing apps (photos, video, design, drawing, CAD, 3D, game engines: Lightroom, Photoshop, \
+Premiere, CapCut, AutoCAD, Blender, Unity, Unreal and the like) draw most of their panels \
+themselves, so few controls have ids. There:
+  Plan every change they asked for and do them all in ONE `act` (Exposure, Contrast, \
+Highlights is three settings, one `act`), with `finish` set when that is all of it.
+  A value is typed, never dragged: a slider almost always has a number box beside it or \
+above it (double-click the number, ctrl+a, type the value, enter); a slider the list shows \
+with a value takes `set_value`. Dragging a slider to a number lands somewhere near it and \
+costs another look to fix.
+  Use the app's own keys and its command box first: most have a search or command box (the \
+help or "search" field in Adobe apps, the command line in AutoCAD and other CAD apps, where \
+a command is typed and enter pressed, then its values typed at each prompt). Unity's \
+Inspector and Unreal's Details panel are fields: click the field, ctrl+a, type, enter.
+  The preview keeps redrawing after a change: that is the app at work, not a reason to look \
+again before the next setting. When they ask to undo or go back, ctrl+z undoes the last \
+change in all of them.
 - Google Docs: alt+/ searches menus; ctrl+b bold, ctrl+alt+1/2 headings, ctrl+shift+8 bullets.
 - File Explorer: ctrl+l then type a folder path and enter; F2 renames; ctrl+shift+n a new \
 folder; ctrl+x then ctrl+v moves files. Never delete files unless asked (then it's risky).
@@ -471,7 +492,10 @@ REPEAT_SPAN = 10  # steps: the same action three times within this many is a way
 _RENAMES = re.compile(r"(?i)\brenam(?:e|ed|ing)\b|\b(?:change|set) (?:the |its |this |that )?(?:name|title)\b|\bcall it\b|\bname it\b")
 _NOTHING = "nothing happened"
 
-_ASKS_UNDO = re.compile(r"(?i)\bundo\b|\brevert\b|\bput (?:it|that|them) back\b|\bctrl\s*\+\s*z\b")
+_ASKS_UNDO = re.compile(
+    r"(?i)\bundo\b|\brevert\b|\bput (?:it|that|them) back\b|\bctrl\s*\+\s*z\b"
+    r"|\bgo back\b|\btake (?:it|that) back\b|\bback to how it was\b"
+)
 
 
 @dataclass
@@ -539,6 +563,12 @@ class Operator:
         self.escalated = False
         self.model_problem = ""  # why the model could not be asked, in words to say
         self.aim_llm = aim_llm or llm  # checks guessed click spots up close
+        # What they said while the work went on (`steer`), oldest first: each look is given
+        # it, the newest as the instruction that wins.
+        self.steered: list[str] = []
+        # Guessed spots already being checked up close, started as the answer arrived
+        # (`_aim_ahead`), by action and label. Only for the look they were guessed on.
+        self._ahead: dict[str, asyncio.Task] = {}
         self.capture = capture
         self.confirm = confirm
         self.report = report
@@ -828,6 +858,9 @@ class Operator:
                     steps,
                 )
             self._sure = False
+            for a in actions:
+                with contextlib.suppress(Exception):
+                    self._aim_ahead(ctx, a)
             done_here, notes = [], []
             for a in actions:
                 await self._while_held()
@@ -848,6 +881,7 @@ class Operator:
                     notes.append(note)
                 if note and (note.startswith(("skipped", "failed", "declined"))):
                     break  # the rest of the batch assumed this worked
+            self._drop_ahead()
             clean = len(done_here) == len(actions) and not notes
             if _finishes(task, done_here):
                 # Live: it clicked Play, then spent a minute alt+tabbing to "check". Say so plainly.
@@ -904,17 +938,34 @@ class Operator:
         """Wait until the window has stopped changing (a menu sliding shut, a list filling
         in), not a fixed time: two looks at its pixels a tenth of a second apart that are
         the same, or a second and a bit at most. Without a quick way to see the pixels
-        (tests), the old fixed wait."""
+        (tests), the old fixed wait.
+
+        A part of the window that never stops moving (a photo editor's preview drawing
+        itself again, a video playing, a spinner) is not waited for: once the only parts
+        still changing are ones that changed at every look, after LIVE_AFTER_S, the rest
+        of the window has settled. Measured: in an app with a live preview every step
+        ran to the cap, a second and a bit each, for nothing."""
         if self.glance is None:
             await asyncio.sleep(0.35)
             return
         await asyncio.sleep(0.12)
+        started = time.monotonic()
         last = await self._peek(ctx)
+        always: set[tuple[int, int]] | None = None  # cells that changed at every look so far
         for _ in range(10):
             await asyncio.sleep(0.1)
             now = await self._peek(ctx)
             if last is None or now is None or _same(last, now):
                 return
+            cells = _moving(last, now)
+            always = cells if always is None else always & cells
+            if (
+                time.monotonic() - started >= LIVE_AFTER_S
+                and always
+                and cells <= always
+                and len(always) <= LIVE_MAX_CELLS
+            ):
+                return  # only the ever-changing part is moving
             last = now
 
     def _in_front(self, ctx: ScreenContext) -> str:
@@ -931,6 +982,17 @@ class Operator:
             return f"A window called “{front}” is in front now." if front else ""
         except Exception:
             return ""
+
+    def steer(self, words: str) -> None:
+        """They said something while the work goes on ("not that one, the one below", "a bit
+        warmer", "go back"): the next look is given it as their newest instruction. Words
+        about something else are given too, marked as such, and left to Pyxi to answer."""
+        words = " ".join(words.split())[:400]
+        if not words:
+            return
+        self.steered = [*self.steered[-4:], words]
+        self._task = f"{getattr(self, '_task', '')} {words}".strip()  # "go back" allows ctrl+z
+        log.info("hands: told while working: %r", words[:80])
 
     async def _while_held(self) -> None:
         """They pressed talk: nothing is clicked or typed until their words are in. "Stop" (or
@@ -1027,8 +1089,18 @@ class Operator:
         history = "\n".join(
             f"{s.n}. {s.actions}" + (f"  -> {s.note}" if s.note else "") for s in steps[-12:]
         )
+        said = ""
+        if self.steered:
+            said = (
+                "\n\nWhile you worked they said, oldest first:\n"
+                + "\n".join(f"- “{w}”" for w in self.steered)
+                + "\nWhen the last of these is about this task (a correction, “not that one”, "
+                "“a bit more”, “go back”, which is ctrl+z), it is their newest instruction: where "
+                "it differs from the task, it wins, and do it next. When it is about something "
+                "else, carry on with the task: Pyxi answers that."
+            )
         text = (
-            f"Task: {task}{known}\n\nDone so far:\n{history or '(nothing yet)'}\n\n"
+            f"Task: {task}{known}{said}\n\nDone so far:\n{history or '(nothing yet)'}\n\n"
             f"Screen now:\n{_render(ctx)}"
         )
         parts: list[Any] = [TextPart(text)]
@@ -1037,11 +1109,23 @@ class Operator:
         for _ in range(2):
             try:
                 llm = self.strong_llm if self.escalated and self.strong_llm else self.llm
+                self._drop_ahead()
+                extra: dict[str, Any] = {}
+                if _streams(llm):
+
+                    async def as_it_arrives(i: int, name: str, raw: str) -> None:
+                        if name == "act":
+                            for a in complete_items(raw, "actions")[:8]:
+                                with contextlib.suppress(Exception):  # a half-formed target
+                                    self._aim_ahead(ctx, a)
+
+                    extra = {"on_partial": as_it_arrives}
                 res = await llm.complete(
                     system=SYSTEM + safety.RULE,
                     messages=[Message("user", parts)],
                     tools=[ACT, DONE, ASK],
                     max_tokens=2500,
+                    **extra,
                 )
             except Exception as exc:
                 log.warning("operator model failed: %s", exc)
@@ -1102,21 +1186,74 @@ class Operator:
         cx, cy = x + w // 2, y + h // 2
         if w * h >= 240 * 120 or AREA.search(label):
             return (cx, cy), ""  # a page, a canvas, a big panel: hard to miss, nothing to check
-        cw, ch = max(w * 3, 360), max(h * 3, 240)
-        region = (cx - cw // 2, cy - ch // 2, cw, ch)
-        crop = ctx.crop(region)
-        if crop is None:
-            return (cx, cy), ""
-        origin = (max(ctx.origin[0], region[0]), max(ctx.origin[1], region[1]))
-        point, usage = await confirm_target(self.aim_llm, crop, origin, label or "the target")
-        if usage is not None:
-            self.usage = usage if self.usage is None else self.usage + usage
+        ahead = self._ahead.pop(_ahead_key(a, label), None)
+        point = await ahead if ahead is not None else await self._up_close(ctx, guess, label)
         if point is None:
             return None, (
                 f"skipped: checked up close and '{label or 'that'}' isn't at that spot, so I didn't "
                 "click. Find it another way: a keyboard shortcut, the app's menu search, or an id."
             )
         return point, ""
+
+    async def _up_close(
+        self, ctx: ScreenContext, guess: tuple[int, int, int, int], label: str
+    ) -> tuple[int, int] | None:
+        """The model's guessed box, zoomed into and checked by the aiming model: the spot to
+        click, or None when what it names isn't there."""
+        x, y, w, h = guess
+        cx, cy = x + w // 2, y + h // 2
+        cw, ch = max(w * 3, 360), max(h * 3, 240)
+        region = (cx - cw // 2, cy - ch // 2, cw, ch)
+        crop = ctx.crop(region)
+        if crop is None:
+            return (cx, cy)
+        origin = (max(ctx.origin[0], region[0]), max(ctx.origin[1], region[1]))
+        point, usage = await confirm_target(self.aim_llm, crop, origin, label or "the target")
+        if usage is not None:
+            self.usage = usage if self.usage is None else self.usage + usage
+        return point
+
+    def _aim_ahead(self, ctx: ScreenContext, a: dict[str, Any]) -> None:
+        """Start the up-close check of an action's guessed spot now, while the rest of the
+        answer is still being written and before the actions ahead of it are done. Nothing is
+        clicked: `_where` takes the result when the action's turn comes. Only for an action
+        that `_where` would check (aimed by a box alone, small, not a page or canvas). Seen:
+        in apps that tell Windows little (photo and video editors), every slider and button
+        was a guess, each checked one after another, a second or two apiece."""
+        do = str(a.get("do"))
+        if do in _DIRECT or do in ("wait", "open", "press", "scroll"):
+            return
+        label = str(a.get("label") or a.get("quote") or "")[:50]
+        if do == "type":
+            if not (a.get("element_id") is not None or a.get("quote") or a.get("box") or a.get("name")):
+                return
+            label = label or "the text field"
+        else:
+            label = label or (
+                ctx.element(int(a["element_id"])).name
+                if a.get("element_id") is not None and ctx.element(int(a["element_id"]))
+                else str(a.get("name") or "")
+            )
+            if a.get("name") and a.get("element_id") is None and RISKY.search(str(a["name"])):
+                label = str(a["name"])
+        key = _ahead_key(a, label)
+        if key in self._ahead or self._aim(ctx, a, by_name=True) is not None:
+            return
+        eid = a.get("element_id")
+        quote = str(a.get("quote") or "").strip()
+        within = resolve_rect(ctx, eid, None)
+        if within or (quote and ctx.find_text(quote, within)):
+            return
+        guess = resolve_rect(ctx, None, a.get("box"))
+        if guess is None or guess[2] * guess[3] >= 240 * 120 or AREA.search(label):
+            return
+        self._ahead[key] = asyncio.create_task(self._up_close(ctx, guess, label))
+
+    def _drop_ahead(self) -> None:
+        """Checks started for a look that is over: not waited for."""
+        for task in self._ahead.values():
+            task.cancel()
+        self._ahead.clear()
 
     async def _peek(self, ctx: ScreenContext) -> Image.Image | None:
         """How the window being worked in looks this moment, small and grey like `_glance`:
@@ -1566,6 +1703,18 @@ class Operator:
                     # The field is not there any more (or a dialog is over it): never typed
                     # on a guess at where it was.
                     return f"set_value “{said}”", _not_there(said, got.why)
+                if got.role == "Slider":
+                    # Never the click and typing below: a click on a slider moves it to
+                    # wherever the click lands.
+                    if got.why == "did not take" and got.now:
+                        return f"set “{got.name or said}”", (
+                            f"it went to {got.now!r}, the nearest it can be set to; if that's not close "
+                            "enough, type the value into the number box beside it"
+                        )
+                    return f"set_value “{said}”", (
+                        "skipped: that slider takes a number in `text`; or type the value into the "
+                        "number box beside it"
+                    )
             # A field that can't be set that way (or nothing to set it with): the typing it
             # stands for, on the field itself.
             if a.get("element_id") is None and not a.get("quote") and not a.get("box") and not a.get("name"):
@@ -1712,6 +1861,19 @@ def _glance(ctx: ScreenContext) -> Image.Image | None:
     return (shot or ctx.screenshot).convert("L").resize((480, 270))
 
 
+def _ahead_key(a: dict[str, Any], label: str) -> str:
+    """One action, the same however its answer was read (streamed or whole)."""
+    return json.dumps(a, sort_keys=True, default=str) + "|" + label
+
+
+def _streams(llm: Any) -> bool:
+    """The model can say each part of its answer as it arrives (`on_partial`)."""
+    try:
+        return "on_partial" in inspect.signature(llm.complete).parameters
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def _same(a: Image.Image, b: Image.Image) -> bool:
     """Nothing changed: fewer than a handful of pixels moved by more than a faint flicker. A
     word typed into a document changes dozens, so small edits still count as progress."""
@@ -1719,6 +1881,26 @@ def _same(a: Image.Image, b: Image.Image) -> bool:
         return False
     changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 28 else 0)
     return ImageStat.Stat(changed).sum[0] / 255 < 6
+
+
+# The window's small grey look (480 by 270) in cells of 30 pixels: 16 across, 9 down.
+CELL = 30
+LIVE_AFTER_S = 0.35  # a part that has changed at every look this long is a live one
+LIVE_MAX_CELLS = 16 * 9 * 3 // 4  # most of the window moving is not "a part": waited for
+
+
+def _moving(a: Image.Image, b: Image.Image) -> set[tuple[int, int]]:
+    """The cells of the look in which pixels moved (by more than the faint flicker `_same`
+    ignores), as (column, row)."""
+    changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 28 else 0)
+    w, h = changed.size
+    out: set[tuple[int, int]] = set()
+    for row in range(0, h, CELL):
+        for col in range(0, w, CELL):
+            box = changed.crop((col, row, min(col + CELL, w), min(row + CELL, h)))
+            if box.getbbox() is not None:
+                out.add((col // CELL, row // CELL))
+    return out
 
 
 # Buttons and keys that end a task. Counted only when the task itself says the same word.

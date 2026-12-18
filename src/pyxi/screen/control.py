@@ -68,15 +68,16 @@ _ROLES = {v: k for k, v in _ROLE_IDS.items()}
 )  # fmt: skip
 _P_VALUE, _P_READONLY, _P_EXPANDED, _P_SELECTED, _P_TOGGLE = 30045, 30046, 30070, 30079, 30086
 _P_FOCUSED = 30008
+_P_RANGE, _P_RANGE_READONLY = 30047, 30048  # a slider's number, and whether it can be moved
 _HAS = {
     30031: "Invoke", 30041: "Toggle", 30036: "SelectionItem", 30028: "ExpandCollapse",
     30090: "LegacyIAccessible", 30043: "Value", 30035: "ScrollItem", 30108: "ItemContainer",
-    30109: "VirtualizedItem", 30040: "Text",
+    30109: "VirtualizedItem", 30040: "Text", 30033: "RangeValue",
 }  # fmt: skip
 _PAT = {
     "Invoke": 10000, "Value": 10002, "ExpandCollapse": 10005, "SelectionItem": 10010,
     "Text": 10014, "Toggle": 10015, "ScrollItem": 10017, "LegacyIAccessible": 10018,
-    "ItemContainer": 10019, "VirtualizedItem": 10020,
+    "ItemContainer": 10019, "VirtualizedItem": 10020, "RangeValue": 10003,
 }  # fmt: skip
 _DESCENDANTS = 4
 
@@ -442,10 +443,10 @@ class Controls:
         def work(box: _Box) -> Done:
             # The field itself, not the label beside it that has the same words (a label
             # can say it has a value too, one that can't be written).
-            writable = lambda f: "Value" in f.patterns and not f.read_only and f.role not in ("Text", "Image")  # noqa: E731
+            writable = lambda f: _settable(f) and not f.read_only and f.role not in ("Text", "Image")  # noqa: E731
             live, others, why = self._seek(aim, writable, 0.0, box)
             if live is None and why == "not found":
-                live, others, why = self._seek(aim, lambda f: f.role in FIELDS or "Value" in f.patterns, wait_s, box, loose=True)
+                live, others, why = self._seek(aim, lambda f: f.role in FIELDS or _settable(f), wait_s, box, loose=True)
                 if live is not None and not writable(live):
                     again, others2, _ = self._seek(aim, writable, 0.0, box)  # it may have come up meanwhile
                     live, others = (again, others2) if again is not None else (live, others)
@@ -466,10 +467,25 @@ class Controls:
                 return self._told(live, why="password")
             if not live.enabled:
                 return self._told(live, why="disabled")
-            if "Value" not in live.patterns or live.read_only:
+            if not _settable(live) or live.read_only:
                 return self._told(live, why="no way", now=_says(live))
             if if_empty and live.value:
                 return self._told(live, why="not empty")
+            if "Value" not in live.patterns:
+                # A slider (a photo editor's Exposure, a volume, a zoom): moved to the number
+                # itself, no drag, and read back. Words it can't take are said, not typed.
+                number = _number(text.strip().rstrip("%").replace("+", "", 1).replace(",", "."))
+                if number is None:
+                    return self._told(live, why="no way", now=_says(live))
+                if not box.begin("value", live):
+                    return Done(why="slow")
+                self.backend.set_range(live, float(number))
+                if box.gone():
+                    return Done(why="slow")
+                now = self._state(live, lambda n: n.value == number, 0.4)
+                if now.value == number:
+                    return self._told(now, ok=True, how="value", now=number, sure=True, others=others)
+                return self._told(now, why="did not take", now=now.value or "")
             if not box.begin("value", live):
                 return Done(why="slow")
             with contextlib.suppress(Exception):
@@ -781,6 +797,22 @@ class Controls:
         return self._run(work, wait_s + 2.5)
 
 
+def _settable(live: Live) -> bool:
+    """A field that holds text, or a slider that holds a number."""
+    return "Value" in live.patterns or "RangeValue" in live.patterns
+
+
+def _number(v: object) -> str | None:
+    """A slider's number as it is said ("0.5", "25", "-12"), or None when ``v`` is none."""
+    try:
+        f = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if f != f or f in (float("inf"), float("-inf")):
+        return None
+    return f"{f:g}"
+
+
 def _says(live: Live) -> str:
     """What a control says about itself, in a few words."""
     if live.password:
@@ -947,7 +979,8 @@ class Uia:
     def _request(self, ui: Any) -> Any:
         cache = ui.CreateCacheRequest()
         for prop in (_P_RECT, _P_TYPE, _P_NAME, _P_ENABLED, _P_AUTOMATION_ID, _P_PASSWORD, _P_OFFSCREEN,
-                     _P_VALUE, _P_READONLY, _P_EXPANDED, _P_SELECTED, _P_TOGGLE, _P_FOCUSED, *_HAS):  # fmt: skip
+                     _P_VALUE, _P_READONLY, _P_EXPANDED, _P_SELECTED, _P_TOGGLE, _P_FOCUSED,
+                     _P_RANGE, _P_RANGE_READONLY, *_HAS):  # fmt: skip
             cache.AddProperty(prop)
         cache.TreeFilter = ui.RawViewCondition
         return cache
@@ -975,9 +1008,13 @@ class Uia:
         if "ExpandCollapse" in patterns and (state := get(_P_EXPANDED)) is not None:
             opened = state in (1, 2)  # expanded, or partly
         value = None
+        read_only = bool(get(_P_READONLY)) if "Value" in patterns else False
         if "Value" in patterns and not password:
             raw_value = get(_P_VALUE)
             value = str(raw_value) if raw_value is not None else None
+        elif "RangeValue" in patterns:  # a slider: its number
+            value = _number(get(_P_RANGE))
+            read_only = bool(get(_P_RANGE_READONLY))
         return Live(
             name=str(get(_P_NAME) or ""),
             role=_ROLES.get(int(get(_P_TYPE) or 0), ""),
@@ -986,7 +1023,7 @@ class Uia:
             offscreen=bool(get(_P_OFFSCREEN)),
             patterns=patterns,
             value=value,
-            read_only=bool(get(_P_READONLY)) if "Value" in patterns else False,
+            read_only=read_only,
             on=on,
             open=opened,
             password=password,
@@ -1061,6 +1098,9 @@ class Uia:
 
     def set_value(self, live: Live, text: str) -> None:
         self._pattern(live, "Value").SetValue(text, waitTime=0)
+
+    def set_range(self, live: Live, number: float) -> None:
+        self._pattern(live, "RangeValue").SetValue(number, waitTime=0)
 
     def text(self, live: Live, most: int) -> str:
         return self._pattern(live, "Text").DocumentRange.GetText(most)

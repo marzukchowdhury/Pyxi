@@ -147,6 +147,8 @@ interface OverlayState {
   captions: boolean;
   /** After a spoken answer the microphone opens again briefly for a follow-up (Voice settings). */
   keepListening: boolean;
+  /** A hands-free session: the microphone stays open between turns, with no key. */
+  handsFree: boolean;
   /** The note card on screen; `revealed` holds the point numbers written so far. */
   notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number } | null;
   /** The answer card (a pick, or a teammate's result). Not tied to a window: it stays when the page changes. */
@@ -225,6 +227,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   seeing: "",
   captions: true,
   keepListening: false,
+  handsFree: false,
   notes: null,
   answerCard: null,
   places: null,
@@ -576,6 +579,9 @@ brain.on((e: BrainEvent) => {
       break;
     case "driving":
       useOverlay.setState({ driving: e.doing ?? null });
+      break;
+    case "hands_free":
+      useOverlay.setState({ handsFree: e.on });
       break;
     case "request_closed":
       useOverlay.setState((s) => ({ requests: s.requests.filter((r) => r.request_id !== e.request_id) }));
