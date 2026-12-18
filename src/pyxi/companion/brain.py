@@ -62,6 +62,7 @@ from pyxi.companion import (
     answers,
     fastpath,  # one-step commands by a control's name, with no model
     filework,
+    guidemode,  # Pyxi shows and never does, until they say so
     instant,
     listening,  # meeting notes with no bot, and live captions
     numbers,  # "show numbers", then "click 3"
@@ -335,6 +336,7 @@ class Brain:
         from pyxi.companion.stopear import StopEar
 
         self.stop_ear = StopEar(self)  # "stop" heard while she talks or works (nothing starts)
+        self.guide_mode = guidemode.GuideMode(settings.data_dir)
         # Set by the server for the first-run tour (pyxi/onboarding.py): given what was just
         # heard, it answers True when the tour takes those words for itself.
         self.heard_hook: Any = None
@@ -1935,6 +1937,13 @@ class Brain:
             )
             return False
         shown.at = time.monotonic()
+        if self.guide_mode.on:
+            x, y, w, h = item.rect
+            mark = Annotation(kind="point", at=(x + w // 2, y + h // 2), rect=item.rect)
+            await self.hub.emit("annotate", annotations=[mark.model_dump()])
+            self._moved("point")
+            self._speak(f"That's {name[:40]}. Go ahead and click it." if name else "That one. Go ahead and click it.")
+            return True
         pressed = await self._press_numbered(shown.hwnd, item, ask.verb)
         if not pressed:
             self._speak(f"I couldn't press {ask.n}.")
@@ -1985,6 +1994,8 @@ class Brain:
         False when it isn't one, or nothing was pressed: then the model takes it."""
         from pyxi.companion import shortcuts
 
+        if self.guide_mode.on:
+            return False  # guide mode: the model shows the step instead
         value, keys, target = "", None, None
         if (more := shortcuts.again(text)) is not None:
             if last is None or time.monotonic() - last[3] > shortcuts.AGAIN_S:
@@ -4335,6 +4346,8 @@ class Brain:
             return False
         if asks_quiet(text) or only_polite(text) or instant.noise(text) or instant.is_stop(text):
             return False
+        if guidemode.asks(text) is not None:
+            return False
         if listening.command(self, text) is not None:
             return False
         if (
@@ -4645,6 +4658,22 @@ class Brain:
                     # three more rounds were spent on the sheet question before it.
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": line}, "instant": True})
                     self._speak(line)
+                elif not synthetic and (guiding := guidemode.asks(user_text)) is not None:
+                    self.guide_mode.set(guiding)
+                    await self._notify(
+                        "guide_mode",
+                        ok=True,
+                        title="Guide mode on" if guiding else "Guide mode off",
+                        body='I point and teach, and you click. Say "guide mode off" when you want me to do things again.'
+                        if guiding
+                        else "I can click and type for you again.",
+                    )
+                    self._calls.append({"round": 1, "tool": "guide_mode", "arguments": {"on": guiding}, "instant": True})
+                    self._speak(
+                        "Guide mode's on. I'll show you where things are and leave the clicking to you."
+                        if guiding
+                        else "Guide mode's off. I can click for you again."
+                    )
                 elif not synthetic and (heard_cmd := listening.command(self, user_text)) is not None:
                     # "Take notes on this meeting", "caption this", "stop the captions": at
                     # once and with no model call (and no voice into the call).
@@ -4994,6 +5023,7 @@ class Brain:
                 notes=[
                     *([self._whole_page] if getattr(self, "_whole_page", "") else []),
                     *([self._carried] if getattr(self, "_carried", "") else []),
+                    *([guidemode.NOTE] if self.guide_mode.on else []),
                     *state.get("notes", []),
                 ],
                 manner=(
@@ -5910,6 +5940,8 @@ class Brain:
             args = {**extra, **args}
         if (again := self._started_again(name, args)) is not None:
             return again
+        if (shown := self.guide_mode.refuses(name, str(args.get("action") or ""))) is not None:
+            return shown  # guide mode: Pyxi shows, it doesn't click
         if name in ANOTHER_ANSWER:
             # A new answer of another kind: "open it" / "the best one" now means this one, not
             # an earlier shop pick. Live, 2 December: after a diagram of free movie sites, "open
@@ -7036,6 +7068,10 @@ class Brain:
         desk = self._desk()
         if desk is None:
             return False
+        if self.guide_mode.on and ask.verb != "where":
+            if ask.verb == "switch":
+                return False
+            ask = fastpath.Ask("where", ask.what)  # guide mode: shown, not pressed
         self._mark("fast path")
         done = await fastpath.run(desk, ask)
         if done is None:
