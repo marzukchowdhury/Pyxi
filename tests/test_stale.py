@@ -134,3 +134,11 @@ def test_the_history_says_a_card_was_shown():
 
     note = did_note([{"tool": "explain_on_screen", "arguments": {"title": "Interview invitation", "items": []}}])
     assert note == "(did: showed a card: Interview invitation)"
+
+
+async def test_a_card_is_read_aloud_when_they_asked_to_be_told(settings):
+    # Live, 17 December: "tell me what this video is about" got the card, then silence.
+    llm = Scripted([say("It's an OpenAI video about calling an assistant from a car."), card("What this video is about")])
+    brain, _ = make_brain(settings, llm)
+    await brain.turn("Pyxi, can you tell me what do I have on my screen, what this video is about?")
+    assert "It's Monday." in " ".join(brain._said)  # the point's own sentence is said

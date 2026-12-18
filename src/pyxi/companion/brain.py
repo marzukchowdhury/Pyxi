@@ -2339,7 +2339,10 @@ class Brain:
         marks an answer (three sets of earphones under $30), no: the verdict is said and the
         points are there to read. Live, 12 November, a pick with three marked options was 134
         words, most of them the card read out."""
-        return bool(getattr(self, "_long_form", True))
+        # Or when they asked to be told: live, 17 December, "tell me what I have on my
+        # screen, what this video is about" got its card, "I'll explain it on screen", and
+        # then silence, the points never said ("tell me what" was not an explanation).
+        return bool(getattr(self, "_long_form", True) or getattr(self, "_wants_told", False))
 
     def _card_talks(self, items: Any) -> bool:
         """Will a cue card's points be said, so the line before it is cut to its first
@@ -4271,6 +4274,7 @@ class Brain:
             self._user_text = user_text
             self._synthetic = synthetic
             self._turn_verdict, self._user_event = verdict, None
+            self._whole_page = ""  # all of what is in front, when they ask about all of it
             self._attached, self._attached_problem = picture, picture_problem
             if not synthetic:
                 self._guide_fresh = True  # a new request: a guide in it counts from step 1
@@ -4643,6 +4647,7 @@ class Brain:
                 )
                 if image := ctx.model_image(self.settings.screen.model_image_width):
                     self._images = [image]
+                self._whole_page = await self._whole_of(state.get("user_text", ""), ctx)
             self._mark("looked")
             return {}
 
@@ -4708,7 +4713,10 @@ class Brain:
                 + self._screens_note(),
                 jobs=jobs,
                 memories=memories,
-                notes=state.get("notes", []),
+                notes=[
+                    *([self._whole_page] if getattr(self, "_whole_page", "") else []),
+                    *state.get("notes", []),
+                ],
                 manner=(
                     "They told you not to talk. Your words are shown, not spoken: answer in the "
                     "fewest words that do the job (a fact is the fact alone; work is done "
@@ -4827,7 +4835,7 @@ class Brain:
                 if name == "say" and first_round and not early and not head["text"]:
                     # The first sentence goes to the voice as soon as it's written.
                     got = partial_string(raw, "text")
-                    first = first_chunk(got[0]) if got and not got[1] else ""
+                    first = first_chunk(got[0], final=False) if got and not got[1] else ""
                     # (A long one waits until what follows shows what it is: a thought said
                     # before a search is not said at all.)
                     if (
@@ -5023,7 +5031,7 @@ class Brain:
                 and answers.shop_results_page(str(c.arguments.get("value") or ""))
                 and not (card and card.button and card.button.url == c.arguments.get("value"))
                 for c in calls
-            ) and not _JUST_OPEN.match(self._user_text or ""):
+            ) and not _JUST_OPEN.match(request_part(self._user_text or "")):
                 # Opening their shop's search to read its results is a lookup like a web
                 # search: the answer isn't known yet, so a line said beside it is a remark
                 # (one short line, else "On it."), never a thought about what to look for.
@@ -5361,7 +5369,7 @@ class Brain:
                 shop_url
                 and not pick_opened
                 and shop_url not in self._shops_read
-                and not _JUST_OPEN.match(self._user_text or "")
+                and not _JUST_OPEN.match(request_part(self._user_text or ""))
                 and round_no < self.settings.budget.max_tool_rounds
                 and (listing := await answers.read_shop(self, shop_url))
             ):
@@ -5388,8 +5396,8 @@ class Brain:
                     pick_opened
                     or second
                     or (
-                        not _JUST_OPEN.match(self._user_text or "")
-                        and _WANTS_ANSWER.search(self._user_text or "")
+                        not _JUST_OPEN.match(request_part(self._user_text or ""))
+                        and _WANTS_ANSWER.search(request_part(self._user_text or ""))
                     )
                 )
                 and round_no < self.settings.budget.max_tool_rounds
@@ -6678,6 +6686,42 @@ class Brain:
             self._speak(hit.line or "On it.")
         return True
 
+    async def _whole_of(self, user_text: str, ctx: ScreenContext) -> str:
+        """All of what is open in front of them, when they ask to have it summarised,
+        explained, gone through or checked: the page or document the window holds, the parts
+        scrolled out of sight too (screen/pagetext.py). '' otherwise.
+
+        Live, 17 December, twice in a row: "summarize everything ChatGPT wrote me here" and
+        "go through the entire thing" were answered from the lines on screen ("the rest is
+        further down"). The window had the whole chat, 15,777 characters, readable in 0.09 s."""
+        if getattr(self, "_synthetic", False) or not _WHOLE_ASK.search(user_text or ""):
+            return ""
+        if sys.platform != "win32" or not isinstance(self.screen, ScreenReader) or self.screen.paused:
+            return ""
+        window = getattr(ctx, "window", None)
+        hwnd = getattr(window, "hwnd", None)
+        if not hwnd:
+            return ""
+        from pyxi.screen import pagetext
+
+        try:
+            text = await asyncio.wait_for(asyncio.to_thread(pagetext.read, hwnd, window.title), 3)
+        except Exception:
+            return ""
+        text = (text or "").strip()
+        if len(text) < WHOLE_MIN_CHARS:  # no more than the screen shows: nothing to add
+            return ""
+        self._turn_reads.append((safety.SOURCE_LABEL["read_tab"], text))
+        log.info("read all of %r: %d characters", window.title[:60], len(text))
+        return (
+            "ALL OF WHAT IS OPEN IN FRONT OF THEM, read just now from the window itself (every "
+            "part, the ones scrolled out of sight too). Answer from all of it, never only the "
+            "part on screen, and never say the rest is further down. Counted here, for a "
+            f"question about its length: {words_in(text)} words, {len(text)} characters (the page's "
+            "own menus and buttons included; a document's text alone is a little less):\n"
+            + safety.fence("read_tab", text[:WHOLE_MAX_CHARS])
+        )
+
     def _desk(self) -> fastpath.Desk | None:
         """What the fast path may touch: the window a look would read now, its controls and
         the open windows. None unless this is the real screen of this PC (never a pretend
@@ -7797,6 +7841,25 @@ _MULTI_SCREEN_NOTE = (
 
 # Words from a turn they talked over are carried into their next turn only this soon after.
 _CARRY_S = 90.0
+# Asked about all of what is open: summarise it, explain it, go through it, check it.
+_WHOLE_ASK = re.compile(
+    r"(?i)\b(?:summar(?:y|ise|ize|ies)|sum (?:it|this|that) up|tl;?dr|gist|recap|"
+    r"explain|go (?:through|over)|read (?:through|it|this|that|all|everything|the (?:whole|entire))|"
+    r"entire|whole|everything (?:it|he|she|they|gpt|chatgpt) (?:said|says|wrote|gave)|"
+    r"key points|main points|break (?:it|this|that) down|what (?:does|did) (?:it|this|that|he|she|they|\w+) "
+    r"(?:say|write|give|mean)|what is (?:it|this|that) (?:about|saying)|review|proofread|"
+    r"(?:check|look) (?:it|this|that) (?:over|for)|analy[sz]e|critique|feedback on|"
+    # Live sweep, 17 Dec: "how many words is this document?" went to the spreadsheet tool.
+    r"how many (?:words|characters|paragraphs|pages)|word count|how long is (?:it|this|that))\b"
+)
+WHOLE_MIN_CHARS = 600
+
+
+def words_in(text: str) -> int:
+    """Words as a word processor counts them: runs of letters or digits."""
+    return len(re.findall(r"[\w'\u2019-]+", text or ""))
+
+WHOLE_MAX_CHARS = 40_000
 CARD_TOOLS = frozenset({"explain_on_screen", "explain_on_picture", "show_answer", "show_places"})
 # "Don't talk": kept to, for this long or until they say she can talk again. Live, three times
 # in one evening: "Stop, stop. Don't talk. You're still talking too much", "It's done. Just
@@ -8108,6 +8171,31 @@ _SECOND_PART = re.compile(
     r"(?i)\b(?:and|then)\s+(?:then\s+)?(?:look for|look up|search|find|add|click|check|buy|"
     r"order|book|play|sort|filter|type|fill|sign|log|pick|choose|select|scroll|download)\b"
 )
+# "How are you?", "hope you're well", "what's up": small talk said with a request. Live, "how
+# are you? Also open a blank spreadsheet" counted as a question, so the opened sheet was looked
+# at and answered from, three rounds and 15 s, and the line that said it was opening was lost.
+_SMALL_TALK = re.compile(
+    r"(?i)\b(?:hi|hello|hey|yo|good (?:morning|afternoon|evening))\b[,.!]?\s*"
+    r"|\b(?:how (?:are|r) (?:you|u)(?: doing)?|how'?s it going|how is everything|how'?s everything|"
+    r"how have you been|what'?s up|hope you'?re (?:well|good|doing well))"
+    r"(?: (?:today|tonight|this morning|buddy|pyxi))?\s*(?:[.?!,]+\s*|$)"
+)
+
+
+# Pyxi's answer to that small talk: "Doing well, thanks for asking.", "I'm good, thanks!"
+_SMALL_REPLY = re.compile(
+    r"(?i)^\W*(?:(?:i'?m|all|doing|i'?m doing|all's|everything's)\s+(?:really\s+|pretty\s+)?"
+    r"(?:well|good|great|fine)|(?:well|good|great|fine|not bad),?\s+(?:thanks|thank you))\b"
+    r"(?:[^.!?\d]{0,40})[.!?]+\s*$"
+)
+
+
+def request_part(text: str) -> str:
+    """What they asked for, without the small talk around it ('' when it is only small talk)."""
+    rest = _SMALL_TALK.sub(" ", text or "").strip()
+    return re.sub(r"(?i)^(?:also|and|so|now|then)\b,?\s*", "", rest) if rest != (text or "").strip() else rest
+
+
 _WANTS_ANSWER = re.compile(
     r"\b(find|best|which|what|where|who|when|how|show me|tell me|near me|nearby|cheapest|"
     r"compare|reviews?|open now|rating|price|look up|search|check)\b",
@@ -8621,7 +8709,7 @@ def undone_promise(
         for c in did
     ):
         return None
-    if opened and _JUST_OPEN.match(user_text):
+    if opened and _JUST_OPEN.match(request_part(user_text)):
         return None  # opening it was the whole request
     if did and all((c.get("arguments") or {}).get("action") in ("media", "keys") for c in did) and not re.search(
         r"(?i)\b(?:and|then)\b", user_text
@@ -8721,6 +8809,8 @@ _ASKS_LONG = re.compile(
 )
 
 
+# Said beside a job: where its result went, when that is somewhere they can't see.
+_WHERE_PART = re.compile(r"(?i)\b(?:copied|clipboard|paste it|ready to paste|in your downloads|saved (?:it )?(?:to|in))\b")
 # Said beside a job that started: the part of the request that is out of reach.
 _CANT_PART = re.compile(
     r"(?i)\b(?:can'?t|cannot|couldn'?t|won'?t be able to|not able to|unable to|"
@@ -8820,11 +8910,22 @@ def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool) ->
             return "On it.", 1
     elif kind == "action":
         keep = plain[:1] if room > 0 or not spoken.get("all", 0) else []
+        if keep and len(plain) > 1 and _SMALL_REPLY.match(parts[plain[0]]):
+            # "Doing well, thanks for asking. Opening a blank spreadsheet now.": the answer to
+            # "how are you?" is not the job's line. Live, only that was said, twice, and what
+            # was being done went unsaid.
+            keep.append(plain[1])
         # ...and the one part of the request that can't be done, when the line names it: that
         # is not chatter. Live, "the screenshot is the one part I can't take" was cut off a
         # line whose first sentence said the workbook was being built.
         if keep and (cant := next((i for i in plain[1:] if _CANT_PART.search(parts[i])), None)) is not None:
             keep.append(cant)
+        # ...and where the result is, when only that says it ("I've copied it, ready to paste"):
+        # live, "Here's the first paragraph in French." was all that was said, and nothing showed.
+        if keep and not _WHERE_PART.search(parts[keep[0]]) and (
+            where := next((i for i in plain[1:] if i not in keep and _WHERE_PART.search(parts[i])), None)
+        ) is not None:
+            keep.append(where)
     else:
         n = min(of_answer - spoken.get("answer", 0), room)
         if spoken.get("answer", 0) == 0:
