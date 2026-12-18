@@ -60,6 +60,7 @@ from pyxi.agents import AgentProfile, AgentRegistry, Job, JobManager
 from pyxi.companion import (
     addresscheck,
     answers,
+    appnotes,  # what they told Pyxi about one app, brought up only there
     fastpath,  # one-step commands by a control's name, with no model
     filework,
     guidemode,  # Pyxi shows and never does, until they say so
@@ -1876,6 +1877,17 @@ class Brain:
         except Exception:
             log.debug("keys: no window to read", exc_info=True)
             return None
+
+    def _app_notes(self) -> list[str]:
+        """What they told Pyxi about the app in front (companion/appnotes.py), as a note."""
+        if self._ctx is None or self._ctx.excluded:
+            return []
+        try:
+            name, notes = appnotes.notes_for(self.memory, self._ctx.window)
+        except Exception:
+            log.debug("app notes: couldn't read them", exc_info=True)
+            return []
+        return [appnotes.note(name, notes)] if notes else []
 
     # ================================================================== saved workflows
     async def _save_workflow(self, name: str) -> None:
@@ -5077,6 +5089,7 @@ class Brain:
                     *([self._whole_page] if getattr(self, "_whole_page", "") else []),
                     *([self._carried] if getattr(self, "_carried", "") else []),
                     *([guidemode.NOTE] if self.guide_mode.on else []),
+                    *self._app_notes(),
                     *state.get("notes", []),
                 ],
                 manner=(
@@ -6593,8 +6606,12 @@ class Brain:
         if name == "remember":
             from pyxi.memory_guard import SensitiveMemory
 
+            app = str(args.get("app") or "").strip()
+            if app.lower() in ("this app", "this site", "here", "this", "it") and self._ctx is not None:
+                app = self._ctx.window.app  # "remember this for this app"
+            where = appnotes.scope(app) if appnotes.key(app) else "agent:pyxi"
             try:
-                self.memory.remember("agent:pyxi", str(args["key"]), str(args["content"]))
+                self.memory.remember(where, str(args["key"]), str(args["content"]))
             except SensitiveMemory as exc:
                 return f"remember: {exc} Tell them, briefly."
             if not any(c["tool"] == "say" for c in self._calls):
@@ -6622,10 +6639,14 @@ class Brain:
                 else ""
             ) if found or elsewhere else "You don't remember anything about them yet."
         if name == "forget":
-            if args.get("everything"):
-                n = self.memory.forget("agent:pyxi")
+            app = str(args.get("app") or "").strip()
+            if app.lower() in ("this app", "this site", "here", "this", "it") and self._ctx is not None:
+                app = self._ctx.window.app
+            where = appnotes.scope(app) if appnotes.key(app) else "agent:pyxi"
+            if args.get("everything") or (where != "agent:pyxi" and not args.get("key")):
+                n = self.memory.forget(where)  # everything, or every note for that app
             elif args.get("key"):
-                n = self.memory.forget("agent:pyxi", str(args["key"]))
+                n = self.memory.forget(where, str(args["key"]))
             else:
                 return "forget: say which key, or everything=true."
             return f"Forgot {n} memor{'y' if n == 1 else 'ies'}."
