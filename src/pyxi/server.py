@@ -636,7 +636,7 @@ def create_app(
             # Try again on a failure card: the brain runs what that card stands for, once.
             brain._spawn(brain.retry(str(msg["job_id"])))
         elif kind == "ptt_start":
-            brain.begin_listening()
+            brain.begin_listening(hands_free=bool(msg.get("hands_free")))
         elif kind == "look_ahead":
             brain.look_ahead()
         elif kind == "profile_get":
@@ -727,7 +727,11 @@ def create_app(
         elif kind == "account":  # sign in or out, plans, "how much is left?" (pyxi/account.py)
             brain._spawn(brain.account.on_message(msg))
         elif kind == "audio" and msg.get("data"):
-            brain._spawn(brain.hear(base64.b64decode(msg["data"])))
+            brain._spawn(
+                brain.hear(base64.b64decode(msg["data"]), hands_free=bool(msg.get("hands_free")))
+            )
+        elif kind == "hands_free":  # the session's Stop, or two minutes with nothing for Pyxi
+            brain._spawn(brain.hands_free(bool(msg.get("on"))))
         elif kind == "dictating" or (kind == "dictate" and not msg.get("data")):
             # The dictation keys went down, or came up with nothing to type.
             brain.dictating(kind == "dictating" and bool(msg.get("on")), here=bool(msg.get("here")))

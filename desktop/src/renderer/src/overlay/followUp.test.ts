@@ -31,6 +31,16 @@ describe("keep listening", () => {
     expect(listenAgain({ ...ready, connected: false })).toBe(false);
   });
 
+  it("in a hands-free session opens after every turn, still never over anything", () => {
+    const session = { ...ready, handsFree: true, keepListening: false, askedByVoice: false, answeredAloud: false };
+    expect(listenAgain(session)).toBe(true);
+    expect(listenAgain({ ...session, voiceBusy: true })).toBe(false);
+    expect(listenAgain({ ...session, state: "thinking" })).toBe(false);
+    expect(listenAgain({ ...session, micBusy: true })).toBe(false);
+    expect(listenAgain({ ...session, paused: true })).toBe(false);
+    expect(listenAgain({ ...session, connected: false })).toBe(false);
+  });
+
   it("sends only a follow-up with speech in it", () => {
     expect(worthSending(true, 1500)).toBe(true);
     expect(worthSending(false, 6000)).toBe(false);

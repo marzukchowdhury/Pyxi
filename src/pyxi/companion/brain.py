@@ -362,8 +362,16 @@ class Brain:
         message = await self.stop_everything()
         self._speak("Stopped." if "Nothing was running" not in message else "Okay.")
 
-    def begin_listening(self) -> None:
-        """Push-to-talk pressed: capture the screen *now*, while the user starts speaking."""
+    def begin_listening(self, hands_free: bool = False) -> None:
+        """Push-to-talk pressed: capture the screen *now*, while the user starts speaking.
+        ``hands_free``: the microphone of a hands-free session opened by itself, with no key:
+        nothing is stopped or held (most of what it hears is not for Pyxi), the screen is only
+        looked at early."""
+        if hands_free:
+            if self._prefetch is None:
+                self._prefetch = asyncio.create_task(self._capture())
+            self.warm_voice(listening=True)
+            return
         self.interrupt(hold=True)
         self._words_gen = self._speech_gen  # more words are coming: a running turn is talked over
         self._talk_presses = getattr(self, "_talk_presses", 0) + 1
@@ -430,7 +438,9 @@ class Brain:
             log.debug("couldn't gather names for the ears", exc_info=True)
         return names
 
-    async def hear(self, audio: bytes) -> None:
+    async def hear(self, audio: bytes, hands_free: bool = False) -> None:
+        """``hands_free``: heard with no key pressed, in a hands-free session (the app keeps
+        the microphone open): only words for Pyxi start a turn (`_for_pyxi`)."""
         let_go = time.monotonic()  # their last word: the turn's speed is counted from here
         await self.set_state("transcribing")
         try:
@@ -480,10 +490,33 @@ class Brain:
             self._release_hands()
             await self.set_state("idle")
             return
+        if hands_free and (not text.strip() or not self._for_pyxi(text)):
+            # Talk in the room, the TV, a word to someone else: left alone, and nothing said.
+            # The app opens the microphone again once Pyxi is idle.
+            log.info("hands-free: not for Pyxi, left alone (%d words)", len(text.split()))
+            self._prefetch = None
+            self._release_hands()
+            await self.set_state("idle")
+            return
+        if hands_free and _SESSION_ENDS.match(text.strip()):
+            await self.hands_free(False)
+            self._prefetch = None
+            self._release_hands()
+            await self.say_line("Okay. Press the key when you need me.")
+            await self.set_state("idle")
+            return
         if not text.strip():
             self._prefetch = None  # the next question looks at the screen afresh
             self._release_hands()
             await self.say_line("Sorry, I didn't catch that.")
+            await self.set_state("idle")
+            return
+        if _SESSION_STARTS.match(text.strip()):
+            await self.hands_free(True)
+            self._prefetch = None
+            await self.say_line(
+                "I'm listening. Say my name when it's for me, and \"that's all\" when you're done."
+            )
             await self.set_state("idle")
             return
         # The first half of a sentence said in two presses goes in front of the second.
@@ -518,6 +551,27 @@ class Brain:
             self._heard_text = changed
             self._let_go_at = let_go
             await self.turn(changed)
+
+    async def hands_free(self, on: bool) -> None:
+        """Start or end a hands-free session: the app keeps the microphone open between
+        turns (and ends it after two minutes with no words for Pyxi, or on Stop)."""
+        self._hands_free = on
+        log.info("hands-free session %s", "on" if on else "off")
+        await self.hub.emit("hands_free", on=on)
+
+    def _for_pyxi(self, text: str) -> bool:
+        """Heard in a hands-free session: are these words for Pyxi? Its name said, or an
+        answer to a question it just asked, or said within a few seconds of its last words
+        (a follow-up). Anything else is someone else's conversation."""
+        if re.search(r"(?i)\bpyxi\b", text):
+            return True
+        if _SESSION_ENDS.match(text.strip()):
+            return True
+        last = self.history[-1][1] if getattr(self, "history", None) else ""
+        if last.rstrip().endswith("?"):
+            return True
+        quiet_since = getattr(self, "_talking_until", 0.0)  # when its last words ended
+        return bool(quiet_since) and time.monotonic() - quiet_since < FOLLOW_UP_S
 
     async def _set_alarm(self, alarm: alarms.Alarm) -> None:
         """'Set an alarm for 7am': one of Pyxi's routines, set at once, rung by Pyxi itself."""
@@ -4253,6 +4307,27 @@ class Brain:
                 self._operator.cancelled = True
         self._spawn(self.hub.emit("stop_audio"))
 
+    def _steer_hands(self, words: str) -> str:
+        """Said or typed while the mouse and keyboard are at work: the words go into that
+        work (Operator.steer), unless they stop it. Returns the note for this turn's model,
+        so that it does not start other work for words the hands are taking."""
+        op = self._operator
+        words = words.strip()
+        if op is None or getattr(op, "cancelled", False) or not words or _HANDS_OFF.match(words):
+            return ""
+        steer = getattr(op, "steer", None)
+        if steer is None:
+            return ""
+        steer(words)
+        task = str(getattr(op, "_task", "") or "")[:160]
+        return (
+            f"Your hands are at work on the mouse and keyboard ({task!r}) and were given these "
+            "words too. If they are about that work (a correction, \"not that one\", \"go "
+            "back\", \"a bit more\"), the hands take them: say a few words at most (\"Okay.\"), "
+            "and do not start other work or use_computer for them. If they are about "
+            "something else, answer that as usual."
+        )
+
     def _release_hands(self, words: str = "") -> None:
         """Their words are in (or they let go without any): hands that were waiting stop for
         "stop", "no", "wait" and the like, and carry on for anything else."""
@@ -4652,9 +4727,11 @@ class Brain:
             # (a routine, a guide step) had nobody waiting, so they are not timed.
             self._from = None if synthetic else (let_go if let_go and let_go <= started else started)
             self._first_move: tuple[str, float] | None = None
+            steered = ""
             if not synthetic:
                 self._release_hands(user_text)
                 self._stop_tab_work(user_text)
+                steered = self._steer_hands(user_text)
             if verdict is not None:  # shown once the final words agree (_words_hold)
                 self._user_event = {"text": shown or user_text, "turn_id": turn_id}
             else:
@@ -4860,7 +4937,7 @@ class Brain:
                             "user_text": user_text,
                             "turn_id": turn_id,
                             "round": 0,
-                            "notes": cut_off,
+                            "notes": [*cut_off, *([steered] if steered else [])],
                             "needs_more": False,
                             "stop": None,
                         }
@@ -8567,6 +8644,21 @@ def _kept(call: ToolCall, user_text: str) -> dict[str, Any]:
 # The stop word may follow a few polite words ("you can stop now", "okay, please stop"). Live:
 # "You can stop now" was answered "Stopping now" and the mouse carried on, because only a
 # sentence that began with the word counted.
+# A hands-free session ("Pyxi, stay with me"): started, and ended ("that's all").
+# The whole ask, nothing after it: "keep listening to the meeting" is notes, not this.
+_SESSION_STARTS = re.compile(
+    r"(?i)^\W*(?:(?:hey|ok(?:ay)?)\W+)?(?:pyxi\W+)?(?:(?:can you|could you|please|just|now)\W+)*"
+    r"(?:stay with me|keep listening(?: to me)?|(?:go |be )?hands[- ]?free(?: mode)?|"
+    r"listen to me until i say [^.?!]{1,30}|stay listening)"
+    r"(?:\W+(?:please|for a while|pyxi))*\W*$"
+)
+_SESSION_ENDS = re.compile(
+    r"(?i)^\W*(?:(?:ok(?:ay)?|alright|thanks?|thank you|great|cool)\W+)*(?:pyxi\W+)?"
+    r"(?:that'?s all|that is all|that'?ll be all|stop listening|we'?re done|i'?m done|"
+    r"(?:good)?bye)(?:\W+(?:thanks?|thank you|pyxi|for now|bye))*\W*$"
+)
+FOLLOW_UP_S = 8.0  # seconds after Pyxi's last words in which an answer needs no name
+
 _HANDS_OFF = re.compile(
     r"(?i)^\W*(?:(?:hey\s+)?pyxi\W+)?"
     r"(?:(?:ok(?:ay)?|alright|all right|please|just|now|so|yeah|yes|well|you can|you may|you should|"

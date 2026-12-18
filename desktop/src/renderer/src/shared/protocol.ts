@@ -811,6 +811,8 @@ export type BrainEvent =
   | { type: "voice_key"; engine: string; ok: boolean; message: string }
   | { type: "error"; message: string }
   | { type: "notice"; message: string }
+  /** A hands-free session ("Pyxi, stay with me") began or ended: the microphone stays open. */
+  | { type: "hands_free"; on: boolean }
   | { type: "private_apps"; apps: string[]; built_in: string[] }
   | { type: "grants"; grants: Grant[] }
   /** `card`: put the code on Pyxi's own card on screen too (a setup they started is under way). */
@@ -858,7 +860,8 @@ export interface FileAccessState {
 export type ClientMessage =
   /** `picture`: one pasted or dropped into the chat box with the words (a data URL, made small). */
   | { type: "text"; text: string; picture?: { data: string } }
-  | { type: "ptt_start" }
+  /** ``hands_free``: a hands-free session's microphone opened by itself (no key). */
+  | { type: "ptt_start"; hands_free?: boolean }
   | { type: "look_ahead" }
   | { type: "beta_join"; code: string }
   | { type: "beta_leave" }
@@ -891,7 +894,9 @@ export type ClientMessage =
   | { type: "shopping_save"; auto: boolean }
   | { type: "file_access_save"; enabled: boolean; folders: string[] }
   | { type: "ptt_cancel" }
-  | { type: "audio"; data: string; mime: string }
+  /** ``hands_free``: heard with no key pressed, in a hands-free session. */
+  | { type: "audio"; data: string; mime: string; hands_free?: boolean }
+  | { type: "hands_free"; on: boolean }
   | { type: "dictate"; data: string; mime: string; polish?: boolean; here?: boolean }
   | { type: "dictating"; on: boolean; here?: boolean }
   | { type: "dictate_cancel" }

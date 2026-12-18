@@ -7,7 +7,7 @@ import { brain } from "../shared/socket";
 import { Annotations } from "./Annotations";
 import { AnswerCard } from "./AnswerCard";
 import { DictationSign } from "./DictationSign";
-import { FOLLOW_UP_WAIT_MS, listenAgain, worthSending } from "./followUp";
+import { FOLLOW_UP_WAIT_MS, HANDS_FREE_WAIT_MS, listenAgain, worthSending } from "./followUp";
 import { DICTATION_MAX_MS, type DictationView, micBlockedCard, micProblem, OWN_NOTES, tooQuiet } from "./dictationText";
 import { guideClick } from "./guideMarks";
 import { Hearing } from "./Hearing";
@@ -147,7 +147,10 @@ export function Overlay() {
     const open = async () => {
       askedByVoice.current = false; // one follow-up per answer: it is re-armed only by speech
       aloud = false;
-      brain.send({ type: "ptt_start" });
+      // Hands-free ("Pyxi, stay with me"): open for two minutes, and whatever is said goes to
+      // the brain marked so, which starts a turn only on words for Pyxi.
+      const handsFree = useOverlay.getState().handsFree;
+      brain.send(handsFree ? { type: "ptt_start", hands_free: true } : { type: "ptt_start" }); // (a session's own opening holds nothing)
       useOverlay.setState({ listening: true, state: "listening" });
       try {
         await rec.start(
@@ -155,12 +158,19 @@ export function Overlay() {
             useOverlay.setState({ listening: false });
             if (worthSending(rec.spoke, rec.ms)) {
               askedByVoice.current = true;
-              brain.send({ type: "audio", data, mime });
-            } else brain.send({ type: "ptt_cancel" });
+              brain.send(handsFree ? { type: "audio", data, mime, hands_free: true } : { type: "audio", data, mime });
+            } else {
+              brain.send({ type: "ptt_cancel" });
+              if (handsFree && !rec.spoke && useOverlay.getState().handsFree) {
+                // Two minutes and nobody spoke: the session ends, and the brain is told.
+                useOverlay.setState({ handsFree: false });
+                brain.send({ type: "hands_free", on: false });
+              }
+            }
           },
           true,
           60000,
-          FOLLOW_UP_WAIT_MS,
+          handsFree ? HANDS_FREE_WAIT_MS : FOLLOW_UP_WAIT_MS,
         );
       } catch (err) {
         console.warn("keep listening: microphone unavailable", err);
@@ -185,15 +195,23 @@ export function Overlay() {
         micBusy: rec.busy || dictation.current.busy,
         connected: s.connected,
         paused: s.paused,
+        handsFree: s.handsFree,
       });
       if (go) void open();
     };
     const off = useOverlay.subscribe((s, before) => {
+      if (s.handsFree && !before.handsFree) {
+        waited = 0;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(check, 350); // the session began: open once Pyxi has said so
+        return;
+      }
+      if (!s.handsFree && before.handsFree && rec.active) rec.stop(); // ended (Stop, "that's all")
       if (s.state === before.state) return;
       if (s.state === "listening" || s.state === "transcribing") aloud = false; // a new question
       if (s.state === "speaking") aloud = true;
       window.clearTimeout(timer);
-      if (s.state === "idle" && askedByVoice.current && s.keepListening) {
+      if (s.state === "idle" && (s.handsFree || (askedByVoice.current && s.keepListening))) {
         waited = 0;
         timer = window.setTimeout(check, 350); // a moment of quiet first: never on her last word
       }
