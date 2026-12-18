@@ -79,6 +79,7 @@ from pyxi.companion import (
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
     tabwork,  # Pyxi in your browser (the extension)
     toolgroups,  # less everyday tools only when asked about
+    workflows,  # a request saved by a name, run again with new words
 )
 from pyxi.companion.actions import (
     app_target,
@@ -337,6 +338,7 @@ class Brain:
 
         self.stop_ear = StopEar(self)  # "stop" heard while she talks or works (nothing starts)
         self.guide_mode = guidemode.GuideMode(settings.data_dir)
+        self.workflows = workflows.Workflows(settings.data_dir)
         # Set by the server for the first-run tour (pyxi/onboarding.py): given what was just
         # heard, it answers True when the tour takes those words for itself.
         self.heard_hook: Any = None
@@ -1874,6 +1876,34 @@ class Brain:
         except Exception:
             log.debug("keys: no window to read", exc_info=True)
             return None
+
+    # ================================================================== saved workflows
+    async def _save_workflow(self, name: str) -> None:
+        """"Save that as YouTube search": the request before this one, kept under that name,
+        with the words in it that would change from run to run (companion/workflows.py)."""
+        self._calls.append({"round": 1, "tool": "workflows", "arguments": {"save": name}, "instant": True})
+        before = next(
+            (asked for asked, _ in reversed(self.history) if asked and not asked.startswith("(Routine:")),
+            "",
+        )
+        if not before or workflows.save_ask(before) is not None:
+            self._speak("Ask me for it first, then say save that as, and a name.")
+            return
+        slot = ""
+        try:
+            response = await self.llm.complete(
+                system=workflows.SLOT_SYSTEM, messages=[Message.user(before)], max_tokens=600
+            )
+            self.turns.add_spend("workflow", getattr(response.usage, "cost_usd", 0.0) or 0.0)
+            slot = workflows.slot_from(response.text, before)
+        except Exception:
+            log.info("workflow: no changing part picked; kept as it is", exc_info=True)
+        flow = self.workflows.add(name, before, slot)
+        self._speak(
+            f'Saved as {flow.name}. Say "{flow.name} for" and new words to run it again.'
+            if slot
+            else f'Saved as {flow.name}. Say "run {flow.name}" any time.'
+        )
 
     # ================================================================== "show numbers"
     def _numbers_on(self) -> bool:
@@ -4348,6 +4378,13 @@ class Brain:
             return False
         if guidemode.asks(text) is not None:
             return False
+        if (
+            workflows.save_ask(text) is not None
+            or workflows.list_ask(text)
+            or workflows.delete_ask(text) is not None
+            or self.workflows.match(text) is not None
+        ):
+            return False  # the saved request is what runs, so the final words are waited for
         if listening.command(self, text) is not None:
             return False
         if (
@@ -4605,6 +4642,12 @@ class Brain:
                 user_text, cut_off = self._pick_up(user_text, behind)
                 self._user_text = user_text
                 self._wants_told = asks_told(user_text)
+                if (flow := self.workflows.match(user_text)) is not None:
+                    user_text = flow[0].with_words(flow[1])
+                    self._user_text = user_text
+                    self._wants_told = asks_told(user_text)
+                    self.workflows.ran(flow[0])
+                    log.info("workflow %r: %r", flow[0].name, user_text)
             # "Again" means the shortcut of the request just before, and only that one: any
             # other request in between (or a routine) and it means something else.
             last_keys, self._last_keys = getattr(self, "_last_keys", None), None
@@ -4658,6 +4701,16 @@ class Brain:
                     # three more rounds were spent on the sheet question before it.
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": line}, "instant": True})
                     self._speak(line)
+                elif not synthetic and (named := workflows.save_ask(user_text)) is not None:
+                    await self._save_workflow(named)
+                elif not synthetic and workflows.list_ask(user_text):
+                    self._calls.append({"round": 1, "tool": "workflows", "arguments": {}, "instant": True})
+                    self._speak(self.workflows.spoken())
+                elif not synthetic and (gone := workflows.delete_ask(user_text)) is not None:
+                    self._calls.append({"round": 1, "tool": "workflows", "arguments": {"delete": gone}, "instant": True})
+                    self._speak(
+                        f"Deleted the {gone} workflow." if self.workflows.remove(gone) else f"I don't have a workflow called {gone}."
+                    )
                 elif not synthetic and (guiding := guidemode.asks(user_text)) is not None:
                     self.guide_mode.set(guiding)
                     await self._notify(
