@@ -147,9 +147,9 @@
   & button.primary:hover:not(:disabled) { background: var(--fill); transform: translate(-2px, -2px); box-shadow: 3px 3px 0 var(--pop), 3px 3px 0 2px var(--edge); }
   & button.primary:active:not(:disabled) { transform: none; box-shadow: none; }
   & button.primary:disabled { opacity: 0.5; }
-  & button.ghost, & .section-head button, & .job-actions > button:not(.primary), & .folder-add button, & .causal, & .file-actions button {
+  & button.ghost, & .section-head button, & .job-actions > button:not(.primary), & .folder-add button, & .causal, & .file-actions button, & .file-row-actions button:not(.primary) {
     height: 30px; padding: 0 12px; border-radius: 10px; border: 2px solid var(--edge); background: var(--paper); color: var(--ink); font-size: 12.5px; font-weight: 600; white-space: nowrap; transition: transform 0.12s ease, box-shadow 0.12s ease; }
-  & button.ghost:hover:not(:disabled), & .section-head button:hover, & .job-actions > button:not(.primary):hover, & .folder-add button:hover:not(:disabled), & .causal:hover, & .file-actions button:hover {
+  & button.ghost:hover:not(:disabled), & .section-head button:hover, & .job-actions > button:not(.primary):hover, & .folder-add button:hover:not(:disabled), & .causal:hover, & .file-actions button:hover, & .file-row-actions button:not(.primary):hover {
     color: var(--ink); border-color: var(--edge); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--shade); }
   & button.ghost:active:not(:disabled), & .causal:active { transform: none; box-shadow: none; }
   & button.ghost:disabled, & .folder-add button:disabled { opacity: 0.5; }

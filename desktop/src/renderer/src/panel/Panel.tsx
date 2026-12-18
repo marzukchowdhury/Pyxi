@@ -18,14 +18,15 @@ import { Integrations } from "./Integrations";
 import { useMoodChoice } from "../shared/mood";
 import { MOOD_CHOICES, type MoodChoice } from "../shared/moodChoice";
 import { FileAccess } from "./FileAccess";
+import { Files } from "./Files";
 import { KeptModel } from "./KeptModel";
 import { PlanNote } from "./PlanNote";
 import { PriceChecks } from "./PriceChecks";
 import { VoiceStudio } from "./VoiceStudio";
 import { offlineLabel } from "../shared/waking";
 
-export type Tab = "chat" | "team" | "routines" | "palace" | "activity" | "gallery" | "voice" | "integrations" | "settings";
-export const TABS: [Tab, string][] = [["chat", "Chat"], ["team", "Team"], ["routines", "Routines"], ["palace", "Memory"], ["activity", "Activity"], ["gallery", "3D"], ["voice", "Voice"], ["integrations", "Integrations"], ["settings", "Settings"]];
+export type Tab = "chat" | "team" | "files" | "routines" | "palace" | "activity" | "gallery" | "voice" | "integrations" | "settings";
+export const TABS: [Tab, string][] = [["chat", "Chat"], ["team", "Team"], ["files", "Files"], ["routines", "Routines"], ["palace", "Memory"], ["activity", "Activity"], ["gallery", "3D"], ["voice", "Voice"], ["integrations", "Integrations"], ["settings", "Settings"]];
 export const isTab = (id: unknown): id is Tab => TABS.some(([t]) => t === id);
 
 /** An area asked for from inside another one (Settings' "Open Integrations"): turn to it, once. */
@@ -91,6 +92,7 @@ export function Panel() {
       <main className="body">
         {tab === "chat" && <Chat />}
         {tab === "team" && <Team />}
+        {tab === "files" && <Files />}
         {tab === "routines" && <Routines />}
         {tab === "palace" && <Palace />}
         {tab === "activity" && <Activity />}

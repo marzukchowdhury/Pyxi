@@ -11,6 +11,15 @@ export interface DisplayInfo {
   physSize: { width: number; height: number };
 }
 
+export interface MadeFile {
+  path: string;
+  name: string;
+  folder: string;
+  folderName: string;
+  size: number;
+  modified: number;
+}
+
 export interface FileInfo {
   name: string;
   size: number;
@@ -87,6 +96,8 @@ export interface Bridge {
   showInFolder(path: string): void;
   /** Name, size, folder and Windows' own thumbnail of a file Pyxi made (null for any other file). */
   fileInfo(path: string): Promise<FileInfo | null>;
+  /** Every document Pyxi made that is still on the PC, newest first (the Files tab). */
+  madeFiles(): Promise<MadeFile[]>;
   /** Start dragging a file Pyxi made out of the overlay (into an email, a chat, a folder). */
   dragFile(path: string): void;
   /** A quiet Windows notification; clicking it opens the file. */
@@ -315,6 +326,20 @@ function mockBridge(): Bridge {
       const name = parts.pop() || path;
       const folder = parts.join("\\");
       return { name, size: 248_000, folder, folderName: parts[parts.length - 1] || folder, thumb: null, icon: null };
+    },
+    async madeFiles() {
+      // Browser preview: a few made-up files, so the Files tab can be seen.
+      const day = 86_400_000;
+      const now = Date.now();
+      const at = (folder: string, name: string, size: number, ago: number) => ({
+        path: `${folder}\\${name}`, name, folder, folderName: folder.split("\\").pop() || folder, size, modified: now - ago,
+      });
+      return [
+        at("C:\\Users\\Sam\\Documents\\Pyxi", "Interview Prep Brief Northwind.docx", 41_000, 3_600_000),
+        at("C:\\Users\\Sam\\Documents\\Pyxi", "Quarterly sales.xlsx", 18_500, day + 7_200_000),
+        at("C:\\Users\\Sam\\Downloads", "Lease (signed).pdf", 412_000, 3 * day),
+        at("C:\\Users\\Sam\\Documents\\Pyxi", "Team offsite deck.pptx", 2_300_000, 9 * day),
+      ];
     },
     dragFile(path) {
       console.info("drag", path);
