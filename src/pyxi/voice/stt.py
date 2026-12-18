@@ -34,12 +34,17 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from pyxi import cloud
 from pyxi.config import VoiceConfig
 from pyxi.llm import NO_TRAINING
 
 log = logging.getLogger(__name__)
+
+
+async def _done(value: Any) -> Any:
+    return value
 
 
 def decode_audio(data: bytes | str | Path, rate: int = 16000):
@@ -128,6 +133,32 @@ MAX_CLOUD_SECONDS = 80  # a push-to-talk question is far shorter; keeps every re
 # A longer clip gets a little longer: the cloud's time grows with it.
 CLOUD_WAIT_S = 3.5
 CLOUD_WAIT_PER_S = 0.1
+
+# When the PC's own words are sure enough to act on without waiting for the cloud's (Skydive,
+# OpenAI, December 2026, acts about a second after the last word; waiting for the cloud cost
+# 2.7 s on every spoken question, measured on the founder's turns, 18 December).
+# Measured 18 December on 24 spoken commands (three voices, the PC's base.en with Pyxi's hint
+# words, as live; word timings made it 3 to 7 times slower and repeat words, so none): clear
+# sentences scored -0.04 to -0.22 (a name in the hints included); the slip the cloud is there
+# for scored lower ("expert settings" for export, -0.29). Short commands ("zoom in", -0.27 to
+# -0.42) wait, and mostly go their own quick way anyway.
+SURE_MIN_LOGPROB = -0.25  # every stretch's average log probability
+SURE_MAX_NO_SPEECH = 0.4
+SURE_MAX_COMPRESSION = 2.2  # higher: repeated words, a known way Whisper goes wrong
+SURE_MIN_WORDS = 3
+
+
+def sure_enough(segments: list[Any]) -> bool:
+    """Are the PC's words clear enough to act on at once? ``segments`` are faster-whisper's."""
+    words = " ".join(str(getattr(s, "text", "")) for s in segments).split()
+    if len(words) < SURE_MIN_WORDS:
+        return False
+    return all(
+        getattr(s, "avg_logprob", -9) >= SURE_MIN_LOGPROB
+        and getattr(s, "no_speech_prob", 1) <= SURE_MAX_NO_SPEECH
+        and getattr(s, "compression_ratio", 9) <= SURE_MAX_COMPRESSION
+        for s in segments
+    )
 
 
 def _bengali_script(text: str) -> bool:
@@ -475,9 +506,16 @@ class Transcriber:
         if len(samples) > MAX_CLOUD_SECONDS * 16000:
             text, took, spoken = await self.transcribe(audio, language)
             return text, None, took, spoken
-        pc = asyncio.create_task(self._pc_words(samples, language))
+        pc = asyncio.create_task(self._pc_words(samples, language, scored=True))
         cloud_ask = asyncio.create_task(self.ears.transcribe(samples, language, self.hints))
-        mine = await pc
+        mine, sure = await pc
+        if sure and (mine or "").strip():
+            # Clearly heard (sure_enough): these are the words. The cloud isn't waited for
+            # (it took 1.9 to 3.5 s), and isn't asked to finish.
+            cloud_ask.cancel()
+            log.info("acting on the PC's words at once (clearly heard)")
+            return mine, None, time.monotonic() - started, language
+        pc = asyncio.create_task(_done(mine))
         if not (mine or "").strip():  # the PC heard nothing: the cloud's words, as before
             text = await self._settle(cloud_ask, pc, len(samples), started)
             if text is None:
@@ -514,15 +552,20 @@ class Transcriber:
             log.warning("cloud listening failed (%s); listening on this PC", str(exc) or type(exc).__name__)
             return await pc
 
-    async def _pc_words(self, samples, language: str) -> str | None:
-        """The PC's transcript, beside the cloud's: None when the PC can't listen."""
+    async def _pc_words(self, samples, language: str, scored: bool = False) -> Any:
+        """The PC's transcript, beside the cloud's: None when the PC can't listen. With
+        ``scored``, (words, sure): sure when clearly heard (``sure_enough``)."""
         name = self.model_for(language)
+        lang = "en" if name.endswith(".en") else language
         try:
-            text, _ = await self._local(name, samples, "en" if name.endswith(".en") else language)
-            return text
+            if getattr(self._local, "__func__", None) is Transcriber._local:
+                text, _, sure = await self._local_scored(name, samples, lang, scored)
+            else:  # a stand-in for the PC's ears (tests): it can't say how sure it is
+                (text, _), sure = await self._local(name, samples, lang), False
         except Exception:
             log.debug("the PC couldn't listen beside the cloud", exc_info=True)
-            return None
+            return (None, False) if scored else None
+        return (text, sure) if scored else text
 
     async def _get(self, name: str):
         async with self._lock:
@@ -560,11 +603,19 @@ class Transcriber:
 
     async def _local(self, name: str, samples, language: str | None) -> tuple[str, str]:
         """Transcribe on this PC. Returns (text, language spoken)."""
+        text, spoken, _ = await self._local_scored(name, samples, language)
+        return text, spoken
+
+    async def _local_scored(
+        self, name: str, samples, language: str | None, scored: bool = False
+    ) -> tuple[str, str, bool]:
+        """Transcribe on this PC. Returns (text, language spoken, sure); ``sure`` only
+        when ``scored``."""
         for attempt in (1, 2):
             model = await self._get(name)
             self._busy[name] = self._busy.get(name, 0) + 1
 
-            def run(model=model) -> tuple[str, str]:
+            def run(model=model) -> tuple[str, str, bool]:
                 segments, info = model.transcribe(
                     samples,
                     language=language,
@@ -574,8 +625,10 @@ class Transcriber:
                     # came out "Hi Wes", "Open Gmail" came out "OpenGL" and "open G means".
                     hotwords=hotwords(self.hints),
                 )
+                segments = list(segments)
                 text = " ".join(s.text.strip() for s in segments).strip()
-                return text, language or getattr(info, "language", "en") or "en"
+                sure = scored and sure_enough(segments)
+                return text, language or getattr(info, "language", "en") or "en", sure
 
             try:
                 return await asyncio.to_thread(run)

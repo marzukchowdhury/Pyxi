@@ -52,6 +52,7 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -904,17 +905,34 @@ class Operator:
         """Wait until the window has stopped changing (a menu sliding shut, a list filling
         in), not a fixed time: two looks at its pixels a tenth of a second apart that are
         the same, or a second and a bit at most. Without a quick way to see the pixels
-        (tests), the old fixed wait."""
+        (tests), the old fixed wait.
+
+        A part of the window that never stops moving (a photo editor's preview drawing
+        itself again, a video playing, a spinner) is not waited for: once the only parts
+        still changing are ones that changed at every look, after LIVE_AFTER_S, the rest
+        of the window has settled. Measured: in an app with a live preview every step
+        ran to the cap, a second and a bit each, for nothing."""
         if self.glance is None:
             await asyncio.sleep(0.35)
             return
         await asyncio.sleep(0.12)
+        started = time.monotonic()
         last = await self._peek(ctx)
+        always: set[tuple[int, int]] | None = None  # cells that changed at every look so far
         for _ in range(10):
             await asyncio.sleep(0.1)
             now = await self._peek(ctx)
             if last is None or now is None or _same(last, now):
                 return
+            cells = _moving(last, now)
+            always = cells if always is None else always & cells
+            if (
+                time.monotonic() - started >= LIVE_AFTER_S
+                and always
+                and cells <= always
+                and len(always) <= LIVE_MAX_CELLS
+            ):
+                return  # only the ever-changing part is moving
             last = now
 
     def _in_front(self, ctx: ScreenContext) -> str:
@@ -1719,6 +1737,26 @@ def _same(a: Image.Image, b: Image.Image) -> bool:
         return False
     changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 28 else 0)
     return ImageStat.Stat(changed).sum[0] / 255 < 6
+
+
+# The window's small grey look (480 by 270) in cells of 30 pixels: 16 across, 9 down.
+CELL = 30
+LIVE_AFTER_S = 0.35  # a part that has changed at every look this long is a live one
+LIVE_MAX_CELLS = 16 * 9 * 3 // 4  # most of the window moving is not "a part": waited for
+
+
+def _moving(a: Image.Image, b: Image.Image) -> set[tuple[int, int]]:
+    """The cells of the look in which pixels moved (by more than the faint flicker `_same`
+    ignores), as (column, row)."""
+    changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 28 else 0)
+    w, h = changed.size
+    out: set[tuple[int, int]] = set()
+    for row in range(0, h, CELL):
+        for col in range(0, w, CELL):
+            box = changed.crop((col, row, min(col + CELL, w), min(row + CELL, h)))
+            if box.getbbox() is not None:
+                out.add((col // CELL, row // CELL))
+    return out
 
 
 # Buttons and keys that end a task. Counted only when the task itself says the same word.
