@@ -205,7 +205,7 @@ Pyxi controls your mouse and keyboard only after you press **Allow** on its requ
 
 ## This website
 
-The Pyxi website uses no cookies, no analytics and no trackers. It's hosted on Vercel, which keeps standard request logs, and the installer downloads from GitHub.
+The Pyxi website uses no cookies and no advertising or cross-site trackers. To know how many people visit and which pages they read, the public pages use Vercel Web Analytics, which counts page views, the page you came from, and your country, browser and device type. It sets no cookies and stores nothing in your browser: visits on the same day are told apart by a hash of the request that changes every day and can't be turned back into who you are. It doesn't follow you to other sites, and the account, sign-in and welcome pages don't use it. It's hosted on Vercel, which keeps standard request logs, and the installer downloads from GitHub.
 
 **The plan you press on the pricing page.** If you press a plan there, the website remembers which one (and monthly or yearly) in your own browser's storage for up to 30 days. It isn't sent to us. The first time you sign in to Pyxi and your trial starts, your browser stops briefly at a page on this website, which hands that choice to the Pyxi app on your own computer so the app can have it ready when your trial ends. That page is told only how to reach the app on your computer: it doesn't learn who you are, and it sends nothing to a server. The app keeps the choice in a small file on your computer until you have a plan.
 
