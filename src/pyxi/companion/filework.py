@@ -746,6 +746,60 @@ def _no_figures_from_the_web(brain: Brain, task: str) -> str | None:
     )
 
 
+# A figure written as a guess: "~44", "about 50", "roughly 30", "16?", "(... use 16)".
+_HEDGED = re.compile(
+    r"(?i)(?:~\s?|\b(?:approx(?:imately|\.)?|roughly|around|about|estimated|est\.|circa)\s+)"
+    r"\d[\d,.]*+(?!\s*(?:words?|paragraphs?|pages?|lines?|sentences?|slides?|rows?|columns?|"
+    r"points?|pt|px|items?|bullets?|sections?|minutes?|seconds?|cm|in)\b|%)"
+    r"|\d[\d,.]*+\s*\?(?!\S)"
+)
+_TASK_FIGURE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+
+
+def _guessed_figures(brain: Brain, task: str, read_now: str) -> str | None:
+    """A doc or sheet task whose figures were guessed, not read: sent back once a turn.
+
+    The rule underneath every figure fix: a number Ledger writes must be one Pyxi read (or
+    they said). Ledger writes exactly what it is given, so a guess becomes a wrong fact in
+    their file. Two signs of a guess: the task says so itself ("~44", "about 50", "use 16?"),
+    or Pyxi read pages and most of the task's figures are in none of them.
+
+    Live, 19 December: Messi's goals by calendar year. Wikipedia gives them by season, so
+    the task carried "2010 ~44, 2011 ~54 ..." and "2008 club goals 14 (... use 16)", passed
+    the older check (it had figures, just not read ones), and went into their doc."""
+    if not _ADDS_CONTENT.search(task):
+        return None
+    calls = getattr(brain, "_calls", None)
+    if calls is not None and getattr(brain, "_guess_sent_back", None) is calls:
+        return None  # said once this turn: it goes ahead as it is
+    hedged = [m.group(0).strip() for m in _HEDGED.finditer(task)]
+    figures = [
+        f for f in _TASK_FIGURE.findall(task) if len(f.replace(",", "")) > 1 and not re.fullmatch(r"(?:19|20)\d\d", f)
+    ]
+    unread: list[str] = []
+    if read_now and len(figures) >= 8:
+        from pyxi.companion import pages
+
+        known = pages._numbers(read_now) | pages._numbers(str(getattr(brain, "_user_text", "") or ""))
+        unread = [f for f in figures if not pages._numbers(f) <= known]
+        if len(unread) < max(5, len(figures) // 2):
+            unread = []
+    if len(hedged) < 2 and not unread:
+        return None
+    brain._guess_sent_back = calls
+    shown = ", ".join(dict.fromkeys(f.rstrip(",.") for f in hedged or unread))[:160]
+    return (
+        "edit_document: not started. Some figures in this task are guesses, not read: "
+        f"{shown}. Ledger writes exactly what it is given, so a guess becomes a wrong fact in "
+        "their file. Either read_page a page that has these figures in the breakdown they "
+        "asked for (a stats site's own table by year, by season, by country...) and send the "
+        "task again with the figures as that page gives them; or send it with only the figures "
+        "you read, leave the others out (no ~, about or n/a stand-ins), and say plainly in your "
+        "reply which ones are missing and why. Leave totals to Ledger: it adds up a column "
+        "itself. No new line of your own first."
+    )
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name == "convert_files":
         op = str(args.get("operation") or "")
@@ -830,6 +884,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             return "edit_document: say what to change."
         read_now = _read_this_turn(brain, task)
         if not read_now and (note := _no_figures_from_the_web(brain, task)):
+            return note
+        if note := _guessed_figures(brain, task, read_now):
             return note
         if read_now:
             task += read_now

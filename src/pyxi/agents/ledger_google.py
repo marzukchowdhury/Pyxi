@@ -1018,6 +1018,55 @@ def doc_text_style(op: dict[str, Any]) -> dict[str, Any]:
     return style
 
 
+_TOTAL_LABEL = re.compile(r"\s*(?:grand\s+)?(?:totals?|sum|overall|all\s+years|career)\b", re.I)
+_CELL_NUMBER = re.compile(r"\s*([$£€]?)\s*(-?\d[\d,]*(?:\.\d+)?)\s*(%?)\s*")
+_BLANK_CELL = {"", "-", "\u2013", "\u2014"}
+_NOT_ADDED = re.compile(
+    r"(?i)\b(?:years?|season|date|rank(?:ing)?|no\.?|#|age|id|code|zip|phone|avg|average|mean|rate|ratio|per|%|percent(?:age)?|price|score|rating)\b"
+)
+
+
+def filled_totals(rows: list[list[str]]) -> list[list[str]]:
+    """A table's rows with the blank cells of its total row added up.
+
+    A last row labelled Total (Sum, Career, ...) whose cell is blank under a column of numbers
+    gets that column's sum; a column with any words in it ("n/a", "unknown") is left alone,
+    since its sum isn't known. Live, 19 December: a table of goals by year in a Google Doc had
+    a Total row with every goal column blank."""
+    if len(rows) < 4 or not rows[-1] or not _TOTAL_LABEL.match(str(rows[-1][0])):
+        return rows
+    out = [list(r) for r in rows]
+    total = out[-1]
+    width = max(len(r) for r in out)
+    total += [""] * (width - len(total))
+    for c in range(1, width):
+        if str(total[c]).strip() not in _BLANK_CELL:
+            continue
+        nums, signs, commas, decimals, ok = [], set(), False, 0, True
+        for r in out[1:-1]:
+            v = str(r[c]).strip() if c < len(r) else ""
+            if v in _BLANK_CELL:
+                continue
+            m = _CELL_NUMBER.fullmatch(v)
+            if not m or m.group(3):  # words, or a percentage (they don't add up)
+                ok = False
+                break
+            signs.add(m.group(1))
+            commas = commas or "," in m.group(2)
+            if "." in m.group(2):
+                decimals = max(decimals, len(m.group(2).split(".")[1]))
+            nums.append(float(m.group(2).replace(",", "")))
+        if not ok or len(nums) < 2 or len(signs) > 1:
+            continue
+        head = str(out[0][c]) if c < len(out[0]) else ""
+        if _NOT_ADDED.search(head) or all(n.is_integer() and 1800 <= n <= 2200 for n in nums):
+            continue  # years, ranks, ages: numbers, but not ones to add up
+        s = round(sum(nums), decimals)
+        text = f"{s:,.{decimals}f}" if commas else f"{s:.{decimals}f}"
+        total[c] = signs.pop() + text
+    return out
+
+
 def _para_text(paragraph: dict[str, Any]) -> str:
     return "".join(e.get("textRun", {}).get("content", "") for e in paragraph.get("elements", []))
 
@@ -1028,8 +1077,84 @@ def _cell_text(cell: dict[str, Any]) -> str:
     ).strip()
 
 
+_LOOK_ALL = ("bold", "italic", "underline", "fontSize", "weightedFontFamily", "foregroundColor")
+_LOOK_BODY = ("fontSize", "weightedFontFamily", "foregroundColor")
+
+
+def _run_look(paragraph: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    """The text style a paragraph's words are set in: its first run with words, those keys only."""
+    for e in paragraph.get("elements", []):
+        run = e.get("textRun") or {}
+        if run.get("content", "").strip():
+            got = run.get("textStyle") or {}
+            return {k: got[k] for k in keys if k in got}
+    return {}
+
+
 class DocExtras:
     """Mixed into ``ledger.GoogleDoc``."""
+
+    # ---------------------------------------------------------------- the doc's own look
+    def doc_look(self, style: str) -> dict[str, Any]:
+        """How the doc already sets text of this kind, for new text to match: the look its
+        other headings have (bold, blue, Times New Roman...) for a heading, its body's font,
+        size and colour for a paragraph or a table. Empty when the doc sets none of its own
+        (the named style's look is then the doc's look already).
+
+        Live, 19 December: every heading of an essay had been made bold, blue and Times New
+        Roman; a heading and a table added later came out in the plain defaults."""
+        import json
+
+        paras = [
+            b["paragraph"]
+            for b in self.doc.get("body", {}).get("content", [])
+            if "paragraph" in b and _para_text(b["paragraph"]).strip()
+        ]
+
+        def named(p: dict[str, Any]) -> str:
+            return p.get("paragraphStyle", {}).get("namedStyleType", "") or "NORMAL_TEXT"
+
+        if style.startswith("HEADING") or style in ("TITLE", "SUBTITLE"):
+            same = [p for p in paras if named(p) == style] or [
+                p for p in paras if named(p).startswith("HEADING")
+            ]
+            keys = _LOOK_ALL
+        else:
+            same = [p for p in paras if named(p) == "NORMAL_TEXT"]
+            keys = _LOOK_BODY
+        looks = [json.dumps(look, sort_keys=True) for p in same if (look := _run_look(p, keys))]
+        if not looks:
+            return {}
+        best = max(set(looks), key=looks.count)
+        # The doc's way only when it is the way: most of that kind of text is set like it.
+        return json.loads(best) if looks.count(best) * 2 > len(same) else {}
+
+    async def _table_look(self, table: dict[str, Any], look: dict[str, Any]) -> None:
+        """Set every filled cell of a table (as it is now, found by where it starts) in a look."""
+        at = int(table.get("startIndex", -1))
+        now = next((t for t in self._tables() if int(t.get("startIndex", -2)) == at), None)
+        if now is None:
+            return
+        reqs = []
+        for row in now["table"].get("tableRows", []):
+            for cell in row.get("tableCells", []):
+                if not cell.get("content"):
+                    continue
+                start, end = self._span(cell)
+                if end > start:
+                    reqs.append(self.look_request(look, start, end))
+        if reqs:
+            await self._send(*reqs)
+
+    @staticmethod
+    def look_request(look: dict[str, Any], start: int, end: int) -> dict[str, Any]:
+        return {
+            "updateTextStyle": {
+                "range": {"startIndex": start, "endIndex": end},
+                "textStyle": look,
+                "fields": ",".join(look),
+            }
+        }
 
     # ---------------------------------------------------------------- where
     def _tables(self) -> list[dict[str, Any]]:
@@ -2206,7 +2331,7 @@ class GoogleSlides:
 
     async def x_add_table(self, op: dict[str, Any]) -> str:
         slide = self._slide(op)
-        rows = [[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)]
+        rows = filled_totals([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)])
         n_rows = len(rows) or int(op.get("n_rows") or 0)
         n_cols = max((len(r) for r in rows), default=0) or int(op.get("n_cols") or 0)
         if not (1 <= n_rows <= 25 and 1 <= n_cols <= 20):

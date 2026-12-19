@@ -39,7 +39,7 @@ from pyxi.agents.ledger_common import (
     top_left,
 )
 from pyxi.agents.ledger_common import rgb as _rgb
-from pyxi.agents.ledger_google import DocExtras, GoogleSlides, SheetExtras
+from pyxi.agents.ledger_google import DocExtras, GoogleSlides, SheetExtras, filled_totals
 from pyxi.agents.ledger_live import Unreachable
 from pyxi.agents.ledger_live import menus as _live_menus
 from pyxi.agents.ledger_office import DeckExtras, WordExtras, WorkbookExtras
@@ -1175,7 +1175,7 @@ class WordDoc(WordExtras):
         return f"Added {len(items)} {'numbered items' if numbered else 'bullets'}"
 
     def op_add_table(self, op: dict[str, Any]) -> str:
-        rows = [list(r) for r in op.get("rows") or [] if isinstance(r, list | tuple)]
+        rows = filled_totals([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list | tuple)])
         if not rows and op.get("n_rows") and op.get("n_cols"):
             rows = [[""] * min(int(op["n_cols"]), 20) for _ in range(min(int(op["n_rows"]), 50))]
         if not rows:
@@ -2782,6 +2782,8 @@ class GoogleDoc(DocExtras):
         )
         if bullets:
             reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": bullets}})
+        if end > start and (look := self.doc_look(style or "NORMAL_TEXT")):
+            reqs.append(self.look_request(look, start, end))  # set like the doc's own
         await self.google.docs_batch(self.id, reqs)
         await self._reread()  # indexes moved
 
@@ -2838,7 +2840,7 @@ class GoogleDoc(DocExtras):
                 raise LedgerError(f"'{find[:40]}' isn't in the doc.")
             return f"Replaced '{find[:40]}' {n} times"
         if name == "add_table":
-            rows = [[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)]
+            rows = filled_totals([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)])
             n_rows = len(rows) or int(op.get("n_rows") or 0)
             n_cols = max((len(r) for r in rows), default=0) or int(op.get("n_cols") or 0)
             if not (1 <= n_rows <= 50 and 1 <= n_cols <= 20):
@@ -2855,6 +2857,7 @@ class GoogleDoc(DocExtras):
             )
             await self.load()
             if rows:
+                look = self.doc_look("NORMAL_TEXT")
                 tables = [b for b in self.doc.get("body", {}).get("content", []) if "table" in b]
                 if op.get("after") is not None:
                     at = self._at(op)
@@ -2876,6 +2879,9 @@ class GoogleDoc(DocExtras):
                 if reqs:
                     await self.google.docs_batch(self.id, reqs)
                     await self._reread()
+                if look and reqs:
+                    # The table's words in the doc's body font, like the paragraphs around it.
+                    await self._table_look(table, look)
             return f"Added a {n_rows} x {n_cols} table"
         if name in ("set_style", "delete_paragraph", "align"):
             i = op.get("i", op.get("paragraph"))
