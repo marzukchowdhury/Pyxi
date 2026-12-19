@@ -1033,17 +1033,23 @@ def filled_totals(rows: list[list[str]]) -> list[list[str]]:
     gets that column's sum; a column with any words in it ("n/a", "unknown") is left alone,
     since its sum isn't known. Live, 19 December: a table of goals by year in a Google Doc had
     a Total row with every goal column blank."""
-    if len(rows) < 4 or not rows[-1] or not _TOTAL_LABEL.match(str(rows[-1][0])):
+    # The total row: the last row labelled so, with at least two rows above it (an Average
+    # or Per game row may come after it).
+    at = next(
+        (i for i in range(len(rows) - 1, 2, -1) if rows[i] and _TOTAL_LABEL.match(str(rows[i][0]))),
+        None,
+    )
+    if at is None:
         return rows
     out = [list(r) for r in rows]
-    total = out[-1]
+    total = out[at]
     width = max(len(r) for r in out)
     total += [""] * (width - len(total))
     for c in range(1, width):
         if str(total[c]).strip() not in _BLANK_CELL:
             continue
         nums, signs, commas, decimals, ok = [], set(), False, 0, True
-        for r in out[1:-1]:
+        for r in out[1:at]:
             v = str(r[c]).strip() if c < len(r) else ""
             if v in _BLANK_CELL:
                 continue
@@ -1067,6 +1073,117 @@ def filled_totals(rows: list[list[str]]) -> list[list[str]]:
     return out
 
 
+_REF = re.compile(r"\$?([A-Z]{1,2})\$?(\d{1,3})")
+_RANGE_FN = re.compile(
+    r"(SUM|AVERAGE|AVG|MIN|MAX|COUNT)\(\s*\$?([A-Z]{1,2}\$?\d{1,3})\s*:\s*\$?([A-Z]{1,2}\$?\d{1,3})\s*\)", re.I
+)
+
+
+def _col_no(letters: str) -> int:
+    n = 0
+    for ch in letters.upper():
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _arith(expr: str) -> float:
+    """+ - * / and brackets over plain numbers, nothing else."""
+    import ast
+    import operator
+
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+    def ev(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            return ops[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+            v = ev(node.operand)
+            return -v if isinstance(node.op, ast.USub) else v
+        raise ValueError("not arithmetic")
+
+    if not re.fullmatch(r"[\d.+\-*/() eE]+", expr):
+        raise ValueError("not arithmetic")
+    return ev(ast.parse(expr, mode="eval"))
+
+
+def computed_cells(rows: list[list[str]]) -> list[list[str]]:
+    """A table's formulas worked out into numbers: a doc or slide table can't calculate.
+
+    Live, 19 December: a Google Doc table of goals by year showed "=B2+C2" in every Total
+    cell and "=SUM(B2:B20)" in its Total row, as text. Cells are named like a spreadsheet's
+    (A1 is the top left). A formula that can't be worked out is left blank, never shown as
+    a formula, and a blank total row is then added up (filled_totals)."""
+    if not any(str(c).lstrip().startswith("=") for r in rows for c in r):
+        return rows
+    out = [[str(c) for c in r] for r in rows]
+
+    def value(r: int, c: int, seen: frozenset[tuple[int, int]]) -> float | None:
+        if not (0 <= r < len(out) and 0 <= c < len(out[r])) or (r, c) in seen:
+            return None
+        v = out[r][c].strip()
+        if v.startswith("="):
+            got = formula(v[1:], seen | {(r, c)})
+            return got
+        m = _CELL_NUMBER.fullmatch(v)
+        return float(m.group(2).replace(",", "")) if m and not m.group(3) else None
+
+    def formula(f: str, seen: frozenset[tuple[int, int]]) -> float | None:
+        def fn(m: re.Match[str]) -> str:
+            a, b = _REF.fullmatch(m.group(2).replace("$", "")), _REF.fullmatch(m.group(3).replace("$", ""))
+            assert a and b
+            r1, r2 = sorted((int(a.group(2)) - 1, int(b.group(2)) - 1))
+            c1, c2 = sorted((_col_no(a.group(1)) - 1, _col_no(b.group(1)) - 1))
+            nums = [
+                x
+                for r in range(r1, r2 + 1)
+                for c in range(c1, c2 + 1)
+                if (x := value(r, c, seen)) is not None
+            ]
+            name = m.group(1).upper()
+            if name == "COUNT":
+                return str(len(nums))
+            if not nums:
+                return "0" if name == "SUM" else "x"
+            got = {"SUM": sum, "MIN": min, "MAX": max}.get(name)
+            return repr(got(nums) if got else sum(nums) / len(nums))
+
+        def ref(m: re.Match[str]) -> str:
+            x = value(int(m.group(2)) - 1, _col_no(m.group(1)) - 1, seen)
+            return "x" if x is None else repr(x)
+
+        try:
+            return _arith(_REF.sub(ref, _RANGE_FN.sub(fn, f.upper())))
+        except (ValueError, SyntaxError, ZeroDivisionError, TypeError):
+            return None
+
+    done = [list(r) for r in out]
+    for r, row in enumerate(out):
+        for c, cell in enumerate(row):
+            if cell.strip().startswith("="):
+                got = value(r, c, frozenset())
+                if got is None:
+                    done[r][c] = ""
+                else:
+                    places = 0 if got.is_integer() else 2
+                    done[r][c] = f"{got:.{places}f}"
+    return done
+
+
+def table_values(rows: list[list[str]]) -> list[list[str]]:
+    """What a doc or slide table shows: the figures they asked for that were read filled in
+    (agents/source_fill.py), formulas worked out, a blank total row added up."""
+    from pyxi.agents.source_fill import from_sources, without_empty
+
+    # Formulas worked out first, on the columns they were written for (=SUM(F2:F20) means
+    # that F), then the read figures filled in and the empty columns taken out, then a total
+    # row's blank cells added up (a total over a column just filled is added up again).
+    return filled_totals(without_empty(from_sources(computed_cells(rows))))
+
+
 def _para_text(paragraph: dict[str, Any]) -> str:
     return "".join(e.get("textRun", {}).get("content", "") for e in paragraph.get("elements", []))
 
@@ -1078,7 +1195,6 @@ def _cell_text(cell: dict[str, Any]) -> str:
 
 
 _LOOK_ALL = ("bold", "italic", "underline", "fontSize", "weightedFontFamily", "foregroundColor")
-_LOOK_BODY = ("fontSize", "weightedFontFamily", "foregroundColor")
 
 
 def _run_look(paragraph: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
@@ -1095,14 +1211,17 @@ class DocExtras:
     """Mixed into ``ledger.GoogleDoc``."""
 
     # ---------------------------------------------------------------- the doc's own look
-    def doc_look(self, style: str) -> dict[str, Any]:
+    def doc_look(self, style: str) -> dict[str, Any] | None:
         """How the doc already sets text of this kind, for new text to match: the look its
         other headings have (bold, blue, Times New Roman...) for a heading, its body's font,
-        size and colour for a paragraph or a table. Empty when the doc sets none of its own
-        (the named style's look is then the doc's look already).
+        size and colour for a paragraph or a table. None when the doc sets no look of its own
+        anywhere (the named styles are its look, and new text gets them by itself).
 
-        Live, 19 December: every heading of an essay had been made bold, blue and Times New
-        Roman; a heading and a table added later came out in the plain defaults."""
+        Every field is set, the ones the doc leaves alone back to the named style's: new text
+        otherwise carries the look of the words it was typed beside. Live, 19 December: a
+        table typed under a big blue heading came out big and blue, though only the font was
+        asked of it; and before that a new heading came out plain in an essay whose headings
+        were all bold, blue and Times New Roman."""
         import json
 
         paras = [
@@ -1110,6 +1229,8 @@ class DocExtras:
             for b in self.doc.get("body", {}).get("content", [])
             if "paragraph" in b and _para_text(b["paragraph"]).strip()
         ]
+        if not any(_run_look(p, _LOOK_ALL) for p in paras):
+            return None
 
         def named(p: dict[str, Any]) -> str:
             return p.get("paragraphStyle", {}).get("namedStyleType", "") or "NORMAL_TEXT"
@@ -1118,11 +1239,23 @@ class DocExtras:
             same = [p for p in paras if named(p) == style] or [
                 p for p in paras if named(p).startswith("HEADING")
             ]
-            keys = _LOOK_ALL
+            if not same:
+                # Headings typed as normal text and set apart by their look (live, 19
+                # December: an essay's section names were plain lines made bold and blue):
+                # short lines with no full stop, set unlike the body's most common look.
+                body = [json.dumps(_run_look(p, _LOOK_ALL), sort_keys=True) for p in paras if named(p) == "NORMAL_TEXT"]
+                usual = max(set(body), key=body.count) if body else ""
+                same = [
+                    p
+                    for p in paras
+                    if named(p) == "NORMAL_TEXT"
+                    and len(t := _para_text(p).strip()) <= 80
+                    and not t.endswith((".", ":", ";", ","))
+                    and json.dumps(_run_look(p, _LOOK_ALL), sort_keys=True) != usual
+                ]
         else:
             same = [p for p in paras if named(p) == "NORMAL_TEXT"]
-            keys = _LOOK_BODY
-        looks = [json.dumps(look, sort_keys=True) for p in same if (look := _run_look(p, keys))]
+        looks = [json.dumps(_run_look(p, _LOOK_ALL), sort_keys=True) for p in same]
         if not looks:
             return {}
         best = max(set(looks), key=looks.count)
@@ -1152,7 +1285,7 @@ class DocExtras:
             "updateTextStyle": {
                 "range": {"startIndex": start, "endIndex": end},
                 "textStyle": look,
-                "fields": ",".join(look),
+                "fields": ",".join(_LOOK_ALL),  # the rest back to the named style's
             }
         }
 
@@ -1318,6 +1451,26 @@ class DocExtras:
                 * need
             )
             table = self._table(op)
+        # The table as it will be, checked as a new one is (table_values): formulas worked
+        # out (a doc's table can't calculate), the read figures filled in and columns named
+        # for what they hold, a blank total added up. Nothing moves here; a column of figures
+        # with none in it is taken out after. Live, 19 December: an empty table filled a cell
+        # at a time kept two columns of nothing and a total row of zeros.
+        from pyxi.agents.source_fill import LEFT_OUT, empty_columns, from_sources
+
+        was = [[_cell_text(c) for c in r.get("tableCells", [])] for r in table["table"].get("tableRows", [])]
+        grid = [list(r) for r in was]
+        for (r, c), text in cells.items():
+            if r - 1 < len(grid) and c - 1 < len(grid[r - 1]):
+                grid[r - 1][c - 1] = str(text)
+        whole = filled_totals(from_sources(computed_cells(grid), reshape=False))
+        for r, row in enumerate(whole, 1):
+            for c, text in enumerate(row, 1):
+                if (r, c) in cells or (r - 1 < len(was) and c - 1 < len(was[r - 1]) and was[r - 1][c - 1] != text):
+                    cells[(r, c)] = text
+        gone = empty_columns(whole) if len(whole) > 2 else []
+        if gone and (said := LEFT_OUT.get()) is not None:
+            said += [str(whole[0][j]) for j in gone if str(whole[0][j]) not in said]
         spans = sorted(
             ((self._span(self._cell(table, r, c)), text) for (r, c), text in cells.items()),
             reverse=True,  # last cell first: typing in an earlier cell moves every later index
@@ -1332,6 +1485,14 @@ class DocExtras:
                 reqs.append({"insertText": {"location": {"index": start}, "text": text}})
         if reqs:
             await self._send(*reqs)
+        if gone:
+            table = self._table(op)
+            await self._send(
+                *[
+                    {"deleteTableColumn": {"tableCellLocation": self._loc(table, 1, j + 1)}}
+                    for j in sorted(gone, reverse=True)
+                ]
+            )
         return f"Filled {_plural(len(cells), 'cell')} in the table"
 
     async def x_add_table_row(self, op: dict[str, Any]) -> str:
@@ -2331,7 +2492,7 @@ class GoogleSlides:
 
     async def x_add_table(self, op: dict[str, Any]) -> str:
         slide = self._slide(op)
-        rows = filled_totals([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)])
+        rows = table_values([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)])
         n_rows = len(rows) or int(op.get("n_rows") or 0)
         n_cols = max((len(r) for r in rows), default=0) or int(op.get("n_cols") or 0)
         if not (1 <= n_rows <= 25 and 1 <= n_cols <= 20):

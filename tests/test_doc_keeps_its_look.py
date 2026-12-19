@@ -1,7 +1,7 @@
 """A table added to a doc adds up its own total row and takes the doc's look; a task's guessed
 figures go back to be read (agents/ledger_google.py, agents/ledger.py, companion/filework.py).
 
-Live, 19 December: Messi's goals by calendar year added to an essay whose headings were bold,
+Live, 19 December: a footballer's goals by calendar year added to an essay whose headings were bold,
 blue and Times New Roman. The task carried "~44" style guesses, the Total row was blank, and
 the new heading and table came out in the plain defaults.
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from pyxi.agents.ledger_google import filled_totals
+from pyxi.agents.ledger_google import _LOOK_ALL, computed_cells, filled_totals, table_values
 from pyxi.companion import filework, pages
 
 # ------------------------------------------------------------------ totals
@@ -135,10 +135,11 @@ async def test_a_new_heading_looks_like_the_doc_headings():
     await d.apply({"op": "add_heading", "text": "Year-by-Year Statistics", "level": 2})
     looks = [r["updateTextStyle"] for r in g.sent[-1] if "updateTextStyle" in r]
     assert looks and looks[0]["textStyle"] == HEAD
-    assert set(looks[0]["fields"].split(",")) == set(HEAD)
+    assert set(looks[0]["fields"].split(",")) == set(_LOOK_ALL)  # the rest back to the named style
     await d.apply({"op": "add_paragraph", "text": "The figures by year."})
     looks = [r["updateTextStyle"] for r in g.sent[-1] if "updateTextStyle" in r]
     assert looks and looks[0]["textStyle"] == BODY  # the body's font, not the heading's bold
+    assert "bold" in looks[0]["fields"]  # and the heading's bold, typed beside, is taken off
 
 
 async def test_a_new_table_is_set_in_the_body_font():
@@ -168,7 +169,7 @@ async def test_a_plain_doc_gets_nothing_extra():
 
 # ------------------------------------------------------------------ guessed figures
 
-MESSI = (
+KADE = (
     "Add a table of goals by year. Club goals: 2008 16, 2009 38, 2010 ~44, 2011 ~54, 2012 ~64, "
     "2013 ~50. International goals: 2008 2, 2009 3."
 )
@@ -176,9 +177,9 @@ MESSI = (
 
 def test_guessed_figures_go_back_once():
     brain: Any = SimpleNamespace(_calls=[])
-    note = filework._guessed_figures(brain, MESSI, "")
+    note = filework._guessed_figures(brain, KADE, "")
     assert note and "~44" in note and "read_page" in note and "missing" in note
-    assert filework._guessed_figures(brain, MESSI, "") is None  # once a turn
+    assert filework._guessed_figures(brain, KADE, "") is None  # once a turn
 
 
 def test_figures_none_of_the_reads_hold_go_back():
@@ -203,5 +204,122 @@ async def test_the_guard_runs_before_ledger_starts():
     started: list[Any] = []
     brain: Any = SimpleNamespace(_calls=[], jobs=SimpleNamespace(start=lambda *a, **k: started.append(a)))
     pages.reads(brain)
-    out = await filework.handle(brain, "edit_document", {"google": ["this doc"], "task": MESSI})
+    out = await filework.handle(brain, "edit_document", {"google": ["this doc"], "task": KADE})
     assert out and "guesses" in out and not started
+
+
+# ------------------------------------------------------------------ formulas in a doc table
+
+
+def test_formulas_in_a_doc_table_become_numbers():
+    rows = [
+        ["Year", "Club", "Intl", "Total", "Assists"],
+        ["2008", "16", "2", "=B2+C2", "4"],
+        ["2009", "38", "3", "=B3+C3", "5"],
+        ["Total", "=SUM(B2:B3)", "=SUM(C2:C3)", "=SUM(D2:D3)", ""],
+        ["Average", "=AVERAGE(B2:B3)", "=B2/0", "=$D$2*2", "=MAX(E2:E3)"],
+    ]
+    out = table_values(rows)
+    assert out[1][3] == "18" and out[2][3] == "41"
+    assert out[3] == ["Total", "54", "5", "59", "9"]  # the blank one added up too
+    assert out[4] == ["Average", "27", "", "36", "5"]  # what can't be worked out is blank
+    assert not any(c.startswith("=") for r in out for c in r)
+
+
+def test_a_table_without_formulas_is_untouched():
+    rows = [["A", "B"], ["x", "1"]]
+    assert computed_cells(rows) is rows
+
+
+def test_a_formula_loop_is_left_blank():
+    assert computed_cells([["a", "b"], ["=B2", "=A2"]])[1] == ["", ""]
+
+
+async def test_set_table_cells_works_out_formulas():
+    from pyxi.agents.ledger import GoogleDoc
+
+    g = Google(styled_doc())
+    d = GoogleDoc(g, "doc1")
+    await d.load()
+    await d.apply({"op": "add_table", "rows": [["Year", "Goals"], ["2009", "38"]]})
+    await d.apply({"op": "set_table_cells", "start": "B2", "rows": [["=10+5"]]})
+    typed = [r["insertText"]["text"] for b in g.sent[-2:] for r in b if "insertText" in r]
+    assert "15" in typed and not any(t.startswith("=") for t in typed)
+
+
+# ------------------------------------------------------------------ giving up after one search
+
+
+def test_a_task_giving_up_on_asked_figures_goes_back_to_search():
+    """Sent back to search only when nothing was searched: after a search, a second search for
+    the missing figures has been made already, and sent back again the model ended the turn on
+    "Okay." with no table (live, 19 December)."""
+    task = "Add a table of goals by year: 2008 16, 2009 38, 2010 47. Club assists: leave the cells as Not sourced."
+    brain: Any = SimpleNamespace(_calls=[])
+    note = filework._guessed_figures(brain, task, "")
+    assert note and "web_search" in note and "never a column" in note
+    assert filework._guessed_figures(brain, task, "") is None  # once: then it goes ahead
+    looked: Any = SimpleNamespace(_calls=[{"tool": "web_search", "arguments": {}}])
+    assert filework._guessed_figures(looked, task, "") is None
+
+
+def test_a_season_called_a_year_goes_back():
+    task = (
+        "Add a table: 2008 club goals 16 (2007-08 season; calendar-year approximation), "
+        "2009 38, 2010 47, 2011 53. 2022: club 11 (2021-22 season; calendar approximation)."
+    )
+    note = filework._guessed_figures(SimpleNamespace(_calls=[]), task, "")
+    assert note and "approximation" in note and "season" in note
+
+
+async def test_headings_typed_as_normal_text_are_matched_by_their_look():
+    # Live: an essay's section names were plain lines, made bold and blue by hand.
+    from pyxi.agents.ledger import GoogleDoc
+
+    doc = styled_doc()
+    for b in doc["body"]["content"][1:]:
+        b["paragraph"]["paragraphStyle"]["namedStyleType"] = "NORMAL_TEXT"
+    end = doc["body"]["content"][-1]["endIndex"]
+    doc["body"]["content"].append(para(end, "He won the World Cup in 2022.", "NORMAL_TEXT", BODY))
+    g = Google(doc)
+    d = GoogleDoc(g, "doc1")
+    await d.load()
+    await d.apply({"op": "add_heading", "text": "Year by year", "level": 2})
+    looks = [r["updateTextStyle"] for r in g.sent[-1] if "updateTextStyle" in r]
+    assert looks and looks[0]["textStyle"] == HEAD
+
+
+async def test_figures_wikipedia_lacks_are_read_from_a_results_table(monkeypatch):
+    # Live: assists by season were asked; Wikipedia's tables have none; a results page had them.
+    from pyxi.companion import wikifacts
+
+    async def wiki(query: str) -> str:
+        return "Season | Club | Apps | Goals\n2008-09 | Example FC | 51 | 38"
+
+    monkeypatch.setattr(wikifacts, "figures", wiki)
+    stats = "<html><main><table><tr><th>Season</th><th>Goals</th><th>Assists</th></tr>" + "".join(
+        f"<tr><td>20{n:02d}-{n + 1:02d}</td><td>{30 + n}</td><td>{10 + n}</td></tr>" for n in range(8, 14)
+    ) + "</table></main></html>"
+    words = "<html><main><p>A long article about the player and nothing in a table at all.</p></main></html>"
+
+    async def fetch(url: str) -> tuple[str, str, bool]:
+        return url, stats if "stats.example" in url else words, True
+
+    found = (
+        "web_search results:\n- Wiki (en.wikipedia.org) https://en.wikipedia.org/wiki/Player\n"
+        "- News (news.example.com) https://news.example.com/a\n"
+        "- Stats (stats.example.com) https://stats.example.com/player\n"
+    )
+    brain = SimpleNamespace(_user_text="year by year goals and assists of the player in a table")
+    out = await pages.search_and_read(brain, "player goals assists by season", found, fetch=fetch)
+    assert "stats.example.com" in out and "2010-11 | 40 | 20" in out
+    assert "2008-09 | Example FC | 51 | 38" in out  # Wikipedia's tables still there
+
+
+def test_a_pasted_table_of_given_up_figures_goes_back_too():
+    rows = [["Year", "Goals", "Assists"], ["2008", "16", "not in source"], ["2009", "38", "not in source"]]
+    brain: Any = SimpleNamespace(_calls=[{"tool": "web_search", "arguments": {}}])
+    note = filework.guessed_table(brain, rows)
+    assert note and note.startswith("paste_table: not") and "'Assists' has no figures" in note
+    assert filework.guessed_table(SimpleNamespace(_calls=[]), [["Name", "Score"], ["Ana", "12"]]) is None
+    assert filework.guessed_table(SimpleNamespace(_calls=[]), "not a table") is None

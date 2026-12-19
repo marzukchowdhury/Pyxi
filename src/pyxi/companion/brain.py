@@ -2147,7 +2147,10 @@ class Brain:
 
     def _paste_target(self) -> int | None:
         """The window a paste is meant for: the one the request names ("in Notepad"), else the
-        one Pyxi was looking at."""
+        one "here" means (companion/here.py), else the one Pyxi was looking at."""
+        here = getattr(self, "_here_window", None)
+        if isinstance(here, tuple) and here[0] is self._calls and here[1]:
+            return here[1]
         return self._named_window(self._user_text or "", None) or (
             self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
         )
@@ -7029,6 +7032,10 @@ class Brain:
             # coming up", three times, while the opener had answered that it couldn't.
             return f"quick_action: {note}" if note else None
         if name == "paste_table":
+            if note := filework.guessed_table(self, args.get("rows")):
+                return note
+            if (note := await filework.table_here(self, args)) is not None:
+                return note
             return await self._paste_table(args)
         if name == "start_walkthrough":
             await self.start_walkthrough(args.get("job_id"))

@@ -39,7 +39,7 @@ from pyxi.agents.ledger_common import (
     top_left,
 )
 from pyxi.agents.ledger_common import rgb as _rgb
-from pyxi.agents.ledger_google import DocExtras, GoogleSlides, SheetExtras, filled_totals
+from pyxi.agents.ledger_google import DocExtras, GoogleSlides, SheetExtras, table_values
 from pyxi.agents.ledger_live import Unreachable
 from pyxi.agents.ledger_live import menus as _live_menus
 from pyxi.agents.ledger_office import DeckExtras, WordExtras, WorkbookExtras
@@ -1175,7 +1175,7 @@ class WordDoc(WordExtras):
         return f"Added {len(items)} {'numbered items' if numbered else 'bullets'}"
 
     def op_add_table(self, op: dict[str, Any]) -> str:
-        rows = filled_totals([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list | tuple)])
+        rows = table_values([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list | tuple)])
         if not rows and op.get("n_rows") and op.get("n_cols"):
             rows = [[""] * min(int(op["n_cols"]), 20) for _ in range(min(int(op["n_rows"]), 50))]
         if not rows:
@@ -2782,7 +2782,7 @@ class GoogleDoc(DocExtras):
         )
         if bullets:
             reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": bullets}})
-        if end > start and (look := self.doc_look(style or "NORMAL_TEXT")):
+        if end > start and (look := self.doc_look(style or "NORMAL_TEXT")) is not None:
             reqs.append(self.look_request(look, start, end))  # set like the doc's own
         await self.google.docs_batch(self.id, reqs)
         await self._reread()  # indexes moved
@@ -2840,7 +2840,7 @@ class GoogleDoc(DocExtras):
                 raise LedgerError(f"'{find[:40]}' isn't in the doc.")
             return f"Replaced '{find[:40]}' {n} times"
         if name == "add_table":
-            rows = filled_totals([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)])
+            rows = table_values([[str(c) for c in r] for r in op.get("rows") or [] if isinstance(r, list)])
             n_rows = len(rows) or int(op.get("n_rows") or 0)
             n_cols = max((len(r) for r in rows), default=0) or int(op.get("n_cols") or 0)
             if not (1 <= n_rows <= 50 and 1 <= n_cols <= 20):
@@ -2879,7 +2879,7 @@ class GoogleDoc(DocExtras):
                 if reqs:
                     await self.google.docs_batch(self.id, reqs)
                     await self._reread()
-                if look and reqs:
+                if look is not None and reqs:
                     # The table's words in the doc's body font, like the paragraphs around it.
                     await self._table_look(table, look)
             return f"Added a {n_rows} x {n_cols} table"
@@ -3063,7 +3063,7 @@ _DOC_EDITS = """Documents (Word .docx and Google Docs). "after" is a paragraph n
 - {"op": "delete_table_row", "table"?: 1, "row": 3}, {"op": "delete_table_column", "table"?: 1, "column": "B"}, {"op": "delete_table", "table"?: 1}
 - {"op": "format_table", "table"?: 1, "range"?: "A1:E1", "fill"?: "light gray", "bold"?: true, "italic"?: true, "color"?: "red", "size"?: 11, "font"?: "Arial", "align"?: "center"}  (no range: the whole table)
 - {"op": "merge_cells", "table"?: 1, "range": "A1:B1"}
-- {"op": "add_image", "find": "what it shows", "after"?: 3, "width"?: inches}  (a free-to-use photo is found for you: "find": "Lionel Messi", "find": "sourdough bread". Or "url": an https address the user gave you, or in Word "path", a picture file on this PC. Never write a picture's address yourself)
+- {"op": "add_image", "find": "what it shows", "after"?: 3, "width"?: inches}  (a free-to-use photo is found for you: "find": "the Eiffel Tower", "find": "sourdough bread". Or "url": an https address the user gave you, or in Word "path", a picture file on this PC. Never write a picture's address yourself)
 - {"op": "page_setup", "margin"?: 1.0, "margins"?: {"top": 1, "bottom": 1, "left": 1.25, "right": 1.25}, "orientation"?: "landscape"|"portrait", "size"?: "letter"|"a4"|"legal"}  (inches)
 - {"op": "header", "text": "..", "align"?: "center"}  and  {"op": "footer", "text": ".."}"""
 
@@ -3221,6 +3221,10 @@ async def _apply(target: Any, op: dict[str, Any]) -> str:
     """One edit on one target. A local file's edit runs in a thread, one at a time and in
     order: working a workbook's formulas out through LibreOffice takes 6 to 14 seconds, and on
     the event loop that froze all of Pyxi for as long."""
+    if op.get("op") == "set_cells" and isinstance(op.get("cells"), dict):
+        from pyxi.agents.source_fill import sheet_cells
+
+        op = {**op, "cells": sheet_cells(op["cells"])}  # the asked figures, as they were read
     if asyncio.iscoroutinefunction(target.apply):
         return await target.apply(op)
     return await asyncio.to_thread(target.apply, op)
@@ -3318,9 +3322,25 @@ async def run_ledger(task: str, *, live: list[Any] | None = None, **kw: Any) -> 
     yet, saved under its own name in ``new_dir``. ``ask_quick``, when given, is the same
     model answering without thinking first: the build uses it for its plan, for the sheets
     of typed-in rows and for its last check. Nothing else uses it."""
+    from pyxi.agents.source_fill import LEFT_OUT, SOURCES
+
+    token = SOURCES.set(task)  # what was read, for the tables' figures (source_fill.py)
+    left = LEFT_OUT.set([])
     try:
-        return await _run_ledger(task, live=live or [], **kw)
+        result = await _run_ledger(task, live=live or [], **kw)
+        if gone := LEFT_OUT.get():
+            # Columns of figures with none in them were left out of a table: said, so they
+            # know which figures aren't there (live, 19 December: they were told "goals and
+            # assists" and the assists were silently missing).
+            names = ", ".join(f"'{g}'" for g in gone[:4])
+            result.summary = (
+                f"{result.summary.rstrip()} Left out {names}: none of the pages read had those "
+                "figures for these rows, and a column of blanks would only look like data."
+            ).strip()
+        return result
     finally:
+        LEFT_OUT.reset(left)
+        SOURCES.reset(token)
         for t in live or []:
             await t.close()
 

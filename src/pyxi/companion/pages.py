@@ -43,9 +43,11 @@ from urllib.parse import quote, urlparse
 import httpx
 
 from pyxi import web
+from pyxi.agents.source_fill import pivot_lines
 from pyxi.companion.notes import CardLink
 
 log = logging.getLogger(__name__)
+
 
 READ_CHARS = 6000
 _MONEY = re.compile(r"(?:[A-Z]{1,3})?[$£€]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars|bucks|CAD|USD|EUR|GBP|euros?|pounds)\b", re.I)
@@ -388,7 +390,7 @@ def table_rows(text: str) -> list[str]:
     return [ln for ln in text.splitlines() if ln.count(" | ") >= 2]
 
 
-async def _tables(urls: list[str], *, fetch: Any = None) -> tuple[str, str]:
+async def _tables(urls: list[str], *, fetch: Any = None, want: tuple[str, ...] = ()) -> tuple[str, str]:
     """The first results' pages read together; the one with the most table rows, as rows.
 
     Live, 6 December: "detailed data on the top 10 AI models" was searched, no page was read,
@@ -397,21 +399,68 @@ async def _tables(urls: list[str], *, fetch: Any = None) -> tuple[str, str]:
 
     async def one(url: str) -> tuple[str, str]:
         try:
-            return url, await asyncio.wait_for(read(url, fetch=fetch), SEARCH_READ_S + 3)
+            return url, await asyncio.wait_for(_table_text(url, fetch=fetch), SEARCH_READ_S + 3)
         except Exception:
             return url, ""
 
     got = await asyncio.gather(*(one(u) for u in urls))
-    best = max(got, key=lambda g: len(table_rows(g[1])))
-    rows = table_rows(best[1])
+    def holds(rows: list[str]) -> int:  # how many of the figures still wanted its table names
+        head = " ".join(rows[:3]).casefold()
+        return sum(w.casefold().rstrip("s") in head for w in want)
+
+    best = max(got, key=lambda g: (holds(table_rows(g[1])), len(table_rows(g[1]))))
+    # A table read in blocks, one a year ("Club and country stats, 2008 | KADE | ORLO",
+    # then "Assists | 18 | 12"), as one row a year: it fits whole, and its rows line up with
+    # the table they asked for. Live, 19 December: the blocks ran past what was kept, and
+    # every year after 2010 went into their doc as "n/a".
+    rows = pivot_lines(table_rows(best[1]))
     if len(rows) < 4:
         return best[0], ""
     return best[0], (
         f"\n\nThe table on a first result's page, read for you now ({best[0]}), one row a line, "
-        f"cells split by |:\n" + "\n".join(rows)[:7000] + "\n(These are the figures: a sheet or "
+        f"cells split by |:\n" + "\n".join(rows)[:TABLE_CHARS] + "\n(These are the figures: a sheet or "
         "doc gets them written out in its task, row by row, with this page as the source. Never "
         "a row left blank or 'not stated' when it is here. Don't search again for this.)"
     )
+
+
+def _table_urls(found: str) -> list[str]:
+    """The web results of a search that could hold a table: not the news stories above them,
+    not Wikipedia (read on its own), not a video or a news redirect."""
+    news, _, web_part = found.partition("\nWeb:\n")
+    ordered = _RESULT_URL.findall(web_part) + _RESULT_URL.findall(news) if web_part else _RESULT_URL.findall(found)
+    return [
+        u for u in dict.fromkeys(ordered)
+        if not re.search(r"(?i)wikipedia\.org|news\.google\.|youtube\.com|facebook\.com|reddit\.com|\.pdf$", u)
+    ][:6]
+
+
+def _holds_wanted(extra: str, want: tuple[str, ...]) -> bool:
+    """A table read for figures still wanted has a column (or a row) named for each."""
+    head = " ".join(table_rows(extra)[:3]).casefold()
+    return bool(extra) and all(w.casefold().rstrip("s") in head for w in want)
+
+
+TABLE_CHARS = 12000  # a career year by year, both players: about 2,000 once pivoted
+
+
+async def _table_text(url: str, *, fetch: Any = None) -> str:
+    """A page's tables, every row (a page read for its prose keeps 6,000 characters, and a
+    stats table further down is cut off part way). Its prose when it has no table."""
+    _final, page, html = await (fetch or web.fetch)(url)
+    if not html:
+        return page[: READ_CHARS * 4]
+    rows = table_rows(web.prose(page, 80000))
+    return "\n".join(rows) if len(rows) >= 4 else web.prose(page, READ_CHARS)
+
+
+# Figures people ask for by name, in any sport or field: when Wikipedia's tables have none of
+# one of them, a results page's table is read for it.
+_STAT_WORD = re.compile(
+    r"(?i)\b(?:assists?|rebounds?|steals?|blocks?|saves?|clean sheets?|tackles?|interceptions?|"
+    r"yellow cards?|red cards?|minutes|appearances|caps|touchdowns?|yards|wickets?|strikeouts?|"
+    r"home runs?|hat-?tricks?|penalt(?:y|ies)|xg|pass(?:es|ing)|shots?|dribbles?|points|aces|titles)\b"
+)
 
 
 async def search_and_read(brain: Any, query: str, found: str, *, city: str = "", fetch: Any = None) -> str:
@@ -434,8 +483,39 @@ async def search_and_read(brain: Any, query: str, found: str, *, city: str = "",
         wiki = await wikifacts.figures(query)
         if wiki:
             record(brain, f"https://en.wikipedia.org/w/index.php?search={quote(query)}", wiki, how="tables")
+            # Figures they asked for that Wikipedia's tables don't keep (a footballer's
+            # assists): the results' own stats tables are read too. Live, 19 December: assists
+            # by season were asked, Wikipedia has none, and two columns went in as "n/a"
+            # though the third result's page had them, season by season.
+            missing = tuple(
+                dict.fromkeys(
+                    m.group(0).casefold()
+                    for m in _STAT_WORD.finditer(asked)
+                    if m.group(0).casefold().rstrip("s") not in wiki.casefold()
+                )
+            )
+            extra = ""
+            urls = _table_urls(found)
+            if missing and urls:
+                where, extra = await _tables(urls, fetch=fetch, want=missing)
+            if missing and not _holds_wanted(extra, missing):
+                # None of the first results has them in a table that can be read (some draw it
+                # with a script, some refuse a read): one more search, naming only them.
+                # Live, 19 December: the stats sites first found gave nothing to read.
+                title = re.search(r"(?m)^## (.+?) \(Wikipedia", wiki)
+                again = f"{title.group(1) if title else query} {' '.join(missing)} year by year statistics"
+                try:
+                    more = await web.search_text(again)
+                except Exception:
+                    more = ""
+                if fresh := [u for u in _table_urls(more) if u not in urls]:
+                    where2, extra2 = await _tables(fresh, fetch=fetch, want=missing)
+                    if _holds_wanted(extra2, missing):
+                        where, extra = where2, extra2
+            if extra:
+                record(brain, where, extra, how="tables")
             return (
-                f"{found}\n\nWikipedia's figure sections for this, read whole for you now:\n{wiki}\n"
+                f"{found}{extra}\n\nWikipedia's figure sections for this, read whole for you now:\n{wiki}\n"
                 "(Take totals, counts and records from these tables: a 'Career total' or 'Total' "
                 "row is the figure. What they don't hold, such as assists, comes from the search "
                 "results above. Where sources differ, use the one with the fuller record and name "
@@ -504,7 +584,7 @@ def reworded(brain: Any, query: str) -> str:
     """An earlier search of this turn that this one only rewords ('' when it is a new one).
     A search about someone or something else is new, however alike the rest of its words:
     live, 6 December, "Cristiano Ronaldo complete career statistics ..." was turned back as
-    a rewording of the same search for Lionel Messi, and Ronaldo's figures were never read."""
+    a rewording of the same search for Kade Orlo, and the other player's figures were never read."""
     new = _content(query)
     names = _names_in(query)
     for old in getattr(brain, "_queries", None) or []:

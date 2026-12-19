@@ -489,6 +489,10 @@ def expand(edit: dict[str, Any]) -> dict[str, Any]:
             raise ValueError('set_cells with rows needs "start", a cell like A1.') from None
         cells = dict(edit["cells"]) if isinstance(edit.get("cells"), dict) else {}
         count = 0
+        if (r1 or 1) == 1:
+            from pyxi.agents.source_fill import sheet_rows
+
+            edit = {**edit, "rows": sheet_rows(edit["rows"])}  # the asked figures that were read
         for r, row in enumerate(edit["rows"], r1 or 1):
             for c, v in enumerate(row if isinstance(row, list) else [row], c1 or 1):
                 if v is None:
