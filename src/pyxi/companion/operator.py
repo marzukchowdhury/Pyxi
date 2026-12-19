@@ -409,6 +409,10 @@ Inspector and Unreal's Details panel are fields: click the field, ctrl+a, type, 
   The preview keeps redrawing after a change: that is the app at work, not a reason to look \
 again before the next setting. When they ask to undo or go back, ctrl+z undoes the last \
 change in all of them.
+- A Save As or Open box starts in a folder of its own (Documents, Pictures, the last one \
+used), not the folder of the file in the app. When the task names a folder, or says the same \
+folder as the file, set File name to the whole path (C:\\folder\\name.jpg), never a bare name. \
+A copy gets a name of its own ("lake (edited).jpg"), never the original's: that would replace it.
 - Google Docs: alt+/ searches menus; ctrl+b bold, ctrl+alt+1/2 headings, ctrl+shift+8 bullets.
 - File Explorer: ctrl+l then type a folder path and enter; F2 renames; ctrl+shift+n a new \
 folder; ctrl+x then ctrl+v moves files. Never delete files unless asked (then it's risky).
@@ -1433,7 +1437,7 @@ class Operator:
                 # Closes the tab or document in front, and nothing else.
                 if not await self._ok_to_close(f"Close the tab in front ({keys})", h):
                     return f"press {keys}", "declined by the user"
-            elif closing or RISKY.search(label) or a.get("risky"):
+            elif closing or _risky_label(label, ctx) or a.get("risky"):
                 reason = "This closes the whole app or window." if closing else "This may send or delete something."
                 if not await self.confirm(ask, reason):
                     return f"press {keys}", "declined by the user"
@@ -1683,6 +1687,11 @@ class Operator:
                 f"failed: no menu item called “{got.name or path[0]}” was found. Click the menu open and look"
             )
         if do == "set_value":
+            slider = _slider_at(ctx, a, self._rect(ctx, a))
+            if aim is None and slider is not None and self.control is not None:
+                # Aimed by its words or a box: the slider itself is set, not clicked.
+                aim = controls.Aim(slider.hwnd or ctx.window.hwnd, slider.name, slider.role, slider.rect, slider.automation_id)
+                said = slider.name or said
             if aim is not None:
                 await self.report(f"Filling in {said[:30]}", n)
                 hands.acted()
@@ -1692,7 +1701,7 @@ class Operator:
                     self._sure = True
                     if why := await self._wake(h, aim, got):
                         return f"set “{got.name or said}”", why
-                    return f"set “{got.name or said}” to {got.now[:200]!r} (it now reads that)", ""
+                    return f"set “{got.name or said}” to {got.now[:200]!r} (it now reads that)", _saved_where(ctx, got)
                 if got.why == "password" or got.password:
                     return "set_value", "skipped: that's a password field; ask_user to type it themselves"
                 if got.why == "disabled":
@@ -1719,6 +1728,14 @@ class Operator:
             # stands for, on the field itself.
             if a.get("element_id") is None and not a.get("quote") and not a.get("box") and not a.get("name"):
                 return "set_value", "skipped: say which field, by its id or its name"
+            if slider is not None:
+                # Live, 18 December (Photos, mouse only): the click and typing below landed on
+                # the Brightness slider, moved it, and the edit went round in circles.
+                return f"set_value “{said}”", (
+                    "skipped: that is a slider, and a click moves it to wherever it lands. Type the "
+                    "value into the number box beside it, if there is one, or call done with ok=false "
+                    "and say which setting is left to them"
+                )
             _, note = await self._do(h, ctx, {**a, "do": "click"}, n)
             if note:
                 return f"set_value “{said}”", note
@@ -1859,6 +1876,80 @@ def _glance(ctx: ScreenContext) -> Image.Image | None:
     x, y, w, h = ctx.window.rect
     shot = ctx.crop((x, y, w, h)) if w > 50 and h > 50 else None
     return (shot or ctx.screenshot).convert("L").resize((480, 270))
+
+
+# The words of a label that only describe pressing on ("confirm the file", "submit the
+# name"): in a box that opens or saves a file they say nothing about sending anything.
+_WEAK_RISK = re.compile(r"(?i)\b(?:confirm|submit)\b")
+_FILE_NAME = re.compile(r"(?i)^\s*file\s*name\s*:?\s*$")
+_FILE_BUTTONS = frozenset({"open", "save", "select", "select folder", "choose", "import", "upload", "ok"})
+
+
+def _file_dialog(ctx: Any) -> bool:
+    """The window in front is a box that opens or saves a file: a File name field and an
+    Open or Save button (Windows' own dialog, in any app)."""
+    elements = getattr(ctx, "elements", None) or []
+    named = any(e.role in ("Edit", "ComboBox") and _FILE_NAME.match(e.name or "") for e in elements)
+    button = any(
+        e.role in ("Button", "SplitButton") and (e.name or "").strip().lower().replace("&", "") in _FILE_BUTTONS
+        for e in elements
+    )
+    return named and button
+
+
+def _risky_label(label: str, ctx: Any) -> bool:
+    """The model's own words for a key press call for asking first. Live, 18 December: the
+    Enter that opens a clip in CapCut's file box was labelled "confirm" and asked about as
+    if it sent something; in such a box only the strong words count (delete, send, ...)."""
+    if not RISKY.search(label):
+        return False
+    if _file_dialog(ctx):
+        return bool(RISKY.search(_WEAK_RISK.sub(" ", label)))
+    return True
+
+
+def _saved_where(ctx: Any, got: Any) -> str:
+    """After a file name is put in a box that saves or opens a file: the folder the box is
+    in, when the box shows it. Live, 18 December: "save a copy in the same folder" went to
+    Pictures, where the box had opened, and was reported as saved in the same folder."""
+    if not _FILE_NAME.match(str(getattr(got, "name", "") or "")) or not _file_dialog(ctx):
+        return ""
+    for e in getattr(ctx, "elements", None) or []:
+        name = (e.name or "").strip()
+        if name.lower().startswith("address:") and len(name) > 9:
+            folder = name.split(":", 1)[1].strip()
+            if "\\" in str(getattr(got, "now", "")) or "/" in str(getattr(got, "now", "")):
+                return ""  # a whole path was given: the folder is in it
+            return (
+                f"This box is in {folder}: the file goes there. If the task names another "
+                "folder (or the folder the file came from), put the whole path in File name."
+            )
+    return ""
+
+
+def _slider_at(ctx: Any, a: dict[str, Any], rect: tuple[int, int, int, int] | None) -> Any:
+    """The slider an action is aimed at, by its id, its words ("Brightness", "Brightness
+    slider") or a spot on it; None when it is not a slider."""
+    sliders = [e for e in (getattr(ctx, "elements", None) or []) if e.role == "Slider"]
+    if not sliders:
+        return None
+    if a.get("element_id") is not None:
+        return next((e for e in sliders if str(e.id) == str(a.get("element_id"))), None)
+
+    def plain(t: str) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"(?i)\bslider\b", " ", t)).strip().lower()
+
+    words = {plain(str(a.get(k) or "")) for k in ("quote", "name", "label")} - {""}
+    for e in sliders:
+        if plain(e.name or "") in words:
+            return e
+    if rect is not None:
+        cx, cy = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
+        for e in sliders:
+            x, y, w, h = e.rect
+            if x <= cx <= x + w and y <= cy <= y + h:
+                return e
+    return None
 
 
 def _ahead_key(a: dict[str, Any], label: str) -> str:
