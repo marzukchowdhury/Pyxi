@@ -450,9 +450,21 @@ class Brain:
             from pyxi.wakename import normalize as _wake
 
             final = None  # the words to use, still coming (the PC's came first)
+            language = studio.prefs.language if studio else "en"
+            heard = None
+            if hands_free and callable(first := getattr(self.stt, "pc_heard", None)):
+                # Most of what a hands-free session hears is not for Pyxi: that is decided on
+                # the PC's words alone, and only words for Pyxi go to the cloud listener.
+                heard = await first(audio, language)
+                if heard is not None and (not heard[0].strip() or not self._for_pyxi(_wake(heard[0]))):
+                    log.info("hands-free: not for Pyxi, left alone (%d words)", len(heard[0].split()))
+                    self._prefetch = None
+                    self._release_hands()
+                    await self.set_state("idle")
+                    return
             if callable(early := getattr(self.stt, "early", None)):
                 text, final, took, spoken = await early(
-                    audio, studio.prefs.language if studio else "en"
+                    audio, language, **({"heard": heard} if heard is not None else {})
                 )
             else:
                 text, took, spoken = await self.stt.transcribe(

@@ -75,3 +75,22 @@ async def test_words_not_sure_still_wait_for_the_cloud(monkeypatch):
     _, final, _, _ = await t.early(b"clip", "en")
     assert final is not None  # the brain holds every move until the final words agree
     assert await final == "Make it warmer and add some contrast"  # the cloud too slow: the PC's
+
+
+async def test_the_pc_words_alone_are_told_and_reused(monkeypatch):
+    from pyxi.voice import stt as stt_mod
+
+    t = stt_mod.Transcriber.__new__(stt_mod.Transcriber)
+    asked = {"cloud": 0, "pc": 0}
+
+    async def pc_words(samples, language, scored=False):
+        asked["pc"] += 1
+        return ("Pyxi open the file", True)
+
+    monkeypatch.setattr(t, "_pc_words", pc_words, raising=False)
+    monkeypatch.setattr(t, "listens_in_the_cloud", lambda: True, raising=False)
+    monkeypatch.setattr(stt_mod, "decode_audio", lambda audio: [0.0] * 16000)
+    assert await t.pc_heard(b"x") == ("Pyxi open the file", True)
+    assert asked == {"cloud": 0, "pc": 1}
+    monkeypatch.setattr(t, "listens_in_the_cloud", lambda: False, raising=False)
+    assert await t.pc_heard(b"x") is None  # not heard in the cloud anyway: the usual way
