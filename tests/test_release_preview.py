@@ -239,6 +239,8 @@ class _Run:
         monkeypatch.setattr(release, "manual_checklist", lambda: "")
         monkeypatch.setattr(release, "publish", lambda v, notes, extra=None, preview=False: self.did.append(f"publish {v} preview={preview}"))
         monkeypatch.setattr(release, "verify", lambda v: self.did.append(f"verify {v}"))
+        monkeypatch.setattr(release.whats_new, "check", lambda v, build_only=False: None)
+        monkeypatch.setattr(release.whats_new, "follow", lambda v: self.did.append(f"website {v}"))
         monkeypatch.setattr(release, "verify_preview", lambda v, public, had: self.did.append(f"verify_preview {v} public={public} firefox={had}"))
         monkeypatch.setattr(release, "finish", lambda v, message, firefox: self.did.append(f"commit {v}"))
 
@@ -337,7 +339,7 @@ def test_the_wrong_flag_stops_before_anything_is_touched(tmp_path, monkeypatch):
 def test_a_public_release_after_a_preview_runs_as_it_always_did(tmp_path, monkeypatch):
     run = _Run(tmp_path, monkeypatch, ["0.1.25", "What's new."])
     release.main()
-    assert run.did == ["firefox", "tests", "build 0.1.25", "publish 0.1.25 preview=False", "verify 0.1.25", "commit 0.1.25"]
+    assert run.did == ["firefox", "tests", "build 0.1.25", "publish 0.1.25 preview=False", "verify 0.1.25", "website 0.1.25", "commit 0.1.25"]
     assert run.versions()[2] == "0.1.25" and b'version = "0.1.25"' in run.versions()[0]  # left for the commit
 
 

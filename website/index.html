@@ -28,6 +28,7 @@
 <script>try{if(localStorage.getItem("pyxi-lights")==="off")document.documentElement.dataset.lights="off"}catch(e){}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Pyxi", "applicationCategory": "ProductivityApplication", "operatingSystem": "Windows 10, Windows 11", "url": "{{siteUrl}}/", "downloadUrl": "{{siteUrl}}/download", "image": "{{siteUrl}}/og.png", "description": "Pyxi is an AI assistant that lives beside your cursor on Windows. Hold Ctrl + Alt, ask about anything on your screen, and it shows you, tells you, or does it. Free for 7 days.", "offers": [{"@type": "Offer", "name": "Starter plan", "price": "9", "priceCurrency": "USD", "category": "subscription", "url": "{{siteUrl}}/pricing"}, {"@type": "Offer", "name": "Pro plan", "price": "19", "priceCurrency": "USD", "category": "subscription", "url": "{{siteUrl}}/pricing"}, {"@type": "Offer", "name": "Max plan", "price": "49", "priceCurrency": "USD", "category": "subscription", "url": "{{siteUrl}}/pricing"}], "publisher": {"@type": "Organization", "name": "Pyxi", "url": "{{siteUrl}}/", "email": "{{contactEmail}}"}}</script>
 <script type="module" src="/src/say.js"></script>
+<script defer src="/_vercel/insights/script.js"></script>
 </head>
 <body data-page="index">
 <a class="skip" href="#main">Skip to content</a>
@@ -37,31 +38,20 @@
   <nav id="menu" aria-label="Main"><a href="/features">What it does</a><a href="/team">The team</a><a href="/pricing">Pricing</a><a href="/faq">Questions</a><a href="/privacy">Privacy</a><button class="lights" type="button" aria-pressed="false"><i aria-hidden="true"></i>Lights off</button><a class="get" href="/download">Download</a></nav>
 </header>
 <main id="main" class="wrap">
-<section class="hero">
-    <p class="tag"><i aria-hidden="true"></i>For Windows 10 and 11 · 7 days free</p>
-    <h1 class="mega">Just <span class="say">say it.</span></h1>
-    <p class="lede">Pyxi is a little firefly beside your cursor. Hold <span class="keys"><kbd>Ctrl</kbd> <kbd>Alt</kbd></span>, ask about anything on your screen, and it shows you, tells you, or does it.</p>
-    <div class="mic" data-reply="#reply" data-asks="Hey Pyxi, how do I make my profile private?|Hey Pyxi, what's this post about?|Hey Pyxi, make me a pivot table of sales by region.|Hey Pyxi, find me good coffee near here.">
-      <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-      <p class="mic-line"><span class="typed">Hey Pyxi, how do I make my profile private?</span><span class="caret" aria-hidden="true"></span></p>
-      <a class="btn" href="{{downloadUrl}}"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 9 10 13.5 14.5 9M4 17h12"/></svg>Download for Windows</a>
+<section class="hero live" id="yourself">
+    <div class="hero-copy">
+      <h1 class="mega">Just <span class="say">say it.</span></h1>
+      <p class="lede">Pyxi is a little firefly beside your cursor. Hold <span class="keys"><kbd>Ctrl</kbd> <kbd>Alt</kbd></span>, ask about anything on your screen, and it shows you, tells you, or does it.</p>
+      <p class="hero-go"><a class="btn big" href="{{downloadUrl}}"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 9 10 13.5 14.5 9M4 17h12"/></svg>Download for Windows</a></p>
+      <p class="fine">Free for 7 days, no card needed. Then from $9 a month. <a href="/download">How to install</a></p>
     </div>
-    <p class="reply" id="reply" aria-hidden="true" data-replies="Shows: It marks the one thing to click, then the next.|Tells: It pins the gist beside the page, in a few short points.|Does: Ledger builds it in the sheet you have open.|Does: It opens the map and marks the best few that are open now."><b class="mode shows">Shows</b><span>It marks the one thing to click, then the next.</span></p>
-    <p class="fine">Free for 7 days, no card needed. Then from $9 a month. <a href="/download">How to install</a></p>
-    <p class="tryit">Try it right here: <b>hold</b> <span class="keys"><kbd>Ctrl</kbd> <kbd>Alt</kbd></span> <b>for a moment, then let go.</b></p>
-  </section>
-
-<section class="see" data-see aria-label="Things people ask Pyxi"><div class="see-list" role="tablist" aria-label="Things you can ask"><button type="button" class="said small" role="tab" id="see-t1" aria-controls="see-p1" aria-selected="true"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Fix the formula in C7.”</span></button><button type="button" class="said small" role="tab" id="see-t2" aria-controls="see-p2" aria-selected="false" tabindex="-1"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Where&#x27;s the setting for dark mode?”</span></button><button type="button" class="said small" role="tab" id="see-t3" aria-controls="see-p3" aria-selected="false" tabindex="-1"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Email Sam I&#x27;m ten minutes late.”</span></button><button type="button" class="said small" role="tab" id="see-t4" aria-controls="see-p4" aria-selected="false" tabindex="-1"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“What does this error mean?”</span></button><button type="button" class="said small" role="tab" id="see-t5" aria-controls="see-p5" aria-selected="false" tabindex="-1"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Merge these three PDFs into one.”</span></button></div><div class="see-stage"><div class="see-bar" aria-hidden="true"><i></i><i></i><i></i></div><div class="see-panels"><div class="see-panel" role="tabpanel" id="see-p1" aria-labelledby="see-t1"><div class="see-screen sheet-s"><p class="fx"><span>C7</span> <s>=SUM(C2:C5)</s> <span aria-hidden="true">&#8594;</span> <b>=SUM(C2:C6)</b></p><div class="sheet"><span class="h"></span><span class="h">A</span><span class="h">B</span><span class="h">C</span><span class="h">2</span><span>Rent</span><span>Apr</span><span>1,200</span><span class="h">3</span><span>Power</span><span>Apr</span><span>84</span><span class="h">4</span><span>Food</span><span>Apr</span><span>410</span><span class="h">5</span><span>Phone</span><span>Apr</span><span>16</span><span class="h">6</span><span>Travel</span><span>Apr</span><span>95</span><span class="h">7</span><span><b>Total</b></span><span></span><span class="hit">1,805</span></div></div><p class="see-note"><b class="mode does">Does</b><span>The total stopped one row short. It&#x27;s fixed, and the old formula is one undo away.</span></p></div><div class="see-panel" role="tabpanel" id="see-p2" aria-labelledby="see-t2" hidden><div class="see-screen set-s"><p class="path"><b>Settings</b> <span aria-hidden="true">&#8250;</span> Personalisation <span aria-hidden="true">&#8250;</span> Colours</p><p class="row"><span>Transparency effects</span><i class="tog on"></i></p><p class="row"><span>Choose your mode: Light</span><i class="tog mark"></i></p><p class="row"><span>Accent colour</span><span class="k">Automatic</span></p></div><p class="see-note"><b class="mode shows">Shows</b><span>A ring on the one switch to click. Click it, and it&#x27;s dark.</span></p></div><div class="see-panel" role="tabpanel" id="see-p3" aria-labelledby="see-t3" hidden><div class="see-screen mail-s"><p><span class="k">To</span> Sam Okafor</p><p><span class="k">Subject</span> Running ten minutes late</p><p class="body">Hi Sam, I'm running about ten minutes late. Start without me and I'll catch up. Sorry!</p><p class="ask"><span class="send">Send</span><span>Change it</span></p></div><p class="see-note"><b class="mode does">Does</b><span>Drafted in your mail, in your voice. Nothing goes until you say send.</span></p></div><div class="see-panel" role="tabpanel" id="see-p4" aria-labelledby="see-t4" hidden><div class="see-screen err-s"><p class="err">0x80070005: Access is denied.</p><ul class="pts"><li>The installer can't write to that folder.</li><li>Your account isn't the one that owns it.</li><li>Right-click the installer and pick "Run as administrator".</li></ul></div><p class="see-note"><b class="mode tells">Tells</b><span>What it means in plain words, and the one thing to try.</span></p></div><div class="see-panel" role="tabpanel" id="see-p5" aria-labelledby="see-t5" hidden><div class="see-screen file-s"><p class="files"><i>lease.pdf</i><i>id-scan.pdf</i><i>payslip.pdf</i><span class="to" aria-hidden="true">&#8594;</span><i class="one">application.pdf</i></p></div><p class="see-note"><b class="mode does">Does</b><span>One file, in the order you picked, saved next to the others.</span></p></div></div></div></section>
-
-  <section class="turn" id="yourself" aria-labelledby="h-ask">
-    <div class="turn-head">
-      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Can I try it before I install it?”</span></p>
-      <h2 id="h-ask">Ask it <span class="say">yourself.</span></h2>
-      <p class="lede">Pick a screen, ask about it, and Pyxi answers on the screen the way the app does: a ring on the thing to click, a card beside what you're reading, or a job done once you allow it.</p>
-    </div>
-    <div class="turn-body">
 
     <div class="ty" id="try" data-screen="settings">
+      <div class="ty-screens" role="group" aria-label="Pick a screen to ask about">
+        <button type="button" data-screen="settings" aria-pressed="true">A settings page</button>
+        <button type="button" data-screen="sheet" aria-pressed="false">A spreadsheet</button>
+        <button type="button" data-screen="article" aria-pressed="false">A post</button>
+      </div>
       <div class="ua-stage ty-stage">
         <div class="ua-desk" aria-hidden="true">
           <div class="ua-win ty-win" data-for="settings">
@@ -110,11 +100,6 @@
         </div>
       </div>
       <div class="ty-side">
-        <div class="ty-screens" role="group" aria-label="Pick a screen to ask about">
-          <button type="button" data-screen="settings" aria-pressed="true">A settings page</button>
-          <button type="button" data-screen="sheet" aria-pressed="false">A spreadsheet</button>
-          <button type="button" data-screen="article" aria-pressed="false">A post</button>
-        </div>
         <form class="ask-bar ty-bar" action="#" autocomplete="off">
           <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           <label class="sr" for="ty-ask">Ask Pyxi about this screen</label>
@@ -123,11 +108,10 @@
         </form>
         <p class="ty-chips" aria-label="Asks this demo knows"></p>
         <p class="ty-reply" role="status" aria-live="polite"><b class="mode shows" hidden></b><span>Pick a screen, then ask. Or press one of the lines above.</span></p>
-        <p class="fine ty-note">A scripted demo: it knows a handful of asks for these three screens, and nothing you type leaves this page. The real Pyxi works on whatever is on your own screen.</p>
       </div>
     </div>
 
-    </div>
+    <p class="fine hero-note">A scripted demo: it knows a handful of asks for these three screens, and nothing you type leaves this page. The real Pyxi works on whatever is on your own screen.</p>
   </section>
 
   <section class="turn" aria-labelledby="h-three">
@@ -135,78 +119,124 @@
       <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“What happens when I ask?”</span></p>
       <h2 id="h-three">One of three things.</h2>
     </div>
-    <div class="turn-body bento">
-      <article class="tile butter t1">
-        <b class="mode shows">Shows</b>
-        <h3>It shows you where to click.</h3>
-        <p>Pyxi marks the one thing to click, waits for your click, then marks the next. No tutorial, and you know the way next time.</p>
-        <div class="clip"><video data-loop muted loop playsinline preload="none" poster="/clips/demo-setting.webp" aria-label="A demo: Pyxi marks the Private profile switch in a settings page, and the person clicks it"><source src="/clips/demo-setting.webm" type="video/webm" /><source src="/clips/demo-setting.mp4" type="video/mp4" /></video><button class="clip-toggle" type="button" aria-pressed="true" aria-label="Play this demo"></button></div>
+    <div class="turn-body acts">
+      <article class="tile butter wide">
+        <div>
+          <b class="mode shows">Shows</b>
+          <h3>It shows you where to click.</h3>
+          <p>Pyxi marks the one thing to click, waits for your click, then marks the next. No tutorial, and you know the way next time.</p>
+        </div>
+        <div class="clip"><video data-loop muted loop playsinline preload="none" poster="/clips/demo-setting-still.webp" aria-label="A demo: Pyxi marks the Private profile switch in a settings page, and the person clicks it"><source src="/clips/demo-setting.webm" type="video/webm" /><source src="/clips/demo-setting.mp4" type="video/mp4" /></video><button class="clip-toggle" type="button" aria-pressed="true" aria-label="Play this demo"></button></div>
       </article>
       <article class="tile mint">
         <b class="mode tells">Tells</b>
         <h3>It explains what you're looking at.</h3>
         <p>A few short points pinned beside the page, each one tied to the words it came from.</p>
-        <span class="spacer"></span>
-        <p class="said small"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“What's this post about?”</span></p>
+        <div class="clip"><video data-loop muted loop playsinline preload="none" poster="/clips/demo-post-still.webp" aria-label="A demo: asked what a long post is about, Pyxi pins three points beside it"><source src="/clips/demo-post.webm" type="video/webm" /><source src="/clips/demo-post.mp4" type="video/mp4" /></video><button class="clip-toggle" type="button" aria-pressed="true" aria-label="Play this demo"></button></div>
       </article>
       <article class="tile lilac">
         <b class="mode does">Does</b>
         <h3>It does the job for you.</h3>
-        <p>Bigger jobs go to a teammate, who works in the background and asks before anything is sent, bought or changed.</p>
-        <span class="spacer"></span>
-        <p class="said small"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Add a totals row to this spreadsheet.”</span></p>
+        <p>It asks first, then gets on with it. Here Scout books a check-up that has been waiting since March.</p>
+        <div class="clip"><video data-loop muted loop playsinline preload="none" poster="/clips/demo-doctor-still.webp" aria-label="A demo: after an Allow card, Scout books a clinic visit and fills in the form"><source src="/clips/demo-doctor.webm" type="video/webm" /><source src="/clips/demo-doctor.mp4" type="video/mp4" /></video><button class="clip-toggle" type="button" aria-pressed="true" aria-label="Play this demo"></button></div>
       </article>
     </div>
-    <p class="fine caption">A designed demo of what Pyxi does. Names and content are made up. <a href="/features">See all of them</a></p>
+    <p class="fine caption">Designed demos of what Pyxi does. Names and content are made up. <a href="/features">See all of them</a></p>
   </section>
 
-  <section class="turn" aria-labelledby="h-race">
+  <section class="turn" id="crew" aria-labelledby="h-crew">
     <div class="turn-head">
-      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Isn't it quicker to just search?”</span></p>
-      <h2 id="h-race">Twelve tabs, or <span class="say mint">one question.</span></h2>
-      <p class="lede">The same question, two ways. On the left, the searching most of us do. On the right, you ask about the page you're already on.</p>
+      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Who does the work?”</span></p>
+      <h2 id="h-crew">One firefly, <span class="say lilac">twelve teammates.</span></h2>
+      <p class="lede">You talk to Pyxi. It hands bigger jobs to someone who is good at them, and they work in the background while you carry on.</p>
     </div>
-    <div class="turn-body">
-<div class="race" data-race>
-  <div class="lane old">
-    <div class="lane-top"><b class="mode">The usual way <small>sped up</small></b><span class="clock" data-clock>0:00</span></div>
-    <div class="rscreen">
-      <div class="rtabs" data-tabs></div>
-      <div class="rsearch"><span class="rq" data-query>which phone plan is cheaper</span><i class="caret" aria-hidden="true"></i></div>
-      <div class="rresults" data-results>
-        <p><b></b><s></s><s class="short"></s></p><p><b></b><s></s><s class="short"></s></p><p><b></b><s></s><s class="short"></s></p><p><b></b><s></s><s class="short"></s></p>
-      </div>
-      <svg class="rcursor" data-cursor viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2l15 11-6.5 1.2L16 21l-3 1.4-3.4-6.6L4 20z" /></svg>
-    </div>
-    <p class="lane-foot">Tabs open: <b data-count>1</b> <span class="still" data-still>Still not sure.</span></p>
+    <ul class="turn-body crew">
+      <li class="mate"><h3>Quill</h3><p>writes the reply. You press send.</p><div class="scene" aria-hidden="true"><div class="sc sc-quill">
+  <p class="sc-kicker">Reply to Sam</p>
+  <p class="sc-rough">hey so the dates r fine i think, will send the signed thing fri<i class="a-strike" style="--d:.9s"></i></p>
+  <p class="sc-clean a-wipe" style="--d:1.5s">Thanks, Sam. The dates are right. I'll send the signed copy on Friday.</p>
+  <p class="sc-foot a-in" style="--d:3.1s"><b>Send</b> waits for you.</p>
+</div></div></li>
+      <li class="mate"><h3>Pixel</h3><p>merges, splits and shrinks files.</p><div class="scene" aria-hidden="true"><div class="sc sc-pixel">
+  <div class="sc-pages">
+    <i class="a-slide" style="--d:.6s; --fx:-84px; --fr:-7deg"><b>A</b></i>
+    <i class="a-slide" style="--d:.75s; --fx:0px; --fy:-16px; --fr:0deg"><b>B</b></i>
+    <i class="a-slide" style="--d:.9s; --fx:84px; --fr:7deg"><b>C</b></i>
   </div>
-  <div class="lane new">
-    <div class="lane-top"><b class="mode does">With Pyxi</b><span class="clock" data-clock>0:00</span></div>
-    <div class="rscreen">
-      <div class="racct">
-        <p class="rk">Brightwave Mobile, your account</p>
-        <div class="ruse"><span>Data used</span><i style="--h:.62"><b>8.1 GB</b></i><i style="--h:.72"><b>9.4 GB</b></i><i style="--h:.67"><b>8.7 GB</b></i></div>
-        <div class="rplans">
-          <div class="rplan"><b>Unlimited</b><span>$32 a month</span></div>
-          <div class="rplan" data-pick><b>10 GB</b><span>$16 a month</span><i class="ring" aria-hidden="true"></i></div>
-          <div class="rplan"><b>25 GB</b><span>$24 a month</span></div>
+  <p class="sc-file a-pop" style="--d:1.9s"><b>PDF</b>Lease, all pages.pdf <span>3 pages</span></p>
+  <p class="sc-foot a-in" style="--d:2.6s">Saved beside the originals. They are untouched.</p>
+</div></div></li>
+      <li class="mate"><h3>Scout</h3><p>checks prices and keeps the links.</p><div class="scene" aria-hidden="true"><div class="sc sc-scout">
+  <div class="sc-tabs"><i class="on"></i><i></i><i></i><b>shop.example.com</b></div>
+  <ul class="sc-shops">
+    <li class="a-in" style="--d:.2s"><span>Fernhill Audio</span><b>$48</b></li>
+    <li class="a-in" style="--d:.7s"><span>Marlow &amp; Reed</span><b class="best">$41<svg class="sc-ring" viewBox="0 0 100 40" preserveAspectRatio="none"><path class="a-draw" style="--d:1.9s" pathLength="1" d="M22 4 C60 -3 100 6 98 20 C96 36 58 40 30 37 C6 34 -2 22 4 12 C10 3 34 1 52 5" /></svg></b></li>
+    <li class="a-in" style="--d:1.2s"><span>Tin Kettle Goods</span><b>$52</b></li>
+  </ul>
+  <p class="sc-foot a-in" style="--d:2.6s">Same headphones, three shops. Saved with links.</p>
+</div></div></li>
+      <li class="mate"><h3>Ledger</h3><p>writes real formulas in your sheet.</p><div class="scene" aria-hidden="true"><div class="sc sc-ledger">
+  <table>
+    <tr><th></th><th>A</th><th>B</th></tr>
+    <tr><th>1</th><td>Region</td><td>Sales</td></tr>
+    <tr><th>2</th><td>North</td><td>1,840</td></tr>
+    <tr><th>3</th><td>East</td><td>2,310</td></tr>
+    <tr><th>4</th><td>South</td><td>960</td></tr>
+    <tr><th>5</th><td>West</td><td>3,120</td></tr>
+    <tr class="total"><th>6</th><td><span class="a-in" style="--d:.9s">Total</span></td><td><span class="a-in" style="--d:1.5s">8,230</span><i class="a-pop" style="--d:.7s"></i></td></tr>
+  </table>
+  <p class="sc-fx a-pop" style="--d:2.1s"><b>fx</b>=SUM(B2:B5)</p>
+</div></div></li>
+      <li class="mate"><h3>Patch</h3><p>finds the broken line and fixes it.</p><div class="scene" aria-hidden="true"><div class="sc sc-patch">
+  <pre><span>12  for item in order:</span><span class="bad">13    total += item.pirce<i class="a-in" style="--d:.7s"></i></span><span>14  return total</span></pre>
+  <p class="sc-err a-in" style="--d:.9s">Line 13: no attribute "pirce"</p>
+  <div class="sc-fix a-in" style="--d:1.7s"><code><s>item.pirce</s> <b>item.price</b></code><span class="sc-allow">Allow<i class="a-press" style="--d:2.8s"></i></span></div>
+  <p class="sc-foot a-in" style="--d:3.3s">Changed. A backup is kept.</p>
+</div></div></li>
+      <li class="mate"><h3>Ditto</h3><p>watches you once, then does the rest.</p><div class="scene" aria-hidden="true"><div class="sc sc-ditto">
+  <ul>
+    <li><span class="old a-out" style="--d:.7s">scan_0041.pdf</span><span class="new a-in" style="--d:.9s">Invoice 01, Fernhill.pdf</span><em>you</em></li>
+    <li><span class="old a-out" style="--d:2s">scan_0042.pdf</span><span class="new a-in" style="--d:2.1s">Invoice 02, Marlow.pdf</span><em class="d a-pop" style="--d:2.1s">Ditto</em></li>
+    <li><span class="old a-out" style="--d:2.3s">scan_0043.pdf</span><span class="new a-in" style="--d:2.4s">Invoice 03, Tin Kettle.pdf</span><em class="d a-pop" style="--d:2.4s">Ditto</em></li>
+    <li><span class="old a-out" style="--d:2.6s">scan_0044.pdf</span><span class="new a-in" style="--d:2.7s">Invoice 04, Harbour.pdf</span><em class="d a-pop" style="--d:2.7s">Ditto</em></li>
+  </ul>
+  <p class="sc-foot a-in" style="--d:3.3s">Watched once. Did the other three.</p>
+</div></div></li>
+    </ul>
+    <p style="margin-top:34px"><a class="more" href="/team">Meet all twelve</a></p>
+  </section>
+
+  <section class="spark" id="spark" aria-labelledby="h-spark">
+    <div class="spark-pin">
+      <img class="spark-still" src="/img/spark/still.webp" width="1600" height="900" alt="An engine stands up off the page of an open manual, its four cylinders firing, with a firefly beside it" loading="lazy" />
+      <canvas aria-hidden="true"></canvas>
+      <div class="spark-shade"></div>
+      <div class="spark-flash"></div>
+      <div class="spark-words">
+        <div class="on" data-at="ask">
+          <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Show me in 3D how an engine works.”</span></p>
+          <h2 id="h-spark"><span class="spark-live">Scroll, and <span class="say">be the spark.</span></span><span class="spark-flat">How an engine <span class="say">works.</span></span></h2>
+        </div>
+        <p class="spark-line" data-at="say0">Let me show you.</p>
+        <p class="spark-line" data-at="say1">Air and fuel go in.</p>
+        <p class="spark-line" data-at="say2">Squeezed tight.</p>
+        <p class="spark-line" data-at="say3">Now all it needs is a spark.</p>
+        <div class="spark-end" data-at="end">
+          <p class="spark-line">And that's what turns your wheels.</p>
+          <p class="lede">You ask how something works. Pyxi builds it in 3D and talks you through it.</p>
+          <p class="fine">A designed scene, around an engine model Pyxi built. In the app you get the model and a spoken walkthrough, like the ones below.</p>
         </div>
       </div>
-      <p class="said small rask" data-ask><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Which of these plans is cheaper for me?”</span></p>
-      <div class="rcard" data-card><b class="mode tells">Tells</b><p>The <b>10 GB plan</b>. You've used under 10 GB every month, so it covers you and saves $16 a month.</p></div>
-    </div>
-    <p class="lane-foot">Tabs open: <b>0</b> <span class="done" data-done>Done.</span></p>
-  </div>
-</div>
-<p class="fine caption">An illustration, not a measurement. The company, plans and prices are made up.</p>
+      <p class="spark-hint" aria-hidden="true"><i></i><span class="spark-more">Keep scrolling</span><span class="spark-turn">Drag to turn it</span></p>
+      <a class="spark-skip" href="#in3d">Skip this</a>
     </div>
   </section>
 
-  <section class="turn" id="in3d" aria-labelledby="h-3d">
+  <section class="turn night" id="in3d" aria-labelledby="h-3d">
     <div class="turn-head">
-      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“How does it work? Show me in 3D.”</span></p>
+      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Can I ask about something else?”</span></p>
       <h2 id="h-3d">It <span class="say">builds</span> the answer, live.</h2>
-      <p class="lede">Not a picture and not a video. Pyxi puts a real-looking model together from parts and talks you through it step by step. These are running in your browser now: pick a question, then drag the model to turn it.</p>
+      <p class="lede">Not a picture, not a video. A model put together from parts, with a walkthrough. These are running in your browser now: pick one, then drag it.</p>
     </div>
     <div class="turn-body">
 
@@ -249,6 +279,48 @@
 
     </div>
     <p style="margin-top:34px" class="row"><a class="more" href="/features#in3d">How Pyxi builds in 3D</a><span class="fine">3D models come with Pro and Max. The trial and Starter include one build to try.</span></p>
+  </section>
+
+  <section class="turn" aria-labelledby="h-race">
+    <div class="turn-head">
+      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Isn't it quicker to just search?”</span></p>
+      <h2 id="h-race">Twelve tabs, or <span class="say mint">one question.</span></h2>
+      <p class="lede">The same question, two ways.</p>
+    </div>
+    <div class="turn-body">
+<div class="race" data-race>
+  <div class="lane old">
+    <div class="lane-top"><b class="mode">The usual way <small>sped up</small></b><span class="clock" data-clock>0:00</span></div>
+    <div class="rscreen">
+      <div class="rtabs" data-tabs></div>
+      <div class="rsearch"><span class="rq" data-query>which phone plan is cheaper</span><i class="caret" aria-hidden="true"></i></div>
+      <div class="rresults" data-results>
+        <p><b></b><s></s><s class="short"></s></p><p><b></b><s></s><s class="short"></s></p><p><b></b><s></s><s class="short"></s></p><p><b></b><s></s><s class="short"></s></p>
+      </div>
+      <svg class="rcursor" data-cursor viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2l15 11-6.5 1.2L16 21l-3 1.4-3.4-6.6L4 20z" /></svg>
+    </div>
+    <p class="lane-foot">Tabs open: <b data-count>1</b> <span class="still" data-still>Still not sure.</span></p>
+  </div>
+  <div class="lane new">
+    <div class="lane-top"><b class="mode does">With Pyxi</b><span class="clock" data-clock>0:00</span></div>
+    <div class="rscreen">
+      <div class="racct">
+        <p class="rk">Brightwave Mobile, your account</p>
+        <div class="ruse"><span>Data used</span><i style="--h:.62"><b>8.1 GB</b></i><i style="--h:.72"><b>9.4 GB</b></i><i style="--h:.67"><b>8.7 GB</b></i></div>
+        <div class="rplans">
+          <div class="rplan"><b>Unlimited</b><span>$32 a month</span></div>
+          <div class="rplan" data-pick><b>10 GB</b><span>$16 a month</span><i class="ring" aria-hidden="true"></i></div>
+          <div class="rplan"><b>25 GB</b><span>$24 a month</span></div>
+        </div>
+      </div>
+      <p class="said small rask" data-ask><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Which of these plans is cheaper for me?”</span></p>
+      <div class="rcard" data-card><b class="mode tells">Tells</b><p>The <b>10 GB plan</b>. You've used under 10 GB every month, so it covers you and saves $16 a month.</p></div>
+    </div>
+    <p class="lane-foot">Tabs open: <b>0</b> <span class="done" data-done>Done.</span></p>
+  </div>
+</div>
+<p class="fine caption">An illustration, not a measurement. The company, plans and prices are made up.</p>
+    </div>
   </section>
 
   <section class="turn" aria-labelledby="h-see">
@@ -320,7 +392,7 @@
     <div class="turn-head">
       <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“How much is it?”</span></p>
       <h2 id="h-price">Free for 7 days. Then from $9 a month.</h2>
-      <p class="lede">Try Pyxi free for 7 days. No card is asked for. Every plan answers, points, speaks in Google's voices and has the teammates. Pro and Max add 3D models, routines and integrations beyond Google, and the trial and Starter include a taste of each.</p>
+      <p class="lede">No card is asked for. Every plan answers, points, talks and has the whole team. Pro and Max add 3D models, routines and integrations beyond Google.</p>
     </div>
     <div class="turn-body grid g3 plans-mini">
       <div class="tile"><b>Starter</b><strong>$9<small>a month</small></strong><span>For the odd question and a few errands.</span></div>

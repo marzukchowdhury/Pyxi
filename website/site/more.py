@@ -1,9 +1,9 @@
 """The home page's "Ask it yourself", the privacy receipt, and the changelog. Imported by build.py.
 
 The changelog is written by hand from Pyxi's published release notes, which are kept beside this
-file in releases.json (tag, name, date and notes of each GitHub release). For a new release: add
-its notes to releases.json, add an entry at the top of CHANGES, set "version" in site.config.json,
-and run build.py. Releases 0.1.3 and 0.1.4 were published with no notes and are left out;
+file in releases.json (tag, name, date and notes of each GitHub release). For a new release: write
+its words in NEXT below, before it goes out. scripts/release.py does the rest (see
+scripts/whats_new.py): it stops without them, and puts them on the live page once the release is out. Releases 0.1.3 and 0.1.4 were published with no notes and are left out;
 "library-v1" is not a version of the app."""
 from scenes import FLY
 
@@ -12,6 +12,11 @@ WAVE = '<span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i
 # ------------------------------------------------------------------ home: ask it yourself
 TRY = f"""
     <div class="ty" id="try" data-screen="settings">
+      <div class="ty-screens" role="group" aria-label="Pick a screen to ask about">
+        <button type="button" data-screen="settings" aria-pressed="true">A settings page</button>
+        <button type="button" data-screen="sheet" aria-pressed="false">A spreadsheet</button>
+        <button type="button" data-screen="article" aria-pressed="false">A post</button>
+      </div>
       <div class="ua-stage ty-stage">
         <div class="ua-desk" aria-hidden="true">
           <div class="ua-win ty-win" data-for="settings">
@@ -60,11 +65,6 @@ TRY = f"""
         </div>
       </div>
       <div class="ty-side">
-        <div class="ty-screens" role="group" aria-label="Pick a screen to ask about">
-          <button type="button" data-screen="settings" aria-pressed="true">A settings page</button>
-          <button type="button" data-screen="sheet" aria-pressed="false">A spreadsheet</button>
-          <button type="button" data-screen="article" aria-pressed="false">A post</button>
-        </div>
         <form class="ask-bar ty-bar" action="#" autocomplete="off">
           {WAVE}
           <label class="sr" for="ty-ask">Ask Pyxi about this screen</label>
@@ -73,7 +73,6 @@ TRY = f"""
         </form>
         <p class="ty-chips" aria-label="Asks this demo knows"></p>
         <p class="ty-reply" role="status" aria-live="polite"><b class="mode shows" hidden></b><span>Pick a screen, then ask. Or press one of the lines above.</span></p>
-        <p class="fine ty-note">A scripted demo: it knows a handful of asks for these three screens, and nothing you type leaves this page. The real Pyxi works on whatever is on your own screen.</p>
       </div>
     </div>
 """
@@ -123,7 +122,32 @@ RECEIPT = """
 
 # ------------------------------------------------------------------ the changelog
 # (version, date, headline, [(group or "", [lines])])
+# The next public release's words, written before it goes out (scripts/release.py stops without them):
+# (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
+NEXT = ("0.1.27", "Ask it to book, and it books.", [
+    ("New", [
+        "Asked to book something, Pyxi books it on the page you have open. It asks before holding a seat, a table or a time.",
+        "A hands-free session: keep talking without holding the keys. You can steer a job by voice while it runs.",
+        "Say “show numbers”, then “click 3”.",
+        "Guide mode: Pyxi shows you each step and never clicks.",
+        "Save a job by name and run it again with new words.",
+        "Charts and pictures in Google Docs, Word and slides.",
+    ]),
+    ("Better", [
+        "Pyxi starts sooner once it has clearly heard you.",
+        "Figures that go into a document or a sheet are read from a page, not guessed.",
+        "Narrower access to Google Calendar. If Google asks you to connect again, that is why.",
+    ]),
+])
+
 CHANGES = [
+    ("0.1.26", "3 December 2026", "Add Pyxi to your browser in one click.", [
+        ("New", ["Chrome, Edge, Brave and Vivaldi add Pyxi from the Chrome Web Store, with no Developer mode. Then paste the code Pyxi copies for you."]),
+    ]),
+    ("0.1.25", "2 December 2026", "Smarter about what you mean.", [
+        ("Better", ["“It” and “this” are what is on your screen.", "Picks show their own price and link.", "Discord and LinkedIn work in your own browser tab.", "When a job can't finish, Pyxi tells you why and what to do."]),
+        ("Fixed", ["Many fixes from live testing."]),
+    ]),
     ("0.1.23", "30 November 2026", "Replies start sooner.", [
         ("Better", ["Replies start sooner.", "Booking finds places to book more reliably."]),
         ("New", ["Help, Terms and privacy links in Settings.", "One free trial per computer.", "A refund or a disputed payment now ends the plan."]),

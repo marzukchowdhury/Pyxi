@@ -64,6 +64,9 @@ function checkPages() {
     if (!made) throw new Error(`${name}.html was not written by site/build.py. ${fix}`);
     const hidden = /<meta name="robots" content="[^"]*noindex/.test(html);
     if (hidden !== HIDDEN.includes(name)) throw new Error(`${name}.html ${hidden ? "says noindex but is in PAGES" : "must say noindex"}: fix its source in site/pages/ or the lists in vite.config.js.`);
+    // visits are counted on the public pages only, as the privacy policy says (a deploy from a branch
+    // without this once switched the counting off, and nobody noticed)
+    if (html.includes("/_vercel/insights/script.js") === hidden) throw new Error(`${name}.html ${hidden ? "must not" : "must"} load Vercel's counting script. ${fix}`);
     return made[1];
   };
   const made = Object.fromEntries([...PAGES, ...HIDDEN].map((p) => [p, top(p)]));

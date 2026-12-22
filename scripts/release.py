@@ -31,7 +31,9 @@
    release that is out now carries the add-on and this one would not, it stops at the very
    start, before the version is set or anything is built (copy extension/signed/ over, or
    pass --without-firefox). A --build-only run publishes nothing, so it is told, not stopped.
-6. Checks the latest link really gives the new version, then commits the version bump. The
+6. Checks the latest link really gives the new version, puts the release on the website's What's
+   new page (its words are written beforehand, in NEXT in website/site/more.py: without them a
+   public release stops at the start; see whats_new.py), then commits the version bump. The
    Firefox add-on at the latest link is checked after that commit: the release is public by
    then, so a fault there is reported loudly and nothing is left half done.
 
@@ -66,6 +68,9 @@ import zipfile
 from pathlib import Path
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import whats_new
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "marzukchowdhury/Pyxi"
@@ -522,6 +527,19 @@ def verify_firefox(extra: list[tuple[Path, str]]) -> None:
     print("verified: the Firefox add-on and its update file are at the latest link")
 
 
+def update_website(v: str) -> str:
+    """What's new on the website follows the release. The release is public by now, so a fault here
+    stops nothing: it comes back as what to say at the very end."""
+    try:
+        whats_new.follow(v)
+    except (SystemExit, httpx.HTTPError, OSError, ValueError, KeyError, StopIteration) as fault:
+        return (
+            f"\n!!! Pyxi {v} IS OUT, but the website's What's new page isn't updated: {fault}\n"
+            "!!! Put that right, then run: python scripts/whats_new.py --publish"
+        )
+    return ""
+
+
 def finish(v: str, message: str, firefox: list[tuple[Path, str]]) -> None:
     """After publishing: commit the version bump, whatever else happens, and only then look at
     the Firefox add-on at the latest link. The release is public by now, so a fault there
@@ -624,6 +642,8 @@ def main() -> None:
         # lose the Firefox add-on, and do the signed files belong together? (--build-only is
         # told, not stopped: it publishes nothing.)
         firefox = firefox_assets(build_only=build_only)
+        # And are its words for the website's What's new page written?
+        whats_new.check(v, build_only=build_only)
     # --publish-built: publish the build an earlier --build-only run made (and that was installed
     # and tried by hand), without rebuilding it.
     if "--publish-built" not in sys.argv:
@@ -673,7 +693,10 @@ def main() -> None:
         return
     publish(v, notes, firefox)
     verify(v)
+    website = update_website(v)
     finish(v, f"Pyxi {v}\n\n{args[1] if len(args) > 1 else ''}".strip(), firefox)
+    if website:
+        raise SystemExit(website)
 
 
 if __name__ == "__main__":

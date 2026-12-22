@@ -38,5 +38,6 @@ python scripts/release.py 0.1.25-beta.1 "What to try." --preview
 - [ ] New places Pyxi reads from are fenced as untrusted (`pyxi/safety.py`) and counted for fresh cards.
 - [ ] Any new data Pyxi stores or sends is listed in `docs/PRIVACY.md` and `SECURITY.md`.
 - [ ] Beta server changes are deployed, and `ADMIN_TOKEN` is set. The OpenRouter key has its credit limit, and logging and training are off.
+- [ ] The release's words for the website's What's new page are in `NEXT`, at the top of `website/site/more.py`. `release.py` stops without them, and puts them on the live page once the release is out.
 - [ ] Release notes say plainly if anything changes for testers (for example "connect Google again").
 - [ ] After publishing: install from the website's download button, and check the update reached an older install.

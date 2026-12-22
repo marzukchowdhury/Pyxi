@@ -5,6 +5,7 @@
 
 import "@fontsource-variable/inter";
 import "./say.css";
+import "./spark.css";
 import { savePick } from "./pick.js";
 import { initRace, initSee } from "./alive.js";
 
@@ -382,6 +383,21 @@ if (document.getElementById("b3")) {
   });
 }
 
+// ---------------------------------------------------------------- how many people press Download
+// Only on the pages that load Vercel's counting script (site/build.py; the privacy policy, "This
+// website", says what it counts). The queue holds a press that comes before the script has arrived.
+if (document.querySelector('script[src="/_vercel/insights/script.js"]')) {
+  window.va ??= (...a) => (window.vaq ??= []).push(a);
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a[href$='.exe']");
+    if (a) window.va("event", { name: "Download", data: { page: location.pathname } });
+  });
+}
+
+// ---------------------------------------------------------------- the engine you scroll through
+const spark = document.getElementById("spark");
+if (spark) import("./spark.js").then((m) => m.initSpark(spark, { reduced })).catch((err) => console.warn("The engine scene is unavailable:", err));
+
 // ---------------------------------------------------------------- lights off
 // The head of each page has already put data-lights="off" on <html> if that was the choice (so there
 // is no flash). This is the switch: it is remembered on this device, and the default is light.
@@ -440,7 +456,7 @@ const LINES = {
     "Tells: You just did step 6. Once Pyxi is installed, that same hold is how you ask.",
   ],
   privacy: [
-    "Tells: This page heard nothing. A website can't listen, and this one uses no cookies, no analytics and no trackers.",
+    "Tells: This page heard nothing. A website can't listen, and this one only counts visits, with no cookies and nothing that says who you are.",
     "Tells: In the app I look at your screen only when you talk or type to me, and passwords are blacked out first.",
     "Shows: The part most people come for is the table under \"What leaves your computer\".",
   ],
@@ -817,6 +833,7 @@ if (ty) {
     );
     if (!quiet) say("", "Now ask about it. Or press one of the lines above.");
   };
+  let hands = false; // somebody has taken over: from then on it only does what they ask
   const answer = (a) => {
     if (a.screen !== ty.dataset.screen) screen(a.screen, true);
     clear();
@@ -832,7 +849,7 @@ if (ty) {
         ty.classList.add(a.state);
         notch.textContent = a.notch;
         say(a.mode, a.say);
-        if (a.state === "asking") ty.querySelector(".ty-req .yes").focus({ preventScroll: true });
+        if (a.state === "asking" && hands) ty.querySelector(".ty-req .yes").focus({ preventScroll: true });
       },
       reduced ? 0 : 650,
     );
@@ -881,6 +898,55 @@ if (ty) {
   });
   if ("IntersectionObserver" in window) new IntersectionObserver(([e]) => ty.classList.toggle("live", e.isIntersecting)).observe(ty.querySelector(".ty-stage"));
   screen("settings", true);
+
+  // Left alone, it shows itself off: one ask after another, typed in the bar and answered on the
+  // screen, while it is in view. The first touch, key or focus inside it stops that for good.
+  if (!reduced && "IntersectionObserver" in window) {
+    const live = reply.getAttribute("aria-live");
+    reply.setAttribute("aria-live", "off"); // nobody asked, so nothing is read out
+    let shown = false;
+    new IntersectionObserver(([e]) => (shown = e.isIntersecting), { threshold: 0.4 }).observe(ty.querySelector(".ty-stage"));
+    const mine = () => {
+      if (hands) return;
+      hands = true;
+      input.value = "";
+      input.classList.remove("typing");
+      reply.setAttribute("aria-live", live);
+    };
+    ["pointerdown", "keydown", "focusin"].forEach((k) => ty.addEventListener(k, mine, true));
+    const rest = (ms) => new Promise((r) => setTimeout(r, ms));
+    const turn = async (a) => {
+      while (!hands && (!shown || document.hidden)) await rest(300);
+      if (hands) return;
+      screen(a.screen, true);
+      say("", "Listening\u2026");
+      input.classList.add("typing");
+      for (let i = 1; i <= a.line.length && !hands; i++) {
+        input.value = a.line.slice(0, i);
+        await rest(38);
+      }
+      await rest(350);
+      if (hands) return;
+      answer(a);
+      await rest(a.card ? 5600 : 4300);
+      if (hands || a.state !== "asking") return;
+      // the card is pressed, as you would press it
+      const yes = ty.querySelector(".ty-req .yes");
+      yes.classList.add("press");
+      await rest(420);
+      yes.classList.remove("press");
+      if (hands) return;
+      ty.classList.remove("asking");
+      ty.classList.add("is-total");
+      notch.textContent = "Ledger finished";
+      say("Does", "Done. Row 6 holds real formulas, not pasted numbers.");
+      await rest(3600);
+    };
+    (async () => {
+      await rest(700);
+      for (let i = 0; !hands; i++) await turn(ASKS[[0, 4, 2, 3][i % 4]]);
+    })();
+  }
 }
 
 // ---------------------------------------------------------------- the race (home): the usual way against one question
