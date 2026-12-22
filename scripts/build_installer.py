@@ -20,7 +20,7 @@ Voice and speech models aren't bundled either: the brain fetches them on first r
 
 usage: python scripts/build_installer.py [--skip-python | --update-pyxi]
   --skip-python: reuse the slim bundle as it is (only the Electron side is rebuilt)
-  --update-pyxi: keep the bundled Python, reinstall only Pyxi's own code into it (fast)
+  --update-pyxi: keep the bundled Python, reinstall only our own code, Pyxi and Otto, into it (fast)
 """
 
 from __future__ import annotations
@@ -634,7 +634,8 @@ def main() -> None:
     version = json.loads((DESKTOP / "package.json").read_text(encoding="utf-8"))["version"]
     adopt_old_bundle()
     if "--update-pyxi" in sys.argv:
-        pip("--no-deps", "--force-reinstall", str(ROOT))
+        # Otto too: a fix in it was left out of every quick build, and nothing said so.
+        pip("--no-deps", "--force-reinstall", str(OTTO), str(ROOT))
     elif "--skip-python" not in sys.argv:
         copy_python()
         install_packages()
