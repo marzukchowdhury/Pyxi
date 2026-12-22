@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 from urllib.parse import unquote_plus, urlsplit
 
+import langsmith
 from langgraph.graph import END, START, StateGraph
 from otto.llm.base import ImagePart, LLMProvider, Message, TextPart
 from otto.storage import MemoryStore, TrajectoryStore
@@ -164,6 +165,10 @@ from pyxi.voice.tts import FallbackTTS
 from pyxi.walkthrough import build_walkthrough
 
 log = logging.getLogger(__name__)
+
+# LangGraph records every run in LangSmith, words and all, when this PC has LANGSMITH_TRACING on
+# (a developer's, for their own work). What someone says to Pyxi never goes there.
+langsmith.configure(enabled=False)
 # A note marker trailing a sentence ('...test. [note:1] Then') belongs to that sentence.
 LEADING_NOTES = re.compile(r"^\s*(?:\[note:\d+\]\s*)+", re.IGNORECASE)
 State = Literal["idle", "listening", "transcribing", "looking", "thinking", "speaking"]
@@ -450,9 +455,21 @@ class Brain:
             from pyxi.wakename import normalize as _wake
 
             final = None  # the words to use, still coming (the PC's came first)
+            language = studio.prefs.language if studio else "en"
+            heard = None
+            if hands_free and callable(first := getattr(self.stt, "pc_heard", None)):
+                # Most of what a hands-free session hears is not for Pyxi: that is decided on
+                # the PC's words alone, and only words for Pyxi go to the cloud listener.
+                heard = await first(audio, language)
+                if heard is not None and (not heard[0].strip() or not self._for_pyxi(_wake(heard[0]))):
+                    log.info("hands-free: not for Pyxi, left alone (%d words)", len(heard[0].split()))
+                    self._prefetch = None
+                    self._release_hands()
+                    await self.set_state("idle")
+                    return
             if callable(early := getattr(self.stt, "early", None)):
                 text, final, took, spoken = await early(
-                    audio, studio.prefs.language if studio else "en"
+                    audio, language, **({"heard": heard} if heard is not None else {})
                 )
             else:
                 text, took, spoken = await self.stt.transcribe(
@@ -2135,7 +2152,10 @@ class Brain:
 
     def _paste_target(self) -> int | None:
         """The window a paste is meant for: the one the request names ("in Notepad"), else the
-        one Pyxi was looking at."""
+        one "here" means (companion/here.py), else the one Pyxi was looking at."""
+        here = getattr(self, "_here_window", None)
+        if isinstance(here, tuple) and here[0] is self._calls and here[1]:
+            return here[1]
         return self._named_window(self._user_text or "", None) or (
             self._ctx.window.hwnd if self._ctx and self._ctx.window.hwnd else None
         )
@@ -3879,6 +3899,19 @@ class Brain:
             )
         if (no := self._open_not_shown("guide")) is not None:
             return no
+        if (
+            self._guide is None
+            and not self.guide_mode.on
+            and booking.asks_to_book(self._user_text or "")
+            and self._told_once("book it")
+        ):
+            # Live, 22 December: "two tickets for Starfall tonight" with the cinema's page open
+            # was answered "I'll pick two good seats", and then every click was left to them.
+            return (
+                "guide: they asked for this to be booked, not to be shown how. Nothing was marked. "
+                "Do it: call `book` with the open page's address as `url` and a sensible time and "
+                "seats (or `errand` when it is a calendar meeting). It asks them before booking."
+            )
         if (bad := notes.garbled_in(args)) is not None:
             return bad
         if action != "scroll":
@@ -7017,6 +7050,10 @@ class Brain:
             # coming up", three times, while the opener had answered that it couldn't.
             return f"quick_action: {note}" if note else None
         if name == "paste_table":
+            if note := filework.guessed_table(self, args.get("rows")):
+                return note
+            if (note := await filework.table_here(self, args)) is not None:
+                return note
             return await self._paste_table(args)
         if name == "start_walkthrough":
             await self.start_walkthrough(args.get("job_id"))

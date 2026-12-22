@@ -694,7 +694,7 @@ def _read_this_turn(brain: Brain, task: str = "") -> str:
     their own browser tab, a shop's listing, the screen. This turn's first, then the last
     turns' while still fresh (the question is often one turn, "put that in a sheet" the next).
 
-    Live, 6 December: Messi's and Ronaldo's careers. Wikipedia's season-by-season tables were
+    Live, 6 December: two footballers' careers. Wikipedia's season-by-season tables were
     read in full, but the task told Ledger to "use the club tables from Wikipedia", which
     Ledger can't open: every season came out as zeros. What was read now goes with the task,
     so the figures come from the source, not from the model's retelling of it."""
@@ -715,6 +715,113 @@ def _read_this_turn(brain: Brain, task: str = "") -> str:
         "and season by season as it is given; a figure that is here is never left blank or 0, "
         "and one that isn't here is left out, never invented):\n" + "\n\n".join(parts)
     )[:SOURCES_CHARS]
+
+
+async def _here_link(hwnd: int) -> str:
+    """The Google file's link in that browser window's address bar ('' if unreadable)."""
+    from pyxi.screen import uia
+
+    try:
+        url = await asyncio.to_thread(uia.browser_url, hwnd)
+    except Exception:
+        return ""
+    return url if url and _GOOGLE_LINK.search(url) else ""
+
+
+async def _new_or_here(brain: Brain) -> list[str] | str | None:
+    """A new file asked for while they said "here": the Google file "here" is (its link, to
+    edit instead), a note asking which (two could be meant) or saying which file it is (one
+    that isn't a Google file), or None: a new file it is."""
+    from pyxi.companion import here as where
+
+    h = where.here(brain)
+    if h is None:
+        return None
+    if h.choices:
+        return where.ask_which("edit_document", h.choices)
+    if h.window is None:
+        return None
+    if h.google and (link := await _here_link(h.window[0])):
+        return [link]
+    return (
+        f"edit_document: not started. They said 'here': that is {where._short(h.window[1])!r}, "
+        "the document open on their screen, not a new file. Put it there: paste_table for a "
+        "table, or edit_document with that file. No new line of your own first."
+    )
+
+
+async def table_here(brain: Brain, args: dict[str, Any]) -> str | None:
+    """paste_table when they said "here": into the document they last used, on any screen.
+    A Google Doc or Sheet gets it through Ledger (its own look, the read figures filled in);
+    another document window gets the paste; two that could be meant are asked about. None:
+    the paste goes ahead as it is."""
+    from pyxi.companion import here as where
+
+    h = where.here(brain)
+    if h is None or (h.window is None and not h.choices):
+        return None
+    if h.choices:
+        return where.ask_which("paste_table", h.choices)
+    assert h.window is not None
+    google = getattr(getattr(brain, "connectors", None), "google", None)
+    ready = google is not None and google.connected() and not getattr(google, "expired", False)
+    rows = args.get("rows")
+    if h.google and ready and isinstance(rows, list) and rows and (link := await _here_link(h.window[0])):
+        lines = "\n".join(" | ".join("" if c is None else str(c) for c in r) for r in rows if isinstance(r, list))
+        task = (
+            f"Add this table at the end of the {'sheet' if 'Sheets' in h.window[1] else 'document'}, "
+            f"one row a line, cells split by |:\n{lines}"
+        )
+        return await handle(brain, "edit_document", {"task": task, "google": [link]})
+    brain._here_window = (getattr(brain, "_calls", None), h.window[0])
+    return None
+
+
+def _their_words(brain: Brain, read_now: str) -> str:
+    """Their own words for Ledger, and where each figure they asked for is in what was read.
+
+    Live, 19 December: "a footballer's goals and assist ... year by year". The stats page read had
+    the assists, year by year, but the task the model wrote said "leave the assists blank",
+    and Ledger, given only that task, did. Ledger now sees what they asked, and where each
+    figure is; source_fill.py fills what is still left blank, in code."""
+    from pyxi.agents import source_fill
+
+    words = " ".join(str(getattr(brain, "_user_text", "") or "").split())[:600]
+    if not words or not read_now:
+        return ""  # nothing read: their words are already the task's
+    out = f"\n\nTheir own words: \u00ab{words.replace(chr(187), '')}\u00bb"
+    asked = list(dict.fromkeys(source_fill._STATS[w] for w in source_fill._words(words) if w in source_fill._STATS))
+    if not asked or not read_now:
+        return out
+    where = _asked_and_read(brain, asked)
+    if not where:
+        return out
+    lines = [f"- {stat}: " + "; ".join(dict.fromkeys(w))[:300] for stat, w in where.items()]
+    return out + (
+        "\nFigures they asked for, and where they are in what Pyxi read (below):\n" + "\n".join(lines)
+        + "\nEach of these goes in its own column, row by row from there, even if the task "
+        "above says to leave it blank or that it isn't available: it is. Rows are labelled the "
+        "way that table labels them (a season stays a season). A figure read only for club and "
+        "international together is one column that says so."
+    )
+
+
+def _asked_and_read(brain: Brain, asked: list[str] | None = None) -> dict[str, list[str]]:
+    """Each figure they asked for by name that a table Pyxi read has: where it is."""
+    from pyxi.agents import source_fill
+    from pyxi.companion import pages
+
+    if asked is None:
+        words = str(getattr(brain, "_user_text", "") or "")
+        asked = list(dict.fromkeys(source_fill._STATS[w] for w in source_fill._words(words) if w in source_fill._STATS))
+    where: dict[str, list[str]] = {}
+    if not asked:
+        return where
+    for r in [r for r in pages.reads(brain) or pages.recent_reads(brain) if r.text.strip()]:
+        for col in source_fill._read_columns(r.text):
+            if col.stat in asked:
+                where.setdefault(col.stat, []).append(f"'{col.head}' in the table from {r.url or r.how}")
+    return where
 
 
 def _no_figures_from_the_web(brain: Brain, task: str) -> str | None:
@@ -743,6 +850,92 @@ def _no_figures_from_the_web(brain: Brain, task: str) -> str | None:
         f"read_page the source's own list now ({sites[0]}), then call edit_document again with "
         "each row and its figures written out in task. Rows you can't fill from what you read "
         "are left out, never written as blank rows. No new line of your own first."
+    )
+
+
+# A figure written as a guess: "~44", "about 50", "roughly 30", "16?", "(... use 16)".
+_HEDGED = re.compile(
+    r"(?i)(?:~\s?|\b(?:approx(?:imately|\.)?|roughly|around|about|estimated|est\.|circa)\s+)"
+    r"\d[\d,.]*+(?!\s*(?:words?|paragraphs?|pages?|lines?|sentences?|slides?|rows?|columns?|"
+    r"points?|pt|px|items?|bullets?|sections?|minutes?|seconds?|cm|in)\b|%)"
+    r"|\d[\d,.]*+\s*\?(?!\S)"
+)
+# The task says its figures are stand-ins: a season's total called a calendar year's, an
+# estimate. Live, 19 December: "club goals 16 (their club's 2007-08 season ...; calendar-year
+# approximation)" under the row "2008".
+_HEDGE_WORDS = re.compile(r"(?i)\bapproximat\w*|\bestimat\w*|\bballpark\b|\bstand-?ins?\b")
+# The task gives up on figures they asked for.
+_GAVE_UP = re.compile(
+    r"(?i)\bnot sourced\b|\bunsourced\b|\bn/a\b|\bnot available\b|\bnot (?:in|found in) (?:the )?"
+    r"(?:figures|sources?|tables?|search results|what (?:was|I|you) read)\b|\baren'?t in what\b|"
+    r"\bno per[- ](?:year|season|game|match)\b|\bnot in the sources?\b|\bcould(?:n'?t| not) find\b"
+)
+_TASK_FIGURE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+
+
+def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_document") -> str | None:
+    """A doc or sheet task whose figures were guessed, not read: sent back once a turn.
+
+    The rule underneath every figure fix: a number Ledger writes must be one Pyxi read (or
+    they said). Ledger writes exactly what it is given, so a guess becomes a wrong fact in
+    their file. Two signs of a guess: the task says so itself ("~44", "about 50", "use 16?"),
+    or Pyxi read pages and most of the task's figures are in none of them.
+
+    Live, 19 December: a footballer's goals by calendar year. Wikipedia gives them by season, so
+    the task carried "2010 ~44, 2011 ~54 ..." and "2008 club goals 14 (... use 16)", passed
+    the older check (it had figures, just not read ones), and went into their doc."""
+    if not _ADDS_CONTENT.search(task):
+        return None
+    calls = getattr(brain, "_calls", None)
+    if calls is not None and getattr(brain, "_guess_sent_back", None) is calls:
+        return None  # said once this turn: it goes ahead as it is
+    asked = [c for c in calls or [] if c.get("tool") in ("web_search", "read_page")]
+    # Sent back only when nothing was searched at all. Live, 19 December: sent back after a
+    # search, twice, the model ended the turn on "Okay." with no table at all. A search makes a
+    # second one itself for figures still missing (pages.search_and_read), and a column with
+    # no figures never reaches their file (source_fill.without_empty).
+    sent = getattr(brain, "_gave_up_sent_back", None)
+    times = sent[1] if isinstance(sent, tuple) and sent[0] is calls else 0
+    if (gave := _GAVE_UP.search(task)) and not asked and times == 0:
+        # (When the figures are in what was read, it goes ahead: they are filled from there.)
+        brain._gave_up_sent_back = (calls, times + 1, len(asked))
+        return (
+            f"{tool}: not started. The task marks figures they asked for as missing "
+            f"({gave.group(0)!r}) after {len(asked) or 'no'} search{'es' if len(asked) != 1 else ''}. "
+            "Look for exactly those figures first: web_search naming the figure and the breakdown "
+            "(for example 'Kade Orlo assists per season club and international'), then "
+            "read_page the result whose page has them as a table (stats sites keep them). Then "
+            "send it again with them. Only if no page has them, send it without that "
+            "column at all (never a column of 'not sourced' or 'n/a') and say in one line which "
+            "figures you couldn't find. No new line of your own first."
+        )
+    hedged = [m.group(0).strip() for m in _HEDGED.finditer(task)]
+    hedged += [m.group(0).strip() for m in _HEDGE_WORDS.finditer(task)]
+    figures = [
+        f for f in _TASK_FIGURE.findall(task) if len(f.replace(",", "")) > 1 and not re.fullmatch(r"(?:19|20)\d\d", f)
+    ]
+    unread: list[str] = []
+    if read_now and len(figures) >= 8:
+        from pyxi.companion import pages
+
+        known = pages._numbers(read_now) | pages._numbers(str(getattr(brain, "_user_text", "") or ""))
+        unread = [f for f in figures if not pages._numbers(f) <= known]
+        if len(unread) < max(5, len(figures) // 2):
+            unread = []
+    if len(hedged) < 2 and not unread:
+        return None
+    brain._guess_sent_back = calls
+    shown = ", ".join(dict.fromkeys(f.rstrip(",.") for f in hedged or unread))[:160]
+    return (
+        f"{tool}: not started. Some figures in this task are guesses, not read: "
+        f"{shown}. Ledger writes exactly what it is given, so a guess becomes a wrong fact in "
+        "their file. Either read_page a page that has these figures in the breakdown they "
+        "asked for (a stats site's own table by year, by season, by country...) and send the "
+        "task again with the figures as that page gives them; or send it with only the figures "
+        "you read, leave the others out (no ~, about or n/a stand-ins), and say plainly in your "
+        "reply which ones are missing and why. Rows are labelled the way the page gives them "
+        "(a season '2011-12' stays a season, never called the year '2012'). Leave totals to "
+        "Ledger: it adds them up itself. No new line of your own first."
     )
 
 
@@ -828,9 +1021,30 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             return note
         if not task:
             return "edit_document: say what to change."
+        # No file of theirs named: a new one, a name that isn't a file ("new docx: .."), or
+        # none at all. When they said "here", it is the document they last used, not a new
+        # file. Live, 19 December: files ["new xlsx: .."], google ["new sheet: .."] and files
+        # ["new docx: .."] for "insert it over here", with their Google Doc open.
+        no_file_of_theirs = len(missing) == len(files) and all(g.lower().startswith("new ") for g in google)
+        if not deck and no_file_of_theirs:
+            got = await _new_or_here(brain)
+            if isinstance(got, str):
+                return got
+            if got:
+                google, new, files, missing = got, [], [], []
+                args = {**args, "google": got, "files": []}
+                task = (
+                    "They asked for this in the document open on their screen (they said 'here'): "
+                    "put it there, as a table at the end, not in a new file. Where the task below "
+                    "says workbook, sheet, tab or spreadsheet, it means that table in this "
+                    "document; its title is the table's heading.\n" + task
+                )
         read_now = _read_this_turn(brain, task)
         if not read_now and (note := _no_figures_from_the_web(brain, task)):
             return note
+        if note := _guessed_figures(brain, task, read_now):
+            return note
+        task += _their_words(brain, read_now)
         if read_now:
             task += read_now
         if missing:
@@ -1111,3 +1325,33 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             return _unreadable("read_file", path, exc)
         return f"read_file {path.name}:\n{text}"
     return None
+
+
+def guessed_table(brain: Brain, rows: Any) -> str | None:
+    """The same check for a table pasted straight into an app (paste_table): its figures are
+    read ones, or it goes back. Live, 19 December: a table of "n/a" and "not in source"
+    assists was pasted into a text file, skipping the check edit_document has."""
+    if not isinstance(rows, list):
+        return None
+    from pyxi.agents.source_fill import empty_columns, period
+
+    table = [r for r in rows if isinstance(r, list)]
+    calls = getattr(brain, "_calls", None)
+    if (gone := empty_columns(table)) and getattr(brain, "_empty_sent_back", None) is not calls:
+        brain._empty_sent_back = calls
+        names = ", ".join(repr(str(table[0][j])) for j in gone)
+        by_year = sum(1 for r in table[1:] if r and period(str(r[0])) and "-" not in period(str(r[0])))
+        why = (
+            " If the page gives those figures by season (2008-09) and not by calendar year, they "
+            "can't sit under the years: make the rows the seasons, as the page has them, or put "
+            "them in a second table by season."
+            if by_year >= 3
+            else ""
+        )
+        return (
+            f"paste_table: not done. {names} {'has' if len(gone) == 1 else 'have'} no figures at "
+            f"all.{why} Otherwise leave {'it' if len(gone) == 1 else 'them'} out, and say in one "
+            "line which figures you couldn't find. No new line of your own first."
+        )
+    text = "Add a table: " + "; ".join(" | ".join(str(c) for c in r) for r in table)
+    return _guessed_figures(brain, text, _read_this_turn(brain, text), tool="paste_table")

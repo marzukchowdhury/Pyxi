@@ -489,8 +489,22 @@ class Transcriber:
             else self.config.stt_multilingual_model
         )
 
+    async def pc_heard(self, audio: bytes, language: str = "en") -> tuple[str, bool] | None:
+        """The PC's words alone, and whether they were clearly heard: nothing is sent. None
+        when this is not the way these words would be heard anyway (the cloud doesn't listen,
+        another language, too long) or the PC can't listen: then the usual way decides.
+        For a hands-free session, where most of what is heard is not for Pyxi and is never
+        to be sent to be written down."""
+        if language in ("bn", "auto") or not self.listens_in_the_cloud():
+            return None
+        samples = await asyncio.to_thread(decode_audio, audio)
+        if len(samples) > MAX_CLOUD_SECONDS * 16000:
+            return None
+        text, sure = await self._pc_words(samples, language, scored=True)
+        return None if text is None else (text, sure)
+
     async def early(
-        self, audio: bytes, language: str = "en"
+        self, audio: bytes, language: str = "en", heard: tuple[str, bool] | None = None
     ) -> tuple[str, asyncio.Task[str | None] | None, float, str]:
         """The PC's words at once, and the words to use, still coming: (words, final, seconds
         taken, language spoken). ``final`` is None when the words are already final (the cloud
@@ -506,7 +520,8 @@ class Transcriber:
         if len(samples) > MAX_CLOUD_SECONDS * 16000:
             text, took, spoken = await self.transcribe(audio, language)
             return text, None, took, spoken
-        pc = asyncio.create_task(self._pc_words(samples, language, scored=True))
+        # ``heard``: the PC's words already in (pc_heard), not worked out twice.
+        pc = asyncio.create_task(_done(heard) if heard is not None else self._pc_words(samples, language, scored=True))
         cloud_ask = asyncio.create_task(self.ears.transcribe(samples, language, self.hints))
         mine, sure = await pc
         if sure and (mine or "").strip():
