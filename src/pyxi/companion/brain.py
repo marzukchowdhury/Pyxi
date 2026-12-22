@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 from urllib.parse import unquote_plus, urlsplit
 
+import langsmith
 from langgraph.graph import END, START, StateGraph
 from otto.llm.base import ImagePart, LLMProvider, Message, TextPart
 from otto.storage import MemoryStore, TrajectoryStore
@@ -164,6 +165,10 @@ from pyxi.voice.tts import FallbackTTS
 from pyxi.walkthrough import build_walkthrough
 
 log = logging.getLogger(__name__)
+
+# LangGraph records every run in LangSmith, words and all, when this PC has LANGSMITH_TRACING on
+# (a developer's, for their own work). What someone says to Pyxi never goes there.
+langsmith.configure(enabled=False)
 # A note marker trailing a sentence ('...test. [note:1] Then') belongs to that sentence.
 LEADING_NOTES = re.compile(r"^\s*(?:\[note:\d+\]\s*)+", re.IGNORECASE)
 State = Literal["idle", "listening", "transcribing", "looking", "thinking", "speaking"]

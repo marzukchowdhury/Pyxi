@@ -58,7 +58,10 @@ SKIP = {"test", "tests", "idlelib", "tkinter", "turtledemo", "lib2to3", "site-pa
 SKIP_DLLS = {"_tkinter.pyd", "tcl86t.dll", "tk86t.dll"}
 
 # Not needed to run: installing tools, and stdlib parts only those use.
-DROP_DISTS = {"pip", "setuptools", "wheel"}
+# Packages with a known hole and no fixed release that Pyxi never calls, only imports through
+# another package: left out, with bundle_runtime/<name>.py answering the import instead.
+STAND_INS = {"orjson"}
+DROP_DISTS = {"pip", "setuptools", "wheel"} | STAND_INS
 DROP_STDLIB = {"ensurepip", "venv", "pydoc_data"}
 # The speech stack: downloaded on first use. Everything only these need goes with them.
 # RapidOCR (Pixel's fallback for reading scans) rides along: it runs on the same onnxruntime, and
@@ -426,6 +429,8 @@ def slim(version: str) -> None:
         print("note: in site-packages but owned by no package (left out):", strays)
     patch_playwright(site)
     shutil.copy2(RUNTIME / "sitecustomize.py", BUNDLE / "sitecustomize.py")
+    for name in sorted(STAND_INS):
+        shutil.copy2(RUNTIME / f"{name}.py", site / f"{name}.py")
     # Python's search path, fixed: no PYTHONPATH, no user site, no current folder.
     (BUNDLE / f"{PY}._pth").write_text(
         f"{PY}.zip\nDLLs\nLib\\site-packages\npython-packages.zip\n.\nimport site\n",
@@ -494,6 +499,9 @@ assert get_driver_env()["ELECTRON_RUN_AS_NODE"] == "1"
 zoneinfo.ZoneInfo("Europe/London")
 import pyxi.screen.ocr  # Windows OCR: how cue cards find the quoted words to underline
 assert pyxi.screen.ocr.available(), "Windows OCR doesn't load in the bundle"
+import orjson, langgraph_sdk  # the stand-in, never the real one (STAND_INS)
+assert orjson.__file__.endswith("orjson.py"), orjson.__file__
+assert orjson.loads(orjson.dumps({"a": [1, "\u00e9"]})) == {"a": [1, "\u00e9"]}
 md.version("pydantic"), md.version("langgraph"), md.version("anthropic")
 # The office libraries open their own blank files: importing is not proof, making one is.
 import io, docx, openpyxl, pptx
