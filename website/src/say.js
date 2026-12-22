@@ -817,6 +817,7 @@ if (ty) {
     );
     if (!quiet) say("", "Now ask about it. Or press one of the lines above.");
   };
+  let hands = false; // somebody has taken over: from then on it only does what they ask
   const answer = (a) => {
     if (a.screen !== ty.dataset.screen) screen(a.screen, true);
     clear();
@@ -832,7 +833,7 @@ if (ty) {
         ty.classList.add(a.state);
         notch.textContent = a.notch;
         say(a.mode, a.say);
-        if (a.state === "asking") ty.querySelector(".ty-req .yes").focus({ preventScroll: true });
+        if (a.state === "asking" && hands) ty.querySelector(".ty-req .yes").focus({ preventScroll: true });
       },
       reduced ? 0 : 650,
     );
@@ -881,6 +882,55 @@ if (ty) {
   });
   if ("IntersectionObserver" in window) new IntersectionObserver(([e]) => ty.classList.toggle("live", e.isIntersecting)).observe(ty.querySelector(".ty-stage"));
   screen("settings", true);
+
+  // Left alone, it shows itself off: one ask after another, typed in the bar and answered on the
+  // screen, while it is in view. The first touch, key or focus inside it stops that for good.
+  if (!reduced && "IntersectionObserver" in window) {
+    const live = reply.getAttribute("aria-live");
+    reply.setAttribute("aria-live", "off"); // nobody asked, so nothing is read out
+    let shown = false;
+    new IntersectionObserver(([e]) => (shown = e.isIntersecting), { threshold: 0.4 }).observe(ty.querySelector(".ty-stage"));
+    const mine = () => {
+      if (hands) return;
+      hands = true;
+      input.value = "";
+      input.classList.remove("typing");
+      reply.setAttribute("aria-live", live);
+    };
+    ["pointerdown", "keydown", "focusin"].forEach((k) => ty.addEventListener(k, mine, true));
+    const rest = (ms) => new Promise((r) => setTimeout(r, ms));
+    const turn = async (a) => {
+      while (!hands && (!shown || document.hidden)) await rest(300);
+      if (hands) return;
+      screen(a.screen, true);
+      say("", "Listening\u2026");
+      input.classList.add("typing");
+      for (let i = 1; i <= a.line.length && !hands; i++) {
+        input.value = a.line.slice(0, i);
+        await rest(38);
+      }
+      await rest(350);
+      if (hands) return;
+      answer(a);
+      await rest(a.card ? 5600 : 4300);
+      if (hands || a.state !== "asking") return;
+      // the card is pressed, as you would press it
+      const yes = ty.querySelector(".ty-req .yes");
+      yes.classList.add("press");
+      await rest(420);
+      yes.classList.remove("press");
+      if (hands) return;
+      ty.classList.remove("asking");
+      ty.classList.add("is-total");
+      notch.textContent = "Ledger finished";
+      say("Does", "Done. Row 6 holds real formulas, not pasted numbers.");
+      await rest(3600);
+    };
+    (async () => {
+      await rest(700);
+      for (let i = 0; !hands; i++) await turn(ASKS[[0, 4, 2, 3][i % 4]]);
+    })();
+  }
 }
 
 // ---------------------------------------------------------------- the race (home): the usual way against one question
