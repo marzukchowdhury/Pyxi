@@ -1,31 +1,15 @@
 <!-- title: Pyxi: the AI assistant for Windows that sees your screen -->
 <!-- desc: Pyxi is an AI assistant that lives beside your cursor on Windows. Hold Ctrl + Alt, ask about anything on your screen, and it shows you, tells you, or does it. Free for 7 days. -->
 <!-- end: Stop searching.<br />Start asking. -->
-  <section class="hero">
-    <p class="tag"><i aria-hidden="true"></i>For Windows 10 and 11 · 7 days free</p>
-    <h1 class="mega">Just <span class="say">say it.</span></h1>
-    <p class="lede">Pyxi is a little firefly beside your cursor. Hold <kbd>Ctrl</kbd> <kbd>Alt</kbd>, ask about anything on your screen, and it shows you, tells you, or does it.</p>
-    <div class="mic" data-reply="#reply" data-asks="Hey Pyxi, how do I make my profile private?|Hey Pyxi, what's this post about?|Hey Pyxi, make me a pivot table of sales by region.|Hey Pyxi, find me good coffee near here.">
-      {{wave}}
-      <p class="mic-line"><span class="typed">Hey Pyxi, how do I make my profile private?</span><span class="caret" aria-hidden="true"></span></p>
-      <a class="btn" href="{{dl}}">{{icon}}Download for Windows</a>
+  <section class="hero live" id="yourself">
+    <div class="hero-copy">
+      <h1 class="mega">Just <span class="say">say it.</span></h1>
+      <p class="lede">Pyxi is a little firefly beside your cursor. Hold <kbd>Ctrl</kbd> <kbd>Alt</kbd>, ask about anything on your screen, and it shows you, tells you, or does it.</p>
+      <p class="hero-go"><a class="btn big" href="{{dl}}">{{icon}}Download for Windows</a></p>
+      <p class="fine">Free for 7 days, no card needed. Then from $9 a month. <a href="/download">How to install</a></p>
     </div>
-    <p class="reply" id="reply" aria-hidden="true" data-replies="Shows: It marks the one thing to click, then the next.|Tells: It pins the gist beside the page, in a few short points.|Does: Ledger builds it in the sheet you have open.|Does: It opens the map and marks the best few that are open now."><b class="mode shows">Shows</b><span>It marks the one thing to click, then the next.</span></p>
-    <p class="fine">Free for 7 days, no card needed. Then from $9 a month. <a href="/download">How to install</a></p>
-    <p class="tryit">Try it right here: <b>hold</b> <kbd>Ctrl</kbd> <kbd>Alt</kbd> <b>for a moment, then let go.</b></p>
-  </section>
-
-{{asks}}
-
-  <section class="turn" id="yourself" aria-labelledby="h-ask">
-    <div class="turn-head">
-      {{said: Can I try it before I install it?}}
-      <h2 id="h-ask">Ask it <span class="say">yourself.</span></h2>
-      <p class="lede">Pick a screen, ask about it, and Pyxi answers on the screen the way the app does: a ring on the thing to click, a card beside what you're reading, or a job done once you allow it.</p>
-    </div>
-    <div class="turn-body">
 {{try}}
-    </div>
+    <p class="fine hero-note">A scripted demo: it knows a handful of asks for these three screens, and nothing you type leaves this page. The real Pyxi works on whatever is on your own screen.</p>
   </section>
 
   <section class="turn" aria-labelledby="h-three">
@@ -33,52 +17,69 @@
       {{said: What happens when I ask?}}
       <h2 id="h-three">One of three things.</h2>
     </div>
-    <div class="turn-body bento">
-      <article class="tile butter t1">
-        <b class="mode shows">Shows</b>
-        <h3>It shows you where to click.</h3>
-        <p>Pyxi marks the one thing to click, waits for your click, then marks the next. No tutorial, and you know the way next time.</p>
-        {{clip: demo-setting | A demo: Pyxi marks the Private profile switch in a settings page, and the person clicks it}}
+    <div class="turn-body acts">
+      <article class="tile butter wide">
+        <div>
+          <b class="mode shows">Shows</b>
+          <h3>It shows you where to click.</h3>
+          <p>Pyxi marks the one thing to click, waits for your click, then marks the next. No tutorial, and you know the way next time.</p>
+        </div>
+        {{clip: demo-setting | A demo: Pyxi marks the Private profile switch in a settings page, and the person clicks it | demo-setting-still}}
       </article>
       <article class="tile mint">
         <b class="mode tells">Tells</b>
         <h3>It explains what you're looking at.</h3>
         <p>A few short points pinned beside the page, each one tied to the words it came from.</p>
-        <span class="spacer"></span>
-        {{said-small: What's this post about?}}
+        {{clip: demo-post | A demo: asked what a long post is about, Pyxi pins three points beside it | demo-post-still}}
       </article>
       <article class="tile lilac">
         <b class="mode does">Does</b>
         <h3>It does the job for you.</h3>
-        <p>Bigger jobs go to a teammate, who works in the background and asks before anything is sent, bought or changed.</p>
-        <span class="spacer"></span>
-        {{said-small: Add a totals row to this spreadsheet.}}
+        <p>It asks first, then gets on with it. Here Scout books a check-up that has been waiting since March.</p>
+        {{clip: demo-doctor | A demo: after an Allow card, Scout books a clinic visit and fills in the form | demo-doctor-still}}
       </article>
     </div>
-    <p class="fine caption">A designed demo of what Pyxi does. Names and content are made up. <a href="/features">See all of them</a></p>
+    <p class="fine caption">Designed demos of what Pyxi does. Names and content are made up. <a href="/features">See all of them</a></p>
+  </section>
+
+  <section class="turn" id="crew" aria-labelledby="h-crew">
+    <div class="turn-head">
+      {{said: Who does the work?}}
+      <h2 id="h-crew">One firefly, <span class="say lilac">twelve teammates.</span></h2>
+      <p class="lede">You talk to Pyxi. It hands bigger jobs to someone who is good at them, and they work in the background while you carry on.</p>
+    </div>
+    <ul class="turn-body crew">
+      <li class="mate"><h3>Quill</h3><p>writes the reply. You press send.</p>{{scene: quill}}</li>
+      <li class="mate"><h3>Pixel</h3><p>merges, splits and shrinks files.</p>{{scene: pixel}}</li>
+      <li class="mate"><h3>Scout</h3><p>checks prices and keeps the links.</p>{{scene: scout}}</li>
+      <li class="mate"><h3>Ledger</h3><p>writes real formulas in your sheet.</p>{{scene: ledger}}</li>
+      <li class="mate"><h3>Patch</h3><p>finds the broken line and fixes it.</p>{{scene: patch}}</li>
+      <li class="mate"><h3>Ditto</h3><p>watches you once, then does the rest.</p>{{scene: ditto}}</li>
+    </ul>
+    <p style="margin-top:34px"><a class="more" href="/team">Meet all twelve</a></p>
+  </section>
+
+  <section class="turn night" id="in3d" aria-labelledby="h-3d">
+    <div class="turn-head">
+      {{said: How does it work? Show me in 3D.}}
+      <h2 id="h-3d">It <span class="say">builds</span> the answer, live.</h2>
+      <p class="lede">Not a picture, not a video. A model put together from parts, with a walkthrough. These are running in your browser now: pick one, then drag it.</p>
+    </div>
+    <div class="turn-body">
+{{stage}}
+    </div>
+    <p style="margin-top:34px" class="row"><a class="more" href="/features#in3d">How Pyxi builds in 3D</a><span class="fine">3D models come with Pro and Max. The trial and Starter include one build to try.</span></p>
   </section>
 
   <section class="turn" aria-labelledby="h-race">
     <div class="turn-head">
       {{said: Isn't it quicker to just search?}}
       <h2 id="h-race">Twelve tabs, or <span class="say mint">one question.</span></h2>
-      <p class="lede">The same question, two ways. On the left, the searching most of us do. On the right, you ask about the page you're already on.</p>
+      <p class="lede">The same question, two ways.</p>
     </div>
     <div class="turn-body">
 {{race}}
     </div>
-  </section>
-
-  <section class="turn" id="in3d" aria-labelledby="h-3d">
-    <div class="turn-head">
-      {{said: How does it work? Show me in 3D.}}
-      <h2 id="h-3d">It <span class="say">builds</span> the answer, live.</h2>
-      <p class="lede">Not a picture and not a video. Pyxi puts a real-looking model together from parts and talks you through it step by step. These are running in your browser now: pick a question, then drag the model to turn it.</p>
-    </div>
-    <div class="turn-body">
-{{stage}}
-    </div>
-    <p style="margin-top:34px" class="row"><a class="more" href="/features#in3d">How Pyxi builds in 3D</a><span class="fine">3D models come with Pro and Max. The trial and Starter include one build to try.</span></p>
   </section>
 
   <section class="turn" aria-labelledby="h-see">
@@ -110,7 +111,7 @@
     <div class="turn-head">
       {{said: How much is it?}}
       <h2 id="h-price">Free for 7 days. Then from $9 a month.</h2>
-      <p class="lede">Try Pyxi free for 7 days. No card is asked for. Every plan answers, points, speaks in Google's voices and has the teammates. Pro and Max add 3D models, routines and integrations beyond Google, and the trial and Starter include a taste of each.</p>
+      <p class="lede">No card is asked for. Every plan answers, points, talks and has the whole team. Pro and Max add 3D models, routines and integrations beyond Google.</p>
     </div>
     <div class="turn-body grid g3 plans-mini">
       <div class="tile"><b>Starter</b><strong>$9<small>a month</small></strong><span>For the odd question and a few errands.</span></div>

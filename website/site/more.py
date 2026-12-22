@@ -12,6 +12,11 @@ WAVE = '<span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i
 # ------------------------------------------------------------------ home: ask it yourself
 TRY = f"""
     <div class="ty" id="try" data-screen="settings">
+      <div class="ty-screens" role="group" aria-label="Pick a screen to ask about">
+        <button type="button" data-screen="settings" aria-pressed="true">A settings page</button>
+        <button type="button" data-screen="sheet" aria-pressed="false">A spreadsheet</button>
+        <button type="button" data-screen="article" aria-pressed="false">A post</button>
+      </div>
       <div class="ua-stage ty-stage">
         <div class="ua-desk" aria-hidden="true">
           <div class="ua-win ty-win" data-for="settings">
@@ -60,11 +65,6 @@ TRY = f"""
         </div>
       </div>
       <div class="ty-side">
-        <div class="ty-screens" role="group" aria-label="Pick a screen to ask about">
-          <button type="button" data-screen="settings" aria-pressed="true">A settings page</button>
-          <button type="button" data-screen="sheet" aria-pressed="false">A spreadsheet</button>
-          <button type="button" data-screen="article" aria-pressed="false">A post</button>
-        </div>
         <form class="ask-bar ty-bar" action="#" autocomplete="off">
           {WAVE}
           <label class="sr" for="ty-ask">Ask Pyxi about this screen</label>
@@ -73,7 +73,6 @@ TRY = f"""
         </form>
         <p class="ty-chips" aria-label="Asks this demo knows"></p>
         <p class="ty-reply" role="status" aria-live="polite"><b class="mode shows" hidden></b><span>Pick a screen, then ask. Or press one of the lines above.</span></p>
-        <p class="fine ty-note">A scripted demo: it knows a handful of asks for these three screens, and nothing you type leaves this page. The real Pyxi works on whatever is on your own screen.</p>
       </div>
     </div>
 """

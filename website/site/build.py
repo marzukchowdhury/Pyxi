@@ -129,9 +129,11 @@ def said(text, cls=""):
 
 
 def clip(arg):
-    name, alt = [s.strip() for s in arg.split("|")]
+    # "name | alt", or "name | alt | still" to wait on that picture instead of the clip's title card
+    name, alt, *still = [s.strip() for s in arg.split("|")]
+    poster = still[0] if still else name
     return (
-        f'<div class="clip"><video data-loop muted loop playsinline preload="none" poster="/clips/{name}.webp" aria-label="{alt}">'
+        f'<div class="clip"><video data-loop muted loop playsinline preload="none" poster="/clips/{poster}.webp" aria-label="{alt}">'
         f'<source src="/clips/{name}.webm" type="video/webm" /><source src="/clips/{name}.mp4" type="video/mp4" /></video>'
         f'<button class="clip-toggle" type="button" aria-pressed="true" aria-label="Play this demo"></button></div>'
     )
