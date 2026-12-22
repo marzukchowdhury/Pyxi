@@ -780,3 +780,21 @@ async def test_when_the_card_holds_the_result_the_notice_is_its_first_sentence(s
     assert ready["title"] == "Scout finished"
     assert ready["body"] == "Nine IKEA tables on Amazon.ca, from $34.99."  # not the paragraph again
     assert "Table 2" not in ready["body"]
+
+
+# ====================================================================== asked to book, not to be taught
+async def test_an_ask_to_book_is_done_not_taught(settings):
+    llm = Scripted(step("7:10 PM"), [("say", {"text": "Scout's booking it."})])
+    brain, rec = make_brain(settings, llm=llm)
+    await brain.turn("Two tickets for Starfall tonight. Good seats.")
+    assert brain._guide is None and not any(g["active"] for g in rec.of("guide"))
+    assert "asked for this to be booked, not to be shown how" in llm.prompts[1]
+    quiet(brain)
+
+
+async def test_asked_how_to_book_the_lesson_starts(settings):
+    llm = Scripted(step())
+    brain, _ = make_brain(settings, llm=llm)
+    await brain.turn("show me how to book two tickets here")
+    assert brain._guide is not None and brain._guide.step == 1
+    quiet(brain)

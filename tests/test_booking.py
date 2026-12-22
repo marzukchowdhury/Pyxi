@@ -83,7 +83,31 @@ def test_the_final_buttons_need_approval_but_the_first_ones_dont():
     final = [re.compile(p, re.I) for p in booking.CONFIRM_PATTERNS]
     assert any(p.search("Book appointment") for p in final)
     assert any(p.search("Reserve") for p in final)
+    assert all(any(p.search(b) for p in final) for b in ("Hold seats", "Hold my table", "Hold 2 tickets"))
+    assert not any(p.search("Hold music") or p.search("Household") for p in final)
     assert not any(p.search("Book online") for p in final)  # just opens the booking page
+
+
+def test_an_ask_to_book_is_told_from_a_lesson_in_booking():
+    for ask in (
+        "Two tickets for Starfall tonight. Good seats.",
+        "Hey Pyxi, book me a dentist appointment before work",
+        "Get me in at the dentist, before nine.",
+        "Can you reserve a table for four at eight?",
+        "a table for two at Luna",
+    ):
+        assert booking.asks_to_book(ask), ask
+    for other in (
+        "Show me how to book two tickets on this page.",
+        "How do I reserve a seat here?",
+        "Which row is best here?",
+        "How much would four tickets cost?",
+        "Book club starts at six",
+        "I need a table with three columns",
+        "What does this booking say?",
+        "Teach me to add two seats to my team plan",
+    ):
+        assert not booking.asks_to_book(other), other
 
 
 def test_the_practice_sites_book_and_show_tickets_after_paying():

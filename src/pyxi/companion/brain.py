@@ -3899,6 +3899,19 @@ class Brain:
             )
         if (no := self._open_not_shown("guide")) is not None:
             return no
+        if (
+            self._guide is None
+            and not self.guide_mode.on
+            and booking.asks_to_book(self._user_text or "")
+            and self._told_once("book it")
+        ):
+            # Live, 22 December: "two tickets for Starfall tonight" with the cinema's page open
+            # was answered "I'll pick two good seats", and then every click was left to them.
+            return (
+                "guide: they asked for this to be booked, not to be shown how. Nothing was marked. "
+                "Do it: call `book` with the open page's address as `url` and a sensible time and "
+                "seats (or `errand` when it is a calendar meeting). It asks them before booking."
+            )
         if (bad := notes.garbled_in(args)) is not None:
             return bad
         if action != "scroll":

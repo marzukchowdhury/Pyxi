@@ -40,9 +40,27 @@ CONFIRM_PATTERNS = [
     r"\bconfirm (?:booking|appointment|reservation)\b",
     r"\bcomplete (?:booking|reservation)\b",
     r"\breserve\b",
+    # Seats or a table held in their name, even before anything is paid.
+    r"\bhold (?:(?:my|the|these|this|those|\d+) )?(?:seats?|tickets?|table|spot|slot|place)\b",
     r"\bschedule (?:appointment|visit)\b",
 ]
 HANDOVER = "HANDOVER:"
+
+_COUNT = r"(?:\d+|a|an|one|two|three|four|five|six|seven|eight|a couple of|some)"
+_ASKS_TO_BOOK = re.compile(
+    r"^\W*(?:(?:hey|ok|okay|pyxi|please|can you|could you|would you|i want|i'd like|i need|i want you to|you)\W+)*"
+    r"(?:(?:book|reserve)\b(?! (?:club|page|title|cover|report|review)s?\b)"
+    r"|get (?:me|us) in (?:at|with|to)\b"
+    r"|(?:get (?:me|us) )?" + _COUNT + r" (?:\w+ ){0,3}(?:(?:tickets?|seats?|table)\b(?= (?:for|to|at)\b)|appointment\b(?= (?:for|at|with)\b)))",
+    re.IGNORECASE,
+)
+_ASKS_TO_LEARN = re.compile(r"\b(?:how|where|show me|teach|guide|walk me|which button|myself)\b", re.IGNORECASE)
+
+
+def asks_to_book(text: str) -> bool:
+    """"Two tickets for Starfall tonight", "get me in at the dentist": they want it booked, not
+    a lesson in booking it. "Show me how to book" is the lesson."""
+    return bool(_ASKS_TO_BOOK.search(text or "")) and not _ASKS_TO_LEARN.search(text or "")
 
 RULES = """You're booking this for the user, in a browser they can watch. Rules:
 - Use only the user's details below, and only the ones the form asks for. Never invent a detail.

@@ -802,7 +802,12 @@ COMPANION_TOOLS += [
         "the place it finds that place's own booking page itself. Scout finds the slot, fills "
         "the form from their saved details, asks them before the final booking click, and never pays: "
         "it hands them the browser at the payment page. Use this for any 'book', 'reserve', 'get me "
-        "tickets' or 'make an appointment' that happens on a website (not calendar invites: errand).",
+        "tickets', 'get me in at' or 'make an appointment' that happens on a website (not calendar "
+        "invites: errand). A booking page already open in front of them is the place: call it at once "
+        "with that page's address as `url`, and choose what fits best yourself (the time nearest what "
+        "they said, else a usual one; seats together in the middle) and put it in `when` and `notes`. "
+        "Don't ask which first, and don't mark the page for them to click with `guide` unless they "
+        "asked to be shown how: they approve the booking before it is made.",
         {
             "what": {
                 "type": "string",
@@ -814,7 +819,7 @@ COMPANION_TOOLS += [
             },
             "url": {
                 "type": "string",
-                "description": "The booking page if you know it (an https link).",
+                "description": "The booking page: from the address bar when it is on screen, or an https link you know.",
             },
             "when": {
                 "type": "string",
