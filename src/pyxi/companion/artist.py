@@ -20,6 +20,7 @@ from pyxi import studio
 from pyxi.stream_llm import StreamingChat
 from pyxi.studio import canvas
 from pyxi.studio.page import SIZE
+from pyxi.studio.reveal import Performer
 
 if TYPE_CHECKING:
     from pyxi.companion.brain import Brain
@@ -30,7 +31,7 @@ SPEC = ToolSpec(
     name="draw_picture",
     description=(
         "Draw a real picture for them, in 2D or full 3D with light, shadow and materials, in Paint as they "
-        "watch (first shapes in about 5 seconds, finished in 10 to 20): anything at all, from a chess board or "
+        "watch (sketched and painted in front of them from about 5 seconds, finished in 15 to 25): anything at all, from a chess board or "
         "a sports car to a dragon, a portrait, a city or a logo. Always this for 'draw X in Paint' and for "
         "'draw me X', 'paint X', 'make a picture of X' when the picture itself is what they want; never "
         "use_computer for drawing, and nothing to allow first. It opens its own new window, so a drawing "
@@ -116,27 +117,40 @@ async def _draw(
     path: Path | None = None
     easel: canvas.Easel | None = None
     opening: asyncio.Future[bool] | None = None
+    performer: Performer | None = None
     latest = b""
     spent = 0.0
 
     async def status(message: str) -> None:
         await brain.hub.emit("job_event", job_id=job.id, agent="Pyxi", event="status", data={"message": message})
 
-    async def on_canvas(png: bytes, *, final: bool) -> bool:
-        if easel is None or opening is None or not (final or opening.done()):
+    async def finished(png: bytes) -> bool:
+        """The picture itself, once they have seen it made."""
+        if easel is None or opening is None or performer is None:
             return False
+        await performer.finish()
         if not await asyncio.shield(opening):
             return False
-        return await asyncio.to_thread(easel.show, png, last=final)
+        if await asyncio.to_thread(easel.esc):
+            raise asyncio.CancelledError
+        return await asyncio.to_thread(easel.show, png, last=True)
 
     async def set_up() -> None:
         """Paint, once the picture is on its way: a drawing that never starts (no connection,
         nothing left on their plan) leaves no empty window and no empty file."""
-        nonlocal easel, opening
+        nonlocal easel, opening, performer
         if easel is None and into is None and path is not None and canvas.available():
             easel = canvas.Easel(path, SIZE)
             await asyncio.to_thread(path.write_bytes, canvas.blank(SIZE))
             opening = asyncio.ensure_future(asyncio.to_thread(easel.open))
+            performer = Performer(easel, opening)
+            if change and last is not None and last.png:
+                performer.add(last.png, plain=True)  # the change is painted onto what they had
+
+    async def step(jpeg: bytes, moved: bool) -> None:
+        await set_up()
+        if performer is not None:
+            performer.add(jpeg, plain=moved)
 
     async def show(png: bytes, part: str) -> None:
         nonlocal latest
@@ -144,7 +158,8 @@ async def _draw(
         latest = png
         if part:
             await status(f"Drawing {part}")
-        await on_canvas(png, final=False)
+        if performer is not None:
+            performer.add(png)
         if easel is not None and await asyncio.to_thread(easel.esc):
             raise asyncio.CancelledError
 
@@ -170,7 +185,7 @@ async def _draw(
     ok, summary = False, ""
     try:
         path = await asyncio.to_thread(canvas.new_file, name)
-        pic = await studio.draw(Counted(), what, show, change=change, last=last)
+        pic = await studio.draw(Counted(), what, show, change=change, last=last, step=step if into is None else None)
         latest = pic.png
         brain._drawing = pic
         ok = True
@@ -180,7 +195,7 @@ async def _draw(
             if not await asyncio.to_thread(canvas.paste_into, into, pic.png):
                 await asyncio.to_thread(_open, path)
                 summary = "I couldn't put it in that window, so I opened the picture instead."
-        elif not await on_canvas(pic.png, final=True):
+        elif not await finished(pic.png):
             # No Paint, or they closed it or are busy elsewhere: the finished file is what counts.
             await asyncio.to_thread(path.write_bytes, pic.png)
             if easel is None or not await asyncio.to_thread(easel.there):
@@ -198,8 +213,10 @@ async def _draw(
         log.exception("draw_picture failed")
         summary = f"I couldn't finish that picture. {friendly_error(exc)}"
     finally:
+        if performer is not None:
+            performer.stop()
         if easel is not None:
-            canvas.give_back(easel)
+            await asyncio.shield(asyncio.to_thread(canvas.give_back, easel))
         brain.turns.add_spend("drawing", spent)
         await asyncio.shield(brain.jobs.settle(job, ok=ok, summary=summary or "Stopped.", cost=spent))
         log.info("draw_picture: %s in %.1f s ($%.4f)", "ok" if ok else summary, time.monotonic() - t0, spent)

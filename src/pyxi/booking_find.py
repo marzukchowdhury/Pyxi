@@ -267,9 +267,18 @@ async def find(what: str, where: str = "", city: str = "", search: Any = None) -
     return found
 
 
+def together(mapped: list[Option], searched: list[Option]) -> list[Option]:
+    """The map's places first (they are certainly there, and near), then what the search added."""
+    out: list[Option] = []
+    for o in [*mapped, *searched]:
+        if not any(o.site == x.site or o.name.casefold() == x.name.casefold() for x in out):
+            out.append(o)
+    return out[:MAX_OPTIONS]
+
+
 def lines(found: Found) -> list[str]:
-    """The options for the card: "1. Name (site)"."""
-    return [f"{i}. {o.name} ({o.site})" for i, o in enumerate(found.options, start=1)]
+    """The options for the card: "1. Name (site)", with what is known of where it is."""
+    return [f"{i}. {o.name} ({o.site})" + (f": {o.about}" if o.about and "km from" in o.about else "") for i, o in enumerate(found.options, start=1)]
 
 
 def note(what: str, found: Found) -> str:

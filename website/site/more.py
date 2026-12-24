@@ -130,7 +130,7 @@ NEXT = ("0.1.27", "Ask it to book, and it books.", [
         "“Find me the best headset under $40”, from any page: Pyxi goes through a hundred or so products and the reviews in the background, then shows its two or three picks on small picture cards at the side. Press one to open it.",
         "“Dinner tonight, Japanese, near me, within $30”: Pyxi goes through the places around you, reads their real menus, even the ones that are only a photo or a PDF, and shows two or three on cards with what to order. Then it asks if you'd like a table.",
         "A new first tour: Pyxi gets to know you, shows what's left of your day, and helps you add it to your browser in two presses and a paste.",
-        "Ask for a drawing and watch it appear in Paint: a 3D chess board, a sports car, a dragon at sunset. Then say “add a moon” and it does.",
+        "Ask for a drawing and watch Pyxi make it in Paint, sketched in pencil and painted in piece by piece: a 3D chess board, a sports car, a dragon at sunset. Then say “add a moon” and it does.",
         "Get to know me: Pyxi looks at which apps you use and what you're busy with, shows you what it found, and remembers only what you tick.",
         "“Open the water cycle diagram”: Pyxi finds your file and opens it.",
         "A hands-free session: keep talking without holding the keys. You can steer a job by voice while it runs.",
@@ -147,7 +147,7 @@ NEXT = ("0.1.27", "Ask it to book, and it books.", [
         "Forms wait for your answers and use exactly what you typed.",
         "A spreadsheet has every column you asked for, or Pyxi tells you which one it couldn't fill.",
         "Ask for a quiz or flashcards on any topic, with no notes needed. Quizzes are saved as a Word file, with the answers on their own page.",
-        "A post or caption Pyxi writes shows on a card, and is already copied for you to paste.",
+        "A post or caption Pyxi writes shows on a card, and is already copied for you to paste. It says what you said, with no details added.",
         "Files Pyxi made for you open without asking to search your folders.",
         "Ask for something else while Pyxi waits for your OK, and it gets on with that. Say no to a booking, and it stays no.",
         "Pyxi starts sooner once it has clearly heard you.",
@@ -167,7 +167,7 @@ CHANGES = [
         ("Fixed", ["Many fixes from live testing."]),
     ]),
     ("0.1.23", "30 November 2026", "Replies start sooner.", [
-        ("Better", ["Replies start sooner.", "Booking finds places to book more reliably."]),
+        ("Better", ["Replies start sooner.", "Ask for a haircut, a dentist or a massage near you and Pyxi offers real places nearby, the ones that book online first."]),
         ("New", ["Help, Terms and privacy links in Settings.", "One free trial per computer.", "A refund or a disputed payment now ends the plan."]),
     ]),
     ("0.1.22", "30 November 2026", "Keys that change your work ask first.", [

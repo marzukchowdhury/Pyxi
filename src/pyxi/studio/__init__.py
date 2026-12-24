@@ -7,7 +7,8 @@ corner to corner once per look can't draw. So:
 * a model writes the picture as a short program in named parts (``//// board``, ``//// pieces``),
   with a kit that has light, shadow, wood, glass, lathes and brushes in it (kit.js);
 * each part runs in a private page on this PC as soon as it is written (page.py), and the picture
-  so far goes onto the canvas (canvas.py): they see it grow, a few seconds after asking;
+  so far goes onto the canvas (canvas.py): they see it sketched and painted (reveal.py), a few
+  seconds after asking;
 * the program is kept, so "make the roof red" rewrites one part and draws it again.
 """
 
@@ -134,11 +135,13 @@ def split(text: str, *, whole: bool) -> list[tuple[str, str]]:
 
 
 Shown = Callable[[bytes, str], Awaitable[None]]
+Step = Callable[[bytes, bool], Awaitable[None]]
 
 
-async def draw(llm: Any, what: str, show: Shown, *, change: str = "", last: Drawing | None = None, look: bool = True) -> Drawing:
+async def draw(llm: Any, what: str, show: Shown, *, change: str = "", last: Drawing | None = None, look: bool = True, step: Step | None = None) -> Drawing:
     """Write and draw a picture. ``show(png, part)`` is given the picture after each part.
-    ``change`` and ``last``: alter a picture drawn before."""
+    ``change`` and ``last``: alter a picture drawn before. ``step(jpeg, moved)`` is given the
+    moments inside a part, for watching; ``moved`` when only the view changed."""
     from otto.llm.base import ImagePart, Message, TextPart
 
     def mine(text: str) -> Any:
@@ -177,14 +180,21 @@ async def draw(llm: Any, what: str, show: Shown, *, change: str = "", last: Draw
             failed.pop(name, None)
 
     async def paint(page: StudioPage) -> None:
-        """Parts as they come, each shown when nothing newer is waiting."""
+        """Parts as they come, each shown when nothing newer is waiting, or all of them with
+        their steps when it is watched."""
         while (part := await queue.get()) is not None:
             name, body = part
             pic.parts[name] = body
             if change:
                 continue  # an altered picture is drawn again whole, below
             await run(page, name, body)
-            if queue.empty() or queue.qsize() < 2:
+            if step:
+                try:
+                    for moved, jpeg in await page.steps():
+                        await step(jpeg, moved)
+                except StudioError as exc:
+                    log.info("studio: no steps for %r: %s", name, exc)
+            if step or queue.qsize() < 2:
                 await show(await page.frame(), name)
 
     messages = [Message.user(f"Draw: {what}")]

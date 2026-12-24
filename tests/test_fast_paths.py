@@ -254,6 +254,11 @@ def booker(settings, monkeypatch):
     monkeypatch.setattr(brain.jobs, "start", start)
     monkeypatch.setattr(brain.hub, "request", yes)
     monkeypatch.setattr(brain, "_within_limits", yes)
+
+    async def no_map(what, area, **k):  # never the real one from a test
+        return []
+
+    monkeypatch.setattr("pyxi.booking_map.places", no_map)
     return brain, rec, started
 
 

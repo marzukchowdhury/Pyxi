@@ -16,6 +16,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -58,12 +59,14 @@ def blank(size: tuple[int, int]) -> bytes:
     return out.getvalue()
 
 
-def as_dib(png: bytes) -> bytes:
-    """What Windows calls a picture on the clipboard: a BMP without its file header."""
+def as_dib(picture: Any) -> bytes:
+    """What Windows calls a picture on the clipboard: a BMP without its file header. From a PNG or
+    an open picture."""
     from PIL import Image
 
     out = io.BytesIO()
-    Image.open(io.BytesIO(png)).convert("RGB").save(out, "BMP")
+    im = Image.open(io.BytesIO(picture)) if isinstance(picture, bytes) else picture
+    im.convert("RGB").save(out, "BMP")
     return out.getvalue()[14:]
 
 
@@ -183,6 +186,9 @@ class Easel:
         self._hands: Any = None
         self._theirs: list[tuple[int, bytes]] | None = None
         self._ours = 0
+        self._ready = 0.0  # when Paint has taken in the last paste
+        self._seen = self._over = False
+        self._lock = threading.Lock()  # a stage still going on while they stop it
 
     def open(self) -> bool:
         """Paint, open on the file. False when no window came."""
@@ -227,29 +233,38 @@ class Easel:
             self.stopped = True
         return self.stopped
 
-    def show(self, png: bytes, *, last: bool = False) -> bool:
-        """Put this stage on the canvas. A stage is skipped while they are in another window;
-        the last one is worth coming to the front for."""
+    def show(self, picture: Any, *, last: bool = False, quick: bool = False) -> bool:
+        """Put this stage (a PNG, or an open picture) on the canvas. A stage is skipped while they
+        are in another window; the first and the last are worth coming to the front for.
+        ``quick``: one of many, about six a second."""
+        with self._lock:
+            return not self._over and self._show(picture, last, quick)
+
+    def _show(self, picture: Any, last: bool, quick: bool) -> bool:
         if self.esc() or not self.there():
             return False
         if not _keys_free(8.0 if last else 0.0):
             return False
         front = windows.foreground()
         if front != self.hwnd:
-            if not last and not hands.is_own(front):
+            if not last and self._seen and not hands.is_own(front):
                 return False
             if not windows.focus(self.hwnd) or windows.foreground() != self.hwnd:
                 return False
             time.sleep(0.15)
         if self._ours == 0 or _count() != self._ours:
             self._theirs = clip_all()  # theirs, or what they copied since the last stage
-        if not clip_put([(_CF_DIB, as_dib(png))], passing=True):
+        dib = as_dib(picture)
+        time.sleep(max(0.0, self._ready - time.monotonic()))  # Paint reads the clipboard in its own time
+        if windows.foreground() != self.hwnd or not clip_put([(_CF_DIB, dib)], passing=True):
             return False
         self._ours = _count()
         try:
             self._hands.press("ctrl+v")
-            time.sleep(0.45 if last else 0.3)  # Paint reads the clipboard in its own time
+            self._seen = True
+            self._ready = time.monotonic() + (0.08 if quick else 0.3)
             if last:
+                time.sleep(0.45)
                 self._hands.press("ctrl+s")
                 time.sleep(0.4)
                 self._hands.press("esc")  # lets go of the pasted picture: no dashed frame
@@ -260,11 +275,13 @@ class Easel:
 
     def done(self) -> None:
         """Their clipboard back, unless they have copied something since."""
-        if self._ours and _count() == self._ours:
-            clip_put(self._theirs or [])
-        self._ours, self._theirs = 0, None
-
-
+        with self._lock:
+            self._over = True
+            if self._ours:
+                time.sleep(max(0.0, self._ready - time.monotonic()))
+                if _count() == self._ours:
+                    clip_put(self._theirs or [])
+            self._ours, self._theirs = 0, None
 
 
 def give_back(easel: Easel) -> None:

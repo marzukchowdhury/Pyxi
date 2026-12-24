@@ -43,6 +43,9 @@ class Page:
     async def frame(self) -> bytes:
         return "|".join(self.ran).encode()
 
+    async def steps(self) -> list:
+        return []
+
     async def close(self) -> None:
         self.closed = True
 
@@ -160,7 +163,7 @@ class Easel:
     def there(self) -> bool:
         return not Easel.fails
 
-    def show(self, png, *, last=False) -> bool:
+    def show(self, png, *, last=False, quick=False) -> bool:
         if Easel.fails:
             return False
         self.shown.append((png, last))
@@ -261,5 +264,62 @@ async def test_the_kit_draws_and_the_page_is_cut_off():
         assert "is not defined" in await page.part("nothing_here();")
         assert (await page.frame())[:4] == b"\x89PNG"
         assert await page._run("() => fetch('https://example.com').then(() => 'open', () => 'shut')") == "shut"
+    finally:
+        await page.close()
+
+
+def _png(colour: str, box: tuple[int, int, int, int] | None = None) -> bytes:
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGB", (320, 180), "white")
+    if box:
+        ImageDraw.Draw(im).rectangle(box, fill=colour)
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def test_what_is_new_is_painted_in_and_nothing_else_is_touched():
+    """Founder, 24 December: "I want to see Pyxi making it"."""
+    import numpy as np
+
+    from pyxi.studio import reveal
+
+    before, after = reveal.opened(_png("red")), reveal.opened(_png("red", (100, 60, 220, 140)))
+    frames = [np.asarray(f) for f in reveal.Strokes(before, after).frames(8)]
+    red = [int((f[60:140, 100:220] == (255, 0, 0)).all(axis=2).sum()) for f in frames]
+    assert len(frames) == 8 and red[1] < red[4] < red[7]
+    assert (frames[-1] == np.asarray(after)).all()  # the tools are never in the picture itself
+    assert (frames[4][:, :60] == 255).all()
+    assert [len(list(reveal.Strokes(after, after).frames(8)))] == [1]
+
+
+async def test_the_player_shows_every_stage_and_ends_on_the_picture():
+    from pyxi.studio import reveal
+
+    shown = []
+    easel = SimpleNamespace(show=lambda im, **k: shown.append(im) or True)
+    opening = asyncio.get_running_loop().create_future()
+    p = reveal.Performer(easel, opening)
+    p.add(_png("red", (10, 10, 90, 90)))
+    p.add(b"not a picture")
+    p.add(_png("red", (10, 10, 200, 90)))
+    opening.set_result(True)
+    await p.finish()
+    assert len(shown) > 6 and shown.count(b"not a picture") == 1
+    assert shown[-1].getpixel((150, 50)) == (255, 0, 0)
+
+
+@pytest.mark.browser
+async def test_a_part_comes_with_the_moments_inside_it():
+    from pyxi.studio.page import StudioPage
+
+    page = await StudioPage().open()
+    try:
+        assert not await page.part("stage({size:10,floor:'#889'}); chessboard([0,0,0]);")
+        board = await page.steps()
+        assert len(board) >= 3 and all(jpeg[:2] == b"\xff\xd8" for _, jpeg in board) and not any(moved for moved, _ in board)
+        assert not await page.part("for (let i = 0; i < 40; i++) { c.fillStyle = 'red'; c.fillRect(i * 30, 20, 20, 20); }")
+        assert len(await page.steps()) == 4 and await page.steps() == []
     finally:
         await page.close()

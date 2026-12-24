@@ -431,17 +431,82 @@
     for (const name of renamed) out = out.replace(new RegExp("(?<![\\w$.'\"])" + name + "(?![\\w$'\"]|\\s*:)", "g"), name + "_");
     return out;
   }
+  // ---- the picture on its way: what a part added, a little at a time, so it can be watched
+  const MOST = 5; // moments kept of one part
+  let shots = [], ops = 0, every = 1, shown = null, parted = null;
+  const still = () => { const k = document.createElement("canvas"); k.width = W; k.height = H; k.getContext("2d").drawImage(flat, 0, 0); return k; };
+  for (const name of ["fill", "stroke", "fillRect", "strokeRect", "fillText", "strokeText", "drawImage"]) {
+    const real = c[name].bind(c);
+    c[name] = (...a) => {
+      real(...a);
+      if (!parted || ++ops % every) return;
+      shots.push(still());
+      if (shots.length > MOST * 2) { shots = shots.filter((_, i) => i % 2); every *= 2; }
+    };
+  }
+  const eye = () => ({ p: camera.position.clone(), q: camera.quaternion.clone() });
+  /** Renders what is there, with this layer of 2D over it. */
+  function compose(layer) {
+    o.globalCompositeOperation = "source-over"; o.fillStyle = "#ffffff"; o.fillRect(0, 0, W, H);
+    if (scene && camera) { R.render(scene, camera); o.imageSmoothingQuality = "high"; o.drawImage(R.domElement, 0, 0, W, H); }
+    if (layer) o.drawImage(layer, 0, 0);
+    return out;
+  }
+  const quick = (layer) => compose(layer).toDataURL("image/jpeg", 0.95).slice(23);
+  /** The moments between the picture before the last part and the one after it: [moved, jpeg]. */
+  window.__steps = () => {
+    const was = parted, got = [];
+    parted = null;
+    if (!was) return got;
+    const layers = shots; shots = [];
+    if (scene && camera) {
+      const solid = (q) => q.isMesh || q.isLine || q.isPoints || q.isSprite;
+      const count = (q) => { let n = 0; q.traverse((x) => { if (solid(x)) n++; }); return n; };
+      let units = [];
+      const find = (q) => { for (const k of q.children) { if (!was.had.has(k)) { if (!k.userData.backdrop && k.visible && count(k)) units.push(k); } else find(k); } };
+      find(scene);
+      // One big thing is made from its pieces, not brought in whole.
+      for (let i = 0; i < 6 && units.length < MOST; i++) {
+        const big = units.filter((q) => !solid(q) && q.children.length > 1).sort((a, b) => count(b) - count(a))[0];
+        if (!big) break;
+        units.splice(units.indexOf(big), 1, ...big.children.filter((k) => k.visible && count(k)));
+      }
+      const same = shown && shown.scene === scene;
+      const to = eye(), far = same ? Math.max(shown.p.distanceTo(to.p) / view.size, shown.q.angleTo(to.q)) : 0;
+      if (units.length || far > 1e-5) {
+        for (const q of units) q.visible = false;
+        if (far > 1e-5) {
+          for (const t of far > 0.01 ? [0.3, 0.72, 1] : [1]) { camera.position.lerpVectors(shown.p, to.p, t); camera.quaternion.slerpQuaternions(shown.q, to.q, t); got.push([true, quick(was.flat)]); }
+          camera.position.copy(to.p); camera.quaternion.copy(to.q); camera.updateMatrixWorld(true);
+        } else if (!same) got.push([false, quick(was.flat)]);
+        const n = Math.min(MOST, units.length) || 1, sizes = units.map(count), total = sizes.reduce((a, b) => a + b, 0);
+        let sum = 0, step = 1;
+        units.forEach((q, i) => {
+          q.visible = true; sum += sizes[i];
+          if (sum >= (total * step) / n && i + 1 < units.length) { got.push([false, quick(was.flat)]); while (sum >= (total * step) / n) step++; }
+        });
+      }
+      shown = { scene, ...eye() };
+    }
+    if (layers.length > 1) {
+      const n = Math.min(MOST, layers.length);
+      for (let i = 1; i < n; i++) got.push([false, quick(layers[Math.floor((i * layers.length) / n) - 1])]);
+    }
+    return got;
+  };
   /** One part of the picture. Runs at the top level, so later parts see its names. '' or the error. */
   window.__part = (code) => {
     failed = "";
+    const had = new Set();
+    if (scene) scene.traverse((q) => had.add(q));
+    const stood = scene, eyed = camera && eye();
+    shots = []; ops = 0; every = 1; parted = { had, flat: still() };
     const s = document.createElement("script"); s.textContent = plain(code); document.head.appendChild(s); s.remove();
     if (into !== scene) into = scene;
+    let more = scene !== stood || (camera && !(eyed && camera.position.equals(eyed.p) && camera.quaternion.equals(eyed.q)));
+    if (scene && !more) scene.traverse((q) => { if (!had.has(q)) more = true; });
+    if (scene && camera && more) fit(); // here, so a picture drawn again is framed the same way
     return failed;
   };
-  window.__frame = () => {
-    o.globalCompositeOperation = "source-over"; o.fillStyle = "#ffffff"; o.fillRect(0, 0, W, H);
-    if (scene && camera) { fit(); R.render(scene, camera); o.imageSmoothingQuality = "high"; o.drawImage(R.domElement, 0, 0, W, H); }
-    o.drawImage(flat, 0, 0);
-    return out.toDataURL("image/png").slice(22);
-  };
+  window.__frame = () => compose(flat).toDataURL("image/png").slice(22);
 })();

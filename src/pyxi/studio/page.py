@@ -86,6 +86,11 @@ class StudioPage:
         """The picture as it is now, as a PNG."""
         return base64.b64decode(await self._run("() => window.__frame()"))
 
+    async def steps(self) -> list[tuple[bool, bytes]]:
+        """How the last part came to be, for watching: (the view moved, a JPEG), without the
+        finished part itself."""
+        return [(bool(moved), base64.b64decode(jpeg)) for moved, jpeg in await self._run("() => window.__steps()")]
+
     async def close(self) -> None:
         browser, pw, self._browser, self._pw, self._page = self._browser, self._pw, None, None, None
         for thing, end in ((browser, "close"), (pw, "stop")):

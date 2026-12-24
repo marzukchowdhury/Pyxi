@@ -1298,7 +1298,7 @@ class Brain:
         if self._turn_id and getattr(self, "_book_refused", "") == self._turn_id:
             # Live, 24 December: "Don't" on a film's card, and the same card came straight back.
             return "book: they already said no to this. Don't ask again; say that's fine, briefly."
-        from pyxi import booking_find
+        from pyxi import booking_find, booking_map
 
         if booking_find.film_unnamed(what):
             return (
@@ -1318,7 +1318,12 @@ class Brain:
                 city = ""
             if area := booking_find.area_in(where, self._user_text or "", city):
                 where, city = "", area
-            found = await booking_find.find(what, where, city)
+            # The map's own places too, when they named none: a search alone offered no salons.
+            asked = booking_find.find(what, where, city)
+            on_map = booking_map.places(what, city) if not where else _nothing()
+            found, mapped = await asyncio.gather(asked, on_map)
+            if not where:
+                found.options = booking_find.together(mapped, found.options)
             if found.direct is not None:
                 url = found.direct.url
                 args = {**args, "url": url}
@@ -1779,6 +1784,10 @@ class Brain:
             if note.startswith("Opened") and "notepad" in value.lower():
                 await self._blank_notepad()
             return None if note.startswith(("Opened", "Brought")) else note
+        if action in ("copy", "insert") and not getattr(self, "_synthetic", False):
+            from pyxi.companion import claims
+
+            value = await claims.only_given(self, value)
         if action == "copy":
             await self.hub.emit("action", kind="copy", value=value)
             if len(value) >= WRITTEN_CHARS:
@@ -8531,6 +8540,12 @@ def words_in(text: str) -> int:
 
 WHOLE_MAX_CHARS = 40_000
 WRITTEN_CHARS = 80  # text this long, copied, is a piece of writing and not a code or a link
+
+
+async def _nothing() -> list[Any]:
+    return []
+
+
 CARD_TOOLS = frozenset({"explain_on_screen", "explain_on_picture", "show_answer", "show_places"})
 # "Don't talk": kept to, for this long or until they say she can talk again. Live, three times
 # in one evening: "Stop, stop. Don't talk. You're still talking too much", "It's done. Just
