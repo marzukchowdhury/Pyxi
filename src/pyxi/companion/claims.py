@@ -56,6 +56,12 @@ def applied(text: str, fixes: Any) -> tuple[str, int]:
         if len(new) < len(text) * 0.4:
             continue
         out, n = new, n + 1
+    if n:
+        # What now begins a sentence begins with a capital, unless they had it small before.
+        def begin(m: re.Match[str]) -> str:
+            return m.group(0) if m.group(0) in text else m.group(1) + m.group(2).upper() + m.group(3)
+
+        out = re.sub(r"(^|[.!?]\s+)([a-z])(\w*)", begin, out)
     return out, n
 
 

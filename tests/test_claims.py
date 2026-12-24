@@ -39,3 +39,8 @@ async def test_a_text_is_never_lost_to_the_check():
     assert claims.applied(POST, [{"find": POST[:150], "put": ""}]) == (POST, 0)  # most of it: no
     assert claims.applied(POST, [{"find": "Come by", "put": "Come by our award-winning shop at 12 Elm Street"}]) == (POST, 0)  # a check adds nothing
     assert await claims.only_given(brain(RuntimeError("never asked")), "short") == "short"
+
+
+def test_a_sentence_left_without_its_start_gets_a_capital():
+    text = "New bread is here. Made every morning, best eaten warm. iPhone photos welcome. e.g. this one"
+    assert claims.applied(text, [{"find": "Made every morning, ", "put": ""}])[0] == text.replace("Made every morning, best", "Best")
