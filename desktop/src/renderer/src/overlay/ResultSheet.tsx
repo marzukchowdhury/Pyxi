@@ -25,7 +25,7 @@ const LINGER_MS = 120_000; // a breakdown is read, and often asked about
 export function ResultSheet() {
   const worked = useOverlay((s) => s.worked);
   const close = useOverlay((s) => s.closeWorked);
-  const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.answerCard ? "answer" : null].filter(Boolean).join(","));
+  const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.dining ? "dining" : null, s.answerCard ? "answer" : null].filter(Boolean).join(","));
   const life = useCardLife(worked?.job_id ? `${worked.job_id}:${worked.title}` : undefined, LINGER_MS, close);
   const [ask, setAsk] = useState("");
   const [done, setDone] = useState<number[]>([]);

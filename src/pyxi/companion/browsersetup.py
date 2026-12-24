@@ -153,22 +153,12 @@ def _registry(root: str, path: str, name: str = "") -> str:
     return value if isinstance(value, str) else ""
 
 
-def default_exe() -> str:
-    """The program their links open in, "" when that can't be told."""
-    prog = _registry(
-        "HKEY_CURRENT_USER",
-        r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
-        "ProgId",
-    )
-    command = _registry("HKEY_CLASSES_ROOT", rf"{prog}\shell\open\command") if prog else ""
-    found = re.match(r'\s*(?:"([^"]+)"|(\S+\.exe))', command, re.I)
-    return (found.group(1) or found.group(2)) if found else ""
-
-
 def installed() -> list[tuple[Browser, str]]:
     """The browsers on this PC that take Pyxi in one press (the Chrome Web Store, or Firefox
     once its add-on is published), each with its program: the one their links open in first."""
-    ours = default_exe()
+    from pyxi import windows
+
+    ours = windows.link_opener()
     paths = [ours] if ours else []
     for exe in BROWSERS:
         for root in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
@@ -663,7 +653,7 @@ def steps(browser: Browser, addon: bool = False) -> list[str]:
         return [
             f"Open {STORE_URL} in {browser.name}"
             + (", and if Edge asks, press Allow extensions from other stores, then Allow." if browser.key == "edge" else "."),
-            f"Press Add to Chrome, then Add extension when {browser.name} asks.",
+            f"Press {store_button(browser)}, then Add extension when {browser.name} asks.",
             pair,
         ]
     if browser.kind == "firefox":
@@ -800,6 +790,14 @@ _ADD_CLICK = (
 )
 # Add from the Chrome Web Store, start to finish in one walk-through, like _ADD: the code is
 # made when the install starts, so it is on the clipboard and on Pyxi's card from step one.
+
+
+def store_button(browser: Browser) -> str:
+    """What the store page's blue button says there. Seen live: in Edge it is 'Get', and a new
+    user told to press 'Add to Chrome' looks for a button that isn't on the page."""
+    return "Get" if browser.key == "edge" else "Add to Chrome"
+
+
 _STORE_ADD = (
     "(I asked to add Pyxi to {name}, and its page on the Chrome Web Store is opening in "
     "{name}. Guide me through all of it with the guide tool, one step at a time, waiting for "
@@ -1049,7 +1047,7 @@ async def _store(brain: Brain, browser: Browser, exe: str) -> str:
         brain,
         browser,
         _STORE_ADD.replace("{edge}", _STORE_EDGE if browser.key == "edge" else ""),
-        "I've opened Pyxi on the Chrome Web Store. Press Add to Chrome.",
+        f"I've opened Pyxi on the Chrome Web Store. Press {store_button(browser)}.",
         _STORE_CLICK.format(name=browser.name),
         title=f"Adding Pyxi to {browser.name}",
         panel=f"Click the puzzle piece in {browser.name}'s toolbar, then Pyxi in your browser",

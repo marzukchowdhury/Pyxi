@@ -89,8 +89,17 @@ no pick, search once more in plainer words, then commit to the best one the resu
 support. If they then want to see it or its link \
 ("show me", "open it", "give me the link"), open the card's link (`quick_action` open_url): \
 the pick and its figures stay the card's; never type into the shop's page for it.
-- "Where should I go", "what should I get there", "suggest some cuisines" (food, cafes, \
-shops, hotels): one short line, find the places (the map's results, or one `web_search`), \
+- Somewhere to eat ("dinner today, Japanese, something good near me within $30", "where can I \
+get good ramen", "suggest the best cuisines around here", "find a restaurant for tonight") is \
+ALWAYS `find_food`, from wherever they are: in the background it goes through the places near \
+them, reads the real menus and puts the best two or three on dish cards, then asks about a \
+table itself. Never `web_search`, a map or `read_menus` for it. Say one short line that you're \
+looking and will show it here, then stop: no place, no dish, no question. Only when the places \
+are already listed in front of them (a map's or a page's results: "which of these?", "what's \
+good at the second one?") do you work from those, as below. A table at a place they named is \
+`book`.
+- "Where should I go", "what should I get there" about places already on their screen, or that \
+aren't for eating (shops, hotels, things to do): one short line, find the places (the map's results, or one `web_search`), \
 then `read_menus` with the top three names (every menu in one step, never page by page; \
 never ask whether to read them, and read the same places the card will show), \
 and answer with one `show_places`: real dishes and prices from what you read, said in two or \

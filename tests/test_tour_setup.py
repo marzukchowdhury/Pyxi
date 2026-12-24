@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from pyxi import account, knowthem, onboarding
+from pyxi import account, knowthem, onboarding, windows
 from pyxi.companion import browsersetup
 from pyxi.knowthem import Fact
 from pyxi.onboarding import SCOPE, Tour
@@ -119,16 +119,13 @@ def pc(monkeypatch, tmp_path):
         paths[exe].write_text("")
 
     def registry(root, path, name=""):
-        if "UserChoice" in path:
-            return "EdgeHTM"
-        if path.startswith("EdgeHTM"):
-            return f'"{paths["msedge.exe"]}" --single-argument %1'
         exe = path.rsplit("\\", 1)[-1]
         return str(paths.get(exe, "")) if root == "HKEY_LOCAL_MACHINE" else ""
 
     opened: list[tuple[str, ...]] = []
     clip = {"text": "what I had copied"}
     monkeypatch.setattr(browsersetup, "_registry", registry)
+    monkeypatch.setattr(windows, "link_opener", lambda: str(paths["msedge.exe"]))
     monkeypatch.setattr(browsersetup, "launch", lambda exe, *args: opened.append((exe, *args)))
     monkeypatch.setattr(browsersetup, "clip_get", lambda: clip["text"])
     monkeypatch.setattr(browsersetup, "clip_set", lambda text: clip.update(text=text) or True)
@@ -169,6 +166,24 @@ async def test_adding_it_opens_the_store_with_the_code_copied_and_gives_the_clip
 async def test_no_browser_to_add_it_to_is_said_not_waited_for(stage, pc, monkeypatch):
     tour, brain, sent = stage
     monkeypatch.setattr(browsersetup, "_registry", lambda *a, **k: "")
+    monkeypatch.setattr(windows, "link_opener", lambda: "")
     await onboarding.handle(tour, brain, brain.hub, {"action": "browser_add", "browser": "chrome"})
     assert await until(sent, "browser") == {"type": "onboarding", "event": "browser", "connected": False, "browsers": []}
     assert pc[0] == []
+
+
+@pytest.mark.parametrize(("exe", "gives"), [("firefox.exe", True), ("iexplore.exe", False), ("", False)])
+def test_the_default_browser_is_the_one_windows_opens_links_in(monkeypatch, exe, gives):
+    monkeypatch.setattr(windows, "link_opener", lambda: exe and rf"C:\\Apps\\{exe}")
+    assert bool(windows.default_browser()) is gives
+
+
+async def test_get_to_know_you_is_not_asked_again_after_it_was_passed_by_in_the_tour(stage):
+    from pyxi import knowthem
+
+    tour, brain, _ = stage
+    tour.enter("about")
+    assert not knowthem.offered(tour.data_dir)
+    await onboarding.handle(tour, brain, brain.hub, {"action": "step", "step": "google"})
+    assert knowthem.offered(tour.data_dir)
+    assert await knowthem.get_to_know(brain, first=True) == ""

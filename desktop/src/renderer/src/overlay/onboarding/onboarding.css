@@ -153,7 +153,7 @@
 /* ---------------------------------------------------------------- cards */
 .ob-card { background: var(--paper); border: 2px solid var(--candle); border-radius: 22px; box-shadow: 6px 6px 0 var(--shade); padding: clamp(14px, 1.5vw, 22px); animation: ob-land .55s var(--o-spring) .12s both; }
 .ob-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
-.ob-actions .ob-fine { flex: 1; min-width: 200px; max-width: none; }
+.ob-actions .ob-fine { flex: 1; min-width: 150px; max-width: none; }
 
 /* about: the form, and the jar that fills with light */
 .ob-about { width: min(720px, calc(100vw - 48px)); }
@@ -230,7 +230,7 @@
 /* browser: a window with the firefly at work in the page */
 .ob-browser { width: min(600px, calc(100vw - 48px)); }
 .ob-stage.aside .ob-browser { width: min(470px, calc(100vw - 48px)); }
-.ob-other { margin: 0 6px; }
+.ob-other { margin-right: 12px; }
 .ob-window { border: 2px solid rgba(246, 241, 229, .5); border-radius: 13px; overflow: hidden; background: #0b0a10; }
 .ob-window .bar { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; background: #2b2935; }
 .ob-window .bar i { width: 8px; height: 8px; border-radius: 50%; background: rgba(246, 241, 229, .3); }

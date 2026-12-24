@@ -1249,14 +1249,14 @@ function BrowserCard({ phase, browsers, adding, onAdd, onNext }: { phase: string
     return (
       <Interactive className="ob-own ob-card ob-browser">
         <ol className="ob-steps big">
-          <li><span>{firefox ? <>Firefox asks about Pyxi. Press <b>Add</b>.</> : <>Press <b>Add to Chrome</b>, then <b>Add extension</b>.</>}{adding.key === "edge" && <small>Edge may first ask to allow extensions from other stores. Press Allow.</small>}</span></li>
+          <li><span>{firefox ? <>Firefox asks about Pyxi. Press <b>Add</b>.</> : <>Press <b>{adding.key === "edge" ? "Get" : "Add to Chrome"}</b>, then <b>Add extension</b>.</>}{adding.key === "edge" && <small>Edge may first ask to allow extensions from other stores. Press Allow.</small>}</span></li>
           <li><span>Press the <Puzzle /> at the top right, then <b>Pyxi in your browser</b>.</span></li>
           <li><span>Paste with <kbd>Ctrl</kbd> <kbd>V</kbd>, and press <b>Connect</b>.{adding.code && <small className="ob-code-line">Your code: <b>{adding.code}</b> <button type="button" className="ob-link" onClick={() => { bridge.runAction("copy", adding.code); setCopied(true); }}>{copied ? "Copied" : "Copy again"}</button></small>}</span></li>
         </ol>
         <div className="ob-actions">
           <span className="ob-fine" role="status">I'll see it the moment it connects.</span>
           <button className="ob-btn quiet" onClick={onNext}>Later</button>
-          <button className="ob-btn" onClick={() => onAdd(adding)}>Open it again</button>
+          <button className="ob-btn quiet" onClick={() => onAdd(adding)}>Open again</button>
         </div>
       </Interactive>
     );

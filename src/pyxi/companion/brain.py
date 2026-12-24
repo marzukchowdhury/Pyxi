@@ -65,6 +65,7 @@ from pyxi.companion import (
     answers,
     appnotes,  # what they told Pyxi about one app, brought up only there
     artist,  # a picture they ask for, drawn in Paint
+    dining,  # somewhere to eat, found in the background with real menus
     fastpath,  # one-step commands by a control's name, with no model
     filework,
     guidemode,  # Pyxi shows and never does, until they say so
@@ -6101,7 +6102,9 @@ class Brain:
                     # after: never "On it." for a job that did not start.
                     self._speak("I couldn't do that just now.")
                 elif any(c.get("tool") in shopper.TOOLS for c in self._calls):
-                    self._speak("I'm looking around. I'll show you the best ones here.")
+                    self._speak("I'm shopping around. The best ones come up here in a moment.")
+                elif any(c.get("tool") in dining.TOOLS for c in self._calls):
+                    self._speak("I'm looking around. The best places come up here in a moment.")
                 elif any(c.get("tool") in _BACKGROUND_TOOLS for c in self._calls):
                     self._speak("On it.")  # started, not finished: "Done." then a failure misleads
                 elif any(
@@ -7173,6 +7176,8 @@ class Brain:
             return await pricecheck.handle(self, name, args)
         if name in shopper.TOOLS:  # something to buy, found in the background: companion/shopper.py
             return await shopper.handle(self, name, args)
+        if name in dining.TOOLS:  # somewhere to eat, found in the background: companion/dining.py
+            return await dining.handle(self, name, args)
         if name in answers.TOOLS:  # the answer, on a card: companion/answers.py
             return await answers.handle(self, name, args)
         if name in places.TOOLS:  # where to go and what to get there: companion/places.py
@@ -8772,6 +8777,7 @@ CAN_REFUSE = {
     "quick_action",
     "draw_picture",
     "find_products",
+    "find_food",
     # "Opening a blank sheet on the left" waits for the windows too: a pane that would not
     # open is said as that, not as done and then taken back.
     "arrange_windows",

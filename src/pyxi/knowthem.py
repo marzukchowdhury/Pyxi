@@ -288,7 +288,7 @@ def offered(data_dir: Path) -> bool:
         return False
 
 
-def _mark(data_dir: Path) -> None:
+def mark_offered(data_dir: Path) -> None:
     Path(data_dir).mkdir(parents=True, exist_ok=True)
     (Path(data_dir) / FILE).write_text(json.dumps({"offered": True}), encoding="utf-8")
 
@@ -332,7 +332,7 @@ async def get_to_know(brain: Any, *, first: bool = False) -> str:
     brain._knowing = True
     try:
         ok = await brain.hub.request("confirm", timeout=600, job_id="", agent="Pyxi", action=ASK, reason=ASK_WHY)
-        _mark(data_dir)
+        mark_offered(data_dir)
         if not ok:
             return "" if first else "Okay, I won't look."
         await brain.hub.emit("notice", message="Having a look around. This takes a few seconds.")

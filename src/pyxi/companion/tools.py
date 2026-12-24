@@ -1418,6 +1418,11 @@ from pyxi.companion.shopper import SPEC as FIND_PRODUCTS  # noqa: E402
 
 COMPANION_TOOLS.append(FIND_PRODUCTS)
 
+# Somewhere to eat, found in the background and shown as dish cards (companion/dining.py).
+from pyxi.companion.dining import SPEC as FIND_FOOD  # noqa: E402
+
+COMPANION_TOOLS.append(FIND_FOOD)
+
 # Where to go and what to get there, on one card (companion/places.py).
 from pyxi.companion.places import READ_MENUS  # noqa: E402
 from pyxi.companion.places import TOOL as SHOW_PLACES  # noqa: E402

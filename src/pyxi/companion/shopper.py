@@ -93,6 +93,7 @@ TOOLS = {SPEC.name}
 
 PAGES = 2  # pages deep, for the first wording
 SHOP_S = 14.0
+AGAIN_S = 2.0
 REVIEW_SITES = 6
 REVIEW_S = 14.0
 REVIEW_CHARS = 5000
@@ -485,7 +486,8 @@ CHOOSE = (
     "higher score from few; independent reviewers count; a big claim on a no-name listing ('7.1 "
     "surround') is marketing; a real discount on a good product is a good deal, one on a poor product "
     "isn't. Leave out accessories, spare parts, used items and anything that fails a need they gave, "
-    "even with fewer than three left. If they want the cheapest, the cheapest one that is still good "
+    "even with fewer than three left. Every pick must be the very kind of thing they asked for: ordinary "
+    "headphones are not a gaming headset, however cheap, and two that fit beat a third that doesn't. If they want the cheapest, the cheapest one that is still good "
     "comes first.\n"
     "Reply with JSON only: {\"picks\": [{\"id\": \"p3\", \"name\": \"short name, brand and model, words "
     "from its listing\", \"label\": \"Best pick\", \"why\": \"one plain sentence, under 18 words, on why "
@@ -702,8 +704,12 @@ async def research(brain: Brain, wish: dict[str, Any], status: Any, spent: list[
     await status("Going through the shops")
     reading = asyncio.ensure_future(asyncio.wait_for(read_reviews(what, budget), REVIEW_S * 2))
     try:
-        for items in await asyncio.gather(*(read_results(u, gate) for u in shop_pages(what, wish["also"], budget, wish["cheapest"], cc))):
-            keep(items)
+        for go in range(2):
+            for items in await asyncio.gather(*(read_results(u, gate) for u in shop_pages(what, wish["also"], budget, wish["cheapest"], cc))):
+                keep(items)
+            if looked or go:
+                break
+            await asyncio.sleep(AGAIN_S)  # nothing at all is the connection, not the shop: seen once, just after starting
         await status(f"{len(looked)} looked at. Reading reviews")
         try:
             reviews = await reading
@@ -803,6 +809,17 @@ def spoken(card: dict[str, Any]) -> str:
     return line + (f" {'Two more are' if more == 2 else 'One more is'} on the card." if more else "")
 
 
+def again(wish: dict[str, Any]) -> str:
+    """What to do with a change to the wish, kept beside the picks. Live, "a silent one, and
+    under 20" right after three mice was answered "Want the mouse you found, or something else?"."""
+    had = {k: wish[k] for k in ("what", "needs", "budget") if wish.get(k)}
+    return (
+        "If what they say next changes what they want ('a silent one', 'cheaper', 'under 20', 'in white', "
+        "'not that brand'), don't ask what they mean: it is about these. Call find_products again with the "
+        f"change put into this: {json.dumps(had, ensure_ascii=False)}"
+    )
+
+
 async def _shop(brain: Brain, wish: dict[str, Any]) -> None:
     t0 = time.monotonic()
     job = await brain.jobs.track("Pyxi", f"Find {wish['what']}" + (f" under {wish['budget']:g}" if wish["budget"] else ""))
@@ -841,5 +858,5 @@ async def _shop(brain: Brain, wish: dict[str, Any]) -> None:
             f"{n}. {i['name']}, {i['price']} at {i['store']}" + (f", {i['rating']} stars" if i.get("rating") else "") + f": {i['url']}"
             for n, i in enumerate(card["items"], 1)
         ) + " (On picture cards at the side. To open one: quick_action open_url with its address.)"
-    brain.history = [*brain.history[-11:], (f"(you looked for {wish['what']} for them)", f"({told})")]
+    brain.history = [*brain.history[-11:], (f"(you looked for {wish['what']} for them)", f"({told} {again(wish)})")]
     brain._spawn(brain._say_when_free(summary, about="Pyxi", ended=time.monotonic(), fresh=60.0))

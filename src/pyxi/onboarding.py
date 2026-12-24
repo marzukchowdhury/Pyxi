@@ -593,7 +593,7 @@ async def _look_around(tour: Tour, brain: Any, hub: Any) -> None:
     Whatever happens the card gets an answer, so the tour never waits on it."""
     from pyxi import knowthem
 
-    knowthem._mark(tour.data_dir)  # asked now: not offered again by itself after the tour
+    knowthem.mark_offered(tour.data_dir)  # asked now: not offered again by itself after the tour
     try:
         found = await knowthem.look(brain)
     except Exception:
@@ -676,6 +676,10 @@ async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
     elif action == "step" and msg.get("step") in STEPS and tour.active:
         if tour.step == "browser" and msg["step"] != "browser":
             _leave_browser(brain)
+        if tour.step == "about" and msg["step"] != "about" and tour.speaks():
+            # They had the offer there and answered it, or passed it by. Live, the same
+            # question came back on a card four seconds after the tour.
+            await asyncio.to_thread(knowthem.mark_offered, tour.data_dir)
         tour.enter(str(msg["step"]))
         # To every screen: the tour plays on one, the notch and the firefly live on another.
         await hub.emit("onboarding", event="step", step=tour.step)

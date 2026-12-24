@@ -19,7 +19,7 @@ import { useOverlay, voice } from "./store";
 export function AnswerCard() {
   const card = useOverlay((s) => s.answerCard);
   const close = useOverlay((s) => s.closeAnswer);
-  const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null].filter(Boolean).join(","));
+  const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.dining ? "dining" : null].filter(Boolean).join(","));
   const [reading, setReading] = useState(false); // the pointer is on the card
   const [leaving, setLeaving] = useState(false);
   const idleSince = useRef(0);

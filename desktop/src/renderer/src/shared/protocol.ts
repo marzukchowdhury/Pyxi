@@ -162,6 +162,66 @@ export interface ProductsCard {
   sources?: { name: string; url: string }[];
 }
 
+/** One thing to order, named and priced exactly as that restaurant's menu has it. */
+export interface DiningDish {
+  name: string;
+  price: string;
+  why?: string;
+  /** A data URL, from the restaurant's own menu page. */
+  photo?: string;
+}
+
+/** Somewhere to eat (companion/dining.py): what was read about it, and a meal there. */
+export interface DiningPlace {
+  id: string;
+  name: string;
+  /** "Best pick", "Best value". */
+  label?: string;
+  why?: string;
+  catch?: string;
+  kind?: string;
+  /** Only when their own neighbourhood is known: "0.8 km". */
+  distance?: string;
+  /** Open at the time they want, until: "10 pm". */
+  till?: string;
+  address?: string;
+  phone?: string;
+  /** What the dishes come to, before tax and tip. */
+  total?: string;
+  amount?: number;
+  dishes?: DiningDish[];
+  /** Nothing anywhere had its menu: said plainly, never filled in. */
+  no_menu?: boolean;
+  menu_url?: string;
+  /** "page", "PDF", "photo", "ordering page", "another site". */
+  menu_how?: string;
+  site_url?: string;
+  maps_url?: string;
+  book_url?: string;
+  /** Who recommends it: "eater.com". */
+  guides?: string[];
+  photo?: string;
+}
+
+/** Two or three places for dinner, found in the background (overlay/DiningCard.tsx). */
+export interface DiningCard {
+  id: string;
+  title: string;
+  near?: string;
+  /** For one person. */
+  budget?: number;
+  budget_text?: string;
+  people?: number;
+  /** When they want to eat, local time, "2026-03-14T19:00", and its day in words. */
+  at?: string;
+  day?: string;
+  holiday?: boolean;
+  looked?: number;
+  menus?: number;
+  items: DiningPlace[];
+  sources?: { name: string; url: string }[];
+}
+
 export type Shape =
   | "box" | "sphere" | "cylinder" | "cone" | "torus" | "capsule" | "card" | "chip" | "screen"
   | "server" | "user" | "database" | "cloud"
@@ -811,6 +871,7 @@ export type BrainEvent =
   | { type: "answer_gone"; id: string }
   | { type: "places"; card: PlacesCard }
   | { type: "products"; card: ProductsCard }
+  | { type: "dining"; card: DiningCard }
   | { type: "action"; kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep"; value: string }
   /** How a dictation ended: typed where the cursor is, copied (no text box had the keyboard),
    * or nothing at all (a password box, silence, Esc). `note` is the line for the sign. */

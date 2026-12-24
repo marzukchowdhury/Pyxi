@@ -615,6 +615,19 @@ BUY_SCENARIOS = [
 ]
 SCENARIOS += BUY_SCENARIOS
 
+# 24 December: "dinner today in a Japanese restaurant, something good near me, the best within
+# $30". Somewhere to eat is found in the background (companion/dining.py) from any screen; places
+# already on an open map are still answered from the map, and a named place's table is a booking.
+FOOD_SCENARIOS = [
+    ("food dinner", POST, "I want to have dinner today in a Japanese restaurant. Find something good near me and suggest the best Japanese cuisines within $30.", "food"),
+    ("food ramen", FIREFOX, "Where can I get really good ramen around here?", "food"),
+    ("food date", AMAZON_SCREEN, "Find me a nice restaurant for a date tomorrow night, she's vegetarian.", "food"),
+    ("food on map", MAPS_SCREEN, "Which of these is the best one for breakfast?", "no_food"),
+    ("food named table", FIREFOX, "Book me a table for two at Kaze Izakaya tomorrow at 7 pm.", "no_food"),
+    ("food recipe", FIREFOX, "How do I make a good miso ramen at home?", "no_food"),
+]
+SCENARIOS += FOOD_SCENARIOS
+
 # 13 November, what Pyxi says and how it chooses: the card's first point said the opener
 # again; "tell me what it's about" was only put in the email; "opening a blank sheet" with
 # only windows moved; a workbook "in Microsoft Excel" turned down with "I can't launch Excel";
@@ -753,12 +766,17 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
         return J()
 
     brain._run_errand = fake_errand  # type: ignore[method-assign]
-    from pyxi.companion import pricecheck, shopper
+    from pyxi.companion import dining, pricecheck, shopper
 
     async def fake_shop(brain_, wish):  # never reads a real store
         background.append("shop: " + json.dumps({k: wish[k] for k in ("what", "also", "needs", "budget")}))
 
     shopper._shop = fake_shop  # type: ignore[assignment]
+
+    async def fake_dine(brain_, wish):  # never reads the map or a real menu
+        background.append("food: " + json.dumps({k: str(wish[k]) for k in ("what", "near", "budget", "people", "at", "needs")}))
+
+    dining._dine = fake_dine  # type: ignore[assignment]
 
     async def fake_price_check(brain_, hint, url, **kw):  # never reads a real store
         background.append(f"price: {json.dumps(hint)[:200]} at {url}")
@@ -998,6 +1016,14 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
             problems.append("the budget was lost")
     if expect == "no_shop" and shopped:
         problems.append("started a shopping search nobody asked for")
+    dined = [b for b in background if b.startswith("food: ")]
+    if expect == "food":
+        if not dined:
+            problems.append("somewhere to eat, and no search was started")
+        if "$30" in question and dined and json.loads(dined[-1][6:])["budget"] != "30.0":
+            problems.append("the budget was lost")
+    if expect == "no_food" and dined:
+        problems.append("started looking for restaurants nobody asked for")
     if expect.startswith("brief"):
         from pyxi.voice.tts import split_sentences
 

@@ -159,26 +159,6 @@ async def is_sounding(exe: str, seconds: float = 0.6) -> bool:
 
 
 # ---------------------------------------------------------------- which browser
-def _default_browser() -> str | None:
-    if sys.platform != "win32":
-        return None
-    import winreg
-
-    try:
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
-        )
-        prog = winreg.QueryValueEx(key, "ProgId")[0]
-        cmd = winreg.QueryValueEx(
-            winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog}\shell\open\command"), ""
-        )[0]
-    except OSError:
-        return None
-    m = re.match(r'"([^"]+)"|(\S+)', cmd)
-    return (m.group(1) or m.group(2)) if m else None
-
-
 def browser_for(hwnd: int | None) -> str | None:
     """The browser they use: the one they're in, else the topmost browser window, else the
     default browser."""
@@ -188,7 +168,7 @@ def browser_for(hwnd: int | None) -> str | None:
         exe = windows.exe_of(h) if h else ""
         if Path(exe).name.lower() in BROWSERS:
             return exe
-    return _default_browser()
+    return windows.link_opener() or None
 
 
 # ---------------------------------------------------------------- play
