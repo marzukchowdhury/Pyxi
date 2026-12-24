@@ -404,6 +404,7 @@ def create_app(
             },
             # The Pyxi account (pyxi/account.py): signed in or not, the plan, the allowance.
             "account": brain.account.public(),
+            "recent": hub.recent(),  # cards and files to open again (recent.py)
             "onboarding": tour.public(),  # is the first-run tour due at this start?
             "version": __version__,
             "demo": demo,
@@ -767,6 +768,8 @@ def create_app(
             brain.interrupt()
         elif kind == "object_closed":
             brain.object_closed(by_them=bool(msg.get("by_them", True)))
+        elif kind == "show_again" and msg.get("id"):  # a card or file from Chat's "Recent"
+            await hub.show_again(str(msg["id"]))
         elif kind == "stop_everything":
             await brain.stop_everything()
         elif kind == "listen":

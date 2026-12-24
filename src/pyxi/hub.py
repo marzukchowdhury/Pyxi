@@ -12,6 +12,8 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from typing import Any
 
+from pyxi.recent import Recent
+
 log = logging.getLogger(__name__)
 
 Sender = Callable[[str], Awaitable[None]]
@@ -31,6 +33,7 @@ class Hub:
         # The lines sent out to be spoken, with when: (monotonic time, words, seconds long).
         # The stop listener (companion/stopear.py) knows Pyxi's own voice by them.
         self.voiced: list[tuple[float, str, float]] = []
+        self._recent = Recent()  # cards and files, to open again (recent.py)
 
     def connect(self, send: Sender) -> str:
         cid = secrets.token_hex(4)
@@ -59,6 +62,29 @@ class Hub:
             except Exception as exc:
                 log.warning("client %s went away (%s)", cid, exc)
                 self.disconnect(cid)
+        if type != "recent" and self._recent.add(type, data):
+            await self.emit("recent", items=self.recent())
+
+    async def remember(self, type: str, **data: Any) -> None:
+        """Something they were given with no card of its own (a drawing in Paint): only listed."""
+        if self._recent.add(type, data):
+            await self.emit("recent", items=self.recent())
+
+    def recent(self) -> list[dict[str, Any]]:
+        """What was put on screen lately, newest first: a line for each."""
+        return self._recent.items()
+
+    def kept(self, type: str) -> list[dict[str, Any]]:
+        """The cards of one kind shown lately, newest first."""
+        return self._recent.cards(type)
+
+    async def show_again(self, id: str = "", words: str = "") -> bool:
+        """Put a card they missed or closed back up. By its id, or by what they called it."""
+        got = self._recent.get(id or self._recent.meant(words))
+        if got is None:
+            return False
+        await self.emit(got[0], **got[1])
+        return True
 
     async def request(self, type: str, timeout: float = 300, **data: Any) -> Any:
         """Emit a request (approval, question) and wait for a client to answer it."""
@@ -95,4 +121,4 @@ class Hub:
 
 
 # (Captions are words from whatever the PC plays: shown, and kept nowhere.)
-_BULKY = {"say", "job_frame", "scene_audio", "screen_preview", "caption"}
+_BULKY = {"recent", "say", "job_frame", "scene_audio", "screen_preview", "caption"}

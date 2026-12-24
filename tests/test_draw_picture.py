@@ -191,6 +191,8 @@ def brain(tmp_path, monkeypatch):
     class Hub:
         async def emit(self, *a, **k): ...
 
+        async def remember(self, *a, **k): ...
+
     async def say(line, **k):
         said.append(line)
 

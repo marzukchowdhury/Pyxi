@@ -28,6 +28,7 @@ import { Walkthrough } from "./Walkthrough";
 import { ClearChip } from "./ClearChip";
 import { PairCodeCard } from "./PairCodeCard";
 import { PlacesCard } from "./PlacesCard";
+import { BookingCard } from "./BookingCard";
 import { DiningCard } from "./DiningCard";
 import { ProductsCard } from "./ProductsCard";
 import { ResultSheet } from "./ResultSheet";
@@ -374,6 +375,7 @@ export function Overlay() {
       <Safe name="PlacesCard" again={line}><PlacesCard /></Safe>
       <Safe name="ProductsCard" again={line}><ProductsCard /></Safe>
       <Safe name="DiningCard" again={line}><DiningCard /></Safe>
+      <Safe name="BookingCard" again={line}><BookingCard /></Safe>
       <Safe name="ResultSheet" again={line}><ResultSheet /></Safe>
       <Safe name="OfferCard" again={line}><OfferCard /></Safe>
       <Safe name="ClearChip" again={line}><ClearChip /></Safe>

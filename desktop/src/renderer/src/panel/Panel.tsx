@@ -1,3 +1,4 @@
+import { RecentBar, RecentRow } from "./Recent";
 import { useEffect, useRef, useState } from "react";
 import { bridge, type DictationPrefs, keysOf } from "../shared/bridge";
 import { trusted } from "../shared/trusted";
@@ -123,7 +124,7 @@ function useTalkKeys(): { verb: string; keys: string[] } {
 }
 
 export function Chat() {
-  const { chat, agents, state } = usePanel();
+  const { chat, agents, state, recent } = usePanel();
   const talk = useTalkKeys();
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
@@ -153,7 +154,7 @@ export function Chat() {
             <div className="chips">{SUGGESTIONS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
           </div>
         )}
-        {chat.map((l) => (
+        {chat.map((l) => l.item ? <RecentRow key={l.id} item={l.item} /> : (
           <div key={l.id} className={`line ${l.who}`}>
             {l.who === "agent" && <span className="avatar" style={{ ["--c" as string]: color(l.agent) }} />}
             <div className="text">
@@ -165,6 +166,7 @@ export function Chat() {
         {(state === "thinking" || state === "looking") && <div className="line agent pending"><span className="avatar" /><div className="text shimmer-text">{state === "looking" ? "Looking at your screen" : "Thinking"}</div></div>}
         <div ref={end} />
       </div>
+      <RecentBar items={recent} />
       {(chatPicture.picture || chatPicture.problem) && (
         <div className="chat-picture">
           {chatPicture.picture && <img src={chatPicture.picture.data} alt="" draggable={false} />}

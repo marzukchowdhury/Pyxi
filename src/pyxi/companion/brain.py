@@ -53,6 +53,7 @@ from pyxi import (
     mcpbridge,  # "let coding tools use Pyxi"
     media,
     plainwords,
+    recent,  # cards and files to open again
     safety,
     tastes,
     tidy,
@@ -66,6 +67,7 @@ from pyxi.companion import (
     answers,
     appnotes,  # what they told Pyxi about one app, brought up only there
     artist,  # a picture they ask for, drawn in Paint
+    bookcards,  # where to book it, on cards with their own buttons
     dining,  # somewhere to eat, found in the background with real menus
     fastpath,  # one-step commands by a control's name, with no model
     filework,
@@ -314,6 +316,7 @@ class Brain:
         self._synthetic = False
         self._pending_say = ""
         self._promise_nudged = False
+        self._more_rounds = 0
         self._refused = False
         self._unsaid_pick: Any = None
         self._cut_short = False
@@ -1308,6 +1311,8 @@ class Brain:
         where = str(args.get("where") or "").strip()
         url = str(args.get("url") or "").strip()
         area = ""
+        if not url and (url := bookcards.url_of(self, where)):  # one of the places a card showed
+            args = {**args, "url": url}
         if not url.startswith(("http://", "https://")) and not getattr(self, "_synthetic", False):
             # Find first (booking_find.py): a second or two, no browser. The place they named
             # is gone to directly; with no place named they choose from what was found, in
@@ -1328,15 +1333,8 @@ class Brain:
                 url = found.direct.url
                 args = {**args, "url": url}
             elif len(found.options) >= 2 and not where:
-                await self._notify(
-                    "book-options",
-                    ok=True,
-                    title=f"Where to book {what}",
-                    body="Tell me which one, and I'll start the booking there.",
-                    changes=booking_find.lines(found),
-                    link=found.options[0].url,
-                )
-                return booking_find.note(what, found)
+                await bookcards.show(self, args, city, found.options)
+                return Looked(booking_find.note(what, found))  # a choice to make, never a refusal
         place = f" at {where}" if where else f" in {area}" if area and area != "near me" else ""
         if not await self._within_limits("booking", f"Book {what}{place}"):
             return "book: they stopped at the hourly limit for bookings, so nothing was booked. Say so, briefly."
@@ -4468,6 +4466,18 @@ class Brain:
             if c.get("outcome") not in (None, "", "looked") and c["tool"] not in lookups
         ][:4]
 
+    def _left_undone(self) -> bool:
+        """The rounds are used up and the job isn't done: a tool said no and never got its
+        second go, or Pyxi said it would do it and only looked things up."""
+        if self._synthetic:
+            return False
+        lookups = INFO_TOOLS | {t.spec.name for t in self.connectors.tools() if t.info}
+        work = [c for c in self._calls if c["tool"] != "say" and c["tool"] not in lookups]
+        did = [c for c in work if not c.get("outcome")]
+        if any(c.get("outcome") == "refused" and not any(d["tool"] == c["tool"] for d in did) for c in work):
+            return True
+        return undone_promise(self._said, [c for c in self._calls if not c.get("outcome")], self._user_text or "") is not None
+
     def _promise_nudge(self, round_no: int) -> str | None:
         """The turn is about to end. If Pyxi said it would do something that no tool call this
         turn carried out ("Heading to Display to lower the brightness.", and only Settings
@@ -4806,6 +4816,7 @@ class Brain:
 
             # The tour's first question is answered in two sentences, whatever its words.
             self._long_form = asks_long(user_text) and _tour.FIRST_ANSWER not in user_text
+            self._more_rounds = 0
             self._promise_nudged = False  # "you said you'd do it, so do it": once a turn at most
             self._cant_nudged = False  # said it can't open an app, which it can: told once
             self._gave_up = False  # a tool said no twice and was not tried a third time: told once
@@ -4947,6 +4958,15 @@ class Brain:
                     # three more rounds were spent on the sheet question before it.
                     self._calls.append({"round": 1, "tool": "say", "arguments": {"text": line}, "instant": True})
                     self._speak(line)
+                elif not synthetic and (pick := bookcards.pressed(self, user_text)) is not None:
+                    # Book here on a place's card. (Its own Allow card still comes first.)
+                    note = await self._book(pick)
+                    self._calls.append({"round": 1, "tool": "book", "arguments": pick, "instant": True, "note": note})
+                    self._speak(bookcards.after_press(pick["where"], note))
+                elif not synthetic and (called := recent.asks_again(user_text)) is not None and await self.hub.show_again(words=called):
+                    # "Show me those salons again": a card they missed or closed, back at once.
+                    self._calls.append({"round": 1, "tool": "show_again", "arguments": {"what": called}, "instant": True})
+                    self._speak("Here it is again.")
                 elif not synthetic and (named := workflows.save_ask(user_text)) is not None:
                     await self._save_workflow(named)
                 elif not synthetic and workflows.list_ask(user_text):
@@ -6125,6 +6145,19 @@ class Brain:
                     "needs their password), say that one part plainly at the end of the line. "
                     "Call no other tool."
                 )
+            looking = all(c.name in INFO_TOOLS for c in calls)
+            if (needs_more or looking) and round_no == self.settings.budget.max_tool_rounds and self._left_undone():
+                # Live, 24 December: "I'll build the sheet", six rounds of price searches, and
+                # the turn ended there with no sheet and not a word.
+                self._more_rounds, needs_more = 2, True
+                notes.append(
+                    "You have looked enough: no more searching and no opening pages. The job they "
+                    "asked for is still not done. Do it now, in this answer, with what you have: "
+                    "call the tool for it. Figures you could not find stay out of it, or, where "
+                    "the job is nothing without them, go in marked as estimates in their heading. "
+                    "Then say in one short line that it is under way and what is missing or "
+                    "estimated. If it truly can't be done, say so plainly in one line."
+                )
             return {
                 "round": round_no,
                 "notes": [*state.get("notes", []), *notes],
@@ -6135,19 +6168,24 @@ class Brain:
             b = self.settings.budget
             if (
                 state.get("needs_more")
-                and state.get("round", 0) < b.max_tool_rounds
+                and state.get("round", 0) < b.max_tool_rounds + self._more_rounds
                 and self._usage.cost_usd < b.max_cost_usd
             ):
                 return "think"
             return "finish"
 
         async def finish(state: TurnState) -> TurnState:
+            undone = bool(self._more_rounds) and not state.get("stop") and self._left_undone()
+            if undone:
+                self._pending_say = ""  # "then I'll build the sheet" is no last word when it isn't built
             if self._pending_say and state.get("stop") != "interrupted":
                 held, _ = drop_false_promises(self._pending_say)  # never "searching now" at the end
                 self._round_kind = "answer"
                 if held:
                     self._speak(held)  # the latest answer from a lookup round
                 self._pending_say = ""
+            if undone and self._said and not re.search(r"(?i)\b(?:can'?t|cannot|couldn'?t)\b", self._said[-1]):
+                self._speak("I couldn't finish that one: I didn't find what I needed for it.")
             if not self._said and not state.get("stop"):
                 card = self._turn_card
                 if card is not None:

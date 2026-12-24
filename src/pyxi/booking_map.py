@@ -145,7 +145,7 @@ async def places(what: str, area: str, *, get: Any = None, elements: Any = None,
     except Exception as exc:
         log.info("booking map: nothing (%s)", type(exc).__name__)
         return []
-    found: dict[str, tuple[float, str, str, str, str]] = {}
+    found: dict[str, tuple[float, str, str, str, str, str]] = {}
     for r in rows:
         t = r.get("tags") or {}
         name = " ".join(str(t.get("name:en") or t.get("name") or "").split())[:60]
@@ -162,9 +162,12 @@ async def places(what: str, area: str, *, get: Any = None, elements: Any = None,
         key = (urlparse(site or direct).hostname or name).lower()
         if key not in found or found[key][0] > away:
             street = " ".join(str(x) for x in (t.get("addr:housenumber"), t.get("addr:street")) if x)[:50]
-            found[key] = (away, name, site, direct, street)
+            phone = str(t.get("phone") or t.get("contact:phone") or "").split(";")[0].strip()[:24]
+            found[key] = (away, name, site, direct, street, phone)
     near = sorted(found.values())[:READ]
     get = get or answers._get
+
+    pages: dict[str, str] = {}
 
     async def link(site: str, direct: str) -> str:
         if direct:
@@ -175,17 +178,21 @@ async def places(what: str, area: str, *, get: Any = None, elements: Any = None,
             return "?"
         if not raw or "html" not in (kind or "html"):
             return "?"
-        return await asyncio.to_thread(booking_link, raw.decode("utf-8", "replace"), site)
+        pages[site] = raw.decode("utf-8", "replace")
+        return await asyncio.to_thread(booking_link, pages[site], site)
 
-    links = await asyncio.gather(*(link(site, direct) for _, _, site, direct, _ in near))
+    links = await asyncio.gather(*(link(site, direct) for _, _, site, direct, *_ in near))
     ranked = sorted(zip(near, links, strict=True), key=lambda p: (1 if p[1] in ("", "?") or _ONLY_ASKS.search(p[1]) else 0, p[0][0]))
     out = []
-    for (away, name, site, _, street), to in ranked:
+    for (away, name, site, _, street, phone), to in ranked:
         online = to not in ("", "?")
         if to == "?" and len(out) >= 2:
             continue  # its site didn't answer: not one to send anyone to while others do
         url = to if online else site
-        bits = [street, f"{away / 1000:.1f} km from the middle of {area}" if here.get("exact") else "", ("" if not online else "asks for bookings on its site" if _ONLY_ASKS.search(to) else "books online")]
-        out.append(Option(name, (urlparse(site or url).hostname or "").removeprefix("www."), url, ", ".join(b for b in bits if b)))
+        how = "" if not online else "Takes requests on its site" if _ONLY_ASKS.search(to) else "Books online"
+        km = f"{away / 1000:.1f} km" if here.get("exact") else ""
+        bits = [street, f"{km} from the middle of {area}" if km else "", how.lower()]
+        host = (urlparse(site or url).hostname or "").removeprefix("www.")
+        out.append(Option(name, host, url, ", ".join(b for b in bits if b), address=street, away=km, phone=phone, how=how, page=pages.get(site, "")))
     log.info("booking map: %d places, %d with a site, %d book online (%s)", len(rows), len(found), sum(x not in ("", "?") for x in links), datetime.now().strftime("%H:%M"))
     return out[:most]

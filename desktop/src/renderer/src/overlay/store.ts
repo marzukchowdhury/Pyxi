@@ -4,7 +4,7 @@ import { type PlanStep, planSteps } from "./jobPlan";
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
 import { bridge, currentDisplay, onThisDisplay, toLocal } from "../shared/bridge";
-import type { Annotation, AnswerCard, BrainEvent, BrainState, DiningCard, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
+import type { Annotation, AnswerCard, BookingCard, BrainEvent, BrainState, DiningCard, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
 import { detailOf, isWorked } from "./resultText";
 import { startChime } from "../shared/chime";
 import { brain } from "../shared/socket";
@@ -59,6 +59,7 @@ function answerClosed(card: AnswerCard | null): void {
 const closedPlaces = new Set<string>();
 const closedProducts = new Set<string>();
 const closedDining = new Set<string>();
+const closedBooking = new Set<string>();
 
 /** A spoken sentence has started: the places it belongs to light up (PlacesCard.tsx). */
 function saidSentence(index: number): void {
@@ -163,6 +164,8 @@ interface OverlayState {
   /** Things to buy that Pyxi found in the background, on small picture cards at the side. */
   products: ProductsCard | null;
   dining: DiningCard | null;
+  /** Where to book what they asked for: the places to choose from (BookingCard.tsx). */
+  booking: BookingCard | null;
   /** A worked answer (a sheet's breakdown, a split bill): shown whole on the result sheet
    * instead of as a one-line notice in the notch. */
   worked: OverlayState["toasts"][number] | null;
@@ -192,6 +195,7 @@ interface OverlayState {
   closePlaces(): void;
   closeProducts(): void;
   closeDining(): void;
+  closeBooking: () => void;
   closeWorked(): void;
   setStep(step: number): void;
   setPlaying(p: boolean): void;
@@ -242,6 +246,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   places: null,
   products: null,
   dining: null,
+  booking: null,
   worked: null,
   guide: null,
   pairCode: null,
@@ -264,6 +269,11 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     const d = get().dining;
     if (d) closedDining.add(d.id);
     set({ dining: null });
+  },
+  closeBooking: () => {
+    const b = get().booking;
+    if (b) closedBooking.add(b.id);
+    set({ booking: null });
   },
   closeProducts: () => {
     const p = get().products;
@@ -323,6 +333,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     if (p) closedPlaces.add(p.card.id);
     get().closeProducts();
     get().closeDining();
+    get().closeBooking();
     set({ annotations: [], scene: null, palace: null, object: null, sketch: null, notes: null, answerCard: null, places: null, worked: null, guide: null, walkthrough: null, caption: null, flyTo: null, pins: [] });
   },
 }));
@@ -640,6 +651,7 @@ brain.on((e: BrainEvent) => {
       break;
     }
     case "answer":
+      if (e.again) closedAnswers.delete(e.card.id); // asked for again (Chat's Recent): closed or not
       // On the main screen, and it survives "clear": opening the shop is what its button is for.
       if (isPrimary && !closedAnswers.has(e.card.id)) useOverlay.setState({ answerCard: e.card });
       break;
@@ -650,15 +662,22 @@ brain.on((e: BrainEvent) => {
       break;
     }
     case "products":
+      if (e.again) closedProducts.delete(e.card.id);
       // On the main screen, whatever they are doing there; it stays through "clear" of marks.
       if (isPrimary && !closedProducts.has(e.card.id)) useOverlay.setState({ products: e.card });
       break;
+    case "booking":
+      if (e.again) closedBooking.delete(e.card.id);
+      if (isPrimary && !closedBooking.has(e.card.id)) useOverlay.setState({ booking: e.card });
+      break;
     case "dining":
+      if (e.again) closedDining.delete(e.card.id);
       if (isPrimary && !closedDining.has(e.card.id)) useOverlay.setState({ dining: e.card });
       break;
     case "places": {
       // On the main screen, like the answer card: it is a card to act on, and it survives
       // "clear". The same card sent again (a picture arrived) keeps what has been said.
+      if (e.again) closedPlaces.delete(e.card.id);
       if (!isPrimary || closedPlaces.has(e.card.id)) break;
       const cur = useOverlay.getState().places;
       const same = cur && cur.card.id === e.card.id;

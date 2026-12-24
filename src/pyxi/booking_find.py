@@ -67,6 +67,11 @@ class Option:
     site: str  # its domain
     url: str
     about: str = ""  # a line from the result, for the card
+    address: str = ""
+    away: str = ""  # "0.4 km", from the middle of the area
+    phone: str = ""
+    how: str = ""  # "Books online"
+    page: str = field(default="", repr=False, compare=False)  # its front page, for a picture
 
 
 @dataclass
@@ -274,11 +279,6 @@ def together(mapped: list[Option], searched: list[Option]) -> list[Option]:
         if not any(o.site == x.site or o.name.casefold() == x.name.casefold() for x in out):
             out.append(o)
     return out[:MAX_OPTIONS]
-
-
-def lines(found: Found) -> list[str]:
-    """The options for the card: "1. Name (site)", with what is known of where it is."""
-    return [f"{i}. {o.name} ({o.site})" + (f": {o.about}" if o.about and "km from" in o.about else "") for i, o in enumerate(found.options, start=1)]
 
 
 def note(what: str, found: Found) -> str:

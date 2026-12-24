@@ -129,6 +129,8 @@ NEXT = ("0.1.27", "Ask it to book, and it books.", [
         "Asked to book something, Pyxi books it on the page you have open. It asks before holding a seat, a table or a time.",
         "“Find me the best headset under $40”, from any page: Pyxi goes through a hundred or so products and the reviews in the background, then shows its two or three picks on small picture cards at the side. Press one to open it.",
         "“Dinner tonight, Japanese, near me, within $30”: Pyxi goes through the places around you, reads their real menus, even the ones that are only a photo or a PDF, and shows two or three on cards with what to order. Then it asks if you'd like a table.",
+        "Ask for a haircut, a dentist or a massage and the places near you come up as tickets, each with its own buttons: Book here, Website and Map. Pyxi asks before it confirms anything.",
+        "Missed a card or a file? It waits in Chat, and under Recent. Open it from there, or say “show me those again”.",
         "A new first tour: Pyxi gets to know you, shows what's left of your day, and helps you add it to your browser in two presses and a paste.",
         "Ask for a drawing and watch Pyxi make it in Paint, sketched in pencil and painted in piece by piece: a 3D chess board, a sports car, a dragon at sunset. Then say “add a moon” and it does.",
         "Get to know me: Pyxi looks at which apps you use and what you're busy with, shows you what it found, and remembers only what you tick.",
@@ -144,6 +146,7 @@ NEXT = ("0.1.27", "Ask it to book, and it books.", [
     ("Better", [
         "The first tour finds the browser you really use, and doesn't ask twice about something you skipped.",
         "3D explainers have a new look: real objects with the lights down, and Pyxi's firefly carrying each message between them.",
+        "Pyxi no longer runs out of time looking things up and leaves the job itself undone. If it truly can't finish, it says so.",
         "Forms wait for your answers and use exactly what you typed.",
         "A spreadsheet has every column you asked for, or Pyxi tells you which one it couldn't fill.",
         "Ask for a quiz or flashcards on any topic, with no notes needed. Quizzes are saved as a Word file, with the answers on their own page.",

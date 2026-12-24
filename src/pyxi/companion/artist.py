@@ -202,6 +202,7 @@ async def _draw(
                 await asyncio.to_thread(_open, path)
             else:
                 summary = f"Your picture is finished. It's saved as {path.name} in Documents, Pyxi, Drawings."
+        await brain.hub.remember("job_ready", job_id=job.id, ok=True, title="Changed your drawing" if change else "Drawn for you", files=[str(path)])
     except asyncio.CancelledError:
         summary = "Stopped."
         if latest and path is not None:

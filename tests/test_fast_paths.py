@@ -9,6 +9,7 @@ import pytest
 
 from pyxi import booking_find
 from pyxi.companion import shortcuts
+from pyxi.companion.brain import Looked
 from pyxi.web import Hit
 
 
@@ -98,11 +99,11 @@ RESULTS = hits(
 def test_places_are_picked_from_a_search_and_the_rest_left_out():
     found = booking_find.pick(RESULTS)
     assert found.direct is None
-    assert booking_find.lines(found) == [
-        "1. Blue Door Hair (bluedoorhair.example)",
-        "2. Corner Barbers (cornerbarbers.example)",
-        "3. Best 10 hair salons in town (bookly.example)",
-        "4. Fringe & Co (fringe.example)",
+    assert [(o.name, o.site) for o in found.options] == [
+        ("Blue Door Hair", "bluedoorhair.example"),
+        ("Corner Barbers", "cornerbarbers.example"),
+        ("Best 10 hair salons in town", "bookly.example"),
+        ("Fringe & Co", "fringe.example"),
     ]
     note = booking_find.note("a haircut", found)
     assert note.startswith("book: not started yet") and "https://cornerbarbers.example/" in note
@@ -273,12 +274,57 @@ async def test_with_no_place_named_they_choose_first_and_scout_waits(booker, mon
     monkeypatch.setattr(booking_find, "find", search)
     note = await brain._book({"what": "a haircut", "when": "Saturday morning"})
     assert note.startswith("book: not started yet") and started == []  # no browser yet
-    [card] = await until(rec, "job_ready")
-    assert card["title"] == "Where to book a haircut" and card["changes"][0].startswith("1. Blue Door Hair")
+    assert isinstance(note, Looked)  # not kept as "refused": the next turn would not book then
+    card = (await until(rec, "booking"))[0]["card"]
+    assert card["title"] == "Pick a place for your haircut" and card["when"] == "Saturday morning"
+    first = card["items"][0]
+    assert first["name"] == "Blue Door Hair" and first["book_url"] == "https://www.bluedoorhair.example/book" and "maps_url" in first
     # They choose: the booking starts on that page, with no second search.
     monkeypatch.setattr(booking_find, "find", None)  # calling it now would fail
+    # By its name, as the card's own button asks for it...
+    assert (await brain._book({"what": "a haircut", "where": "Corner Barbers, 12 Elm Street", "when": "Saturday morning"}) or "").startswith("Started job_1")
+    assert started.pop()["start_url"] == "https://cornerbarbers.example/"
+    # ...or by its page.
     assert (await brain._book({"what": "a haircut", "when": "Saturday morning", "url": "https://cornerbarbers.example/"}) or "").startswith("Started job_1: Scout is booking")
     assert started == [{"agent": "scout", "start_url": "https://cornerbarbers.example/", "kind": "booking"}]
+
+
+async def test_book_here_starts_that_booking_with_no_model_asked(booker, monkeypatch):
+    """Live, 24 December: the button's request went to the model, which said it couldn't."""
+    brain, rec, started = booker
+
+    async def search(what, where="", city="", search=None):
+        return booking_find.pick(RESULTS)
+
+    monkeypatch.setattr(booking_find, "find", search)
+    await brain._book({"what": "a haircut", "when": "Fri 25 Dec 2026, afternoon (tomorrow)"})
+    ask = rec.of("booking")[0]["card"]["items"][1]["ask"]
+    assert ask == "Book a haircut at Corner Barbers, Fri 25 Dec 2026, afternoon."
+
+    async def never(*a, **k):
+        raise AssertionError("the model was asked")
+
+    monkeypatch.setattr(brain.llm, "complete", never)
+    await brain.turn(ask)
+    assert started == [{"agent": "scout", "start_url": "https://cornerbarbers.example/", "kind": "booking"}]
+    assert "Corner Barbers" in rec.of("say")[-1]["text"]
+    # They say no on its Allow card: nothing starts, and that is what they hear.
+    started.clear()
+
+    async def no(*a, **k):
+        return False
+
+    monkeypatch.setattr(brain.hub, "request", no)
+    await brain.turn(ask)
+    assert started == [] and "Nothing was booked" in rec.of("say")[-1]["text"]
+
+
+def test_book_here_in_words():
+    from pyxi.companion.bookcards import ask_of
+
+    assert ask_of("a trim", "Fri 25 Dec 2026, afternoon (12:00 to 5:00 PM), Vancouver time", "", "Lanes", "") == "Book a trim at Lanes, Fri 25 Dec 2026, afternoon."
+    assert ask_of("bowling", "", "4", "Lanes", "") == "Book bowling at Lanes for 4 people."
+    assert ask_of("", "Saturday at 3 pm", "1", "Corner Hair", "12 Elm Street") == "Book an appointment at Corner Hair, 12 Elm Street, Saturday at 3 pm."
 
 
 async def test_a_named_place_starts_at_once_on_its_own_site(booker, monkeypatch):

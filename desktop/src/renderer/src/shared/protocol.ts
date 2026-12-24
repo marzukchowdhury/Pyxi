@@ -204,6 +204,48 @@ export interface DiningPlace {
   photo?: string;
 }
 
+/** A place that takes the booking they asked for (pyxi/companion/bookcards.py). */
+export interface BookingPlace {
+  id: string;
+  name: string;
+  site?: string;
+  address?: string;
+  /** From the middle of the area they named: "0.4 km". */
+  distance?: string;
+  phone?: string;
+  /** What Book here sends, in words. */
+  ask?: string;
+  /** "Books online", or "Takes requests on its site". */
+  how?: string;
+  book_url?: string;
+  site_url?: string;
+  maps_url?: string;
+  photo?: string;
+}
+
+/** Where to book it: the places to choose from (overlay/BookingCard.tsx). */
+export interface BookingCard {
+  id: string;
+  title: string;
+  what?: string;
+  when?: string;
+  people?: string;
+  near?: string;
+  items: BookingPlace[];
+}
+
+/** A card or a file Pyxi gave lately, to open again from Chat. */
+export interface RecentItem {
+  id: string;
+  kind: "booking" | "dining" | "places" | "products" | "answer" | "written" | "file" | "link";
+  title: string;
+  note: string;
+  files: { name: string; path: string }[];
+  link: string;
+  /** Seconds since 1970. */
+  at: number;
+}
+
 /** Two or three places for dinner, found in the background (overlay/DiningCard.tsx). */
 export interface DiningCard {
   id: string;
@@ -587,6 +629,8 @@ export interface ConnectorStatus {
 }
 
 export interface Hello {
+  /** Cards and files to open again. */
+  recent?: RecentItem[];
   state: BrainState;
   agents: Agent[];
   jobs: Job[];
@@ -868,11 +912,14 @@ export type BrainEvent =
   | { type: "transcript"; text: string; seconds: number }
   | { type: "say"; agent: string; index: number; total: number; text: string; audio: string | null; duration_s: number; annotations: Annotation[]; notes?: number[] }
   | { type: "notes"; card: NoteCard }
-  | { type: "answer"; card: AnswerCard }
+  | { type: "answer"; card: AnswerCard; again?: boolean }
   | { type: "answer_gone"; id: string }
-  | { type: "places"; card: PlacesCard }
-  | { type: "products"; card: ProductsCard }
-  | { type: "dining"; card: DiningCard }
+  | { type: "places"; card: PlacesCard; again?: boolean }
+  | { type: "products"; card: ProductsCard; again?: boolean }
+  | { type: "dining"; card: DiningCard; again?: boolean }
+  | { type: "booking"; card: BookingCard; again?: boolean }
+  /** Cards and files Pyxi gave lately, newest first (pyxi/recent.py). */
+  | { type: "recent"; items: RecentItem[] }
   | { type: "action"; kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep"; value: string }
   /** How a dictation ended: typed where the cursor is, copied (no text box had the keyboard),
    * or nothing at all (a password box, silence, Esc). `note` is the line for the sign. */
@@ -997,6 +1044,8 @@ export type ClientMessage =
   | { type: "browser_site_revoke"; host: string }
   | { type: "audit_get" }
   | { type: "stop_everything" }
+  /** Put a card from "Recent" back up. */
+  | { type: "show_again"; id: string }
   // The meeting sign's Stop and the caption bar's own buttons (their own press, never Pyxi's).
   | { type: "listen"; what: "meeting" | "captions"; action: "start" | "stop" | "toggle" | "set" | "size" | "move"; translate?: string; both?: boolean; delta?: number }
   | { type: "memories_get" }
