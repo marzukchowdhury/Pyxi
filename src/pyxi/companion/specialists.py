@@ -140,7 +140,9 @@ FLASHCARDS = ToolSpec(
     "(a CSV that Anki and Quizlet import) and a multiple-choice quiz, in the background. "
     "`files` are full paths (search_files first if they only named them). For notes they typed or "
     "pasted here, a page or anything on their screen, put the words themselves in `text` instead: "
-    "no file is needed, and don't ask to save one. Say one short line "
+    "no file is needed, and don't ask to save one. With no notes at all (\"a quiz on World War 2\", "
+    "\"flashcards on photosynthesis\") put what it is about in `topic` and nothing in `text`: never "
+    "write the notes yourself. Say one short line "
     "that names the job; afterwards they can say 'quiz me'.",
     {
         "type": "object",
@@ -148,7 +150,9 @@ FLASHCARDS = ToolSpec(
             "files": {"type": "array", "items": {"type": "string"}},
             "text": {"type": "string", "description": "The notes themselves, word for word, when they are not a file."},
             "title": {"type": "string", "description": "With `text`: what the notes are about, in a few words."},
-            "count": {"type": "integer", "description": "How many flashcards (default 20)."},
+            "topic": {"type": "string", "description": "What it is about, when there are no notes: made from general knowledge."},
+            "count": {"type": "integer", "description": "How many flashcards (default 20). Leave out when they only asked for a quiz."},
+            "questions": {"type": "integer", "description": "How many quiz questions, when they asked for a quiz. Without `count`, only the quiz is made (a Word document)."},
             "focus": {"type": "string", "description": "A part to focus on, if they said."},
         },
         "required": [],
@@ -845,26 +849,34 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
             if str(f).strip()
         ]
         typed = str(args.get("text") or "").strip()
+        topic = " ".join(str(args.get("topic") or "").split())[:120]
+        if typed and not paths and sage.is_request(typed):  # the request itself, sent as notes
+            topic, typed = topic or str(args.get("title") or "").strip() or sage.topic_of(typed), ""
         if typed and not paths:
             paths = [await asyncio.to_thread(sage.keep_typed, typed, str(args.get("title") or ""), brain.settings.data_dir)]
         missing = [p for p in paths if not p.is_file()]
-        if not paths or missing:
+        if missing or not (paths or topic):
             names = ", ".join(p.name for p in missing) or "the notes"
             return f"make_flashcards: I can't find {names}. Find the exact path with search_files first."
         odd = [p for p in paths if p.suffix.lower() not in sage.READABLE]
         if odd:
             return f"make_flashcards: Sage can't read {odd[0].name} (slides, PDFs, Word and text files work)."
+        questions = sage.as_count(args.get("questions"), 0)
+        quiz_only = questions > 0 and not args.get("count")
         job = await brain.jobs.start(
             "sage",
-            f"Flashcards: {', '.join(p.name for p in paths[:3])}",
+            f"{'Quiz' if quiz_only else 'Flashcards'}: {', '.join(p.name for p in paths[:3]) or topic}",
             files=[str(p) for p in paths],
             params={
                 "count": sage.as_count(args.get("count"), 20),
                 "focus": str(args.get("focus") or ""),
+                "questions": min(questions, 30),
+                "quiz_only": quiz_only,
+                "topic": "" if paths else topic,
             },
         )
         return (
-            f"Started {job.id}: {job.agent_name} is making the cards in the background. Say one "
+            f"Started {job.id}: {job.agent_name} is making the {'quiz' if quiz_only else 'cards'} in the background. Say one "
             "short line that names the job; they get a notification, then can say 'quiz me'."
         )
     if action in ("quiz", "again"):

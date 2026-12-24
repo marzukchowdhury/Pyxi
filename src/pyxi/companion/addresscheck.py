@@ -517,6 +517,14 @@ _LEAVE = re.compile(
 )
 
 
+def says_yes(text: str) -> bool:
+    return bool(_YES.fullmatch(text or "") or re.fullmatch(r"(?i)\W*(?:allow(?: it| that)?|sure|ok(?:ay)?|do it)\W*", text or ""))
+
+
+def says_no(text: str) -> bool:
+    return bool(_NO.fullmatch(text or "") or _LEAVE.fullmatch(text or ""))
+
+
 def waiting(brain: Brain) -> bool:
     return bool(getattr(brain, "_address_waiting", False))
 

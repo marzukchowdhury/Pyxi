@@ -61,7 +61,8 @@ export interface CardLink {
  */
 export interface AnswerCard {
   id: string;
-  kind: "answer" | "result";
+  /** "written": something Pyxi wrote, whole, that is on the clipboard too. */
+  kind: "answer" | "result" | "written";
   title: string;
   figure: string | null;
   note: string | null;

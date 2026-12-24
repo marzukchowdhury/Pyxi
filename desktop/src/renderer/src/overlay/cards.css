@@ -216,6 +216,8 @@
 .overlay .pc-answer .answer-figure span { padding: 0 6px; margin: 0 -6px; border-radius: 6px; background: linear-gradient(var(--pc-butter), var(--pc-butter)) 0 78% / 100% 52% no-repeat; }
 .overlay[data-cards="dark"] .pc-answer .answer-figure span { background: none; color: var(--pc-butter); text-shadow: 0 0 22px rgba(255, 200, 60, 0.4); }
 .overlay .pc-answer .answer-note { margin-top: 7px; font: 500 13.5px/1.4 var(--pc-font); color: var(--pc-soft); }
+/* Something Pyxi wrote: every line of it, as it will paste, and it can be selected. */
+.overlay .pc-answer.kind-written .answer-note { max-height: 60vh; overflow-y: auto; white-space: pre-wrap; user-select: text; color: var(--pc-ink); }
 .overlay .pc-answer .answer-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
 .overlay .pc-answer .answer-sources > span { margin-right: 4px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
 .overlay .pc-answer.failed .pc-lamp { background: #ff8f73; box-shadow: 0 0 6px 1px rgba(255, 143, 115, 0.85); }

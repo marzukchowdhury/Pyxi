@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from pyxi import booking
@@ -140,3 +142,46 @@ async def test_a_teammate_started_in_an_earlier_round_is_sent_back_once(settings
     assert brain._started_again("delegate", {"agent": "ledger"})
     brain._note_started("errand", {}, "errand: no accounts are connected yet")  # refused
     assert brain._started_again("errand", {}) is None
+
+
+def test_an_area_is_not_a_business():
+    """Live, 24 December: "a haircut near downtown Vancouver" was offered on the site of the
+    neighbourhood association, as if Downtown Vancouver cut hair."""
+    from pyxi.booking_find import area_in
+
+    asked = "Book me a haircut tomorrow afternoon near downtown Vancouver"
+    assert area_in("downtown Vancouver", asked, "Vancouver") == "downtown Vancouver"
+    assert area_in("near downtown", "", "Vancouver") == "downtown Vancouver"
+    assert area_in("Burnaby", "get me a dentist in Burnaby", "Vancouver") == "Burnaby"
+    assert area_in("near me", "", "Vancouver") == "Vancouver" and area_in("near me") == "near me"
+    for place, said in (
+        ("Maple Grove Dental", "book me a cleaning at Maple Grove Dental"),
+        ("Vancouver Barbers", "a haircut at Vancouver Barbers"),
+        ("Cineplex, downtown Vancouver", "two tickets in downtown Vancouver"),
+        ("", "a haircut"),
+    ):
+        assert area_in(place, said, "Vancouver") == ""
+
+
+async def test_no_to_a_booking_is_not_asked_again(settings):
+    """Live, 24 December: "Don't" was pressed and the same card came straight back."""
+    booking.save(settings.data_dir, {"first_name": "Ana", "email": "ana@example.com"})
+    brain, rec = make_brain(settings)
+    brain._turn_id = "turn_a"
+    args = {"what": "2 tickets", "url": "https://cinema.example.com/"}
+    task = asyncio.create_task(brain._book(args))
+    while not brain.hub._pending:
+        await asyncio.sleep(0.01)
+    brain.hub.resolve(next(iter(brain.hub._pending)), False)
+    assert "said no" in await task
+    assert "already said no" in await brain._book(args)
+    assert len(rec.of("confirm")) == 1
+
+
+def test_tickets_for_no_film_in_particular():
+    from pyxi.booking_find import film_unnamed
+
+    for what in ("2 movie tickets", "two seats for a movie tonight around 8", "Movie tickets for 2 people"):
+        assert film_unnamed(what), what
+    for what in ("2 tickets for Dune: Part Three", "movie tickets for Starfall", "a haircut", "two seats for Hamlet"):
+        assert not film_unnamed(what), what

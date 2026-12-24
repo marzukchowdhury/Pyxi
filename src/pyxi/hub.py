@@ -9,6 +9,7 @@ import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -16,10 +17,16 @@ log = logging.getLogger(__name__)
 Sender = Callable[[str], Awaitable[None]]
 
 
+# The turn the running code belongs to. A turn's rounds run in tasks of their own, which inherit
+# this; work it leaves running in the background (Brain._spawn, a teammate) is no longer the turn.
+TURN: ContextVar[str] = ContextVar("pyxi_turn", default="")
+
+
 class Hub:
     def __init__(self) -> None:
         self._clients: dict[str, Sender] = {}
         self._pending: dict[str, asyncio.Future[Any]] = {}
+        self._asked_by: dict[str, str] = {}  # each open card: the turn waiting on it, if one is
         self.history: list[dict[str, Any]] = []  # recent non-bulky events, replayed to new clients
         # The lines sent out to be spoken, with when: (monotonic time, words, seconds long).
         # The stop listener (companion/stopear.py) knows Pyxi's own voice by them.
@@ -58,6 +65,7 @@ class Hub:
         rid = "req_" + secrets.token_hex(4)
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[rid] = future
+        self._asked_by[rid] = TURN.get() if type == "confirm" and not data.get("job_id") else ""
         await self.emit(type, request_id=rid, **data)
         try:
             return await asyncio.wait_for(future, timeout)
@@ -65,6 +73,7 @@ class Hub:
             return None
         finally:
             self._pending.pop(rid, None)
+            self._asked_by.pop(rid, None)
             # Answered here, in another window, or timed out: every screen drops the card.
             await self.emit("request_closed", request_id=rid)
 
@@ -74,6 +83,10 @@ class Hub:
             return False
         future.set_result(value)
         return True
+
+    def cards_of(self, turn_id: str) -> list[str]:
+        """The open Allow cards that this turn itself is waiting on (not a teammate's)."""
+        return [r for r, turn in self._asked_by.items() if turn and turn == turn_id]
 
     def cancel_all(self) -> None:
         for future in self._pending.values():

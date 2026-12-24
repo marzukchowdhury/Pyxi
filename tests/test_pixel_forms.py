@@ -308,6 +308,19 @@ def test_a_phone_number_goes_to_the_mobile_line():
     assert [c["value"] for c in card] == ["", "604-555-0100"]
 
 
+def test_a_first_name_does_not_replace_the_saved_whole_name():
+    """Live, 24 December: "fill it in with my details" sent the one name Pyxi greets them by."""
+    form = pixel_forms.Form([pixel_forms.Field("f1", "a", "text", 0, (0, 0, 1, 1))], [""])
+    qs = [pixel_ask.Question("q1", "Full name", "text", "", "f1", [], "full_name")]
+
+    def shown(said, details=DETAILS):
+        return pixel_ask.card(qs, form, details, {"q1": said}, SECRET)[0]["value"]
+
+    assert shown("Ana") == "Ana Mock"
+    assert shown("Robin") == "Robin" and shown("Robin Example") == "Robin Example"  # someone else
+    assert shown("Ana", {}) == "Ana"
+
+
 def test_answers_go_to_the_field_their_question_was_checked_against(tmp_path):
     form, questions, _ = mapped(tmp_path)
     yes, no = form.by_id()["f5"].state, "/Off"

@@ -101,6 +101,18 @@ class Hit:
         return f"{self.path} ({kb:,} KB, changed {when})"
 
 
+def among(paths: list[Path], query: str, kind: str = "", limit: int = 8) -> list[Hit]:
+    """Of these files, the ones whose name has every word asked for (none for no words)."""
+    words, kinds, out = _words(query), _kinds(kind), []
+    for p in paths if words else []:
+        if (not kinds or p.suffix.lower() in kinds) and all(w in p.name.lower() for w in words):
+            try:
+                out.append(Hit(str(p), p.stat().st_size, p.stat().st_mtime))
+            except OSError:
+                continue
+    return out[:limit]
+
+
 def _words(query: str) -> list[str]:
     return [w for w in re.findall(r"[\w.-]+", query.lower()) if len(w) > 1][:6]
 

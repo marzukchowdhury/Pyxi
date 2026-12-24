@@ -49,6 +49,12 @@ with what each symbol means, the numbers worth remembering. One fact per card. Q
 specific ("What does the mitral valve stop?"), never "What is on slide 3?". Wrong choices are
 plausible. Plain text, no markdown, no em dashes."""
 
+# "Make a quiz on World War 2", with no notes: well-known facts are the source.
+SYSTEM_TOPIC = SYSTEM.replace("from course notes", "on a topic they name").replace(
+    "every card and question comes from the notes, nothing outside them.",
+    "use only well-established facts you are certain of; leave out anything doubtful. \"where\" is always ''.",
+)
+
 
 @dataclass
 class Card:
@@ -171,14 +177,47 @@ def unique(folder: Path, name: str) -> Path:
     return path
 
 
+def as_name(words: str) -> str:
+    """Words as part of a file's name."""
+    return " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", words).split())[:60].strip(" .")
+
+
+_ASKS = re.compile(
+    r"^\W*(?:please\s+)?(?:can you\s+|could you\s+)?(?:make|create|write|generate|give|build|prepare|do|"
+    r"quiz|test)\b.*?\b(?:quiz|flash ?cards?|cards|questions?|test)\b",
+    re.I | re.S,
+)
+
+
+def is_request(text: str) -> bool:
+    """Not notes but the request for the quiz itself. Live, 24 December: "make a 5 question quiz
+    on World War 2" came as its own notes, and there wasn't enough in them to study."""
+    return len(text.split()) < THIN_WORDS and bool(_ASKS.match(text))
+
+
+def topic_of(text: str) -> str:
+    """What a request is about: "a 5 question quiz on World War 2 as a Word document" is World War 2."""
+    m = re.search(r"\b(?:on|about|for|covering)\s+(?:the topic of\s+)?([^.?!\n]+)", text, re.I)
+    said = re.split(r"\s+(?:as an?|in an?|with|saved?|into)\b", m.group(1) if m else "", maxsplit=1, flags=re.I)[0]
+    return said.strip(" ,\"'")[:120]
+
+
+def named(source: str) -> str:
+    """What the material came from, for the quiz's first line: their file, or "" for words typed
+    in the chat (Pyxi's own copy of them isn't a file they know; live, 24 December: every card
+    ended in "(Photosynthesis.txt)", which they had never made)."""
+    if source.endswith(".topic"):
+        return "General knowledge, not from your own notes."
+    return "" if Path(source).parent.name == "typed" else f"From {Path(source).name}."
+
+
 def keep_typed(text: str, title: str, data_dir: Path) -> Path:
     """Notes typed or pasted in the chat, as the file the cards are made from (in Pyxi's own
     folder). Live, 24 December: four lines on mitosis got "Sage works from a file. Want me to
     save it first?" instead of flashcards."""
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", title or " ".join(text.split()[:5]))
     folder = Path(data_dir) / "study" / "typed"
     folder.mkdir(parents=True, exist_ok=True)
-    path = unique(folder, f"{' '.join(name.split())[:60].strip(' .') or 'Notes'}.txt")
+    path = unique(folder, f"{as_name(title or ' '.join(text.split()[:5])) or 'Notes'}.txt")
     path.write_text(text, encoding="utf-8")
     return path
 
@@ -205,7 +244,8 @@ def write_quiz(deck: Deck, folder: Path) -> Path:
     path = unique(folder, f"{Path(deck.source).stem} quiz.docx")
     doc = Document()
     doc.add_heading(f"Quiz: {deck.title}", 0)
-    doc.add_paragraph(f"From {Path(deck.source).name}.")
+    if origin := named(deck.source):
+        doc.add_paragraph(origin)
     for i, q in enumerate(deck.quiz, 1):
         ask = doc.add_paragraph()
         ask.add_run(f"{i}. {q.q}").bold = True
@@ -484,10 +524,15 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
 
     from otto.llm.base import Message
 
-    paths = [Path(f) for f in job.files if Path(f).is_file()]
+    topic = str(job.params.get("topic") or "").strip()  # no notes: what is well known about it
+    paths = [Path(f) for f in job.files if Path(f).is_file()] or ([Path(f"{as_name(topic) or 'Topic'}.topic")] if topic else [])
     if not paths:
         raise RuntimeError("I couldn't find those notes.")
+    asked = as_count(job.params.get("questions"), 0)  # quiz questions, when they said how many
     want = as_count(job.params.get("count"), 20)
+    quiz_only = bool(job.params.get("quiz_only"))
+    if quiz_only:
+        want = min(asked, 10)  # a few cards all the same: "quiz me" works afterwards
     focus = str(job.params.get("focus") or "").strip()
     llm = manager.llm_factory(agent)
     folder = Path(job.params.get("folder") or out_dir())
@@ -498,8 +543,13 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     unread = 0  # files with notes in them that the model's reply had no cards for
     short: list[str] = []  # files too long to read whole, and how far the cards go
     for path in paths:
-        await manager._status(job, f"Reading {path.name}")
-        text = await asyncio.to_thread(read_notes, path, MAX_CHARS + 1)
+        about_it = is_topic_deck(Deck("", str(path)))
+        called = topic if about_it else path.stem if not named(str(path)) else path.name
+        if about_it:
+            text = f"(No notes were given: use well-established facts only, on this topic.)\nTopic: {topic}"
+        else:
+            await manager._status(job, f"Reading {called}")
+            text = await asyncio.to_thread(read_notes, path, MAX_CHARS + 1)
         every = parts(text[:MAX_CHARS], most=len(text) + 1)
         chunks = every[:MAX_PARTS]
         if not chunks or len(text.strip()) < 40:
@@ -513,14 +563,15 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         for i, chunk in enumerate(chunks):
             await manager._status(
                 job,
-                f"Making cards from {path.name}"
+                f"{'Writing a quiz' if quiz_only else 'Making cards'} {'on' if called != path.name else 'from'} {called}"
                 + (f", part {i + 1} of {len(chunks)}" if len(chunks) > 1 else ""),
             )
-            ask = f"About {per} cards and {min(10, max(3, per // 2))} quiz questions."
+            some = -(-asked // len(chunks)) if asked else min(10, max(3, per // 2))
+            ask = f"About {per} cards and {'exactly ' if asked else ''}{some} quiz questions."
             if focus:
                 ask += f" Focus on: {focus}."
             resp = await llm.complete(
-                system=SYSTEM + safety.READ_ONLY_RULE,
+                system=(SYSTEM_TOPIC if about_it else SYSTEM) + safety.READ_ONLY_RULE,
                 messages=[
                     Message.user(f"{ask}\n\n{safety.fence('notes from ' + path.name, chunk)}")
                 ],
@@ -530,17 +581,21 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
             t, c, q = parse(resp.text)
             if not c:
                 log.warning("sage: no cards in the reply for %s: %r", path.name, resp.text[:300])
+            for card in c:  # the page or slide, not the file's own name over and over
+                if card.where.strip("() ").lower() in (path.name.lower(), path.stem.lower(), "topic", "notes"):
+                    card.where = ""
             title, cards, quiz = title or t, cards + c, quiz + q
-        quiz = spread(quiz[:15], seed=len(path.name))
+        quiz = spread(quiz[: asked or 15], seed=len(path.name))
         deck = Deck(title or path.stem, str(path), merge(cards)[: max(want, 4) + 10], quiz)
         if not deck.cards:
             unread += 1
-            if len(text.split()) < THIN_WORDS:
+            if not about_it and len(text.split()) < THIN_WORDS:
                 thin.append(path.name)
             continue
         if deck.quiz:  # no empty quiz file when the reply had no questions
             outputs.append(str(write_quiz(deck, folder)))
-        outputs.append(str(write_csv(deck, folder)))
+        if not (quiz_only and deck.quiz):  # they asked for a quiz: that is what they get
+            outputs.append(str(write_csv(deck, folder)))
         save_deck(manager.settings.data_dir, deck)
         decks.append(deck)
         if cut:
@@ -565,6 +620,8 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     n_quiz = sum(len(d.quiz) for d in decks)
     title = decks[0].title if len(decks) == 1 else f"{len(decks)} decks"
     quiz = f" and a {n_quiz}-question quiz" if n_quiz else ""
+    only = quiz_only and n_quiz > 0
+    made = f"a {n_quiz}-question quiz" if only else f"{n_cards} flashcards{quiz}"
     partly = (
         f"Only the first part of {', '.join(short)} was read: it is long, so the cards "
         "cover the beginning. "
@@ -572,13 +629,13 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         else ""
     )
     job.summary = (
-        f"Made {n_cards} flashcards{quiz} on {title}, saved in {folder}. "
+        f"Made {made} on {title}, saved in {folder}. "
         + partly
         + " ".join(f"Q: {c.q} A: {c.a}" for c in decks[0].cards[:5])
     )
     job.data = {
-        "title": f"Flashcards: {title}"[:70],
-        "body": f'{n_cards} cards{quiz}. {partly}Say "quiz me" and I\'ll ask you out loud.',
+        "title": f"{'Quiz' if only else 'Flashcards'}: {title}"[:70],
+        "body": f'{f"{n_quiz} questions, with the answers at the end" if only else f"{n_cards} cards{quiz}"}. {partly}Say "quiz me" and I\'ll ask you out loud.',
         "notes": [partly.strip()] if partly else [],
         "changes": [c.q for c in decks[0].cards[:5]],
         "card": {

@@ -68,7 +68,7 @@ async def open_on_screen(brain: Brain, path: Path, tool: str) -> str | None:
     asked Windows for a program of that name, twice, and gave up."""
     if not path.is_file() and not path.is_dir():
         return f"{tool}: there's no file at {path}. Use search_files to find it."
-    access = await consent(brain)
+    access = await consent(brain, [path])
     if isinstance(access, str):
         return f"{tool}: {access}"
     if not files_access.allowed(path, access):
@@ -145,7 +145,7 @@ async def _read_documents(brain: Brain, paths: list[str]) -> dict[str, str] | st
             f"fill_form: I can't find {', '.join(Path(p).name for p in missing)}. Find the exact "
             "path with search_files first, or ask them."
         )
-    access = await consent(brain)
+    access = await consent(brain, [Path(p) for p in paths])
     if isinstance(access, str):
         return f"fill_form: {access}"
     out: dict[str, str] = {}

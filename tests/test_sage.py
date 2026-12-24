@@ -262,3 +262,47 @@ async def test_notes_typed_in_the_chat_need_no_file(settings, tmp_path, monkeypa
     [ready] = await until(rec, "job_ready")
     assert ready["ok"] and "sister chromatids separate" in llm.prompts[0]
     assert Path(ready["files"][0]).name == "Mitosis the phases quiz.docx"
+
+
+async def test_a_quiz_on_a_topic_needs_no_notes(settings, tmp_path, monkeypatch):
+    """Live, 24 December: "make a 5 question quiz on World War 2 as a Word document" was sent as
+    its own notes, and the answer was that there wasn't enough in them to study."""
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    llm = Script(json.dumps(DECK), json.dumps(DECK))
+    brain, rec, _ = connected(settings, [], llm=llm)
+    await specialists.handle(brain, "make_flashcards", {"topic": "World War 2", "questions": 5})
+    await specialists.handle(
+        brain,
+        "make_flashcards",
+        {"text": "Make a 5-question quiz on World War 2 as a Word document.", "questions": 5},
+    )
+    for ready in await until(rec, "job_ready", 2):
+        assert ready["ok"] and ready["title"] == "Quiz: The heart"
+        [quiz] = [Path(f) for f in ready["files"]]  # they asked for a quiz: no card file as well
+        assert quiz.name.startswith("World War 2 quiz") and quiz.suffix == ".docx"
+        words = [p.text for p in Document(str(quiz)).paragraphs]
+        assert "General knowledge, not from your own notes." in words
+    assert all("Topic: World War 2" in p and "exactly 5 quiz" in p for p in llm.prompts)
+    assert sage.is_topic_deck(sage.find_deck(settings.data_dir, "World War"))
+
+
+async def test_typed_notes_are_not_called_a_file(settings, tmp_path, monkeypatch):
+    """Live, 24 December: every card ended in "(Photosynthesis.txt)", a file they never made."""
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    deck = {**DECK, "cards": [{**c, "where": "Photosynthesis.txt"} for c in DECK["cards"]]}
+    brain, rec, _ = connected(settings, [], llm=Script(json.dumps(deck)))
+    notes = "Light reactions split water in the thylakoids. The Calvin cycle fixes carbon dioxide."
+    await specialists.handle(brain, "make_flashcards", {"text": notes, "title": "Photosynthesis"})
+    [ready] = await until(rec, "job_ready")
+    for file in ready["files"]:
+        path = Path(file)
+        text = "\n".join(p.text for p in Document(str(path)).paragraphs) if path.suffix == ".docx" else path.read_text(encoding="utf-8-sig")
+        assert "Photosynthesis.txt" not in text
+
+
+def test_a_request_is_told_from_notes():
+    assert sage.is_request("Make a 5-question quiz on World War 2 as a Word document.")
+    assert sage.is_request("please make me 10 flashcards about the French Revolution")
+    assert not sage.is_request("Mitosis: chromosomes condense, then sister chromatids separate.")
+    assert not sage.is_request("Make sure the control group gets a placebo. " * 8 + "Quiz on Friday.")
+    assert sage.topic_of("Make a 5-question quiz on World War 2 as a Word document.") == "World War 2"

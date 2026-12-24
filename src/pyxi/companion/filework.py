@@ -63,10 +63,20 @@ async def _emit_access(brain: Brain, access: files_access.FileAccess) -> None:
     await brain.hub.emit("file_access", **access.public())
 
 
-async def consent(brain: Brain) -> files_access.FileAccess | str:
+async def consent(brain: Brain, paths: list[Path] | None = None) -> files_access.FileAccess | str:
     """File access if they allow it, or a note for the model saying why not. The card is shown
-    once; after a "no", Pyxi asks for paths instead and points at Settings."""
+    once; after a "no", Pyxi asks for paths instead and points at Settings.
+
+    ``paths``: the files it is for. When Pyxi made every one of them there is nothing to ask:
+    the leave is for those files and no folder. Live, 24 December: "open the World War 2 quiz",
+    made a minute before, asked to search all their folders."""
     data_dir = brain.settings.data_dir
+    if paths:
+        from pyxi.companion.opendoc import made_by_pyxi
+
+        ours, wanted = set(made_by_pyxi(brain)), [Path(p).resolve() for p in paths]
+        if all(p in ours for p in wanted):
+            return files_access.FileAccess(True, [str(p) for p in wanted], True)
     access = files_access.load(data_dir)
     if access.enabled:
         return access
@@ -86,6 +96,8 @@ async def consent(brain: Brain) -> files_access.FileAccess | str:
         "nothing leaves this PC except what it reads for an answer. Change the folders or turn "
         "it off in Settings.",
     )
+    if ok is None:  # they moved on, or never saw it: not a "no", so it can be asked again
+        return "they didn't answer the card about searching their files. Leave it, or ask where the file is."
     access.asked = True
     access.enabled = bool(ok)
     files_access.save(data_dir, access)
@@ -1359,7 +1371,22 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             "that names the job; they're told when it's done."
         )
     if name in ("search_files", "read_file"):
-        access = await consent(brain)
+        if not files_access.load(brain.settings.data_dir).enabled:
+            from pyxi.companion.opendoc import made_by_pyxi  # Pyxi's own work first: see consent
+
+            ours = made_by_pyxi(brain)
+            if name == "search_files" and sum(c.get("tool") == name for c in getattr(brain, "_calls", None) or []) < 2:
+                hits = files_access.among(ours, str(args.get("query") or ""), str(args.get("kind") or ""))
+                if hits:
+                    return (
+                        "search_files: files Pyxi made for them, newest first:\n"
+                        + "\n".join(f"- {h.line()}" for h in hits)
+                        + "\nIf one is what they mean, use it now with one short `say` (to open it on "
+                        "their screen: show_file with its path). If they mean a file of their own, call "
+                        "search_files once more: that looks in their folders."
+                    )
+        one = _paths(args.get("path")) if name == "read_file" else []
+        access = await consent(brain, [Path(p) for p in one])
         if isinstance(access, str):
             return f"{name}: {access}"
         if name == "search_files":

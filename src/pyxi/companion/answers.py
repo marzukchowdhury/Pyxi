@@ -20,6 +20,7 @@ import ipaddress
 import json
 import logging
 import re
+import secrets
 import socket
 import time
 from typing import TYPE_CHECKING, Any
@@ -676,6 +677,15 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     brain._unsaid_pick = card  # type: ignore[attr-defined]  # until the round has spoken (say_pick)
     brain._spawn(add_picture(brain, card))
     return None
+
+
+def written(text: str) -> dict[str, Any]:
+    """The card for a piece of writing that went to the clipboard: the words themselves."""
+    return {
+        "id": "written_" + secrets.token_hex(3), "kind": "written", "title": "Here it is", "figure": None,
+        "note": text.strip()[:4000], "facts": [], "sources": [], "button": None, "image": None,
+        "agent": None, "ok": True,
+    }  # fmt: skip
 
 
 def say_pick(brain: Brain, said_from: int) -> None:

@@ -21,8 +21,9 @@ from pyxi.agents import DEFAULT_ROSTER, ledger, pixel
 from pyxi.agents.ledger import Deck, LedgerError, WordDoc, run_ledger
 from pyxi.agents.ledger import Workbook as LedgerBook
 from pyxi.agents.pixel import PixelError
-from pyxi.companion import filework, prompts, tools
+from pyxi.companion import filework, paperwork, prompts, tools
 from pyxi.connectors.google import SCOPES, GoogleConnector
+from pyxi.hub import TURN
 from test_brain_and_server import make_brain
 from test_connectors_and_docs import Script
 
@@ -588,6 +589,83 @@ async def test_saying_no_sticks(settings, monkeypatch, tmp_path):
     again = await filework.handle(brain, "search_files", {"query": "x"})
     assert "file search is off" in again and "Settings" in again
     assert len(rec.of("confirm")) == 1
+
+
+async def test_a_file_pyxi_made_needs_no_leave_to_find(settings, monkeypatch, tmp_path):
+    """Live, 24 December: "open the World War 2 quiz", made a minute before, asked to search
+    every folder. Their own files still ask."""
+    from pyxi import made
+
+    brain, rec = make_brain(settings)
+    monkeypatch.setattr(files_access, "default_folders", lambda: [str(tmp_path)])
+    quiz, theirs = tmp_path / "World War 2 quiz.txt", tmp_path / "World War 2 diary.txt"
+    quiz.write_text("Who fought at Midway?")
+    theirs.write_text("private")
+    made.record(settings.data_dir, [quiz])
+    found = await filework.handle(brain, "search_files", {"query": "World War 2"})
+    assert quiz.name in found and theirs.name not in found and not rec.of("confirm")
+    assert "Midway" in await filework.handle(brain, "read_file", {"path": str(quiz)})
+    opened: list[Path] = []
+    monkeypatch.setattr(paperwork.os, "startfile", lambda p, *a: opened.append(Path(p)), raising=False)
+    assert await paperwork.open_on_screen(brain, quiz, "show_file") is None and opened == [quiz]
+    assert not rec.of("confirm")
+    for args in ({"path": str(theirs)}, {"path": str(tmp_path / "x" / ".." / theirs.name)}):
+        settings.data_dir.joinpath("file_access.json").unlink(missing_ok=True)
+        task = asyncio.create_task(filework.handle(brain, "read_file", args))
+        while not brain.hub._pending:
+            await asyncio.sleep(0.01)
+        brain.hub.resolve(next(iter(brain.hub._pending)), False)
+        assert "private" not in await task
+
+
+async def test_a_card_left_unanswered_is_not_a_no(settings, monkeypatch, tmp_path):
+    brain, rec = make_brain(settings)
+    monkeypatch.setattr(files_access, "default_folders", lambda: [str(tmp_path)])
+    task = asyncio.create_task(filework.handle(brain, "search_files", {"query": "lease"}))
+    await _answer_cards(brain, rec, None)
+    assert "didn't answer" in await task and not files_access.load(settings.data_dir).asked
+
+
+async def test_a_new_request_does_not_wait_behind_a_card(settings):
+    """Live, 24 December: an Instagram post, a form and "stop" all sat behind "Let Pyxi search
+    your files?" for up to three minutes."""
+    brain, rec = make_brain(settings)
+    got: list[object] = []
+
+    async def asking():
+        async with brain._lock:
+            brain._turn_id = "turn_a"
+            TURN.set("turn_a")
+            # A round runs in a task of its own (live: the card was not seen to be the turn's).
+            got.append(await asyncio.create_task(brain.hub.request("confirm", timeout=5, action="Send it?")))
+
+    async def up():
+        task = asyncio.create_task(asking())
+        while not brain.hub._pending:
+            await asyncio.sleep(0.01)
+        return task
+
+    task = await up()
+    assert await brain._card_in_the_way("yes")  # words never press Allow
+    assert not task.done() and brain.hub._pending and "Press Allow" in rec.of("notice")[-1]["message"]
+    assert await brain._card_in_the_way("no")
+    await task
+    task = await up()
+    assert not await brain._card_in_the_way("write me an Instagram post")
+    await task
+    assert got == [False, None]  # neither one is an Allow
+    assert brain._stopped_turn == "turn_a" and not brain.hub._asked_by
+
+    # A teammate's own card is not in the way, and stays up.
+    job = asyncio.create_task(brain.hub.request("confirm", timeout=5, job_id="job_1", action="Post it?"))
+    TURN.set("turn_a")
+    brain._spawn(brain.hub.request("confirm", timeout=5, action="Send that?"))
+    await asyncio.sleep(0.01)
+    async with brain._lock:
+        assert not await brain._card_in_the_way("write me an Instagram post")
+    assert not job.done() and len(brain.hub._pending) == 2
+    brain.hub.cancel_all()
+    await job
 
 
 # ---------------------------------------------------------------------------- jobs and routing

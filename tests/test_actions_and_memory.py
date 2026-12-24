@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from conftest import fake_context
 from pyxi.companion.actions import app_target, safe_url
 from test_brain_and_server import make_brain
 from test_notes_and_guides import Scripted
@@ -82,3 +81,14 @@ async def test_what_do_you_know_and_forget(settings):
     assert "- name: Marzuk" in llm.prompts[2]  # the lookup came back to the model
     await brain.turn("forget everything about me")
     assert brain.memory.all("agent:pyxi") == []
+
+
+async def test_writing_that_is_copied_is_shown_too(settings):
+    """Live, 24 December: an Instagram post went to the clipboard and nobody ever saw it."""
+    brain, rec = make_brain(settings)
+    post = "New at Crumb and Co: our sourdough loaf.\n\nSaturday, $8 a loaf. Come and get yours while it's warm."
+    assert await brain._act("quick_action", {"action": "copy", "value": post}) is None
+    [card] = [a["card"] for a in rec.of("answer")]
+    assert card["kind"] == "written" and card["note"] == post and rec.of("action")[0]["value"] == post
+    await brain._act("quick_action", {"action": "copy", "value": "ABC-123"})  # a code needs no card
+    assert len(rec.of("answer")) == 1

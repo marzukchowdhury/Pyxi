@@ -732,7 +732,8 @@ COMPANION_TOOLS += [
         "their desktop, so try it before saying you can't see one, and never say you can't open or launch "
         "an app: Excel, Word and the rest open this way; also settings pages like 'sound settings', "
         "'microphone privacy'), copy (exact text to "
-        "the clipboard), or insert (type a drafted message into the text field they're in, e.g. 'write a reply "
+        "the clipboard, never for words they want in a box or an app: that is insert; a post or caption "
+        "you wrote shows on a card, so `say` that it's copied, not that you are writing it), or insert (type a drafted message into the text field they're in, e.g. 'write a reply "
         "to this'), media (the music or video that's playing, in any app: value playpause, next, "
         "previous; instant, no mouse), or volume (Windows' volume, instant: a number like 30, a change "
         "like -15, or lower, a bit lower, higher, low, mute), or tabs (the tabs of the browser in "
@@ -816,7 +817,7 @@ COMPANION_TOOLS += [
             },
             "where": {
                 "type": "string",
-                "description": "The place or site if they said one (e.g. 'Maple Grove Dental', 'Cineplex Marine Gateway').",
+                "description": "The business or site if they named one (e.g. 'Maple Grove Dental', 'Cineplex Marine Gateway'); or, with 'near' in front, the part of town they said ('near downtown').",
             },
             "url": {
                 "type": "string",

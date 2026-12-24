@@ -31,6 +31,7 @@ import secrets
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import copy_context
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -141,7 +142,7 @@ from pyxi.companion.turns import TurnStore, speed_line
 from pyxi.config import PyxiSettings
 from pyxi.connectors import Connectors, Outgoing
 from pyxi.connectors.google import GOOGLE_EXPIRED
-from pyxi.hub import Hub
+from pyxi.hub import TURN, Hub
 from pyxi.llm import make_llm
 from pyxi.logscrub import hide_secrets
 from pyxi.mailwatch import MailWatchStore
@@ -1294,18 +1295,29 @@ class Brain:
                 "book: I don't have their booking details yet. Ask them to add their name and a "
                 "phone or email in Settings, Booking details (it stays on this PC), then try again."
             )
+        if self._turn_id and getattr(self, "_book_refused", "") == self._turn_id:
+            # Live, 24 December: "Don't" on a film's card, and the same card came straight back.
+            return "book: they already said no to this. Don't ask again; say that's fine, briefly."
+        from pyxi import booking_find
+
+        if booking_find.film_unnamed(what):
+            return (
+                "book: not started: they haven't said which film. Ask that in one short question and "
+                "stop there. Their answer is the film: call book again with it and the rest they said."
+            )
         where = str(args.get("where") or "").strip()
         url = str(args.get("url") or "").strip()
+        area = ""
         if not url.startswith(("http://", "https://")) and not getattr(self, "_synthetic", False):
             # Find first (booking_find.py): a second or two, no browser. The place they named
             # is gone to directly; with no place named they choose from what was found, in
             # the time a search takes, instead of hearing nothing for a minute.
-            from pyxi import booking_find
-
             try:
                 city = await self._home_city()
             except Exception:
                 city = ""
+            if area := booking_find.area_in(where, self._user_text or "", city):
+                where, city = "", area
             found = await booking_find.find(what, where, city)
             if found.direct is not None:
                 url = found.direct.url
@@ -1320,7 +1332,7 @@ class Brain:
                     link=found.options[0].url,
                 )
                 return booking_find.note(what, found)
-        place = f" at {where}" if where else ""
+        place = f" at {where}" if where else f" in {area}" if area and area != "near me" else ""
         if not await self._within_limits("booking", f"Book {what}{place}"):
             return "book: they stopped at the hourly limit for bookings, so nothing was booked. Say so, briefly."
         allowed = await self.hub.request(
@@ -1335,6 +1347,7 @@ class Brain:
             ),
         )
         if not allowed:
+            self._book_refused = self._turn_id
             return "book: they said no, so nothing was booked. Say that's fine, briefly."
         from pyxi.limits import Limits
 
@@ -1768,6 +1781,10 @@ class Brain:
             return None if note.startswith(("Opened", "Brought")) else note
         if action == "copy":
             await self.hub.emit("action", kind="copy", value=value)
+            if len(value) >= WRITTEN_CHARS:
+                # Live, 24 December: an Instagram post was written, copied and never seen; "Writing
+                # your post now" was all there was. What it wrote is shown, whole.
+                await self.hub.emit("answer", card=answers.written(value))
             return None
         if action == "insert":
             # Type into the app they meant: the one the request names ("in Notepad"), else the
@@ -4683,6 +4700,36 @@ class Brain:
         if self._lock.locked() and _PART_CLICKED.match(self._user_text or ""):
             self.interrupt()
 
+    async def _card_in_the_way(self, words: str) -> bool:
+        """Something said or typed while the turn before it waits on its own Allow card. Live, 24
+        December: "Let Pyxi search your files?" was up, and an Instagram post and a form asked
+        for after it sat behind that card for up to three minutes, as did "stop".
+
+        "No" answers the card. "Yes" does not press Allow (only their own click does): it says
+        where to press. Anything else is a new request: the card closes unanswered, which never
+        does what it asked about, and the new request goes ahead. True when the words were for
+        the card and there is no turn to run."""
+        if not self._lock.locked():
+            return False
+        cards = self.hub.cards_of(self._turn_id)
+        if not cards:
+            return False
+        if addresscheck.says_yes(words) or addresscheck.says_no(words):
+            self._turn_gen = self._speech_gen  # an answer, not a new request: the turn goes on
+            self._prefetch = None
+            await self.set_state("thinking")
+            if addresscheck.says_no(words):
+                for rid in cards:
+                    self.hub.resolve(rid, False)
+            else:
+                await self.hub.emit("notice", message="Press Allow on the card and I'll go ahead.")
+            return True
+        self._speech_gen += 1  # the turn behind the card ends here ...
+        self._stopped_turn = self._turn_id  # ... and is not carried into this one
+        for rid in cards:
+            self.hub.resolve(rid, None)
+        return False
+
     async def turn(
         self,
         user_text: str,
@@ -4709,6 +4756,8 @@ class Brain:
             return  # "yes", or a correction, for the address card that is waiting
         if not synthetic and not self._lock.locked() and await sheetsource.agreed(self, user_text or ""):
             return  # "yes" to "want me to download it and answer from the download?"
+        if not synthetic and await self._card_in_the_way(user_text or ""):
+            return  # "yes" or "no" to the Allow card that is up
         self.warm_voice()  # the voice loads while the model thinks, if it was let go
         behind = self._turn_id if self._lock.locked() else ""  # sent while that turn still ran
         async with self._lock:
@@ -4780,6 +4829,7 @@ class Brain:
             self._turn_gen = self._speech_gen  # push-to-talk bumps the gen: this turn is then stale
             turn_id = "turn_" + secrets.token_hex(4)
             self._turn_id = turn_id
+            TURN.set(turn_id)
             started = time.monotonic()
             self._stages = [("start", started)]
             # Their wait is counted from their last word (typed: from the send), and the
@@ -8379,7 +8429,9 @@ class Brain:
 
     # ================================================================== misc
     def _spawn(self, coro: Any) -> None:
-        task = asyncio.ensure_future(coro)
+        apart = copy_context()
+        apart.run(TURN.set, "")  # background work: its cards don't hold up a turn (_card_in_the_way)
+        task = asyncio.get_running_loop().create_task(coro, context=apart)
         self._bg.add(task)
 
         def done(t: asyncio.Task[Any]) -> None:
@@ -8478,6 +8530,7 @@ def words_in(text: str) -> int:
     return len(re.findall(r"[\w'\u2019-]+", text or ""))
 
 WHOLE_MAX_CHARS = 40_000
+WRITTEN_CHARS = 80  # text this long, copied, is a piece of writing and not a code or a link
 CARD_TOOLS = frozenset({"explain_on_screen", "explain_on_picture", "show_answer", "show_places"})
 # "Don't talk": kept to, for this long or until they say she can talk again. Live, three times
 # in one evening: "Stop, stop. Don't talk. You're still talking too much", "It's done. Just
