@@ -195,8 +195,26 @@ def test_only_a_place_that_is_named_is_praised():
     assert dining.said_about("Miku", "a miku of things") == ""
 
 
+async def test_a_site_is_theirs_only_when_it_says_so():
+    pages = {
+        "https://lighthousesushi.example/": "<title>Lighthouse Sushi</title><p>Sushi in Vancouver</p>",
+        "https://oldmillplumkitchen.ca/": "<title>Oldmill Plum Kitchen</title><p>Home cooking in Vancouver since 2001</p>",
+    }
+    get, _, _ = _site(pages)
+
+    async def search(q: str, n: int):
+        return [types.SimpleNamespace(url="https://lighthousesushi.example/", title="", snippet="")]
+
+    assert await dining._site_of("Lighthouse Indian Kitchen", "Vancouver", "ca", search=search, get=get) == ""
+    assert await dining._site_of("Oldmill Plum Kitchen", "Vancouver", "ca", search=search, get=get) == "https://oldmillplumkitchen.ca/"
+    assert await dining._site_of("Oldmill Plum Kitchen", "Toronto", "ca", search=search, get=get) == ""
+
+
 def test_what_they_say_and_what_the_map_calls_it():
     assert "ramen" in dining.kinds("Japanese") and dining.kinds("dinner") == "" and dining.kinds("ethiopian food") == "ethiopian"
+    assert dining.kinds("biryani", "Indian, Pakistani") == "biryani|indian|pakistani"
+    assert dining.kinds("hot pot", 'chinese"];out;') == "pot|hot|chinese_out".replace("pot|hot", "hot|pot")
+    assert dining.kinds("dinner", "japanese") == ""
 
 
 # ------------------------------------------------------------------------------ choosing
