@@ -49,6 +49,8 @@ function curve(keys) {
 export async function createSpark(canvas, { small = false } = {}) {
 const image = (name) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(`${name} did not load`)); i.src = `/img/spark/${name}.webp`; });
 const [right, left, lines] = await Promise.all(["page-right", "page-left", "lines"].map(image));
+// the page gets a turn between the heavy steps, so loading never holds up a scroll
+const breath = () => new Promise((ok) => setTimeout(ok, 12));
 const renderer = new THREE.WebGLRenderer({ canvas, powerPreference: "high-performance" });
 let W = 16, H = 9;
 renderer.shadowMap.enabled = true;
@@ -131,7 +133,10 @@ const softTex = (() => { const c = document.createElement("canvas"); c.width = c
 // ---- the engines: one that stands up, then its three neighbours, an inline four
 const rig = new THREE.Group(); scene.add(rig);
 const GAP = 1.86, SLOTS = [0, 1, 2, 3], FIRE = [0, 1.5, 0.5, 1.0]; // firing order 1-3-4-2
-const engines = SLOTS.map((i) => { const e = makeEngine(i === 3 ? [] : ["flywheel"]); rig.add(e.root); e.root.position.z = -i * GAP; e.heat = new THREE.PointLight("#ff8a2a", 0, 7, 1.8); e.heat.position.set(0, 2.95, 0); e.root.add(e.heat); return e; });
+// Their lights hang from the rig, not from the engines: hiding an engine would hide its light, and a
+// change in the number of lights makes the graphics driver rebuild every material, mid-scroll.
+const engines = [];
+for (const i of SLOTS) { await breath(); const e = makeEngine(i === 3 ? [] : ["flywheel"]); rig.add(e.root); e.root.position.z = -i * GAP; e.heat = new THREE.PointLight("#ff8a2a", 0, 7, 1.8); e.heat.position.set(0, 2.95, 0); rig.add(e.heat); engines.push(e); }
 for (const e of engines) { e.fire = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); e.fire.position.set(0, 2.95, 0); e.fire.renderOrder = 4; e.root.add(e.fire); }
 
 // ---- the firefly: a small dark body with a lamp for a tail
@@ -246,6 +251,7 @@ function draw(t, { now = t, yaw = 0, pitch = 0, mx = 0, my = 0 } = {}) {
     if (!e.root.visible) { e.heat.intensity = 0; return; }
     e.root.position.set(0, i === 0 ? 0 : (1 - back(near)) * 2.6, -i * GAP - (1 - near) * 1.4);
     const c = clock + (i ? 2 - FIRE[i] : 0);
+    e.heat.position.copy(e.root.position); e.heat.position.y += 2.95;
     poseEngine(e, c, show * near, 0.2);
     const phase = (((c - 1.25) % 2) + 2) % 2, lit = t >= B ? Math.exp(-phase * (i === 0 && t < B + 0.9 ? 4.2 : 6)) * near * (phase < 1.9 ? 1 : 0) : 0;
     e.fire.visible = lit > 0.01; e.fire.scale.set(2.5 + 0.8 * Math.min(phase, 0.5), 1.9 + 2.6 * Math.min(phase, 0.42), 1); e.fire.position.y = 3.02 - 0.55 * Math.min(phase, 0.42);
@@ -294,6 +300,6 @@ function fit(w, h, { sharp = 1, x = 0, y = 0 } = {}) {
 fit(64, 36);
 engines.forEach((e) => { e.root.visible = e.fire.visible = true; });
 await renderer.compileAsync(scene, camera);
-for (const t of [3, 7, B + 0.05, T.end]) draw(t);
+for (const t of [3, 7, B + 0.05, T.end]) { await breath(); draw(t); }
 return { T, draw, fit };
 }
