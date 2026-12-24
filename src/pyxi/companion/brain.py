@@ -48,6 +48,7 @@ from pyxi import (
     alarms,
     booking,
     hands,
+    knowthem,
     mcpbridge,  # "let coding tools use Pyxi"
     media,
     plainwords,
@@ -63,6 +64,7 @@ from pyxi.companion import (
     addresscheck,
     answers,
     appnotes,  # what they told Pyxi about one app, brought up only there
+    artist,  # a picture they ask for, drawn in Paint
     fastpath,  # one-step commands by a control's name, with no model
     filework,
     guidemode,  # Pyxi shows and never does, until they say so
@@ -145,7 +147,7 @@ from pyxi.memory import SpatialMemory
 from pyxi.palace import ActivityLog, causal_scene, parse_when, snapshot_scene, strip_when
 from pyxi.partial_json import complete_items, first_chunk, partial_string, picture_head
 from pyxi.routines import Routine, RoutineStore
-from pyxi.scenes import SceneSpec, build_exploded_scene, get_scene, parse_scene
+from pyxi.scenes import SceneSpec, asked_for, build_exploded_scene, get_scene, parse_scene
 from pyxi.scenes import library as model_library
 from pyxi.scenes.builder import build_model, explain_library_model
 from pyxi.scenes.check import asked_apart
@@ -927,16 +929,23 @@ class Brain:
         """Look, then plan, then one Allow card, then move (with an undo log)."""
         log_dir = self.settings.data_dir / "tidy"
         if args.get("undo"):
-            return f"tidy_folder: {await asyncio.to_thread(tidy.undo_last, log_dir)} Tell them."
+            line = await asyncio.to_thread(tidy.undo_last, log_dir)
+            said = f"tidy_folder: {line} Tell them."
+            return Worked(said) if line.startswith("Put ") else said
         name = str(args.get("folder") or "desktop")
-        folder = tidy.known_folder(name) or (Path(name) if Path(name).is_dir() else None)
+        folder = await asyncio.to_thread(tidy.find_folder, name)
         if folder is None:
-            return f"tidy_folder: I don't know a folder called {name!r}; try desktop or downloads."
+            return (
+                f"tidy_folder: there's no folder called {name!r} on the Desktop or in Downloads, "
+                "Documents or Pictures. Find its path with search_files and give that, or ask "
+                "them where it is."
+            )
         groups = [g for g in args.get("groups") or [] if isinstance(g, dict)]
         if not groups:
             listing = await asyncio.to_thread(tidy.listing, folder)
-            return (
-                f"tidy_folder: {listing}\nNow call tidy_folder again with groups. Say nothing in this "
+            return Looked(
+                f"tidy_folder: {listing}\nNow call tidy_folder again with this folder ({str(folder)!r}) "
+                "and groups. Say nothing in this "
                 "reply: they've heard 'On it' and the card will show the plan."
             )
         plan = await asyncio.to_thread(tidy.make_plan, folder, groups)
@@ -1035,7 +1044,7 @@ class Brain:
                 timeout=300,
                 job_id="",
                 agent="Pyxi",
-                action=f"Use your mouse and keyboard to: {task}",
+                action=f"Use your mouse and keyboard to: {without_numbers(task)}",
                 reason=fresh + "Move the mouse or press Esc to stop me. Anything that sends, buys, "
                 "posts or deletes asks you again.",
                 **({} if after_reading else {"always": "Always allow"}),
@@ -1746,6 +1755,11 @@ class Brain:
                     f"open_url with {site}'s web address instead. It opens in the browser they "
                     "named, starting it if it isn't open."
                 )
+            if re.match(r'^\s*"?[A-Za-z]:[\\/]', value) and (theirs := Path(value.strip().strip('"'))).exists():
+                from pyxi.companion import paperwork
+
+                if theirs.suffix.lower() != ".exe":  # a file of theirs, not a program
+                    return await paperwork.open_on_screen(self, theirs, "open_app")
             note = await open_app(value)
             if note.startswith("Opened") and "notepad" in value.lower():
                 await self._blank_notepad()
@@ -2910,6 +2924,9 @@ class Brain:
         if ctx is not None:
             context = f"{ctx.window.title}\n" + "\n".join(t.text for t in ctx.text[:40])
         real = model_library.get(str(args.get("library") or ""))
+        if real is not None and not model_library.fits(real, subject, self._user_text or ""):
+            log.info("3D: %s is not %r; building it instead", real.id, subject)
+            real = None
         if real is not None and await self._explain_on_library_model(real, subject, brief, context):
             return
         job = await self.jobs.track("Pyxi", f"Building {subject} in 3D", role="model")
@@ -4229,6 +4246,10 @@ class Brain:
             for m in store.all(None, 500)
         ]
 
+    async def _get_to_know(self) -> None:
+        if line := await knowthem.get_to_know(self):
+            self._speak(line)
+
     def forget_memory(self, store: str, scope: str, key: str) -> int:
         target = dict(self._memory_stores()).get(store)
         return target.forget(scope, key) if target is not None else 0
@@ -4338,6 +4359,8 @@ class Brain:
                 self._operator.held = True
             else:
                 self._operator.cancelled = True
+        if not hold:
+            artist.stop(self)
         self._spawn(self.hub.emit("stop_audio"))
 
     def _steer_hands(self, words: str) -> str:
@@ -4364,6 +4387,8 @@ class Brain:
     def _release_hands(self, words: str = "") -> None:
         """Their words are in (or they let go without any): hands that were waiting stop for
         "stop", "no", "wait" and the like, and carry on for anything else."""
+        if _HANDS_OFF.match(words.strip()):
+            artist.stop(self)
         op = self._operator
         if op is None or not getattr(op, "held", False):
             return
@@ -4412,7 +4437,7 @@ class Brain:
         return [
             str(c.get("note") or c["tool"])
             for c in self._calls
-            if c.get("outcome") and c["tool"] not in lookups
+            if c.get("outcome") not in (None, "", "looked") and c["tool"] not in lookups
         ][:4]
 
     def _promise_nudge(self, round_no: int) -> str | None:
@@ -4964,6 +4989,23 @@ class Brain:
                     and await self._fast(fast)
                 ):
                     pass  # pressed, switched or pointed at by name, with no model
+                elif not synthetic and knowthem.asked_for(user_text):
+                    # "Get to know me": asked for on a card, looked at on this PC, kept if they say so.
+                    self._calls.append({"round": 1, "tool": "get_to_know", "arguments": {}, "instant": True})
+                    self._speak("I'd love to. Have a look at the card first.")
+                    self._spawn(self._get_to_know())
+                elif (
+                    hit is None
+                    and not synthetic
+                    and not busy
+                    and self._guide is None
+                    and (known := asked_for(user_text)) is not None
+                ):
+                    # A question the gallery already answers, told by the scene made for it.
+                    self._calls.append({"round": 1, "tool": "show_scene", "arguments": {"name": known}, "instant": True})
+                    self._speak("Here, let me show you.")
+                    self._moved("show_scene")
+                    await self.show_scene(get_scene(known))
                 elif hit is None or not await self._instant(hit):
                     await self._graph.ainvoke(
                         {
@@ -5774,7 +5816,11 @@ class Brain:
                     calls.append(
                         ToolCall(id="shop", name="quick_action", arguments={"action": "open_url", "value": url})
                     )
-                if note and note.startswith((f"{call.name}:", f"{call.name} failed:")):
+                if isinstance(note, Looked):
+                    entry["outcome"] = "looked"  # nothing done yet, and nothing refused
+                elif isinstance(note, Worked):
+                    pass  # it did it, and has something to say about it
+                elif note and note.startswith((f"{call.name}:", f"{call.name} failed:")):
                     # It said no, or broke. Kept on the call, so a turn that picks this one up
                     # is never told the job was "already started or done" (_done_so_far).
                     failed = note.startswith(f"{call.name} failed:")
@@ -5807,7 +5853,11 @@ class Brain:
                 if call.name in can_refuse:
                     if note and note.startswith(f"{call.name} failed:"):
                         needs_more = True  # it broke: the model says so, instead of the claim
-                    said_no = bool(note and note.startswith((f"{call.name}:", f"{call.name} failed:")))
+                    said_no = bool(
+                        note
+                        and not isinstance(note, Worked)
+                        and note.startswith((f"{call.name}:", f"{call.name} failed:"))
+                    )
                     # (A walk-through step that could not be marked is still a step that can
                     # be said in words: it holds its own line back, and no more than that.)
                     self._refused = said_no if call.name != "guide" else self._refused
@@ -6615,7 +6665,7 @@ class Brain:
                 self._more_groups = set()
             self._more_groups.add(group)
             # Said back as a note that sends the turn on: the next round has the tools.
-            return f"more_tools: the {group} tools are here now. Do the task with them in this round."
+            return Looked(f"more_tools: the {group} tools are here now. Do the task with them in this round.")
         if name == "delegate":
             # A file that isn't there is said, not dropped: with the path mistyped by one
             # letter, Quill was started with no file at all, wrote a "draft" from the task
@@ -6764,7 +6814,7 @@ class Brain:
                 return f"remember: {exc} Tell them, briefly."
             if not any(c["tool"] == "say" for c in self._calls):
                 # Live: it was saved in silence, and they had to ask "?" to hear so.
-                return "remember: saved. Say so in one short line, with what you'll remember."
+                return Worked("remember: saved. Say so in one short line, with what you'll remember.")
             return None
         if name == "recall_memories":
             q = str(args.get("query") or "").strip()
@@ -6978,7 +7028,7 @@ class Brain:
                 from pyxi.mailwatch import subscriptions_report
 
                 title, _, _ = subscriptions_report(self.mailwatch.subscriptions())
-                return (
+                return Worked(
                     f"subscriptions: {gone} is off the list for good. What is left: {title}. "
                     "Tell them in one short line."
                 )
@@ -7112,6 +7162,8 @@ class Brain:
             return await filework.handle(self, name, args)
         if name in PAPER_TOOLS:  # forms, flight check-in, showing a bill: companion/paperwork.py
             return await paperwork.handle(self, name, args)
+        if name in artist.TOOLS:  # a picture, drawn in Paint: companion/artist.py
+            return await artist.handle(self, name, args)
         if name in tabwork.TOOLS:  # their own browser tabs: companion/tabwork.py
             return await tabwork.handle(self, name, args)
         if name in pricecheck.TOOLS:  # cheaper elsewhere: companion/pricecheck.py
@@ -7813,15 +7865,16 @@ class Brain:
             # Quill's working draft is Markdown; they get a copy under the draft's own name
             # that opens on their PC: Word, or a Google Doc when they have no Word app and
             # Google is connected, or plain text (agents/draft_copy.py).
-            from pyxi.agents.draft_copy import hand_over
+            from pyxi.agents.draft_copy import asked_name, hand_over, put_where_asked
             from pyxi.agents.jobs import draft_title
 
             md = Path(files[0])
             try:
-                name = draft_title(md.read_text(encoding="utf-8"), job.task)
+                name = asked_name(job.task) or draft_title(md.read_text(encoding="utf-8"), job.task)
             except OSError:
                 name = "Draft"
             files, draft_doc = await hand_over(md, name, getattr(self.connectors, "google", None))
+            files = await asyncio.to_thread(put_where_asked, files, job.task)
         else:
             draft_doc = ""
         retry = ""  # what Try again on the card would run (only for a job that did nothing)
@@ -8712,6 +8765,7 @@ CAN_REFUSE = {
     "use_computer",
     "paste_table",
     "quick_action",
+    "draw_picture",
     # "Opening a blank sheet on the left" waits for the windows too: a pane that would not
     # open is said as that, not as done and then taken back.
     "arrange_windows",
@@ -9835,6 +9889,24 @@ _DID_KEYS = ("action", "value", "app", "url", "what", "where", "query", "task", 
 _DID_NOTE = re.compile(r"\s*\((?:did|refused): .*\)\s*$", re.S)
 
 
+_CONTROL_NUMBER = re.compile(r"(?i)\s*[(\[]\s*(?:element|el|control|id)(?:\s*id)?\s*[#:]?\s*\d+\s*[)\]]")
+
+
+def without_numbers(task: str) -> str:
+    """A job in words for the person who is asked about it: '"Seven" (element 183)' names the
+    button by the number it has in the look, which means nothing to them (live, 24 December)."""
+    return _CONTROL_NUMBER.sub("", task)
+
+
+class Worked(str):
+    """A tool's note about something it did. Plain "tool: ..." notes are refusals; live, 24
+    December, an undo that had put nine files back was kept as "refused" for the next turn."""
+
+
+class Looked(Worked):
+    """A tool's note that only gives the model something to go on: nothing done, nothing refused."""
+
+
 def _did_one(call: dict[str, Any]) -> str:
     """One tool call in a few words: its name and its key values ("quick_action open_app Firefox")."""
     args = call.get("arguments") or {}
@@ -9851,7 +9923,7 @@ def did_note(calls: list[dict[str, Any]]) -> str:
     """'(did: quick_action open_app Firefox; refused: quick_action open_url)': what a turn's
     tools did and refused, kept short, for the history. Words and lookups are left out."""
     did = [_did_one(c) for c in calls if c.get("tool") not in ("say", "quiet") and c.get("tool") not in INFO_TOOLS and not c.get("outcome")]
-    refused = [_did_one(c) for c in calls if c.get("tool") != "say" and c.get("tool") not in INFO_TOOLS and c.get("outcome")]
+    refused = [_did_one(c) for c in calls if c.get("tool") != "say" and c.get("tool") not in INFO_TOOLS and c.get("outcome") not in (None, "", "looked")]
     parts = [f"{label}: {'; '.join(dict.fromkeys(items))}" for label, items in (("did", did), ("refused", refused)) if items]
     if not parts:
         return ""

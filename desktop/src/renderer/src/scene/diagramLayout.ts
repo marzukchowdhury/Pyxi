@@ -343,7 +343,7 @@ function barsAttempts(spec: DiagramSpec): Attempt[] {
     const items = spec.items;
     const n = items.length;
     const span = FRAME_W - 2 * M;
-    const slot = Math.min(16, span / n);
+    const slot = Math.min(20, span / n);
     const left = M + (span - slot * n) / 2;
     const bw = Math.min(8, slot * 0.62);
     const lines = fitLabels(items.map((i) => i.label), slot - 0.8, 2, size, clip);

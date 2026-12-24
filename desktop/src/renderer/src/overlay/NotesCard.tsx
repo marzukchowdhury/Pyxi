@@ -125,7 +125,8 @@ export function NotesCard() {
     const linger = Math.min(22000, 7000 + notes.card.items.length * 1800);
     const id = window.setInterval(() => {
       const s = useOverlay.getState();
-      if (reading || s.state !== "idle" || voice.busy) {
+      // Waiting on an Allow card is not talking: the old marks must not sit there with it.
+      if (reading || (s.state !== "idle" && !s.requests.length) || voice.busy) {
         idleSince.current = 0;
         setLeaving(false);
         return;

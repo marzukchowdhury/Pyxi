@@ -439,6 +439,9 @@ class Account:
             and not self.has_account()
             and not cloud.in_beta()
             and not cloud.had_own_key(),
+            # They had an account here and are out of it now: "sign in to carry on", never
+            # "start your trial", and not the invite-code card while Pyxi restarts.
+            "left": bool(self._flags().get("signed_out")) and not self.signed_in,
             "email": info["email"] if info else "",
             "plan": info["plan"] if info else None,
             "status": info["status"] if info else None,

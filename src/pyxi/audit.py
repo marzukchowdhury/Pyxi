@@ -94,8 +94,11 @@ class AuditLog:
 
     def recent(self, limit: int = 200, now: float | None = None) -> list[dict[str, Any]]:
         """Newest first, for the panel. ``can_undo`` says whether the button shows."""
-        entries = self._all(now)[-limit:][::-1]
-        return [{**e, "can_undo": bool(e.get("undo")) and not e.get("undone")} for e in entries]
+        entries = [
+            {**e, "undone": bool(e.get("undone")) or _undone_since(e.get("undo"))}
+            for e in self._all(now)[-limit:][::-1]
+        ]
+        return [{**e, "can_undo": bool(e.get("undo")) and not e["undone"]} for e in entries]
 
     # ------------------------------------------------------------------ undo
     def undo(self, entry_id: str) -> str:
@@ -127,6 +130,14 @@ class AuditLog:
         self._rewrite(entries)
         self.add("undid", f"Undid: {entry['what']}", agent="Pyxi", detail=message)
         return message
+
+
+def _undone_since(how: dict[str, Any] | None) -> bool:
+    """Undone another way ("undo that", said out loud): the record its undo reads has been put
+    away. Live, 24 December: the panel went on offering Undo for a tidy already put back."""
+    how = how or {}
+    record = str(how.get("log") or "")
+    return how.get("type") == "tidy" and record.endswith(".json") and Path(record).with_suffix(".undone").exists()
 
 
 def _undo(how: dict[str, Any]) -> str:

@@ -152,8 +152,8 @@ function ModelOffer() {
     <>
       <p className="of-say">
         {model
-          ? `I built this for you: ${model.spec.title}${parts > 1 ? `, in ${parts} parts` : ""}. It is yours, and it stays on this PC. That was the one build on your plan.`
-          : refused || "You've built your free 3D model. That was the one build on your plan."}
+          ? `I built this for you: ${model.spec.title}${parts > 1 ? `, in ${parts} parts` : ""}. It is yours, and it stays on this PC. That was the last build on your plan.`
+          : refused || "You've built your two free 3D models."}
       </p>
       <div className="of-shelf">
         {model && (

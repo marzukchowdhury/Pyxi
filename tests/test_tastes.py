@@ -33,7 +33,7 @@ from test_connectors_and_docs import Script
 SERVER = "https://pyxi.example"
 TOKEN = "pyxi_" + "t" * 40
 # The server's own sentences (cloud/lib/tastes.ts LOCKED and ONE_ONLY), word for word.
-MODEL_USED = "You've built your free 3D model. More come with Pro and Max."
+MODEL_USED = "You've built your two free 3D models. More come with Pro and Max."
 RUNS_USED = "Your routine has had its three free runs. Routines come with Pro and Max."
 ONE_ROUTINE = "Your plan includes one routine to try. More come with Pro and Max."
 ONE_CONNECTION = "Your plan includes one connection beyond Google to try. More come with Pro and Max."

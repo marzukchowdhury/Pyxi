@@ -1,6 +1,6 @@
 # Pyxi terms of use
 
-*Last updated 1 December 2026.*
+*Last updated 24 December 2026.*
 
 These terms are an agreement between you and Marzuk Haider Chowdhury, British Columbia, Canada ("we"), the maker of Pyxi. By installing or using Pyxi, signing in, or paying for a plan, you agree to them. If you don't agree, please don't use Pyxi. How Pyxi handles your information is in the [privacy policy](/privacy).
 
@@ -18,7 +18,7 @@ You must be 16 or older to use Pyxi. By using it you confirm that you are.
 
 **What each plan includes.** Every plan includes asking about your screen, being shown where to click, answers spoken in Google's voices, and teammates that do jobs in the background. Some features need Pro or Max: 3D models, routines (things Pyxi does on a schedule) and integrations beyond Google. The [pricing page](/pricing) lists what each plan includes.
 
-**Tastes.** The trial and Starter include a taste of each feature that needs Pro or Max: your first 3D model, one routine for its first three runs, and one integration beyond Google for 48 hours from when you first use it. A taste is one-time. It is counted once for your account and does not come back each month, on another computer, after reinstalling Pyxi, or with a new trial or plan. When a taste is used up, that feature stays locked until you are on Pro or Max.
+**Tastes.** The trial and Starter include a taste of each feature that needs Pro or Max: your first two 3D models, one routine for its first three runs, and one integration beyond Google for 48 hours from when you first use it. A taste is one-time. It is counted once for your account and does not come back each month, on another computer, after reinstalling Pyxi, or with a new trial or plan. When a taste is used up, that feature stays locked until you are on Pro or Max.
 
 **Your allowance.** Each plan includes a monthly allowance of AI use: the cost of the AI models Pyxi runs for you. A bigger plan has a bigger allowance. Pyxi shows how much of it you have used, as a share. When it is used up, Pyxi stops answering until the allowance starts again on the 1st of the next month, or you move to a bigger plan. What is left at the end of a month does not carry over.
 

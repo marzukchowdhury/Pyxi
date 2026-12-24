@@ -292,6 +292,9 @@ def test_bars_are_figures_side_by_side():
         with pytest.raises(DiagramError) as e:
             parse_diagram(bad)
         assert said in str(e.value)
+    # live, 24 December: a five-part budget was refused over "Hotel (3 nights)"
+    few = {**chart, "items": [{**it, "label": "Hotel (3 nights)"} for it in chart["items"][:5]]}
+    assert len(parse_diagram(few).items) == 5
     # other types carry no figure
     assert parse_diagram(REFUND).items[0].value is None
     assert "`bars`" in SYSTEM

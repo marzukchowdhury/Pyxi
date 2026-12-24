@@ -38,7 +38,7 @@ def make_brain(settings, llm=None, otto_llm=None):
 
 async def test_question_becomes_a_3d_scene_with_narration(settings):
     brain, rec = make_brain(settings)
-    await brain.turn("how does https work?")
+    await brain.turn("how does https work with my bank?")
     await brain.jobs.wait_all()
     [scene] = rec.of("scene")
     assert scene["scene"]["title"] == "How HTTPS keeps you safe"
@@ -48,7 +48,7 @@ async def test_question_becomes_a_3d_scene_with_narration(settings):
     assert [e["state"] for e in rec.of("state")][-1] == "idle"
     turn = brain.turns.recent(1)[0]
     assert (
-        turn["user_text"] == "how does https work?"
+        turn["user_text"] == "how does https work with my bank?"
         and turn["image_path"]
         and turn["tool_calls"][0]["tool"] == "show_scene"  # shown first, then spoken
     )
@@ -88,7 +88,7 @@ async def test_daily_budget_stops_the_brain(settings):
     )
     brain, rec = make_brain(settings)
     brain.turns.add_spend("turn", 0.02)
-    await brain.turn("how does https work?")
+    await brain.turn("how does https work with my bank?")
     assert not rec.of("scene") and "budget" in rec.of("say")[0]["text"]
 
 

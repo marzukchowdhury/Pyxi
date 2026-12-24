@@ -34,6 +34,7 @@ from otto.types import AgentEvent
 from pydantic import BaseModel, Field, model_serializer
 
 from pyxi import plainwords
+from pyxi.agents.draft_copy import the_piece
 from pyxi.agents.registry import AgentProfile, AgentRegistry
 from pyxi.booking import CHECKIN_PATTERNS, CHECKIN_SAFE, CONFIRM_PATTERNS, HANDOVER
 from pyxi.config import PyxiSettings
@@ -59,6 +60,15 @@ def _answers_at_once(llm: Any) -> Any:
     if isinstance(llm, StreamingChat) and not llm.reasoning:
         return StreamingChat(llm.model, reasoning={"enabled": False})
     return None
+
+
+def as_details(data: Any) -> dict[str, Any]:
+    """A browser run's data as a job's details. The model gives it in any shape: live, 24
+    December, a list of three cookbooks made ``dict()`` raise, and the finished answer was
+    thrown away for "Something went wrong on my side"."""
+    if isinstance(data, dict):
+        return dict(data)
+    return {} if data in (None, "", [], ()) else {"items": data}
 
 
 class Handoff(BaseModel):
@@ -930,7 +940,7 @@ class JobManager:
             if booking or checkin
             else honest_result(result.summary, result.success)
         )
-        data = dict(result.data or {})
+        data = as_details(result.data)
         if not found and after["approved"] and result.status.value != "stopped":
             from pyxi.agents.sent_check import went_in
 
@@ -991,14 +1001,18 @@ class JobManager:
             prompt += f"\n\nThings you remember:\n{memories}"
         response = await llm.complete(
             system=f"You are {agent.name}, a writer on the user's team. {agent.persona} "
-            "Write the deliverable itself, ready to use, with no preamble. Never invent facts that are not in the context."
+            "Write the deliverable itself, ready to use, with no preamble. Never invent facts that are not in the context. "
+            "You write the words; Pyxi makes the Word file (or whatever file was asked for) out of exactly "
+            "what you answer, gives it its name and saves it in the right folder. So never say that you can't "
+            "make or save a file, never tell them to copy or paste it, and put nothing before or after the "
+            "piece itself. A detail you weren't given goes in square brackets where it belongs, once."
             + UNTRUSTED_RULE,
             messages=[Message.user(prompt)],
             max_tokens=4000,
         )
         # No em dashes in what they send, even when the model slips one in (a spaced en dash
         # is the same thing; "9-5" style ranges are left alone).
-        text = re.sub(r"\s*—\s*|\s+–\s+", ", ", response.text).strip()
+        text = the_piece(re.sub(r"\s*—\s*|\s+–\s+", ", ", response.text))
         if not text:
             raise RuntimeError("The writer returned nothing.")
         out_dir = self.settings.data_dir / "outputs"
@@ -1183,7 +1197,7 @@ class JobManager:
         The model sees the form's printed words to make the list of questions, and nothing
         else: not what is typed in the form, not their saved details, not their answers."""
         from pyxi import booking
-        from pyxi.agents import pixel_ask, pixel_forms, pixel_pdf
+        from pyxi.agents import pixel, pixel_ask, pixel_forms, pixel_pdf
 
         files = [Path(f) for f in job.files if Path(f).suffix.lower() == ".pdf"]
         if len(files) != 1 or len(job.files) != 1:
@@ -1228,7 +1242,7 @@ class JobManager:
                 questions = pixel_ask.plain_map(form)
         details = {**booking.load(data_dir), **pixel_ask.remembered(data_dir)}
         details.pop("preferences", None)
-        said = options.get("values") if isinstance(options.get("values"), dict) else {}
+        said = pixel.form_values(options)
         told: dict[str, Any] = {}
         if said and questions:
             try:  # what they said in chat is typed onto the card for them to check

@@ -27,9 +27,10 @@ export function Memories() {
             <button className="ghost" aria-label={`Forget ${m.key}`} onClick={() => brain.send({ type: "memory_forget", store: m.store, scope: m.scope, key: m.key })}>Forget this</button>
           </li>
         ))}
-        {!items.length && <li className="muted">Nothing yet. Tell Pyxi "remember that…" and it shows up here.</li>}
+        {!items.length && <li className="muted">Nothing yet. Tell Pyxi "remember that…" and it shows up here. Or press "Get to know me" and it will have a look around, if you let it.</li>}
       </ul>
       <p className="muted">Pyxi never saves passwords, card numbers, ID numbers or keys.</p>
+      <button className="ghost" onClick={() => brain.send({ type: "get_to_know" })}>Get to know me</button>
       <button className="danger" onClick={() => brain.send({ type: "memories_wipe" })}>Wipe everything…</button>
     </div>
   );

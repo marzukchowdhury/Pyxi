@@ -91,7 +91,10 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
   const dismissToast = useOverlay((s) => s.dismissToast);
   const touring = useOverlay((s) => s.touring);
   const notchGlow = useOverlay((s) => s.notchGlow);
-  const result = toasts[0];
+  // Pyxi is waiting for their answer: a finished job's card would hang over the question, so it
+  // waits its turn and comes up, with its full time, once they have answered.
+  const asking = useOverlay((s) => s.requests.length > 0);
+  const result = asking ? undefined : toasts[0];
   // A new file gets its own card: the file itself, Open file, Open file location, drag it out.
   const fileResult = !!result && result.ok && result.files.length > 0 && !result.link && !result.actions.includes("update");
   const accountButton = result ? cardButton(result.actions) : null;
@@ -477,7 +480,12 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
           {mode === "result" && result && fileResult && (
             <div className="notch-result notch-file">
               <button className="notch-btn file-close" title="Close" onClick={(e) => { e.stopPropagation(); dismissToast(result.job_id); }}><Close /></button>
-              <FileReady result={result} />
+              <FileReady
+                result={result}
+                // Its job is done, and it would hang over the top of what just opened. (With "Send
+                // it back" on it, there is still something to press.)
+                onOpened={() => { if (!result.actions.includes("send_back")) window.setTimeout(() => dismissToast(result.job_id), 1500); }}
+              />
               {result.actions.includes("send_back") && (
                 <div className="result-actions file-extra">
                   <button onClick={(e) => { e.stopPropagation(); brain.send({ type: "text", text: "Send the fixed file back to the person who emailed me the original, as a reply." }); dismissToast(result.job_id); }}>Send it back</button>

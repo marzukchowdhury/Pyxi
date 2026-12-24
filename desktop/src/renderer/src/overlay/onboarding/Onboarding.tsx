@@ -364,7 +364,7 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
           if (g?.connected && !g.needs && tourRef.current.phase === "connecting") send({ type: "connected" });
           else if (e.message?.startsWith("Couldn't")) setTour((t) => (t.step === "google" && t.phase === "connecting" ? { ...t, phase: "offer", elapsed: 0 } : t));
         } else if (e.type === "onboarding") {
-          if (e.event === "heard") send({ type: "heard", text: e.text });
+          if (e.event === "heard") send({ type: "heard", text: e.text, typed: e.typed });
           else if (e.event === "saved") send(e.underage ? { type: "underage" } : { type: "saved" });
           else if (e.event === "ended" && e.how === "failed") {
             toldBrain.current = true;

@@ -310,6 +310,16 @@ describe("typed diagrams: tidy by construction", () => {
     expect(l.nodes[0].y).toBeLessThan(l.nodes[1].y); // top to bottom
   });
 
+  it("bars: six or fewer have room for the longest names the brain lets through", () => {
+    const names = ["Hotel (3 nights)", "Transit and sights", "Food, drink, snacks", "Office chairs, two", "Insurance, a year", "Emergency buffer"];
+    for (let n = 2; n <= 6; n++) {
+      const l = layoutDiagram(spec("bars", names.slice(0, n).map((label, i) => ({ id: `b${i}`, label, step: 0, value: i + 1, when: `${i + 1}00` }))));
+      const labels = l.texts.filter((t) => t.role === "label");
+      expect(labels.map((t) => t.lines.join(" "))).toEqual(names.slice(0, n)); // whole, nothing cut
+      labels.forEach((a, i) => labels.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)));
+    }
+  });
+
   it("bars: every bar on the line, scaled to the tallest, names and figures clear of each other", () => {
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const sums = [5908, 4505, 13633, 8941, 10351, 11154, 2348, 6788, 42764, 8482, 12111, 13065];

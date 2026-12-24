@@ -11,6 +11,7 @@ import csv
 import json
 from pathlib import Path
 
+from docx import Document
 from pptx import Presentation
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
@@ -123,7 +124,7 @@ async def test_slides_become_flashcards_a_quiz_and_files(settings, tmp_path, mon
     assert "mitral valve stops blood flowing back" in llm.prompts[0]  # it read the real slides
     quiz_md, flash = (Path(f) for f in ready["files"])
     assert (
-        quiz_md.name == "Lecture 4 slides quiz.md"
+        quiz_md.name == "Lecture 4 slides quiz.docx"
         and flash.name == "Lecture 4 slides flashcards.csv"
     )
     rows = list(csv.reader(flash.open(encoding="utf-8-sig")))
@@ -131,8 +132,9 @@ async def test_slides_become_flashcards_a_quiz_and_files(settings, tmp_path, mon
         "What does the mitral valve stop?",
         "Blood flowing back from the left ventricle into the left atrium. (slide 3)",
     ]
-    md = quiz_md.read_text(encoding="utf-8")
-    assert "   B) Left ventricle" in md and "## Answers\n\n1. B) Left ventricle. Slide 4." in md
+    words = [p.text.strip() for p in Document(str(quiz_md)).paragraphs if p.text.strip()]
+    assert "B) Left ventricle" in words
+    assert words[words.index("Answers") + 1] == "1. B) Left ventricle. Slide 4."
     assert sage.find_deck(settings.data_dir, "heart").title == "The heart"
 
 
@@ -234,6 +236,29 @@ async def test_no_quiz_or_no_cards_is_said_right(settings, tmp_path, monkeypatch
     assert not ready["ok"] and "didn't come out right" in ready["body"]
 
 
+async def test_a_file_with_nothing_to_study_says_so(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    note = tmp_path / "letter.txt"
+    note.write_text("Dear Robin, the flour delivery moves to Friday at 9. Thanks, Sam")
+    brain, rec, _ = connected(settings, [], llm=Script("There isn't enough here."))
+    await specialists.handle(brain, "make_flashcards", {"files": [str(note)]})
+    [ready] = await until(rec, "job_ready")
+    assert not ready["ok"] and "isn't enough to study in letter.txt" in ready["body"]
+    assert "Try again" not in ready["body"]
+
+
 def test_decks_with_unicode_names_keep_their_own_files():
     a, b = sage.Deck("x", r"C:\notes\生物学.pdf"), sage.Deck("x", r"C:\notes\化学.pdf")
     assert a.slug != b.slug and a.slug != "deck"
+
+
+async def test_notes_typed_in_the_chat_need_no_file(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    llm = Script(json.dumps(DECK))
+    brain, rec, _ = connected(settings, [], llm=llm)
+    notes = "Prophase: chromosomes condense. " * 3 + "Anaphase: sister chromatids separate."
+    out = await specialists.handle(brain, "make_flashcards", {"text": notes, "title": "Mitosis: the phases"})
+    assert out.startswith("Started job_")
+    [ready] = await until(rec, "job_ready")
+    assert ready["ok"] and "sister chromatids separate" in llm.prompts[0]
+    assert Path(ready["files"][0]).name == "Mitosis the phases quiz.docx"

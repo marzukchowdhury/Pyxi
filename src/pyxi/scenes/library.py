@@ -128,6 +128,35 @@ def get(model_id: str) -> LibraryModel | None:
     return models().get(model_id)
 
 
+# Words that name a car without saying "car", for the one model that stands for all of them.
+_ALSO: dict[str, str] = {
+    "concept_car": "cars automobile auto vehicle suv hatchback convertible roadster limousine "
+    "tesla bugatti lamborghini mclaren maserati bentley jaguar lexus honda civic nissan mazda "
+    "ford mustang chevrolet chevy corvette camaro dodge charger subaru volkswagen vw golf "
+    "hyundai kia volvo fiat mini cooper supra camry corolla prius cybertruck aston koenigsegg "
+    "pagani genesis acura infiniti cadillac lincoln buick jeep polestar rivian lucid renault "
+    "peugeot citroen skoda seat tata",
+}
+_WORD = re.compile(r"[a-z0-9]+")
+_LOOSE = {"with", "and", "the", "old", "real", "unit", "model", "root", "electric", "portable", "wooden", "glass"}
+
+
+def _words(text: str) -> set[str]:
+    out: set[str] = set()
+    for w in _WORD.findall(text.lower()):
+        if len(w) > 1 and w not in _LOOSE:
+            out |= {w, w.removesuffix("s")}
+    return out
+
+
+def fits(model: LibraryModel, *said: str) -> bool:
+    """Is this model the thing they asked for? The chat model picks the id, and it reaches: live,
+    24 December, "how a bicycle gear works" got the sports car, with a chainring floating over
+    its roof and "Headlights" on the labels. No word in common: build the thing itself."""
+    names = " ".join((model.title, *model.keywords, _ALSO.get(model.id, "")))
+    return bool(_words(names) & _words(" ".join(said)))
+
+
 def menu() -> str:
     """One line per model, for the chat model to pick from: 'id: title (keywords)'."""
     return "; ".join(f"{m.id}: {m.title}" for m in models().values())

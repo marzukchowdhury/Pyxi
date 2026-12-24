@@ -9,7 +9,36 @@ import { type Answers, answered, changes, firstOpen, pick, progress, sections, s
 
 const FROM: Record<string, string> = { saved: "from your saved details", form: "already in the form", said: "what you told Pyxi" };
 
-export function FormAsk({ id, agent, question, fields, onAnswer }: { id: string; agent: string; question: string; fields: FormField[]; onAnswer: (id: string, v: unknown) => void }) {
+export function FormAsk({ id, agent, question, fields, style, onAnswer }: { id: string; agent: string; question: string; fields: FormField[]; style?: "facts"; onAnswer: (id: string, v: unknown) => void }) {
+  if (style === "facts" && fields[0]) return <Facts id={id} question={question} field={fields[0]} onAnswer={onAnswer} />;
+  return <PdfForm id={id} agent={agent} question={question} fields={fields} onAnswer={onAnswer} />;
+}
+
+/** What Pyxi picked up about them (src/pyxi/knowthem.py): a tick beside each, kept only on the button. */
+function Facts({ id, question, field, onAnswer }: { id: string; question: string; field: FormField; onAnswer: (id: string, v: unknown) => void }) {
+  const [on, setOn] = useState<string[]>(() => (Array.isArray(field.value) ? field.value : []));
+  return (
+    <>
+      <CardTab label="Getting to know you" />
+      <div className="req-action">{question}</div>
+      <div className="form-note">Untick anything that's wrong, or that you'd rather I didn't keep.</div>
+      <div className="facts" role="group" aria-label={field.label}>
+        {(field.options ?? []).map((o) => (
+          <label key={o} className="form-remember fact">
+            <input type="checkbox" checked={on.includes(o)} onChange={(e) => setOn((now) => (e.target.checked ? [...now, o] : now.filter((x) => x !== o)))} />
+            <span>{o}</span>
+          </label>
+        ))}
+      </div>
+      <div className="req-buttons">
+        <button className="yes" disabled={!on.length} onClick={trusted(() => onAnswer(id, { answers: { [field.id]: on } }))}>{on.length === 1 ? "Remember this" : "Remember these"}</button>
+        <button type="button" onClick={() => onAnswer(id, null)}>Keep nothing</button>
+      </div>
+    </>
+  );
+}
+
+function PdfForm({ id, agent, question, fields, onAnswer }: { id: string; agent: string; question: string; fields: FormField[]; onAnswer: (id: string, v: unknown) => void }) {
   const all = useMemo(() => sections(fields), [fields]);
   const [answers, setAnswers] = useState<Answers>(() => start(fields));
   const [open, setOpen] = useState(() => firstOpen(all, start(fields)));

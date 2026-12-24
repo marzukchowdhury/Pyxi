@@ -138,16 +138,20 @@ FLASHCARDS = ToolSpec(
     "make_flashcards",
     "Sage, the study teammate: turns lecture slides, a PDF or notes on this PC into flashcards "
     "(a CSV that Anki and Quizlet import) and a multiple-choice quiz, in the background. "
-    "`files` are full paths (search_files first if they only named them). Say one short line "
+    "`files` are full paths (search_files first if they only named them). For notes they typed or "
+    "pasted here, a page or anything on their screen, put the words themselves in `text` instead: "
+    "no file is needed, and don't ask to save one. Say one short line "
     "that names the job; afterwards they can say 'quiz me'.",
     {
         "type": "object",
         "properties": {
             "files": {"type": "array", "items": {"type": "string"}},
+            "text": {"type": "string", "description": "The notes themselves, word for word, when they are not a file."},
+            "title": {"type": "string", "description": "With `text`: what the notes are about, in a few words."},
             "count": {"type": "integer", "description": "How many flashcards (default 20)."},
             "focus": {"type": "string", "description": "A part to focus on, if they said."},
         },
-        "required": ["files"],
+        "required": [],
     },
 )
 
@@ -840,6 +844,9 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
             for f in (raw if isinstance(raw, list) else [raw])
             if str(f).strip()
         ]
+        typed = str(args.get("text") or "").strip()
+        if typed and not paths:
+            paths = [await asyncio.to_thread(sage.keep_typed, typed, str(args.get("title") or ""), brain.settings.data_dir)]
         missing = [p for p in paths if not p.is_file()]
         if not paths or missing:
             names = ", ".join(p.name for p in missing) or "the notes"

@@ -12,7 +12,7 @@ const FRESH: Features = {
 };
 const SPENT: Features = {
   cloud_voice: { access: "yes" },
-  models_3d: { access: "no", why: "taste_used", message: "You've built your free 3D model. More come with Pro and Max." },
+  models_3d: { access: "no", why: "taste_used", message: "You've built your two free 3D models. More come with Pro and Max." },
   routines: { access: "no", why: "taste_used", message: "Your routine has had its three free runs. Routines come with Pro and Max." },
   integrations: { access: "no", why: "taste_used", message: "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max." },
 };
@@ -33,7 +33,7 @@ describe("reading what the plan may use", () => {
     expect(accessOf(trial(), "models_3d")).toEqual({ access: "taste", left: 1, of: 1, unit: "builds" });
     expect(accessOf(trial(), "integrations")).toEqual({ access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null });
     expect(accessOf(pro, "routines")).toEqual({ access: "yes" });
-    expect(accessOf(trial(SPENT), "models_3d")).toEqual({ access: "no", why: "taste_used", message: "You've built your free 3D model. More come with Pro and Max." });
+    expect(accessOf(trial(SPENT), "models_3d")).toEqual({ access: "no", why: "taste_used", message: "You've built your two free 3D models. More come with Pro and Max." });
   });
 
   it("allows everything when there is no account, no features, or nothing it understands", () => {
@@ -145,7 +145,7 @@ describe("the words for what is left", () => {
     expect(planNote(trial({ ...FRESH, routines: { access: "taste", left: 2, of: 3, unit: "runs", bound: true } }), "routines")).toMatchObject({ line: "2 of 3 runs left" });
     expect(planNote(starter(SPENT), "routines")).toEqual({ standing: "spent", head: "Part of Pro and Max", line: "Your routine has had its three free runs. Routines come with Pro and Max.", share: 0 });
     // a refusal that came without its sentence still says something true
-    expect(planNote(trial({ ...FRESH, models_3d: { access: "no", why: "taste_used" } }), "models_3d")?.line).toBe("You've built your free 3D model. More come with Pro and Max.");
+    expect(planNote(trial({ ...FRESH, models_3d: { access: "no", why: "taste_used" } }), "models_3d")?.line).toBe("You've built your two free 3D models. More come with Pro and Max.");
     // an included feature beside tasted ones has nothing to say
     expect(planNote(trial({ ...FRESH, routines: { access: "yes" } }), "routines")).toBeNull();
   });

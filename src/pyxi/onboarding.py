@@ -72,6 +72,9 @@ CALL_KEY = "what to call them"
 LIKES_KEY = "things they like"
 USE_KEY = "main use of this PC"
 KEYS = (CALL_KEY, LIKES_KEY, USE_KEY)
+# What Pyxi picked up by itself, with their OK (pyxi/knowthem.py): these keys, or numbered ones.
+PICKED_UP = ("busy with", "apps they use most", "what opens their files", "languages they use")
+MOST_PICKED_UP = 8
 USES = {
     "study": "Mostly uses this PC for study.",
     "work": "Mostly uses this PC for work.",
@@ -154,6 +157,9 @@ def memories_for(store: Any, query: str, k: int = 6) -> list[Any]:
     didn't happen to share a word with it."""
     basics = [m for m in store.all(SCOPE, 200) if m.key in KEYS]
     basics.sort(key=lambda m: KEYS.index(m.key))
+    picked = [m for m in store.all(SCOPE, 200) if m.key.startswith(PICKED_UP)]
+    picked.sort(key=lambda m: (next(i for i, k in enumerate(PICKED_UP) if m.key.startswith(k)), m.key))
+    basics += picked[:MOST_PICKED_UP]
     have = {m.key for m in basics}
     return basics + [m for m in store.search(SCOPE, query, k) if m.key not in have]
 
@@ -502,12 +508,13 @@ async def _voice(brain: Any, hub: Any, line: str, text: str, *, speak: bool = Tr
     await hub.emit("onboarding", event="voice", line=line, text=text, audio=audio)
 
 
-async def heard(tour: Tour, hub: Any, text: str) -> bool:
+async def heard(tour: Tour, hub: Any, text: str, *, typed: bool = False) -> bool:
     """Their first words to Pyxi, in the tour's "say hello" step: the tour answers them (by
-    name, at once), so they never become a question for the model. True when taken."""
+    name, at once), so they never become a question for the model. True when taken. ``typed``:
+    they wrote it, so the tour does not say it can hear them."""
     if not tour.listening_for_hello():
         return False
-    await hub.emit("onboarding", event="heard", text=clean_text(text, 200))
+    await hub.emit("onboarding", event="heard", text=clean_text(text, 200), **({"typed": True} if typed else {}))
     return True
 
 
@@ -564,6 +571,17 @@ async def first_step(brain: Any) -> dict[str, bool]:
     }
 
 
+async def _know_them(brain: Any, after: float = 4.0) -> None:
+    """Once the tour is over and the notch has settled, the offer to get to know them, once."""
+    import asyncio
+
+    from pyxi import knowthem
+
+    await asyncio.sleep(after)
+    if line := await knowthem.get_to_know(brain, first=True):
+        brain._speak(line)
+
+
 async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
     """Everything the overlay (and Settings) sends about the tour."""
     action = msg.get("action")
@@ -614,8 +632,11 @@ async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
     elif action == "finish" and tour.active:
         how = str(msg.get("how") or "failed")
         how = how if how in (*ENDED, "failed") else "failed"
+        replay = tour.replay
         tour.finish(how)
         await hub.emit("onboarding", event="ended", how=how)
+        if how == "finished" and not replay and tour.speaks():
+            brain._spawn(_know_them(brain))
     elif action == "forget":
         gone = tour.forget()
         await hub.emit(

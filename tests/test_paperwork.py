@@ -234,3 +234,27 @@ def test_practice_job_form_and_airline():
         assert "Upgrade for $149" in seats and site.state.checkins
         assert "Gate <b>B14</b>" in c.get("/air/pass?ref=K7Q2ZP&last=Tester").text
         assert not site.state.purchases
+
+
+async def test_a_file_of_theirs_opens_by_its_path_and_a_program_does_not(settings, tmp_path, monkeypatch):
+    """Live, 24 December: "open the water cycle diagram" looked for a program of that name."""
+    opened: list[str] = []
+    monkeypatch.setattr(paperwork, "open_path", lambda p: opened.append(Path(p).name))
+    brain, _ = make_brain(settings)
+    folder = tmp_path / "Pictures"
+    folder.mkdir()
+    files_access.save(settings.data_dir, files_access.FileAccess(True, [str(folder)], True))
+    for name in ("water cycle.png", "holiday.mp4", "tool.bat", "setup.msi", "page.lnk"):
+        (folder / name).write_bytes(b"x")
+    outside = tmp_path / "elsewhere.png"
+    outside.write_bytes(b"x")
+
+    async def opening(path):
+        return await brain._act("quick_action", {"action": "open_app", "value": str(path)})
+
+    assert await opening(folder / "water cycle.png") is None
+    assert await opening(folder / "holiday.mp4") is None
+    for name in ("tool.bat", "setup.msi", "page.lnk"):
+        assert "opening it runs it" in str(await opening(folder / name)), name
+    assert "outside the folders" in str(await opening(outside))
+    assert opened == ["water cycle.png", "holiday.mp4"]

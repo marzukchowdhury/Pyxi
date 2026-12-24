@@ -113,20 +113,17 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
 /* ============================================================ explanation plate (docked) */
 .explain { position: fixed; z-index: 30; pointer-events: auto !important; display: flex; flex-direction: column; justify-content: space-between; animation: emerge .55s var(--spring); }
 .plate { position: absolute; inset: 0; border-radius: var(--r-xl); background:
-    radial-gradient(90% 55% at 50% 64%, rgba(158,203,255,.10), transparent 70%),
-    linear-gradient(180deg, rgba(10,12,18,.5) 0%, rgba(10,12,18,.66) 40%, rgba(10,12,18,.86) 64%, rgba(8,10,15,.95) 100%);
+    radial-gradient(60% 46% at 50% 36%, rgba(120,150,200,.13), transparent 72%),
+    linear-gradient(180deg, #0c0f16 0%, #0a0c12 62%, #08090e 100%);
   border: 1px solid var(--hair);
-  box-shadow: 0 1px 0 var(--hair-hi) inset, 0 50px 120px rgba(0,0,0,.42), 0 0 0 .5px rgba(0,0,0,.4);
-  backdrop-filter: blur(26px) saturate(150%);
-  /* Only the top edge dissolves, so the content still reads as rising out of the desktop. The
-     3D drawing sits on dark glass: with the top 40% clear it floated over the page underneath,
-     labels and all, and read as stickers on whatever was open (live, 15 December). */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 16%);
-  mask-image: linear-gradient(180deg, transparent 0%, #000 16%); }
-.horizon { position: absolute; left: 8%; right: 8%; height: 1px; z-index: 1; background: linear-gradient(90deg, transparent, rgba(158,203,255,.55), transparent); box-shadow: 0 0 14px rgba(158,203,255,.5); pointer-events: none; }
+  /* Solid on purpose. Clear at the top it turned grey over a white page and the drawing read as
+     stickers on whatever was open (live, 15 and 24 December). */
+  box-shadow: 0 1px 0 var(--hair-hi) inset, 0 50px 120px rgba(0,0,0,.42), 0 0 0 .5px rgba(0,0,0,.4); }
 .corner-tools { position: absolute; right: 18px; top: 16px; z-index: 3; animation: fade .4s .2s both; }
 .explain-text { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; justify-content: flex-end; }
 .explain-text .explain-head { padding: 0 24px 12px; }
+.explain-text .step-row { align-items: flex-start; }
+.explain-text .step-narration { min-height: 3em; } /* two lines kept, so the title never jumps between steps */
 .explain-text .explain-title { font-size: 19px; margin-top: 4px; }
 .explain-canvas { position: absolute; left: 0; right: 0; z-index: 1; overflow: hidden; } /* labels stay on the plate, never over the page */
 @keyframes emerge { from { opacity: 0; transform: scale(.86); filter: blur(6px); } 60% { filter: blur(0); } }
@@ -140,7 +137,10 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
 .holo { position: fixed; inset: 0; z-index: 30; pointer-events: auto !important; background: radial-gradient(120% 90% at 50% 45%, rgba(6,8,14,.18) 0%, rgba(6,8,14,.62) 75%, rgba(4,5,9,.8) 100%); animation: fade .4s var(--ease); }
 .holo.flat { background: transparent; }
 .holo-canvas { position: absolute; inset: 0; }
-.holo-head { position: absolute; left: 28px; top: 22px; width: min(560px, 46vw); padding-bottom: 18px; border-radius: 24px; background: var(--glass); border: 1px solid var(--hair); box-shadow: 0 1px 0 var(--hair-hi) inset, 0 30px 80px rgba(0,0,0,.35); backdrop-filter: blur(20px) saturate(140%); animation: rise .45s var(--spring); }
+/* A drawing of its own (not the screen taken apart): lights off, and clear of the title and the words. */
+.holo.dark { background: radial-gradient(80% 70% at 50% 42%, rgba(14,18,28,.95), rgba(6,8,13,.985) 75%); }
+.holo.dark .holo-canvas { inset: 96px 0 210px; }
+.holo-head { position: absolute; left: 28px; top: 22px; width: min(560px, calc(50vw - 270px)); /* clear of the notch */ padding-bottom: 18px; border-radius: 24px; background: var(--glass); border: 1px solid var(--hair); box-shadow: 0 1px 0 var(--hair-hi) inset, 0 30px 80px rgba(0,0,0,.35); backdrop-filter: blur(20px) saturate(140%); animation: rise .45s var(--spring); }
 .holo-head .explain-head { padding: 18px 18px 0 22px; }
 .holo-foot { position: absolute; left: 50%; bottom: 98px; transform: translateX(-50%); width: min(860px, 80vw); padding-top: 16px; border-radius: 24px; background: var(--glass); border: 1px solid var(--hair); box-shadow: 0 1px 0 var(--hair-hi) inset, 0 30px 80px rgba(0,0,0,.35); backdrop-filter: blur(20px) saturate(140%); animation: rise .45s .05s var(--spring) both; }
 .holo-foot .step-bar { padding: 0 20px 16px; }
@@ -476,9 +476,14 @@ code, kbd { font: 500 11.5px/1 "Inter", ui-monospace, Consolas, monospace; paddi
   transition: opacity .35s var(--ease), transform .35s var(--spring), border-color .3s; user-select: none; }
 .node-label span { font-size: 10.5px; font-weight: 500; color: var(--ink-3); letter-spacing: 0; }
 .node-label.focus { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 1px 0 rgba(255,255,255,.1) inset, 0 0 18px color-mix(in srgb, var(--accent) 35%, transparent); transform: scale(1.04); }
-.node-label.dim { opacity: .38; }
+.scene-view { position: relative; width: 100%; height: 100%; }
+.scene-labels { position: absolute; inset: 0; pointer-events: none; }
+.scene-label { position: absolute; left: 0; top: 0; visibility: hidden; }
+.node-label.badge { padding: 0; background: none; border: 0; box-shadow: none; backdrop-filter: none; font-size: 12px; text-shadow: 0 0 6px #05070c, 0 0 2px #05070c; }
+.node-label.dim { opacity: .3; }
 .edge-label { padding: 2px 7px 3px; border-radius: 6px; background: rgba(9,11,16,.66); border: 1px solid rgba(255,255,255,.06); color: var(--ink-2); font: 500 10.5px/1.3 "Inter", system-ui, sans-serif; white-space: nowrap; transition: opacity .3s; }
-.edge-label.dim { opacity: .3; }
+.courier-says { position: absolute; left: 0; top: 0; z-index: 30; pointer-events: none; padding: 4px 9px 5px; border-radius: 8px; background: rgba(24,18,8,.86); border: 1px solid rgba(255,199,107,.42); color: #ffe6bb; font: 600 12px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: nowrap; box-shadow: 0 0 22px rgba(255,199,107,.2); }
+.courier-says.noise { color: #b99a63; border-color: rgba(255,199,107,.2); }
 .corner-tools .icon { background: var(--glass-strong); border-color: var(--hair-hi); backdrop-filter: blur(12px); box-shadow: 0 6px 18px rgba(0,0,0,.25); }
 .ann-label.side { transform: translate(0, -50%); }
 .node-label.small { padding: 3px 7px 4px; border-radius: 7px; font-size: 11px; }

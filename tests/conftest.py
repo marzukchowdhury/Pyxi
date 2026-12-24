@@ -64,6 +64,10 @@ def _no_real_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setenv(browsersetup.HOME_ENV, str(tmp_path / "extension-home"))
     monkeypatch.setattr(browsersetup, "front", lambda key="", open_windows=None: None)
+    # What a teammate makes goes in Documents\\Pyxi: never the real one here.
+    from pyxi.agents import pixel_common
+
+    monkeypatch.setattr(pixel_common, "pyxi_folder", lambda: tmp_path / "Documents" / "Pyxi")
     # No test sends sound to the cloud to be written down: the key that makes the cloud
     # reachable is taken out (a test that means to listen there sets one of its own).
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
@@ -219,6 +223,10 @@ def _no_real_open_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     from pyxi.companion import actions
 
     monkeypatch.setattr(actions, "running_window", lambda name, target: None)
+    # Nor does what "here" means depend on what is open on the PC the tests run on.
+    from pyxi import windows
+
+    monkeypatch.setattr(windows, "open_windows", lambda minimized=False: [])
 
 
 @pytest.fixture(autouse=True)

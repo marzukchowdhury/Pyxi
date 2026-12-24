@@ -129,11 +129,11 @@ describe("the rule itself: every standing by every feature", () => {
   it("a fresh taste says exactly how much there is", () => {
     expect(entitlements(where("trial", "trial"), NOTHING_USED, T0)).toEqual({
       cloud_voice: { access: "yes" },
-      models_3d: { access: "taste", left: 1, of: 1, unit: "builds" },
+      models_3d: { access: "taste", left: 2, of: 2, unit: "builds" },
       routines: { access: "taste", left: 3, of: 3, unit: "runs", bound: false },
       integrations: { access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null },
     });
-    expect([TASTE.modelBuilds, TASTE.routineRuns, TASTE.integrationHours]).toEqual([1, 3, 48]);
+    expect([TASTE.modelBuilds, TASTE.routineRuns, TASTE.integrationHours]).toEqual([2, 3, 48]);
     expect(TASTED).toEqual(["models_3d", "routines", "integrations"]);
   });
 
@@ -141,12 +141,12 @@ describe("the rule itself: every standing by every feature", () => {
     const part = entitlements(where("starter", "active"), { models: 0, runs: 2, routine: true, integration: T0 - 47.5 * HOUR }, T0);
     expect(part.routines).toEqual({ access: "taste", left: 1, of: 3, unit: "runs", bound: true });
     expect(part.integrations).toEqual({ access: "taste", left: 1, of: 48, unit: "hours", bound: true, ends_at: new Date(T0 + HOUR / 2).toISOString() });
-    const gone = entitlements(where("trial", "trial"), { models: 1, runs: 3, routine: true, integration: T0 - 48 * HOUR }, T0);
+    const gone = entitlements(where("trial", "trial"), { models: 2, runs: 3, routine: true, integration: T0 - 48 * HOUR }, T0);
     for (const f of TASTED) expect(gone[f]).toEqual({ access: "no", why: "taste_used", message: LOCKED[f] });
   });
 
   it("Google's voices are everyone's: yes on every plan, whatever was used, and never a taste", () => {
-    const used = { models: 1, runs: 3, routine: true, integration: T0 - 48 * HOUR };
+    const used = { models: 2, runs: 3, routine: true, integration: T0 - 48 * HOUR };
     for (const [plan, status] of [["trial", "trial"], ["starter", "active"], ["starter", "past_due"], ["pro", "active"], ["max", "active"]]) {
       expect(entitlements(where(plan, status), NOTHING_USED, T0).cloud_voice, plan).toEqual({ access: "yes" });
       expect(entitlements(where(plan, status), used, T0).cloud_voice, plan).toEqual({ access: "yes" });
@@ -160,7 +160,7 @@ describe("the rule itself: every standing by every feature", () => {
   });
 
   it("Pro and Max are yes whatever was used before, and a plan that is over is no whatever is left", () => {
-    const used = { models: 1, runs: 3, routine: true, integration: 1 };
+    const used = { models: 2, runs: 3, routine: true, integration: 1 };
     expect(accessOf(entitlements(where("pro", "active"), used, T0))).toEqual(ALL("yes"));
     expect(accessOf(entitlements(where("max", "active"), used, T0))).toEqual(ALL("yes"));
     const over = entitlements(where("none", "ended", "subscription_ended"), NOTHING_USED, T0);
@@ -217,21 +217,23 @@ describe("what the app is told", () => {
 });
 
 describe("POST /api/taste: spending a taste", () => {
-  it("a 3D model: the first build is the taste, the same id again is the same build, the next is refused", async () => {
+  it("a 3D model: two builds are the taste, the same id again is the same build, the third is refused", async () => {
     const store = new MemoryStore();
     const { token } = await signedIn(store);
     const first = await ok(await spend(store, token, { feature: "models_3d", id: "build-0001" }));
     expect(first).toMatchObject({ ok: true, feature: "models_3d", access: "taste", spent: true });
-    expect(first.features.models_3d).toEqual({ access: "no", why: "taste_used", message: LOCKED.models_3d });
+    expect(first.features.models_3d).toEqual({ access: "taste", left: 1, of: 2, unit: "builds" });
     // The app retries (the reply was lost on the way): the build it was told to go ahead with still goes ahead.
     for (let i = 0; i < 3; i++) expect(await ok(await spend(store, token, { feature: "models_3d", id: "build-0001" }))).toMatchObject({ access: "taste", spent: false });
     expect(store.data.get(`taste:${SUB}:models`)).toBe("1");
-    const second = await refused(await spend(store, token, { feature: "models_3d", id: "build-0002" }));
-    expect(second.error).toEqual({ code: "taste_used", message: "You've built your free 3D model. More come with Pro and Max.", feature: "models_3d" });
+    const next = await ok(await spend(store, token, { feature: "models_3d", id: "build-0002" }));
+    expect(next.features.models_3d).toEqual({ access: "no", why: "taste_used", message: LOCKED.models_3d });
+    const second = await refused(await spend(store, token, { feature: "models_3d", id: "build-0003" }));
+    expect(second.error).toEqual({ code: "taste_used", message: "You've built your two free 3D models. More come with Pro and Max.", feature: "models_3d" });
     expect(second.features.models_3d.access).toBe("no");
     expect(second.features.routines.access).toBe("taste"); // the other tastes are untouched
     expect(second.features.cloud_voice.access).toBe("yes");
-    expect(store.data.get(`taste:${SUB}:models`)).toBe("1");
+    expect(store.data.get(`taste:${SUB}:models`)).toBe("2");
   });
 
   it("a routine: one routine, its first three runs", async () => {
@@ -289,9 +291,9 @@ describe("POST /api/taste: spending a taste", () => {
     const store = new MemoryStore();
     const { token } = await signedIn(store);
     const builds = await Promise.all(Array.from({ length: 6 }, () => spend(store, token, { feature: "models_3d" })));
-    expect(builds.filter((r) => r.status === 200).length).toBe(1);
-    expect(builds.filter((r) => r.status === 402).length).toBe(5);
-    expect(store.data.get(`taste:${SUB}:models`)).toBe("1");
+    expect(builds.filter((r) => r.status === 200).length).toBe(TASTE.modelBuilds);
+    expect(builds.filter((r) => r.status === 402).length).toBe(6 - TASTE.modelBuilds);
+    expect(store.data.get(`taste:${SUB}:models`)).toBe(String(TASTE.modelBuilds));
     const twins = await Promise.all([1, 2, 3].map(() => spend(store, token, { feature: "routines", item: "routine-morning", id: "run-twin-1" })));
     expect(twins.every((r) => r.status === 200)).toBe(true);
     expect(store.data.get(`taste:${SUB}:runs`)).toBe("1");
@@ -452,7 +454,7 @@ describe("Google's voices are part of every plan", () => {
 describe("a taste is once per account, for good", () => {
   /** Use every taste up. */
   async function useAll(store: MemoryStore, token: string) {
-    await ok(await spend(store, token, { feature: "models_3d" }));
+    for (let i = 0; i < TASTE.modelBuilds; i++) await ok(await spend(store, token, { feature: "models_3d" }));
     for (let i = 0; i < TASTE.routineRuns; i++) await ok(await spend(store, token, { feature: "routines", item: "routine-morning" }));
     await ok(await spend(store, token, { feature: "integrations", item: "integration-notes" }));
   }
@@ -644,7 +646,7 @@ describe("the founder's funnel", () => {
     for (const n of [0, 1, 2, 3]) expect((await ask(store, p[n].token)).status).toBe(200);
     // One hears the voice (which is no step in the funnel), builds a model, and meets the model's lock.
     await say(store, p[0].token, net.fetchImpl);
-    await ok(await spend(store, p[0].token, { feature: "models_3d" }));
+    for (let i = 0; i < TASTE.modelBuilds; i++) await ok(await spend(store, p[0].token, { feature: "models_3d" }));
     await refused(await spend(store, p[0].token, { feature: "models_3d" }));
     // One makes a routine run and connects an integration.
     await ok(await spend(store, p[1].token, { feature: "routines", item: "routine-morning" }));
@@ -692,7 +694,7 @@ describe("the founder's funnel", () => {
     expect(JSON.parse(store.data.get(`fun:${SUB}`)!)).toEqual({ first: "2027-01-10" });
     at(T0 + DAY);
     await ask(store, token);
-    await ok(await spend(store, token, { feature: "models_3d" }));
+    for (let i = 0; i < TASTE.modelBuilds; i++) await ok(await spend(store, token, { feature: "models_3d" }));
     await refused(await spend(store, token, { feature: "models_3d" }));
     at(T0 + 3 * DAY);
     await ask(store, token); // a third day changes nothing: only the first two are kept
@@ -712,7 +714,7 @@ describe("the founder's funnel", () => {
     await endPlan(store, stripe);
     expect((await adminAccount(store, cfg, post("/api/admin/account", { email: "anna@example.com", erase: true }, as(ADMIN)))).status).toBe(200);
     expect(store.data.get(`fun:${SUB}`)).toBeUndefined();
-    expect(store.data.get(`taste:${SUB}:models`)).toBe("1");
+    expect(store.data.get(`taste:${SUB}:models`)).toBe(String(TASTE.modelBuilds));
   });
 
   it("a count that can't be written never fails the request it was counting", async () => {

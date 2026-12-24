@@ -560,6 +560,8 @@ class Operator:
         # time, with how the screen looked then: not pressed a third time while it looks so.
         self._dead: dict[tuple[str, str, str], Image.Image] = {}
         self._sure = False  # this step pressed a control whose own state confirmed it
+        # Options looked for by name and not in the list, this task: name -> times.
+        self._absent: Counter[str] = Counter()
         self.make_hands = make_hands or hands.Hands  # tests pass pretend hands
         self.max_cost = max_cost  # dollars per task before it stops and asks
         self.llm = llm
@@ -645,6 +647,7 @@ class Operator:
         told: set[tuple[str, str, str]] = set()  # the ones it was told do not work here
         doubted = -1  # the step after which a `done` was sent back, once
         self._dead.clear()
+        self._absent.clear()
         for n in range(1, self.max_steps + 1):
             await self._while_held()
             if self.cancelled or (h.interrupted() and not await self._yield(h, window)):
@@ -712,14 +715,16 @@ class Operator:
             if laps >= 3:
                 return Outcome(
                     False,
-                    "I kept going round in circles, so I stopped rather than keep guessing. "
+                    self._never_there()
+                    or "I kept going round in circles, so I stopped rather than keep guessing. "
                     f"Last thing I tried: {steps[-1].actions[:120]}.",
                     steps,
                 )
             if still >= 5:
                 return Outcome(
                     False,
-                    "I got stuck: the screen stopped responding to what I tried, so I stopped "
+                    self._never_there()
+                    or "I got stuck: the screen stopped responding to what I tried, so I stopped "
                     f"rather than guess. Last thing I tried: {steps[-1].actions[:120]}.",
                     steps,
                 )
@@ -1382,6 +1387,16 @@ class Operator:
             )
         return False, "", now, None
 
+    async def _only_looks_up(self, combo: str, label: str) -> bool:
+        """Enter, with the keyboard in a search or filter box (see ``looks_up``)."""
+        if combo not in ("enter", "return"):
+            return False
+        try:
+            focus = await asyncio.to_thread(uia.read_focus)
+        except Exception:
+            return False  # not known: ask, as before
+        return looks_up(focus, label)
+
     async def _do(
         self, h: hands.Hands, ctx: ScreenContext, a: dict[str, Any], n: int
     ) -> tuple[str, str]:
@@ -1437,7 +1452,10 @@ class Operator:
                 # Closes the tab or document in front, and nothing else.
                 if not await self._ok_to_close(f"Close the tab in front ({keys})", h):
                     return f"press {keys}", "declined by the user"
-            elif closing or _risky_label(label, ctx) or a.get("risky"):
+            elif closing or (
+                (_risky_label(label, ctx) or a.get("risky"))
+                and not await self._only_looks_up(combo, label)
+            ):
                 reason = "This closes the whole app or window." if closing else "This may send or delete something."
                 if not await self.confirm(ask, reason):
                     return f"press {keys}", "declined by the user"
@@ -1768,6 +1786,14 @@ class Operator:
             if got.why == "disabled":
                 return f"select {text}", f"skipped: “{got.name or text}” is greyed out right now"
             if got.why == "no such row":
+                self._absent[text] += 1
+                if self._absent[text] >= 2:
+                    return f"select {text}", (
+                        f"skipped: “{text}” has now been looked for {self._absent[text]} times and is not "
+                        "one of the options. Look once for a way to show more (a \"more\" or \"browse\" "
+                        "button, scrolling). If there is none, call done with ok=false and say "
+                        f"plainly that “{text}” isn't offered here, and what is"
+                    )
                 return f"select {text}", (
                     f"skipped: no row or option called “{text}” was found" + (f" in {said}" if aim else " in this window")
                     + ". `find` a word of it to see what there is, or look"
@@ -1804,6 +1830,15 @@ class Operator:
             # It does not offer that: the click it stands for (a switch drawn by the app itself).
             return await self._do(h, ctx, {**a, "do": "click"}, n)
         return f"{do} “{said}”", _not_there(said, got.why)
+
+    def _never_there(self) -> str:
+        """Why it got stuck, when that was an option which is not in the list. Live, 24 December:
+        Windows did not offer the app they wanted for a file type, and they were told "the
+        screen stopped responding", which sent them looking for the wrong fault."""
+        name, times = next(iter(self._absent.most_common(1)), ("", 0))
+        if times < 2:
+            return ""
+        return f"I couldn't find “{name[:60]}” among the choices there, so I stopped without choosing anything else."
 
     async def _wake(self, h: Any, aim: controls.Aim, got: controls.Done) -> str:
         """Some boxes show text put in directly but go on using what was typed before (live:
@@ -1883,6 +1918,25 @@ def _glance(ctx: ScreenContext) -> Image.Image | None:
 _WEAK_RISK = re.compile(r"(?i)\b(?:confirm|submit)\b")
 _FILE_NAME = re.compile(r"(?i)^\s*file\s*name\s*:?\s*$")
 _FILE_BUTTONS = frozenset({"open", "save", "select", "select folder", "choose", "import", "upload", "ok"})
+
+
+# A box that only finds things: Enter in it looks something up, and sends nothing.
+_LOOKUP_BOX = re.compile(
+    r"(?i)\b(?:search|find|filter|look ?up|address (?:and search )?bar|address bar|file type|link type)\b"
+)
+
+
+def looks_up(focus: Any, label: str) -> bool:
+    """Is the keyboard in a search or filter box, with nothing stronger than "submit" or
+    "confirm" said about the key? Live, 24 December: Enter in Settings' "Enter a file type
+    or link type" box, labelled "submit file type", was asked about as if it sent something."""
+    if focus is None or getattr(focus, "password", False):
+        return False
+    if str(getattr(focus, "role", "") or "") not in ("Edit", "ComboBox", "SearchBox"):
+        return False
+    if RISKY.search(_WEAK_RISK.sub(" ", label or "")):
+        return False
+    return bool(_LOOKUP_BOX.search(str(getattr(focus, "name", "") or "")))
 
 
 def _file_dialog(ctx: Any) -> bool:

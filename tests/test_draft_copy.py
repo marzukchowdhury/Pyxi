@@ -4,7 +4,14 @@ from pathlib import Path
 
 from docx import Document
 
-from pyxi.agents.draft_copy import plain, reader_copy
+from pyxi.agents.draft_copy import (
+    asked_folder,
+    asked_name,
+    plain,
+    put_where_asked,
+    reader_copy,
+    the_piece,
+)
 
 MD = """# Top Five AI Models
 
@@ -134,3 +141,70 @@ def test_text_copy_when_the_pc_has_no_word_app(tmp_path: Path):
     out = reader_copy(md, "Top Five AI Models", word=False)
     assert out.name == "Top Five AI Models.txt"
     assert "**" not in out.read_text(encoding="utf-8")
+
+
+ASIDE = """I can't create or save the .docx file directly from here. But here is the complete,
+ready-to-paste invitation text. Copy it into Word.
+
+---
+
+**You're Invited!**
+
+Saturday 10 January, 2pm
+
+---
+
+If you tell me the address, I'll fill it in for you."""
+
+
+def test_words_to_the_person_are_not_part_of_the_piece():
+    """Live, 24 December: a party invitation opened with them, and was named after them."""
+    assert the_piece(ASIDE) == "**You're Invited!**\n\nSaturday 10 January, 2pm"
+
+
+def test_a_piece_with_lines_across_it_is_left_whole():
+    for text in (
+        MD.strip(),
+        "Here's a truth about bread.\n\n---\n\nIt takes time.",
+        "One.\n\n---\n\nTwo.",
+        "I can't save this file.",
+    ):
+        assert the_piece(text) == text
+
+
+def test_the_folder_and_name_they_gave(tmp_path: Path, monkeypatch):
+    folder = tmp_path / "Party stuff"
+    folder.mkdir()
+    task = (
+        f'Write a Word document. Save it as a Word file named "Garden Party.docx" in the Party stuff folder '
+        f"on the desktop ({folder}). Leave the place for the host."
+    )
+    assert asked_folder(task) == folder and asked_name(task) == "Garden Party"
+    assert asked_folder(f"Write about {folder}") is None  # nothing about saving there
+    assert asked_folder("Save it in C:\\Windows") is None
+    assert asked_name("Write a letter to Sam") == ""
+    seen = []
+    monkeypatch.setattr("pyxi.tidy.find_folder", lambda name: seen.append(name) or folder)
+    assert asked_folder("Write it, and save it in my Party stuff folder") == folder
+    assert seen == ["Party stuff folder"]
+
+
+def test_it_is_put_there_and_never_over_another_file(tmp_path: Path):
+    folder = tmp_path / "Party"
+    folder.mkdir()
+    (folder / "Invite.txt").write_text("theirs")
+    md = tmp_path / "job_1-quill.md"
+    md.write_text("Hello", encoding="utf-8")
+    made = reader_copy(md, "Invite", word=False)
+    out = put_where_asked([str(made)], f"Write it and save it in {folder}")
+    assert out == [str(folder / "Invite (2).txt")] and (folder / "Invite.txt").read_text() == "theirs"
+    assert Path(put_where_asked([str(made)], "Write it")[0]).parent.name == "Pyxi"
+
+
+def test_a_table_is_a_table_in_word(tmp_path: Path):
+    md = tmp_path / "job_1-quill.md"
+    md.write_text("Prices:\n\n| Item | Price |\n|---|---:|\n| Bread | **$4** |\n| Jam |\n\nThanks", encoding="utf-8")
+    doc = Document(str(reader_copy(md, "Prices", word=True)))
+    [t] = doc.tables
+    assert [[c.text for c in r.cells] for r in t.rows] == [["Item", "Price"], ["Bread", "$4"], ["Jam", ""]]
+    assert [p.text for p in doc.paragraphs if p.text] == ["Prices:", "Thanks"]

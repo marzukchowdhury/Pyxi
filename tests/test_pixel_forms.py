@@ -497,3 +497,19 @@ def test_the_chat_model_is_told_how_forms_are_filled():
     assert "card" in pixel.OPERATIONS["fill_form"]
     for text in (pixel_ask.SYSTEM, pixel_ask.SAID_SYSTEM, pixel.OPERATIONS["fill_form"]):
         assert "—" not in text
+
+
+async def test_answers_put_straight_in_the_options_reach_the_card(settings, tmp_path):
+    """Live, 24 December: told a whole name, phone and address, the card showed the saved ones."""
+    booking.save(settings.data_dir, DETAILS)
+    llm = Script(MAP, "q8 = 1,800")
+    brain, _ = make_brain(settings, llm=llm)
+    shown = answering(brain)
+    await fill(brain, unnamed_form(tmp_path / "rental.pdf"), {"Rent": "1,800", "name": "rental copy"})
+    by = {f["label"]: f for f in shown[-1]["fields"]}
+    assert by["Monthly rent ($)"]["value"] == "1,800"
+    assert '"Rent": "1,800"' in llm.prompts[1] and "rental copy" not in llm.prompts[1]
+
+
+def test_a_size_is_said_the_way_they_asked_for_it():
+    assert [pixel.asked_size(n * 1024) for n in (5000, 5120, 80, 1536)] == ["5 MB", "5 MB", "80 KB", "1.5 MB"]

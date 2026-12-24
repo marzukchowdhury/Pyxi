@@ -1147,14 +1147,14 @@ def test_a_size_it_cannot_reach_is_said_the_first_time(tmp_path):
     before = src.stat().st_size
     r = pixel.run("compress_pdf", [src], {"target_kb": 1})
     assert r.details["reached"] is False and r.details["target"] == 1024
-    assert "without hurting how it looks" in r.summary and "1.0 KB" in r.summary
+    assert "without hurting how it looks" in r.summary and "the 1 KB you asked for" in r.summary
     assert "text and fonts" in r.summary  # and why: there are no pictures to squeeze
     for out in r.outputs:  # the smallest it reached is still handed over
         assert out.stat().st_size == r.details["after"] < before
         assert len(PdfReader(str(out)).pages) == 12
     photo = photo_pdf(tmp_path / "photo.pdf", side=1200)
     r = pixel.run("compress_pdf", [photo], {"target_kb": 2})
-    assert not r.details["reached"] and r.outputs and "didn't reach the 2.0 KB" in r.summary
+    assert not r.details["reached"] and r.outputs and "didn't reach the 2 KB" in r.summary
     assert "as low as they go before they look bad" in r.summary
     # Already under it: said, and nothing made.
     r = pixel.run("compress_pdf", [src], {"target_kb": 5000})

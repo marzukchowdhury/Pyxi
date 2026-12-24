@@ -127,15 +127,26 @@ RECEIPT = """
 NEXT = ("0.1.27", "Ask it to book, and it books.", [
     ("New", [
         "Asked to book something, Pyxi books it on the page you have open. It asks before holding a seat, a table or a time.",
+        "Ask for a drawing and watch it appear in Paint: a 3D chess board, a sports car, a dragon at sunset. Then say “add a moon” and it does.",
+        "Get to know me: Pyxi looks at which apps you use and what you're busy with, shows you what it found, and remembers only what you tick.",
+        "“Open the water cycle diagram”: Pyxi finds your file and opens it.",
         "A hands-free session: keep talking without holding the keys. You can steer a job by voice while it runs.",
         "Say “show numbers”, then “click 3”.",
         "Guide mode: Pyxi shows you each step and never clicks.",
         "Save a job by name and run it again with new words.",
         "Charts and pictures in Google Docs, Word and slides.",
+        "The free trial and Starter now include two 3D models to try.",
+        "Any folder you name can be tidied, not only the Desktop and Downloads.",
     ]),
     ("Better", [
+        "3D explainers have a new look: real objects with the lights down, and Pyxi's firefly carrying each message between them.",
+        "Forms wait for your answers and use exactly what you typed.",
+        "A spreadsheet has every column you asked for, or Pyxi tells you which one it couldn't fill.",
+        "Quizzes are saved as a Word file, with the answers on their own page. Flashcards can be made from notes you type.",
         "Pyxi starts sooner once it has clearly heard you.",
         "Figures that go into a document or a sheet are read from a page, not guessed.",
+        "Quill's letters and invitations are saved with the name you give, in the folder you name.",
+        "When an app or option isn't in a list, or a file has nothing to study in it, Pyxi says exactly that.",
         "Narrower access to Google Calendar. If Google asks you to connect again, that is why.",
     ]),
 ])

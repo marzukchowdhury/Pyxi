@@ -75,6 +75,7 @@ class StreamingChat:
         max_tokens: int | None = None,
         on_call: OnCall | None = None,
         on_partial: OnPartial | None = None,
+        on_text: Callable[[str], Awaitable[None]] | None = None,  # the words so far
     ) -> LLMResponse:
         req: dict[str, Any] = {
             "model": self.model,
@@ -142,6 +143,8 @@ class StreamingChat:
                 if delta is None:
                     continue
                 text += delta.content or ""
+                if on_text is not None and delta.content:
+                    await on_text(text)
                 for tc in delta.tool_calls or []:
                     key = tc.index if tc.index is not None else -1
                     i = remap.get(key, tc.index if tc.index is not None else max(slots, default=0))

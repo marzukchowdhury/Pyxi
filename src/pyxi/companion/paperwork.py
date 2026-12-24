@@ -51,31 +51,57 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
 
 
 # ---------------------------------------------------------------------------------- bills
+# Files that do something when they are opened, instead of being shown: those are for them to
+# double-click, never for Pyxi to start because a name matched.
+_RUNS = {
+    ".exe", ".com", ".scr", ".pif", ".msi", ".msix", ".appx", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe",
+    ".js", ".jse", ".wsf", ".wsh", ".hta", ".reg", ".lnk", ".url", ".jar", ".py", ".pyw", ".sh", ".cpl", ".msc",
+    ".inf", ".dll", ".sys", ".gadget", ".application", ".appref-ms", ".settingcontent-ms", ".iso", ".img", ".vhd",
+    ".vhdx", ".chm", ".scf", ".library-ms", ".search-ms", ".diagcab", ".appinstaller", ".msixbundle", ".appxbundle",
+}  # fmt: skip
+
+
+async def open_on_screen(brain: Brain, path: Path, tool: str) -> str | None:
+    """Open a file of theirs (or a folder) in its usual app. None when it opened, else why not.
+
+    Live, 24 December: "open the water cycle diagram in my test folder" found the picture,
+    asked Windows for a program of that name, twice, and gave up."""
+    if not path.is_file() and not path.is_dir():
+        return f"{tool}: there's no file at {path}. Use search_files to find it."
+    access = await consent(brain)
+    if isinstance(access, str):
+        return f"{tool}: {access}"
+    if not files_access.allowed(path, access):
+        return f"{tool}: that file is outside the folders they allowed (Settings > Let Pyxi search my files)."
+    if path.suffix.lower() in _RUNS or path.resolve().suffix.lower() in _RUNS:
+        return (
+            f"{tool}: not opened. {path.name} is a program or a script: opening it runs it, so "
+            "that is theirs to do. Say so in one short line, with the folder it is in."
+        )
+    try:
+        await asyncio.to_thread(open_path, path)
+    except (OSError, AttributeError):
+        return (
+            f"{tool}: Windows couldn't open {path.name}: no app on this PC opens that "
+            "kind of file, or the file is in use. Tell them so in one short line, and that "
+            "they can pick an app for it with Open with in File Explorer."
+        )
+    return None
+
+
 async def _show_file(brain: Brain, args: dict[str, Any]) -> str:
     raw = _paths(args.get("path"))
     if not raw:
         return "show_file: which file? Find its path with search_files first."
     path = Path(raw[0])
-    if not path.is_file():
-        return f"show_file: there's no file at {path}. Use search_files to find it."
-    access = await consent(brain)
-    if isinstance(access, str):
-        return f"show_file: {access}"
-    if not files_access.allowed(path, access):
-        return "show_file: that file is outside the folders they allowed (Settings > Let Pyxi search my files)."
-    try:
-        await asyncio.to_thread(open_path, path)
-    except (OSError, AttributeError):
-        return (
-            f"show_file: Windows couldn't open {path.name}: no app on this PC opens that "
-            "kind of file, or the file is in use. Tell them so in one short line, and that "
-            "they can pick an app for it with Open with in File Explorer."
-        )
+    if problem := await open_on_screen(brain, path, "show_file"):
+        return problem
     # The viewer takes a moment to draw the first page; then look at it, like look_again.
     seen = await brain._act("look_again", {"seconds": 2.5})
     return (
-        f"Opened {path.name} on their screen. {seen or ''} Now explain it on the page with "
-        "explain_on_screen (a bill: style on_picture with `bill`)."
+        f"Opened {path.name} on their screen. {seen or ''} If they only asked to open "
+        "it, say so in a few words and stop. If they asked what it is or to explain it, explain it on "
+        "the page now with explain_on_screen (a bill: style on_picture with `bill`)."
     )
 
 

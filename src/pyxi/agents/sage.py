@@ -5,7 +5,7 @@
   small model call per part writes question-and-answer cards and multiple-choice questions,
   each pointing back at its slide or page. Nothing is invented: a card has to come from the file.
 * **Saved where they can use them.** ``Documents\\Pyxi\\Study\\<name> flashcards.csv`` (Anki
-  and Quizlet import it as front/back), ``<name> quiz.md`` (questions first, answers at the
+  and Quizlet import it as front/back), ``<name> quiz.docx`` (questions first, answers at the
   end), and the deck itself in ``.pyxi/study`` for the spoken quiz.
 * **A quiz out loud.** :class:`Quiz` asks the cards one at a time in Pyxi's voice; the user
   answers by voice; the companion model judges the answer (generous with wording, strict on
@@ -37,6 +37,7 @@ READABLE = {".pdf", ".pptx", ".docx", ".txt", ".md", ".markdown", ".rtf", ".html
 PART_CHARS = 18000
 MAX_PARTS = 4  # a 200-page textbook is a few decks, not one
 MAX_CHARS = 80000  # of one file; what is past it isn't read, and the result says so
+THIN_WORDS = 40  # fewer than this and no cards: there was nothing to study
 
 SYSTEM = """You make study material from course notes. Reply with JSON only:
 {"title": "the topic, a few words",
@@ -170,6 +171,18 @@ def unique(folder: Path, name: str) -> Path:
     return path
 
 
+def keep_typed(text: str, title: str, data_dir: Path) -> Path:
+    """Notes typed or pasted in the chat, as the file the cards are made from (in Pyxi's own
+    folder). Live, 24 December: four lines on mitosis got "Sage works from a file. Want me to
+    save it first?" instead of flashcards."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", title or " ".join(text.split()[:5]))
+    folder = Path(data_dir) / "study" / "typed"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = unique(folder, f"{' '.join(name.split())[:60].strip(' .') or 'Notes'}.txt")
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def out_dir() -> Path:
     return Path.home() / "Documents" / "Pyxi" / "Study"
 
@@ -184,18 +197,32 @@ def write_csv(deck: Deck, folder: Path) -> Path:
 
 
 def write_quiz(deck: Deck, folder: Path) -> Path:
-    path = unique(folder, f"{Path(deck.source).stem} quiz.md")
-    lines = [f"# Quiz: {deck.title}", "", f"From {Path(deck.source).name}.", ""]
+    """The quiz as a Word document. It was a .md file, which most PCs open as raw text or not
+    at all (live, 24 December)."""
+    from docx import Document
+    from docx.shared import Inches, Pt
+
+    path = unique(folder, f"{Path(deck.source).stem} quiz.docx")
+    doc = Document()
+    doc.add_heading(f"Quiz: {deck.title}", 0)
+    doc.add_paragraph(f"From {Path(deck.source).name}.")
     for i, q in enumerate(deck.quiz, 1):
-        lines.append(f"{i}. {q.q}")
-        lines += [f"   {'ABCDEFGH'[j]}) {c}" for j, c in enumerate(q.choices)]
-        lines.append("")
-    lines += ["## Answers", ""]
+        ask = doc.add_paragraph()
+        ask.add_run(f"{i}. {q.q}").bold = True
+        ask.paragraph_format.keep_with_next = True
+        ask.paragraph_format.space_after = Pt(2)
+        for j, c in enumerate(q.choices):
+            line = doc.add_paragraph(f"{'ABCDEFGH'[j]}) {c}")
+            line.paragraph_format.left_indent = Inches(0.3)
+            line.paragraph_format.space_after = Pt(8 if j == len(q.choices) - 1 else 0)
+            line.paragraph_format.keep_with_next = j < len(q.choices) - 1
+    doc.add_page_break()  # the answers can't be seen while the questions are read
+    doc.add_heading("Answers", 1)
     for i, q in enumerate(deck.quiz, 1):
-        lines.append(
+        doc.add_paragraph(
             f"{i}. {'ABCDEFGH'[q.answer]}) {q.choices[q.answer]}" + (f". {q.why}" if q.why else "")
         )
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    doc.save(str(path))
     return path
 
 
@@ -466,6 +493,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     folder = Path(job.params.get("folder") or out_dir())
     folder.mkdir(parents=True, exist_ok=True)
     outputs: list[str] = []
+    thin: list[str] = []  # files with too little in them to make cards from
     decks: list[Deck] = []
     unread = 0  # files with notes in them that the model's reply had no cards for
     short: list[str] = []  # files too long to read whole, and how far the cards go
@@ -507,6 +535,8 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         deck = Deck(title or path.stem, str(path), merge(cards)[: max(want, 4) + 10], quiz)
         if not deck.cards:
             unread += 1
+            if len(text.split()) < THIN_WORDS:
+                thin.append(path.name)
             continue
         if deck.quiz:  # no empty quiz file when the reply had no questions
             outputs.append(str(write_quiz(deck, folder)))
@@ -517,7 +547,13 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
             short.append(path.name + (f" (up to {upto})" if upto else ""))
     if not decks and unread:
         job.status = "failed"
-        job.summary = "The flashcards didn't come out right. Try again in a moment."
+        job.summary = (
+            # Live, 24 December: a three-line letter "didn't come out right", try again.
+            f"There isn't enough to study in {' or '.join(thin[:2])} to make cards from without making "
+            "things up. Give me notes, slides or a chapter."
+            if len(thin) == unread
+            else "The flashcards didn't come out right. Try again in a moment."
+        )
         job.data = {"title": "No flashcards this time", "body": job.summary}
         return
     if not decks:

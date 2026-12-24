@@ -49,7 +49,8 @@
 /* ---------------------------------------------------------------- their name, in light */
 .ob-sig, .ob-name-ink { font-family: "Segoe Script", "Ink Free", "Bradley Hand", "Segoe Print", cursive; font-weight: 400; color: #ffe08a; }
 /* Kept beside the lamps once it is written. */
-.ob-sig { position: absolute; top: 34px; right: calc(50% + 140px); max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 10px; font-size: clamp(19px, 1.7vw, 27px); line-height: 1.5; text-shadow: 0 0 8px rgba(255, 200, 80, .9), 0 0 22px rgba(255, 190, 80, .5), 0 1px 3px rgba(9, 8, 14, .9); opacity: 0; transition: opacity .5s ease; }
+/* Clear of the notch at its widest (540 px, while Pyxi speaks): it used to cover the name. */
+.ob-sig { position: absolute; top: 34px; right: calc(50% + 290px); max-width: calc(50vw - 320px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 10px; font-size: clamp(19px, 1.7vw, 27px); line-height: 1.5; text-shadow: 0 0 8px rgba(255, 200, 80, .9), 0 0 22px rgba(255, 190, 80, .5), 0 1px 3px rgba(9, 8, 14, .9); opacity: 0; transition: opacity .5s ease; }
 .ob-sig.on { opacity: 1; }
 .ob-name-light { position: absolute; left: 0; right: 0; top: 47%; display: grid; place-items: center; transform: translateY(-50%); transition: transform .75s cubic-bezier(.5, 0, .2, 1), opacity .45s ease .3s; }
 .ob-name-light.lift { transform: translateY(calc(-47vh + 16px)) scale(.2); opacity: 0; }

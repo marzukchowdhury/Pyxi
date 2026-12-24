@@ -93,6 +93,8 @@ export interface Tour {
   written: boolean;
   /** Their own words, as heard: shown back to them in the voice bar. */
   said: string;
+  /** They typed their hello: "I can hear you" would not be true. */
+  typed?: boolean;
   /** They asked for the lights to come up (to use something under the tour): the dim is off
    * until the next step, or until they come back to the tour. */
   up: boolean;
@@ -122,7 +124,7 @@ export type TourEvent =
   | { type: "name"; name: string }
   | { type: "keys"; down: boolean }
   /** Their words in the talk step, as the brain heard them ("" when it could not). */
-  | { type: "heard"; text: string }
+  | { type: "heard"; text: string; typed?: boolean }
   /** A real turn began (their question, when the brain says what it was), and ended. */
   | { type: "asked"; text?: string }
   | { type: "answered" }
@@ -363,7 +365,7 @@ export function reduce(t: Tour, e: TourEvent): Tour {
     }
     case "heard":
       if (t.step !== "talk" || t.phase !== "wait") return t;
-      return e.text.trim() ? { ...phase({ ...t, again: false }, "answered"), said: e.text.trim() } : { ...t, again: true, hint: true, held: 0 };
+      return e.text.trim() ? { ...phase({ ...t, again: false }, "answered"), said: e.text.trim(), typed: !!e.typed } : { ...t, again: true, hint: true, held: 0 };
     case "asked":
       return t.step === "screen" && t.phase === "wait" ? { ...phase(t, "working"), said: (e.text ?? "").trim() } : t;
     case "answered":
@@ -452,7 +454,7 @@ export function lineFor(t: Tour, keys: string[] = ["Ctrl", "Alt"]): Line | null 
       return t.again
         ? { id: "talk-again", text: "I didn't catch that.", sub: `${hold}, and say hello once more.` }
         : { id: "talk", text: `${hold}, and say hello.` };
-    case "talk/answered": return { id: "talk-answered", text: `Hello${named}.`, sub: "I can hear you. That's all it takes." };
+    case "talk/answered": return { id: "talk-answered", text: `Hello${named}.`, sub: t.typed ? "Got it. That's all it takes." : "I can hear you. That's all it takes." };
     case "screen/wait": return { id: "screen", text: "Now point me at something.", sub: `Hover anything on your screen, ${hold[0].toLowerCase()}${hold.slice(1)}, and ask what it is.` };
     case "screen/working": return { id: "screen-working", text: "Looking." };
     case "screen/answered": return { id: "screen-answered", text: "That's it.", sub: "Anything you can see, you can ask me about." };

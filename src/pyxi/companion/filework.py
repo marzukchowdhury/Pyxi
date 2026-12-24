@@ -559,6 +559,10 @@ _NEW_FILE = re.compile(
     r"powerpoint(?: file| deck| presentation)?|deck|presentation|slides?|slide deck)"
     r"\s*[:\-]\s*(.+?)\s*$"
 )
+# "new docx: Garden Party": a letter, an invitation, a report to write. Words are Quill's.
+_NEW_DOC = re.compile(
+    r"(?i)^\s*new\s+(?:docx?|word(?: file| document| doc)?|document|letter|report)\s*[:\-]\s*(.+?)\s*$"
+)
 _DECK_WORD = re.compile(r"(?i)^(pptx?|powerpoint|deck|presentation|slide)")
 
 
@@ -728,11 +732,12 @@ async def _here_link(hwnd: int) -> str:
     return url if url and _GOOGLE_LINK.search(url) else ""
 
 
-async def _new_or_here(brain: Brain) -> list[str] | str | None:
+async def _new_or_here(brain: Brain, nothing_named: bool = False) -> list[str] | str | None:
     """A new file asked for while they said "here": the Google file "here" is (its link, to
     edit instead), a note asking which (two could be meant) or saying which file it is (one
     that isn't a Google file), or None: a new file it is."""
     from pyxi.companion import here as where
+    from pyxi.companion import opendoc
 
     h = where.here(brain)
     if h is None:
@@ -743,6 +748,10 @@ async def _new_or_here(brain: Brain) -> list[str] | str | None:
         return None
     if h.google and (link := await _here_link(h.window[0])):
         return [link]
+    if nothing_named and not h.google and await opendoc.find(brain) is not None:
+        # "Add it on this file" with their file open in an app: no new file was asked for, and
+        # the file on screen is found below, as for any edit that names none.
+        return None
     return (
         f"edit_document: not started. They said 'here': that is {where._short(h.window[1])!r}, "
         "the document open on their screen, not a new file. Put it there: paste_table for a "
@@ -870,7 +879,36 @@ _GAVE_UP = re.compile(
     r"(?:figures|sources?|tables?|search results|what (?:was|I|you) read)\b|\baren'?t in what\b|"
     r"\bno per[- ](?:year|season|game|match)\b|\bnot in the sources?\b|\bcould(?:n'?t| not) find\b"
 )
+# The task drops something: "Leave the Year Founded and Website columns out entirely".
+_LEAVES_OUT = re.compile(
+    r"(?i)\b(?:leave|leaving|left)\s+(?:out\s+)?(?P<a>[^.\n;]{3,90}?)\s+(?:columns?|fields?|figures|rows?)\b[^.\n;]{0,12}\bout\b"
+    r"|\b(?:omit|skip|drop|without|do(?:n'?t| not) (?:add|include))\s+(?P<b>[^.\n;]{3,90}?)\s+(?:columns?|fields?)\b"
+)
 _TASK_FIGURE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+
+
+def _dropped_columns(brain: Brain, task: str, tool: str) -> str | None:
+    """A column they asked for by name that the task leaves out: sent back once a turn, to
+    look it up. Live, 24 December: "with city, year founded, number of students and website"
+    came back with no year founded and no website, and nobody was told."""
+    m = _LEAVES_OUT.search(task)
+    if m is None:
+        return None
+    asked = {w for w in re.findall(r"[a-z]{4,}", str(getattr(brain, "_user_text", "") or "").lower())}
+    left = (m.group("a") or m.group("b") or "").strip()
+    if not asked & set(re.findall(r"[a-z]{4,}", left.lower())):
+        return None
+    calls = getattr(brain, "_calls", None)
+    if calls is not None and getattr(brain, "_dropped_sent_back", None) is calls:
+        return None
+    brain._dropped_sent_back = calls
+    return (
+        f"{tool}: not started. They asked for {left} by name, and the task leaves it out. Keep "
+        "every column they asked for. Look the missing ones up now (web_search naming them), and "
+        "put in what you find; a settled fact you are sure of, such as a founding year, a city "
+        "or an official website, needs no page. Only if a value can't be found, leave that one "
+        "cell empty and name it in your one line to them. No new line of your own first."
+    )
 
 
 def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_document") -> str | None:
@@ -912,7 +950,10 @@ def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_d
     hedged = [m.group(0).strip() for m in _HEDGED.finditer(task)]
     hedged += [m.group(0).strip() for m in _HEDGE_WORDS.finditer(task)]
     figures = [
-        f for f in _TASK_FIGURE.findall(task) if len(f.replace(",", "")) > 1 and not re.fullmatch(r"(?:19|20)\d\d", f)
+        # Not years (founded in 1827 is a date, not a count), nor numbers inside an address or "2024/25".
+        f
+        for f in (x.rstrip(",") for x in _TASK_FIGURE.findall(re.sub(r"https?://\S+|\b(?:19|20)\d\d[/-]\d\d\b", " ", task)))
+        if len(f.replace(",", "")) > 1 and not re.fullmatch(r"(?:1\d|20)\d\d", f)
     ]
     unread: list[str] = []
     if read_now and len(figures) >= 8:
@@ -933,7 +974,9 @@ def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_d
         "asked for (a stats site's own table by year, by season, by country...) and send the "
         "task again with the figures as that page gives them; or send it with only the figures "
         "you read, leave the others out (no ~, about or n/a stand-ins), and say plainly in your "
-        "reply which ones are missing and why. Rows are labelled the way the page gives them "
+        "reply which ones are missing and why. Never drop a whole column they asked for without "
+        "a web_search for it first; a settled fact you are sure of (a founding year, a city, an "
+        "official website) stays in as it is. Rows are labelled the way the page gives them "
         "(a season '2011-12' stays a season, never called the year '2012'). Leave totals to "
         "Ledger: it adds them up itself. No new line of your own first."
     )
@@ -1009,7 +1052,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         # "new xlsx: NEXORA": a workbook that doesn't exist yet, built from the brief.
         new = [m.group(2).strip().strip('"')[:80] for f in given if (m := _NEW_FILE.match(str(f)))]
         deck = any(_new_kind(str(f)) == "pptx" for f in given if _NEW_FILE.match(str(f)))
-        files = _paths([f for f in given if not _NEW_FILE.match(str(f))])
+        # "new docx: Garden Party": a document to write from nothing, which is Quill's job. Live,
+        # 24 December: it was looked for as a file, "can't find" it twice over, and what they
+        # got in the end was another file of theirs made into a PDF.
+        letters = [m.group(1).strip().strip('"')[:80] for f in given if (m := _NEW_DOC.match(str(f)))]
+        files = _paths([f for f in given if not _NEW_FILE.match(str(f)) and not _NEW_DOC.match(str(f))])
         raw = args.get("google")
         google = [
             str(g).strip()
@@ -1027,11 +1074,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         # ["new docx: .."] for "insert it over here", with their Google Doc open.
         no_file_of_theirs = len(missing) == len(files) and all(g.lower().startswith("new ") for g in google)
         if not deck and no_file_of_theirs:
-            got = await _new_or_here(brain)
+            got = await _new_or_here(brain, nothing_named=not given and not google)
             if isinstance(got, str):
                 return got
             if got:
-                google, new, files, missing = got, [], [], []
+                google, new, files, missing, letters = got, [], [], [], []
                 args = {**args, "google": got, "files": []}
                 task = (
                     "They asked for this in the document open on their screen (they said 'here'): "
@@ -1042,7 +1089,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         read_now = _read_this_turn(brain, task)
         if not read_now and (note := _no_figures_from_the_web(brain, task)):
             return note
-        if note := _guessed_figures(brain, task, read_now):
+        if note := _dropped_columns(brain, task, "edit_document") or _guessed_figures(brain, task, read_now):
             return note
         task += _their_words(brain, read_now)
         if read_now:
@@ -1052,9 +1099,21 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 f"edit_document: I can't find {', '.join(Path(f).name for f in missing)}. Find the "
                 "exact path with search_files first, or ask them."
             )
-        then, note = handoff(brain, "edit_document", "Ledger", args)
+        then, note = handoff(brain, "edit_document", "Quill" if letters else "Ledger", args)
         if note:
             return note
+        if letters:
+            if files or new or google or len(letters) > 1:
+                return (
+                    "edit_document: a new Word document is written on its own: one 'new docx: "
+                    "<title>' in files, and nothing else in files or google."
+                )
+            title = re.sub(r"(?i)\.docx?$", "", letters[0])
+            job = await brain.jobs.start("quill", f'{task}\nSave it as a Word file named "{title}".', then=then)
+            return (
+                f"Started {job.id}: {job.agent_name} (not Ledger) is writing {title}.docx, and a card "
+                "comes up when it's ready. Say one short line that names the job."
+            )
         # "Add it on this file, not a separate file": the file itself is changed, never a
         # second copy (agents/ledger_inplace.py). Their own words say it, or the task does.
         same = _same_file(brain, task)
@@ -1070,7 +1129,9 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
 
             asked = str(getattr(brain, "_user_text", "") or "") or task
             if then is None and _EDIT_ASKED.search(asked):
-                then = Handoff(agent="Ledger", task=task)
+                # The workbook is minutes old and Pyxi's own: Ledger finishes that one. Live,
+                # 24 December, they were left with sales.xlsx and "sales (edited by Pyxi).xlsx".
+                then = Handoff(agent="Ledger", task=task, params={"in_place": True})
             names = ", ".join(Path(f).name for f in files[:3])
             job = await brain.jobs.start(
                 "pixel", f"csv to excel: {names}", files=files, params={"operation": "csv_to_excel", "options": {}}, then=then
@@ -1312,7 +1373,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 "search_files: in the folders they allowed (their real files), newest first:\n"
                 + "\n".join(f"- {h.line()}" for h in hits)
                 + "\nIf one clearly fits, hand it over now with one short `say`; don't mention "
-                "the search. If several fit, ask which."
+                "the search. If several fit, ask which. To open one on their screen: show_file with its path."
             )
         path = Path(str(args.get("path") or "").strip().strip('"')).expanduser()
         if not path.is_file():

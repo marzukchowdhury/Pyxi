@@ -104,6 +104,8 @@ interface Request {
   always?: string;
   /** A PDF form's questions: answered together on one card (FormAsk). */
   fields?: FormField[];
+  /** "facts": what Pyxi picked up about them, to tick or leave out. */
+  style?: "facts";
 }
 
 interface OverlayState {
@@ -150,7 +152,7 @@ interface OverlayState {
   /** A hands-free session: the microphone stays open between turns, with no key. */
   handsFree: boolean;
   /** The note card on screen; `revealed` holds the point numbers written so far. */
-  notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number } | null;
+  notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number; past?: boolean } | null;
   /** The answer card (a pick, or a teammate's result). Not tied to a window: it stays when the page changes. */
   answerCard: AnswerCard | null;
   /** The places card (where to go and what to get). `said` holds the spoken sentences started so
@@ -446,9 +448,13 @@ brain.on((e: BrainEvent) => {
       earlyNotes = [];
       pendingSays.clear();
       pushLine({ who: "user", text: e.text });
+      // The card on screen now belongs to an earlier question. It stays for this one ("what does
+      // point 2 mean?") and goes when this one is answered.
+      useOverlay.setState((s) => (s.notes ? { notes: { ...s.notes, past: true } } : {}));
       break;
     case "turn_done":
       replyOpen = false;
+      if (useOverlay.getState().notes?.past) useOverlay.setState({ notes: null });
       break;
     case "notice": // a heads-up (a private window, the voice is ready): shown, the reply goes on
       useOverlay.setState({ notice: { text: e.message, at: performance.now() } });
@@ -604,7 +610,7 @@ brain.on((e: BrainEvent) => {
       const cur = useOverlay.getState().notes;
       if (cur && cur.card.id === e.card.id) {
         // The same card, filling in point by point: keep what's already been revealed.
-        if (mine) useOverlay.setState({ notes: { ...cur, card: e.card } });
+        if (mine) useOverlay.setState({ notes: { ...cur, card: e.card, past: false } });
         break;
       }
       const early = earlyNotes.filter((x) => e.card.items.some((i: { n: number }) => i.n === x));

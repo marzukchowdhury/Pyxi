@@ -92,7 +92,8 @@ BUILD_BRIEF = _tool(
                     "description": "A real, ready-made 3D model of exactly this subject (photo-real, "
                     "far better than one built from shapes, and on screen in a second): give its id "
                     "whenever the subject is one of these, or close enough to explain on (any car, "
-                    "of any brand or model, BMW, Ferrari, Supra, a sedan: concept_car): "
+                    "of any brand or model, BMW, Ferrari, Supra, a sedan: concept_car). Leave it out for "
+                    "anything else: a bicycle, a motorbike or a gearbox is not concept_car. "
                     + model_library.menu(),
                 }
             }
@@ -897,9 +898,9 @@ COMPANION_TOOLS += [
     ),
     _tool(
         "show_file",
-        "Open a bill, statement or letter on their screen only when they ask you to EXPLAIN it ('explain "
-        "my phone bill PDF', 'what is this tax letter about'), so you can tag it on the page with "
-        "explain_on_screen. A question about what a file says ('what's the total on invoice 1182?', 'when "
+        "Open a file of theirs on their screen, in its usual app: when they ask to open it ('open the "
+        "water cycle diagram', 'open my resume'), or to EXPLAIN a document or picture ('explain my phone "
+        "bill PDF', 'explain the diagram in my notes folder'), so you can tag it with explain_on_screen. A question about what a file says ('what's the total on invoice 1182?', 'when "
         "is it due?') is read_file, not this. Only inside the folders they allowed; path from search_files.",
         {"path": {"type": "string"}},
         ["path"],
@@ -948,7 +949,7 @@ COMPANION_TOOLS += [
     ),
     _tool(
         "tidy_folder",
-        "Organise a messy folder (their Desktop, Downloads, Documents, Pictures) into tidy subfolders. "
+        "Organise a messy folder (their Desktop, Downloads, Documents, Pictures, or any folder they name) into tidy subfolders. "
         "First call it with just `folder` to see what's there (the list comes back to you); then call it "
         "again with `groups`: 3-8 folders with plain names by what things are (Screenshots, Documents, "
         "Images, Videos, Installers, Archives, Shortcuts, or a project or topic when files clearly belong "
@@ -960,7 +961,8 @@ COMPANION_TOOLS += [
         {
             "folder": {
                 "type": "string",
-                "description": "desktop, downloads, documents or pictures (default desktop).",
+                "description": "desktop, downloads, documents or pictures (default desktop), or the "
+                "folder they named, as they said it or as a full path ('Invoices on my desktop').",
             },
             "groups": {
                 "type": "array",
@@ -1451,6 +1453,11 @@ from pyxi.companion.specialists import SPECS as SPECIALIST_TOOLS  # noqa: E402
 
 COMPANION_TOOLS += SPECIALIST_TOOLS
 INFO_TOOLS |= SPECIALIST_INFO
+
+# Any picture they ask for, drawn in Paint (companion/artist.py).
+from pyxi.companion.artist import SPEC as DRAW_PICTURE  # noqa: E402
+
+COMPANION_TOOLS.append(DRAW_PICTURE)
 
 # Listening to what the PC plays: live meeting notes (no bot) and live captions with
 # translation (companion/listening.py). Both start only when they ask, in that moment.

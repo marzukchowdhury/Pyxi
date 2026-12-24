@@ -222,7 +222,7 @@ export interface OfferWords {
 }
 
 export const OFFER_WORDS: Record<OfferKind, OfferWords> = {
-  models_3d: { tab: "3D models", title: "Yours to keep.", yes: "Build the next one", no: "One is enough" },
+  models_3d: { tab: "3D models", title: "Yours to keep.", yes: "Build the next one", no: "That's enough" },
   routines: { tab: "Routines", title: "Three runs, done.", yes: "Keep it running", no: "Let it rest" },
   integrations: { tab: "Integrations", title: "48 hours, up.", yes: "Keep it connected", no: "Not now" },
   trial: { tab: "Your trial", title: "Your week with Pyxi.", yes: "Choose a plan", no: "Not now" },

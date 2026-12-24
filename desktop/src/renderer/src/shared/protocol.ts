@@ -128,7 +128,8 @@ export interface PlacesCard {
 
 export type Shape =
   | "box" | "sphere" | "cylinder" | "cone" | "torus" | "capsule" | "card" | "chip" | "screen"
-  | "server" | "user" | "database" | "cloud";
+  | "server" | "user" | "database" | "cloud"
+  | "laptop" | "phone" | "key" | "lock" | "shield" | "globe" | "document" | "eye" | "gear" | "bulb" | "coin" | "house";
 
 export interface SceneNode {
   id: string;
@@ -152,6 +153,10 @@ export interface SceneEdge {
   label?: string | null;
   kind: "flow" | "arrow" | "link" | "dashed";
   bidirectional: boolean;
+  /** What the messenger holds, and the words that travel with it. Sealed: noise on the way. */
+  carries?: "document" | "key" | "lock" | null;
+  says?: string | null;
+  sealed?: boolean;
   color?: string | null;
 }
 
@@ -525,6 +530,8 @@ export interface AccountState {
   signed_in: boolean;
   /** They signed out (or the sign-in ran out): the sign-in step comes up by itself. */
   ask_sign_in: boolean;
+  /** Had an account on this PC and is signed out of it now. */
+  left?: boolean;
   email: string;
   plan: AccountPlan | null;
   status: AccountStatus | null;
@@ -645,7 +652,7 @@ export type OnboardingEvent =
   /** One of the tour's lines in Pyxi's voice (`audio` null: quiet was asked for, or no voice yet). */
   | { type: "onboarding"; event: "voice"; line: string; text: string; audio: string | null }
   /** Their words in the "say hello" step ("" when they could not be made out). */
-  | { type: "onboarding"; event: "heard"; text: string }
+  | { type: "onboarding"; event: "heard"; text: string; typed?: boolean }
   /** What was kept. `underage`: nothing was, and the tour is over. */
   | { type: "onboarding"; event: "saved"; ok: boolean; underage: boolean; errors: Record<string, string>; saved: string[] }
   | { type: "onboarding"; event: "ended"; how: OnboardingEnding };
@@ -789,7 +796,7 @@ export type BrainEvent =
   | { type: "job_frame"; job_id: string; image: string }
   | { type: "handoff"; source: string; target: string; task: string }
   | { type: "confirm"; request_id: string; job_id: string; agent: string; action: string; reason: string; always?: string }
-  | { type: "ask"; request_id: string; job_id: string; agent: string; question: string; handover?: boolean; secret?: boolean; fields?: FormField[] }
+  | { type: "ask"; request_id: string; job_id: string; agent: string; question: string; handover?: boolean; secret?: boolean; fields?: FormField[]; style?: "facts" }
   | { type: "request_closed"; request_id: string }
   // "Is this the address you meant?" (src/pyxi/companion/addresscheck.py): answered with
   // { addresses: string[] } in the same order, or false for "Never mind".
@@ -883,6 +890,7 @@ export type ClientMessage =
   // The meeting sign's Stop and the caption bar's own buttons (their own press, never Pyxi's).
   | { type: "listen"; what: "meeting" | "captions"; action: "start" | "stop" | "toggle" | "set" | "size" | "move"; translate?: string; both?: boolean; delta?: number }
   | { type: "memories_get" }
+  | { type: "get_to_know" }
   | { type: "memory_forget"; store: string; scope: string; key: string }
   | { type: "memories_wipe" }
   | { type: "audit_undo"; id: string }

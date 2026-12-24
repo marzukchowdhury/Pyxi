@@ -182,6 +182,7 @@ def test_the_button_downloads_the_pack_with_progress(settings, tmp_path, monkeyp
         return []
 
     monkeypatch.setattr(voice_tts, "download_kokoro", fake)
+    monkeypatch.setattr(voice_tts, "load_speech_libraries", lambda: None)
     app, brain = _app(settings, tmp_path)
     brain.tts.failed = "the voice was missing a moment ago"
     with TestClient(app) as client, client.websocket_connect(f"/ws?key={KEY}") as ws:
@@ -195,6 +196,28 @@ def test_the_button_downloads_the_pack_with_progress(settings, tmp_path, monkeyp
     assert {10, 55} <= {e["percent"] for e in pack} and pack[-1]["percent"] == 100
     assert seen[-1]["voice"]["available"]["kokoro"] is True
     assert calls == [False] and brain.tts.failed is None  # Pyxi's own voice talks again
+
+
+def test_the_voice_is_not_ready_without_the_libraries_that_speak_it(
+    settings, tmp_path, monkeypatch
+):
+    """A fresh install said "Pyxi's voice is ready" with half of it missing (24 December)."""
+
+    async def fake(models, *, force=False, progress=None, client=None):
+        return []
+
+    def missing():
+        raise RuntimeError("the speech libraries could not be fetched")
+
+    monkeypatch.setattr(voice_tts, "download_kokoro", fake)
+    monkeypatch.setattr(voice_tts, "load_speech_libraries", missing)
+    app, _ = _app(settings, tmp_path)
+    with TestClient(app) as client, client.websocket_connect(f"/ws?key={KEY}") as ws:
+        json.loads(ws.receive_text())
+        ws.send_text(json.dumps({"type": "voice_pack"}))
+        seen = _until(ws, lambda e: e["type"] == "voice_pack" and e["state"] == "failed")
+    assert seen[-1]["message"] == plainwords.VOICE_PACK_FAILED
+    assert not any("is ready" in json.dumps(e) for e in seen)
 
 
 def test_a_failed_download_says_one_plain_line(settings, tmp_path, monkeypatch):

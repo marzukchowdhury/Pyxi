@@ -323,3 +323,27 @@ def test_a_pasted_table_of_given_up_figures_goes_back_too():
     assert note and note.startswith("paste_table: not") and "'Assists' has no figures" in note
     assert filework.guessed_table(SimpleNamespace(_calls=[]), [["Name", "Score"], ["Ana", "12"]]) is None
     assert filework.guessed_table(SimpleNamespace(_calls=[]), "not a table") is None
+
+
+# ------------------------------------------------------------------ columns they asked for
+
+ASKED = "Build an Excel sheet of the 5 biggest Canadian universities with city, year founded, number of students and website"
+
+
+def test_a_column_they_asked_for_is_not_dropped():
+    """Live, 24 December: the sheet came without the year founded and the website."""
+    brain: Any = SimpleNamespace(_calls=[], _user_text=ASKED)
+    task = "Columns: Rank, University. Leave the Year Founded and Website columns out entirely, because they were not in the source."
+    note = filework._dropped_columns(brain, task, "edit_document")
+    assert note and "Year Founded and Website" in note and "web_search" in note
+    assert filework._dropped_columns(brain, task, "edit_document") is None  # once a turn
+    for fine in ("Leave the Notes column out.", "Bold the header row.", "Do not add a total row."):
+        assert filework._dropped_columns(SimpleNamespace(_calls=[], _user_text=ASKED), fine, "edit_document") is None
+
+
+def test_years_and_addresses_are_not_guessed_figures():
+    rows = [("Toronto", 1827, "102,431"), ("Montreal", 1878, "69,176"), ("Ottawa", 1848, "49,000"),
+            ("Queen's", 1841, "28,142"), ("McGill", 1821, "39,513"), ("Laval", 1852, "43,000")]
+    task = "Add a table for Fall 2024/25: " + "; ".join(f"{n}, founded {y}, {s} students, https://example.com/{y}77" for n, y, s in rows)
+    read = " ".join(f"{n} {s}" for n, _, s in rows)
+    assert filework._guessed_figures(SimpleNamespace(_calls=[], _user_text=ASKED), task, read) is None

@@ -61,6 +61,8 @@ MAX_CENTER = 20
 MAX_LOOP_ITEMS = 8  # a ninth station leaves no room for the arcs between them
 MAX_BARS = 12  # a year of months
 MAX_BAR_LABEL = 14  # under a bar: "Jan", "Ontario", "Office chair"
+FEW_BARS = 6  # up to this many stand far enough apart for a longer name, on two lines
+MAX_FEW_BAR_LABEL = 20  # "Hotel (3 nights)": live, refused at 16 and drawn worse instead
 MAX_BAR_VALUE = 10  # over a bar: "$42,764"
 FLOW_LEVELS = 5
 FLOW_ABREAST = 3
@@ -233,7 +235,8 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
         )
     # A column of a comparison is nearly half the board wide: its lines may be short phrases.
     in_columns = kind == "comparison" and not isinstance(args.get("axes"), dict)
-    most = MAX_COLUMN_LABEL if in_columns else MAX_BAR_LABEL if kind == "bars" else MAX_LABEL
+    under_bar = MAX_FEW_BAR_LABEL if len(items) <= FEW_BARS else MAX_BAR_LABEL
+    most = MAX_COLUMN_LABEL if in_columns else under_bar if kind == "bars" else MAX_LABEL
     long = [
         it.label
         for it in items
@@ -487,7 +490,7 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
                     "value": {
                         "type": "number",
                         "description": "bars: the figure itself (0 or more), which sets the "
-                        "bar's height. Labels are short: 'Jan', 'Ontario' (at most 14 characters).",
+                        "bar's height. Labels are short: 'Jan', 'Ontario' (at most 14 characters; 20 with six bars or fewer).",
                     },
                     "x": {
                         "type": "number",

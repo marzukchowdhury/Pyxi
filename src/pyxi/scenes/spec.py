@@ -38,6 +38,18 @@ Shape = Literal[
     "user",
     "database",
     "cloud",
+    "laptop",
+    "phone",
+    "key",
+    "lock",
+    "shield",
+    "globe",
+    "document",
+    "eye",
+    "gear",
+    "bulb",
+    "coin",
+    "house",
 ]
 Layout = Literal["flow", "tree", "orbit", "stack", "grid", "timeline", "exploded", "free"]
 EdgeKind = Literal["flow", "arrow", "link", "dashed"]
@@ -54,7 +66,8 @@ class SceneNode(BaseModel):
     detail: str | None = Field(None, description="One short line shown under the label.")
     shape: Shape = Field(
         "box",
-        description="'card' = flat panel with text; 'chip' = small pill; themed icons: server, user, database, cloud.",
+        description="'card' = flat panel with text; 'chip' = small pill; themed icons: server, user, database, cloud. Prefer a real thing when one fits: laptop, phone, "
+        "key, lock, shield, globe, document, eye (someone watching), gear, bulb, coin, house.",
     )
     color: str | None = Field(
         None, description="Hex like '#8b5cf6'. Omit to use the theme palette."
@@ -101,8 +114,28 @@ class SceneEdge(BaseModel):
     )
     bidirectional: bool = False
     color: str | None = None
+    carries: Literal["document", "key", "lock"] | None = Field(
+        None, description="What the messenger holds as it travels this edge."
+    )
+    says: str | None = Field(
+        None,
+        description="A few words that travel with it, e.g. 'one coffee, please' (max ~28 chars).",
+    )
+    sealed: bool = Field(
+        False, description="True when the words can't be read on the way (encrypted)."
+    )
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("carries", mode="before")
+    @classmethod
+    def _carries(cls, v: Any) -> Any:
+        return v if v in ("document", "key", "lock") else None  # a scene never fails over a prop
+
+    @field_validator("says")
+    @classmethod
+    def _says(cls, v: str | None) -> str | None:
+        return (" ".join(v.split())[:36] or None) if v else None
 
     @property
     def key(self) -> str:
@@ -116,7 +149,7 @@ class SceneStep(BaseModel):
     reveal: list[str] | None = Field(
         None, description="Node ids that appear at this step (progressive disclosure)."
     )
-    edges: list[str] | None = Field(None, description="Edge keys 'a->b' to animate in this step.")
+    edges: list[str] | None = Field(None, description="Edge keys 'a->b' to animate in this step, in order ('a->b#2' = the second a->b edge).")
     camera: Camera = "focus"
 
 
@@ -179,7 +212,7 @@ class SceneSpec(BaseModel):
         for s in self.steps[:MAX_STEPS]:
             s.focus = [f for f in s.focus if f in ids]
             s.reveal = [r for r in s.reveal if r in ids] if s.reveal else None
-            s.edges = [k for k in s.edges if k in keys] if s.edges else None
+            s.edges = [k for k in s.edges if k.split("#")[0] in keys] if s.edges else None
             steps.append(s)
         if not steps:
             steps = [

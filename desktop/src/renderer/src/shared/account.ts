@@ -164,6 +164,7 @@ export function trialLine(a: Pick<AccountState, "status" | "days_left"> & { tria
   if (a.status !== "trial") return "";
   const days = trialDaysLeft(a, now);
   if (days === null) return "7-day trial";
+  if (days > 7) return `Trial, ${days} days left`; // made longer for them: not "7-day trial, 342 days left"
   return days <= 1 ? "7-day trial, ends today" : `7-day trial, ${days} days left`;
 }
 

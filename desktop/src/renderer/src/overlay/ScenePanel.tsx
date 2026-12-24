@@ -1,7 +1,7 @@
 /**
- * The explanation surface. Not a floating card: a glass plate whose top edge dissolves into
- * the desktop, with the 3D content rising *above* the plate's boundary, and a thread of light
- * tying it back to the element it explains. On open it grows out of that element. In
+ * The explanation surface. A small dark stage with the lights off: only the things
+ * the step is about are lit, and Pyxi's firefly carries what passes between them. A thread of light
+ * ties it back to the element it explains. On open it grows out of that element. In
  * hologram mode the real UI stays visible through a soft vignette, and exploded views start
  * flat on the actual pixels before lifting off.
  *
@@ -18,7 +18,7 @@ import { Interactive } from "./Interactive";
 import { useLinger } from "./linger";
 import { display, useOverlay, voice } from "./store";
 
-const PLATE = { w: 760, h: 560, rise: 70, text: 178 }; // canvas rises above the plate; text lives in the bottom band
+const PLATE = { w: 760, h: 600, text: 178 }; // the drawing on top, the words in the bottom band
 
 export function ScenePanel() {
   const scene = useOverlay((s) => s.scene);
@@ -86,11 +86,11 @@ export function ScenePanel() {
   // stretch of screen the brain found, else bottom right.
   const place = scene.place ? rectToLocal(scene.place) : null;
   let left = place ? Math.round(place.x) : innerWidth - PLATE.w - 40;
-  let top = place ? Math.round(Math.min(place.y + PLATE.rise, innerHeight - PLATE.h - 16)) : innerHeight - PLATE.h - 48;
+  let top = place ? Math.round(Math.max(16, Math.min(place.y, innerHeight - PLATE.h - 16))) : Math.max(16, innerHeight - PLATE.h - 48);
   if (anchor) {
     const right = anchor.x + anchor.w + 36;
     left = right + PLATE.w < innerWidth - 16 ? right : Math.max(16, anchor.x - PLATE.w - 36);
-    top = Math.min(Math.max(PLATE.rise + 16, anchor.y - 30), innerHeight - PLATE.h - 16);
+    top = Math.max(16, Math.min(anchor.y - 30, innerHeight - PLATE.h - 16));
   }
   const origin = anchor ? `${anchor.x + anchor.w / 2 - left}px ${anchor.y + anchor.h / 2 - top}px` : "85% 100%";
 
@@ -136,7 +136,7 @@ export function ScenePanel() {
 
   if (hologram) {
     return (
-      <Interactive className={`holo ${flatStart ? "flat" : ""}`} always onEnter={linger.onEnter} onLeave={linger.onLeave}>
+      <Interactive className={`holo ${flatStart ? "flat" : ""} ${spec.layout === "exploded" ? "" : "dark"}`} always onEnter={linger.onEnter} onLeave={linger.onLeave}>
         <div className="holo-canvas">
           <SceneView scene={spec} step={step} hologram viewport={screenViewport} cropsBase={backendUrl} onHover={setHover} playing={playing} />
         </div>
@@ -149,14 +149,13 @@ export function ScenePanel() {
   }
 
   const style = { left, top, width: PLATE.w, height: PLATE.h, transformOrigin: origin } as CSSProperties;
-  const canvasH = PLATE.h - PLATE.text + PLATE.rise;
+  const canvasH = PLATE.h - PLATE.text;
   return (
     <>
       {anchor && <AnchorTether anchor={anchor} plate={{ left, top, w: PLATE.w, h: PLATE.h }} />}
       <Interactive className="explain" style={style} onEnter={linger.onEnter} onLeave={linger.onLeave}>
         <div className="plate" />
-        <div className="horizon" style={{ top: PLATE.h - PLATE.text - 34 }} />
-        <div className="explain-canvas" style={{ top: -PLATE.rise, height: canvasH }}>
+        <div className="explain-canvas" style={{ top: 0, height: canvasH }}>
           <SceneView scene={spec} step={step} hologram={false} playing={playing} viewport={{ ...screenViewport, width: PLATE.w, height: canvasH }}
             cropsBase={backendUrl} onHover={setHover} />
         </div>
