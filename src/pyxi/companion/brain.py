@@ -79,6 +79,7 @@ from pyxi.companion import (
     prompts,
     sheetsource,  # a sheet question's rows, wherever the sheet is open
     shell,  # one command in PowerShell, cmd or Python, after a card
+    shopper,  # something to buy, researched in the background
     specialists,
     stale,  # an answer about the request before, not the one just asked
     tabroute,  # mail in their own Gmail tab, when the connection can't reach it
@@ -5811,11 +5812,11 @@ class Brain:
                     and (url := answers.shop_url_for(self, args))
                 ):
                     # The pick's price was not seen where they shop: their shop's own search
-                    # for it is opened here, not left to the model (live, it was asked to go
-                    # and said the pick again half the time).
-                    calls.append(
-                        ToolCall(id="shop", name="quick_action", arguments={"action": "open_url", "value": url})
-                    )
+                    # for it is read here, not left to the model (live, it was asked to go
+                    # and said the pick again half the time), and not opened: they stay on
+                    # the page they were on.
+                    self._shop_search = url  # built here, at their own shop: not asked about (tabwork.before_fetch)
+                    calls.append(ToolCall(id="shop", name="read_page", arguments={"url": url}))
                 if isinstance(note, Looked):
                     entry["outcome"] = "looked"  # nothing done yet, and nothing refused
                 elif isinstance(note, Worked):
@@ -6099,6 +6100,8 @@ class Brain:
                     # The tool said no, its line was held back, and the model said nothing
                     # after: never "On it." for a job that did not start.
                     self._speak("I couldn't do that just now.")
+                elif any(c.get("tool") in shopper.TOOLS for c in self._calls):
+                    self._speak("I'm looking around. I'll show you the best ones here.")
                 elif any(c.get("tool") in _BACKGROUND_TOOLS for c in self._calls):
                     self._speak("On it.")  # started, not finished: "Done." then a failure misleads
                 elif any(
@@ -7168,6 +7171,8 @@ class Brain:
             return await tabwork.handle(self, name, args)
         if name in pricecheck.TOOLS:  # cheaper elsewhere: companion/pricecheck.py
             return await pricecheck.handle(self, name, args)
+        if name in shopper.TOOLS:  # something to buy, found in the background: companion/shopper.py
+            return await shopper.handle(self, name, args)
         if name in answers.TOOLS:  # the answer, on a card: companion/answers.py
             return await answers.handle(self, name, args)
         if name in places.TOOLS:  # where to go and what to get there: companion/places.py
@@ -8766,6 +8771,7 @@ CAN_REFUSE = {
     "paste_table",
     "quick_action",
     "draw_picture",
+    "find_products",
     # "Opening a blank sheet on the left" waits for the windows too: a pane that would not
     # open is said as that, not as done and then taken back.
     "arrange_windows",

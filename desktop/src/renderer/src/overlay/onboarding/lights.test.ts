@@ -9,7 +9,7 @@ function done(step: (typeof STEPS)[number]): Tour {
   const walk: TourEvent[] = [
     { type: "next" }, { type: "name", name: "Sam" }, wait(T.written), { type: "heard", text: "hello" }, wait(T.talkAnswered),
     { type: "asked" }, { type: "answered" }, wait(T.screenAnswered), { type: "submit" }, { type: "saved" }, wait(T.thanks),
-    { type: "connect" }, { type: "connected" }, wait(T.connected), { type: "demo", demo: "build" }, wait(T.demo), { type: "next" },
+    { type: "connect" }, { type: "connected" }, wait(T.connected), { type: "add_browser" }, { type: "paired" }, wait(T.paired), { type: "demo", demo: "build" }, wait(T.demo), { type: "next" },
   ];
   let t = begin();
   for (const e of walk) {
@@ -21,29 +21,29 @@ function done(step: (typeof STEPS)[number]): Tour {
 const VIEW = { w: 1366, h: 768 };
 const SEEN: Seen = {
   view: VIEW, fly: [118, 300], cursor: [700, 400], notch: [683, 16], jar: { x: 800, y: 300, w: 100, h: 136 }, jarLights: 0, name: { x: 300, y: 280, w: 760, h: 160 }, card: { x: 164, y: 330, w: 430, h: 300 },
-  lamps: { code: [600, 60], arrival: [636, 70], talk: [672, 64], screen: [708, 74], about: [744, 64], google: [780, 70], demos: [816, 60] },
+  lamps: { code: [600, 60], arrival: [636, 70], talk: [672, 64], screen: [708, 74], about: [744, 64], google: [780, 70], browser: [816, 74], demos: [852, 60] },
 };
 const ids = (t: Tour, s: Seen = SEEN) => lightsFor(t, s).map((l) => l.id);
 
 describe("the lamps", () => {
   it("hangs one for each step, and none for the landing", () => {
-    expect(lampRow(begin()).map((l) => l.step)).toEqual(["arrival", "talk", "screen", "about", "google", "demos"]);
-    expect(lampRow(begin({ code: true })).map((l) => l.step)).toEqual(["code", "arrival", "talk", "screen", "about", "google", "demos"]);
-    expect(lampRow(begin()).map((l) => l.state)).toEqual(["now", "ahead", "ahead", "ahead", "ahead", "ahead"]);
+    expect(lampRow(begin()).map((l) => l.step)).toEqual(["arrival", "talk", "screen", "about", "google", "browser", "demos"]);
+    expect(lampRow(begin({ code: true })).map((l) => l.step)).toEqual(["code", "arrival", "talk", "screen", "about", "google", "browser", "demos"]);
+    expect(lampRow(begin()).map((l) => l.state)).toEqual(["now", "ahead", "ahead", "ahead", "ahead", "ahead", "ahead"]);
   });
 
   it("lights a lamp for each step that was done", () => {
     const t = done("landing");
     expect(t.step).toBe("landing");
-    expect(lampRow(t).map((l) => l.state)).toEqual(["lit", "lit", "lit", "lit", "lit", "lit"]);
-    expect(lampWords(lampRow(t))).toBe("6 steps. 6 lamps lit.");
+    expect(lampRow(t).map((l) => l.state)).toEqual(["lit", "lit", "lit", "lit", "lit", "lit", "lit"]);
+    expect(lampWords(lampRow(t))).toBe("7 steps. 7 lamps lit.");
   });
 
   it("leaves a lamp unlit for each step that was passed by", () => {
     let t = begin();
-    for (let i = 0; i < 6; i++) t = reduce(t, { type: "skip_step" });
+    for (let i = 0; i < 7; i++) t = reduce(t, { type: "skip_step" });
     expect(t.step).toBe("landing");
-    expect(lampRow(t).map((l) => l.state)).toEqual(["passed", "passed", "passed", "passed", "passed", "passed"]);
+    expect(lampRow(t).map((l) => l.state)).toEqual(["passed", "passed", "passed", "passed", "passed", "passed", "passed"]);
     expect(t.lit).toEqual([]);
   });
 
@@ -57,7 +57,9 @@ describe("the lamps", () => {
     t = run(t, { type: "next" });
     expect([t.step, t.phase]).toEqual(["google", "later"]);
     t = run(t, wait(T.later));
-    expect([t.step, t.passed]).toEqual(["demos", ["arrival", "screen", "about", "google"]]);
+    expect([t.step, t.passed]).toEqual(["browser", ["arrival", "screen", "about", "google"]]);
+    t = run(t, { type: "next" }); // maybe later
+    expect([t.step, t.passed]).toEqual(["demos", ["arrival", "screen", "about", "google", "browser"]]);
     // Carrying on without playing one: passed. Playing one: lit.
     expect(run(t, { type: "next" }).passed).toContain("demos");
     expect(run(t, { type: "demo", demo: "explain" }, { type: "next" }, { type: "next" }).lit).toEqual(["talk", "demos"]);
@@ -65,7 +67,7 @@ describe("the lamps", () => {
 
   it("lights Google's lamp for someone already connected", () => {
     const t = run(done("google"), { type: "next", done: true });
-    expect([t.step, t.lit.includes("google")]).toEqual(["demos", true]);
+    expect([t.step, t.lit.includes("google")]).toEqual(["browser", true]);
   });
 
   it("lights the first lamp for a code or a sign-in that worked, not for going without", () => {
@@ -84,8 +86,8 @@ describe("the lamps", () => {
   });
 
   it("says where the tour is, for a screen reader", () => {
-    expect(lampWords(lampRow(done("screen")))).toBe("Step 3 of 6: Your screen. 2 lamps lit.");
-    expect(lampWords(lampRow(run(begin(), { type: "next" }, { type: "name", name: "Sam" })))).toBe("Step 2 of 6: Your voice. 1 lamp lit.");
+    expect(lampWords(lampRow(done("screen")))).toBe("Step 3 of 7: Your screen. 2 lamps lit.");
+    expect(lampWords(lampRow(run(begin(), { type: "next" }, { type: "name", name: "Sam" })))).toBe("Step 2 of 7: Your voice. 1 lamp lit.");
   });
 });
 
@@ -93,7 +95,7 @@ describe("the dim", () => {
   it("is dark from the first moment, and every lit lamp brings the room up a little", () => {
     expect(dimFor(begin())).toEqual({ level: DARK, backing: false });
     expect(dimFor(done("about")).level).toBeCloseTo(DARK - 3 * PER_LAMP);
-    expect(dimFor(done("demos")).level).toBeCloseTo(DARK - 5 * PER_LAMP);
+    expect(dimFor(done("demos")).level).toBeCloseTo(DARK - 6 * PER_LAMP);
     // However many lamps, the big words still read on the dark alone.
     for (const step of STEPS) if (step !== "landing" && step !== "screen") expect(dimFor(done(step)).backing, step).toBe(false);
   });

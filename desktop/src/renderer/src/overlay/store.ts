@@ -4,7 +4,7 @@ import { type PlanStep, planSteps } from "./jobPlan";
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
 import { bridge, currentDisplay, onThisDisplay, toLocal } from "../shared/bridge";
-import type { Annotation, AnswerCard, BrainEvent, BrainState, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
+import type { Annotation, AnswerCard, BrainEvent, BrainState, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
 import { detailOf, isWorked } from "./resultText";
 import { startChime } from "../shared/chime";
 import { brain } from "../shared/socket";
@@ -57,6 +57,7 @@ function answerClosed(card: AnswerCard | null): void {
 }
 // The same for the places card: its pictures can arrive after it, as the card sent again.
 const closedPlaces = new Set<string>();
+const closedProducts = new Set<string>();
 
 /** A spoken sentence has started: the places it belongs to light up (PlacesCard.tsx). */
 function saidSentence(index: number): void {
@@ -158,6 +159,8 @@ interface OverlayState {
   /** The places card (where to go and what to get). `said` holds the spoken sentences started so
    * far, which light its places; `tied` is false once the page it pointed at has gone. */
   places: { card: PlacesCard; said: number[]; tied: boolean; at: number } | null;
+  /** Things to buy that Pyxi found in the background, on small picture cards at the side. */
+  products: ProductsCard | null;
   /** A worked answer (a sheet's breakdown, a split bill): shown whole on the result sheet
    * instead of as a one-line notice in the notch. */
   worked: OverlayState["toasts"][number] | null;
@@ -185,6 +188,7 @@ interface OverlayState {
   closeNotes(): void;
   closeAnswer(): void;
   closePlaces(): void;
+  closeProducts(): void;
   closeWorked(): void;
   setStep(step: number): void;
   setPlaying(p: boolean): void;
@@ -233,6 +237,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   notes: null,
   answerCard: null,
   places: null,
+  products: null,
   worked: null,
   guide: null,
   pairCode: null,
@@ -250,6 +255,11 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   closeAnswer: () => {
     answerClosed(get().answerCard);
     set({ answerCard: null });
+  },
+  closeProducts: () => {
+    const p = get().products;
+    if (p) closedProducts.add(p.id);
+    set({ products: null });
   },
   closePlaces: () => {
     const p = get().places;
@@ -302,6 +312,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     answerClosed(get().answerCard);
     const p = get().places;
     if (p) closedPlaces.add(p.card.id);
+    get().closeProducts();
     set({ annotations: [], scene: null, palace: null, object: null, sketch: null, notes: null, answerCard: null, places: null, worked: null, guide: null, walkthrough: null, caption: null, flyTo: null, pins: [] });
   },
 }));
@@ -628,6 +639,10 @@ brain.on((e: BrainEvent) => {
       if (useOverlay.getState().answerCard?.id === e.id) useOverlay.setState({ answerCard: null });
       break;
     }
+    case "products":
+      // On the main screen, whatever they are doing there; it stays through "clear" of marks.
+      if (isPrimary && !closedProducts.has(e.card.id)) useOverlay.setState({ products: e.card });
+      break;
     case "places": {
       // On the main screen, like the answer card: it is a card to act on, and it survives
       // "clear". The same card sent again (a picture arrived) keeps what has been said.

@@ -310,6 +310,17 @@ def keep(memory: Any, found: list[Fact], ticked: list[str]) -> list[Fact]:
     return kept
 
 
+async def look(brain: Any) -> list[Fact]:
+    """What there is to pick up: what the PC says about them, and the guesses from the names of
+    their recent files. Only ever called after they said yes."""
+    home = Path.home()
+    facts, names = await asyncio.gather(
+        asyncio.to_thread(on_this_pc),
+        asyncio.to_thread(recent_names, [home / "Desktop", home / "Documents", home / "Downloads"]),
+    )
+    return [*await guesses(brain, names), *facts]
+
+
 async def get_to_know(brain: Any, *, first: bool = False) -> str:
     """The whole of it: ask, look, show, keep. Returns the line to say, '' for silence.
     ``first``: offered by itself after the tour, which happens once."""
@@ -325,12 +336,7 @@ async def get_to_know(brain: Any, *, first: bool = False) -> str:
         if not ok:
             return "" if first else "Okay, I won't look."
         await brain.hub.emit("notice", message="Having a look around. This takes a few seconds.")
-        home = Path.home()
-        facts, names = await asyncio.gather(
-            asyncio.to_thread(on_this_pc),
-            asyncio.to_thread(recent_names, [home / "Desktop", home / "Documents", home / "Downloads"]),
-        )
-        found = [*await guesses(brain, names), *facts]
+        found = await look(brain)
         if not found:
             return "I had a look, and there isn't much to go on yet. Just tell me things as we go, and I'll remember."
         texts = [f.text for f in found]

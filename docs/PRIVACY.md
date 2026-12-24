@@ -1,6 +1,6 @@
 # Pyxi privacy policy
 
-*Last updated 22 December 2026. It describes how the software works today.*
+*Last updated 24 December 2026. It describes how the software works today.*
 
 Pyxi is a desktop assistant that can see your screen, read the files you point it at and work in the accounts you connect, so privacy is the core of the product, not a footnote. This page says plainly what Pyxi looks at, what leaves your computer, what is kept, and how to delete it.
 
@@ -26,6 +26,10 @@ Pyxi is a desktop assistant that can see your screen, read the files you point i
 **The Memory Palace (off by default).** If you turn it on, Pyxi keeps a running record of window titles, what you clicked or focused, and where controls were, so you can ask "how did I get here?", go back in time, or have Trace find "where did I see that?". It records no keystrokes. Small screenshots are kept only if you also turn on "keep small screenshots". This history stays on your computer and is deleted after 72 hours.
 
 **Ditto (only while you show it a task).** When you ask Ditto to watch you do something once, it records the windows you switch to, the buttons and fields that take focus, what ended up in each field when you left it (never a password field), a small screenshot at each window change, and the list of files in the folder you name. The recording stays on your computer, in Pyxi's data folder, until you delete it.
+
+**When you ask it to find something to buy**, Pyxi searches the web, a shop in your country and review sites in the background for the thing you named. Those sites see the search and your internet address, as they would from a browser, but not your name, your account or your screen. Nothing is opened, signed in to or bought.
+
+**The first tour.** If you signed in with Google, your first name and email address from that sign-in are kept on your computer to fill in the tour's form for you, and are removed when you sign out. If you press "Have a look", Pyxi reads the names of the apps you use most, your Windows languages and the names of recent files, leaves out names that look private, and sends those names to the AI model once to guess what you do. It opens no file. You see what it found first, and only what you leave ticked is remembered. If you connect Google Calendar there, it shows what is left of today.
 
 **Price checks while you shop (off by default).** With "Check prices while I shop" on, Pyxi reads a store's product page when one comes up in your browser, to look for the same item elsewhere.
 

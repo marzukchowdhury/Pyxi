@@ -270,6 +270,21 @@ def _clean(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def who_from(id_token: str) -> dict[str, str]:
+    """Their first name and email as Google's sign-in gave them, so the tour doesn't ask for
+    what it was just told. Read from the token the server has already accepted, kept on this PC."""
+    import base64
+
+    try:
+        body = id_token.split(".")[1]
+        told = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        name = " ".join(str(told.get("given_name") or "").split())[:40]
+        email = str(told.get("email") or "").strip()[:200]
+    except (ValueError, IndexError, AttributeError):
+        return {}
+    return {k: v for k, v in (("first_name", name), ("email", email)) if v}
+
+
 def trial_line(info: dict[str, Any] | None) -> str:
     """'7-day trial, 2 days left' (the tour says it once; Settings always shows it)."""
     if not info or info.get("status") != "trial":
@@ -409,6 +424,13 @@ class Account:
         flags = {**self._flags(), **changes}
         self.data_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / FILE).write_bytes(json.dumps(flags, indent=2).encode("utf-8"))
+
+    def who(self) -> dict[str, str]:
+        """The first name and email of the account signed in here ({} when nobody is)."""
+        raw = self._flags().get("who")
+        if not self.signed_in or not isinstance(raw, dict):
+            return {}
+        return {k: str(raw[k]) for k in ("first_name", "email") if raw.get(k)}
 
     def picked(self) -> dict[str, Any] | None:
         """The plan they pressed on the website's pricing page, while it still matters: until
@@ -771,6 +793,7 @@ class Account:
                 self.data_dir / cloud.FILE, {"url": url, "token": token, "account": True}
             )
             got["account"] = _clean(body.get("account"))
+            got["who"] = who_from(id_token)
 
         return deliver
 
@@ -833,7 +856,7 @@ class Account:
             self._cancel = None
             self.busy = ""
         self.info, self.gate = got.get("account"), None
-        self._flag(signed_out=False)
+        self._flag(signed_out=False, who=got.get("who") or {})
         if got.get("pick"):
             self._flag(pick=got["pick"])
         await self._emit(what="sign_in", ok=True, message=welcome(self.info, self.picked()))
@@ -862,7 +885,7 @@ class Account:
                 pass  # offline: forgotten here all the same
             cloud.leave(self.data_dir)
             self.info, self.gate = None, None
-            self._flag(signed_out=True)
+            self._flag(signed_out=True, who={})
         finally:
             self.busy = ""
         await self._emit(what="sign_out", ok=True, message="You're signed out. Pyxi is restarting.")

@@ -139,6 +139,52 @@ def front(key: str = "", open_windows: Any = None) -> tuple[Browser, str] | None
     return None
 
 
+def _registry(root: str, path: str, name: str = "") -> str:
+    """One text value of the registry, "" when it isn't there."""
+    if sys.platform != "win32":
+        return ""
+    import winreg
+
+    try:
+        with winreg.OpenKey(getattr(winreg, root), path) as key:
+            value = winreg.QueryValueEx(key, name)[0]
+    except OSError:
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def default_exe() -> str:
+    """The program their links open in, "" when that can't be told."""
+    prog = _registry(
+        "HKEY_CURRENT_USER",
+        r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+        "ProgId",
+    )
+    command = _registry("HKEY_CLASSES_ROOT", rf"{prog}\shell\open\command") if prog else ""
+    found = re.match(r'\s*(?:"([^"]+)"|(\S+\.exe))', command, re.I)
+    return (found.group(1) or found.group(2)) if found else ""
+
+
+def installed() -> list[tuple[Browser, str]]:
+    """The browsers on this PC that take Pyxi in one press (the Chrome Web Store, or Firefox
+    once its add-on is published), each with its program: the one their links open in first."""
+    ours = default_exe()
+    paths = [ours] if ours else []
+    for exe in BROWSERS:
+        for root in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
+            if at := _registry(root, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}"):
+                paths.append(at.strip().strip('"'))
+                break
+    out: list[tuple[Browser, str]] = []
+    for path in paths:
+        browser = browser_of(path)
+        if browser is None or browser in [b for b, _ in out] or not Path(path).is_file():
+            continue
+        if browser.store or (browser.kind == "firefox" and addon_known()):
+            out.append((browser, path))
+    return out
+
+
 def launch(exe: str, *args: str) -> None:
     """Start a browser, with an address or a switch."""
     subprocess.Popen([exe, *args], close_fds=True)
@@ -1086,6 +1132,61 @@ async def _add_and_pair(
             "notice", message="That code ran out. For a new one, " + _GET_A_CODE
         )
     return "left"
+
+
+async def ways(brain: Brain) -> dict[str, Any]:
+    """For the welcome tour: is a browser connected, and which ones could be."""
+    if addon_stale():
+        try:
+            await asyncio.wait_for(firefox_addon(), 4)
+        except Exception:
+            log.info("couldn't look for the Firefox add-on just now")
+    found = await asyncio.to_thread(installed)
+    return {
+        "connected": brain.browser.connected,
+        "browsers": [{"key": b.key, "name": b.name} for b, _ in found],
+    }
+
+
+async def quick(brain: Brain, key: str = "") -> bool:
+    """Add Pyxi to a browser from the welcome tour: their own press. The browser opens at the
+    extension's page and the pairing code is made and copied. The tour's card shows the three
+    steps, so no model is asked and nothing of their allowance is used. False: nothing to open."""
+    end_quick(brain)
+    found = await asyncio.to_thread(installed)
+    pick = next((f for f in found if f[0].key == key), found[0] if found else None)
+    if pick is None:
+        return False
+    browser, exe = pick
+    where = STORE_URL if browser.store else await firefox_addon()
+    if not where:
+        return False
+    _remember(brain, declined=0, ignored=0)
+    brain._quick_setup = asyncio.ensure_future(_quick(brain, exe, where))
+    brain._quick_setup.add_done_callback(_log_failure)
+    return True
+
+
+async def _quick(brain: Brain, exe: str, where: str) -> None:
+    try:
+        code = brain.browser.new_code()["code"]
+        await _lend_clipboard(brain, code)
+        await announce(brain, code=code, expires_in=int(PAIR_WAIT_S))
+        await asyncio.to_thread(launch, exe, where)
+        end = time.monotonic() + PAIR_WAIT_S
+        while time.monotonic() < end and not brain.browser.connected:
+            await asyncio.sleep(0.3)
+    finally:
+        _give_back(brain)
+
+
+def end_quick(brain: Brain) -> None:
+    """The tour has moved on: what they had copied comes back."""
+    task = getattr(brain, "_quick_setup", None)
+    brain._quick_setup = None
+    if task is not None and not task.done():
+        task.cancel()
+        _give_back(brain)
 
 
 async def _linked(brain: Brain, browser: Browser) -> None:

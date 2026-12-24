@@ -18,7 +18,7 @@ export interface Lamp {
   cord: number;
 }
 
-const CORDS = [20, 30, 24, 34, 24, 30, 20];
+const CORDS = [20, 30, 24, 34, 26, 34, 24, 30, 20];
 
 function lampLabel(step: Step, t: Tour): string {
   switch (step) {
@@ -28,6 +28,7 @@ function lampLabel(step: Step, t: Tour): string {
     case "screen": return "Your screen";
     case "about": return "About you";
     case "google": return "Google";
+    case "browser": return "Your browser";
     default: return "Things I can do";
   }
 }
@@ -187,7 +188,7 @@ export function lightsFor(t: Tour, s: Seen): Light[] {
     out.push({ id: "jar", x: s.jar.x + s.jar.w / 2, y: s.jar.y + s.jar.h / 2, r: 64 + n * 30, k: n ? 0.9 : 0 });
   }
   if (writing(t) && s.name) out.push({ id: "name", x: s.name.x - 30, y: s.name.y - 14, w: s.name.w + 60, h: s.name.h + 28, f: 70, k: 0.45, e: 0.05 });
-  const cardLit = (t.step === "demos" && (t.phase === "allow" || (t.phase === "play" && t.demo === "tidy"))) || (t.step === "google" && t.phase === "connected");
+  const cardLit = (t.step === "demos" && (t.phase === "allow" || (t.phase === "play" && t.demo === "tidy"))) || (t.step === "google" && t.phase === "connected") || (t.step === "browser" && t.phase === "paired");
   if (cardLit && s.card) out.push({ id: "card", x: s.card.x - 26, y: s.card.y - 26, w: s.card.w + 52, h: s.card.h + 52, f: 56, k: 0.6 });
   return out;
 }
@@ -196,7 +197,7 @@ export function lightsFor(t: Tour, s: Seen): Light[] {
 
 /** Is the tour stepped aside (bottom corner), so that what is under it can be seen and used? */
 export function aside(t: Tour): boolean {
-  return screenClear(t) && (t.step === "screen" || t.step === "google" || t.step === "code");
+  return screenClear(t) && (t.step === "screen" || t.step === "google" || t.step === "browser" || t.step === "code");
 }
 
 /** Where the words and their card go, whatever the size of the screen: left of centre, clear of

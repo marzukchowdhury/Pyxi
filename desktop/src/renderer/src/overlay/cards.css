@@ -457,6 +457,51 @@
 .overlay .notch-file .file-hint { margin-top: 8px; font: 500 12.5px/1.3 var(--pc-font); color: #a8a294; }
 .overlay .notch-file .file-tile { border-radius: 8px; box-shadow: 0 0 0 2px #e6dfcd, 4px 4px 0 #c9a52e; }
 
+/* ============================================================ 10c. things to buy */
+/* Small picture cards down the side (ProductsCard.tsx), each one press to its own page. */
+.overlay .pd-side { position: absolute; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; border-radius: 18px; transition: opacity 0.3s ease, transform 0.3s ease; }
+.overlay .pd-side.leaving { opacity: 0; transform: translateX(14px); }
+.overlay .pd-stack { display: grid; gap: 9px; padding: 3px 7px 7px 3px; }
+.overlay .pd-side .pc-card { position: relative; left: auto; top: auto; width: auto; max-height: none; overflow: visible; border-radius: 15px; box-shadow: 3px 3px 0 var(--pc-shade); }
+.overlay .pd-side .pd-head { padding: 10px 40px 10px 13px; }
+.overlay .pd-side .pd-head .pc-close { top: 9px; right: 9px; }
+.overlay .pd-head .pc-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; padding: 0; font-size: 17px; }
+.overlay .pd-budget { padding: 1px 6px; border-radius: 6px; background: var(--pc-butter); color: #111; font: 700 12.5px/1.4 var(--pc-font); letter-spacing: 0; }
+.overlay .pd-looked { margin-top: 3px; font: 500 12.5px/1.3 var(--pc-font); color: var(--pc-soft); }
+.overlay .pd-side .pd-card { display: grid; grid-template-columns: 92px 1fr; gap: 7px 12px; padding: 9px 12px 10px 9px; text-align: left; color: var(--pc-ink); cursor: pointer; animation: pd-in 0.42s var(--pc-spring) both; animation-delay: calc(var(--n) * 90ms + 120ms); transition: translate 0.14s ease, box-shadow 0.14s ease; }
+.overlay .pd-side .pd-card:hover, .overlay .pd-side .pd-card:focus-visible { translate: -1px -1px; box-shadow: 4px 4px 0 var(--pc-butter); }
+.overlay .pd-side .pd-card:hover .pd-go, .overlay .pd-side .pd-card:focus-visible .pd-go { background: var(--pc-fill); border-color: var(--pc-fill); color: var(--pc-on-fill); }
+@keyframes pd-in { from { opacity: 0; transform: translateX(26px); } }
+.overlay .pd-photo { width: 92px; height: 92px; border-radius: 10px; overflow: hidden; background: #fff; display: grid; place-items: center; }
+.overlay .pd-photo img { width: 100%; height: 100%; object-fit: contain; padding: 4px; }
+.overlay .pd-body { position: relative; min-width: 0; display: grid; gap: 4px; align-content: center; justify-items: start; }
+.overlay .pd-label { max-width: calc(100% - 88px); min-height: 17px; font: 700 12px/1.1 var(--pc-font); font-style: normal; color: var(--pc-gold); }
+.overlay .pd-card.best .pd-label { padding: 3px 7px; border-radius: 999px; background: var(--pc-fill); color: var(--pc-on-fill); font-size: 11.5px; line-height: 1; }
+.overlay .pd-name { font: 700 15px/1.18 var(--pc-font); letter-spacing: -0.03em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.overlay .pd-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; font: 500 12.5px/1.1 var(--pc-font); color: var(--pc-soft); font-variant-numeric: tabular-nums; }
+.overlay .pd-price b { font: 700 17px/1.1 var(--pc-font); letter-spacing: -0.03em; color: var(--pc-ink); }
+.overlay .pd-price i { font-style: normal; font-weight: 700; color: var(--pc-ok); }
+.overlay .pd-body .pl-stars { gap: 5px; }
+.overlay .pd-body .pl-stars b { font-size: 13px; }
+.overlay .pd-body .pl-stars small { font-size: 12px; }
+.overlay .pd-body .pl-stars .pc-pips i { width: 11px; height: 11px; }
+.overlay .pd-more { grid-column: 1 / -1; display: grid; gap: 3px; font: 500 13.5px/1.34 var(--pc-font); color: var(--pc-body); }
+.overlay .pd-why, .overlay .pd-catch { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.overlay .pd-catch { color: var(--pc-soft); font-size: 13px; }
+.overlay .pd-catch b { font-weight: 700; color: var(--pc-body); }
+.overlay .pd-deal { font-weight: 700; color: var(--pc-ok); }
+/* Where it goes: the shop, on a small button in the corner that lights up with the card. */
+.overlay .pd-go { position: absolute; right: -2px; top: -3px; display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 8px; border: 1.5px solid var(--pc-edge); font: 700 12px/1 var(--pc-font); color: var(--pc-ink); transition: background 0.14s ease, color 0.14s ease; }
+.overlay .pd-go svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.overlay .pd-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; justify-self: start; padding: 5px 10px; border-radius: 999px; background: var(--pc-paper); border: 1.5px solid var(--pc-line); font: 600 12px/1.2 var(--pc-font); color: var(--pc-soft); }
+.overlay .pd-sources button { padding: 0; border: 0; background: none; font: inherit; color: var(--pc-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* A short screen: the pictures a size down, and the drawback only on the top pick. */
+.overlay .pd-side.short .pd-stack { gap: 7px; }
+.overlay .pd-side.short .pd-card { grid-template-columns: 78px 1fr; gap: 5px 11px; padding: 8px 11px 8px 8px; }
+.overlay .pd-side.short .pd-photo { width: 78px; height: 78px; }
+.overlay .pd-side.short .pd-card:not(.best) .pd-catch { display: none; }
+@media (prefers-reduced-motion: reduce) { .overlay .pd-side .pd-card { animation: none; } }
+
 /* ============================================================ 10b. the places card */
 /* Where to go and what to get there (PlacesCard.tsx). Each place is a ticket; its stub is what
    to get, with the price and an allowance for tax and tip measured against the budget. */

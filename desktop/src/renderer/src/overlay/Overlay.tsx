@@ -28,6 +28,7 @@ import { Walkthrough } from "./Walkthrough";
 import { ClearChip } from "./ClearChip";
 import { PairCodeCard } from "./PairCodeCard";
 import { PlacesCard } from "./PlacesCard";
+import { ProductsCard } from "./ProductsCard";
 import { ResultSheet } from "./ResultSheet";
 import { useMood } from "../shared/mood";
 // Last, so the cards' own look wins over the older rules it replaces (overlay.css, notesCard.css).
@@ -370,6 +371,7 @@ export function Overlay() {
       <Safe name="NotesCard" again={line}><NotesCard /></Safe>
       <Safe name="AnswerCard" again={line}><AnswerCard /></Safe>
       <Safe name="PlacesCard" again={line}><PlacesCard /></Safe>
+      <Safe name="ProductsCard" again={line}><ProductsCard /></Safe>
       <Safe name="ResultSheet" again={line}><ResultSheet /></Safe>
       <Safe name="OfferCard" again={line}><OfferCard /></Safe>
       <Safe name="ClearChip" again={line}><ClearChip /></Safe>

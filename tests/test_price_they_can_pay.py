@@ -67,7 +67,7 @@ def test_a_review_price_for_a_budget_is_sent_back_once():
     brain = Pretend("Can you find me the best earbuds? My budget is $30.")
     note = answers.unchecked_price(brain, REVIEW)
     assert note.startswith("show_answer:") and "budget of 30" in note and "Canada" in note
-    assert "earbudreview.example" in note and "is being opened" in note
+    assert "earbudreview.example" in note and "is being read" in note
     assert answers.shop_url_for(brain, REVIEW) == "https://www.amazon.ca/s?k=Wren+Two&rh=p_36%3A-3000&s=review-rank"
     assert answers.unchecked_price(brain, REVIEW) is None  # once: then it has looked, or says so
 
@@ -101,14 +101,25 @@ async def test_in_a_turn_the_wrong_price_is_never_said_and_the_model_is_sent_to_
     async def fake_quick(action, value):
         opened.append((action, value))
 
+    read: list[str] = []
+
+    async def fake_shop(brain, url, **k):
+        read.append(url)
+        return "Shop results: 1. Other Buds | CA$48.00"
+
+    monkeypatch.setattr(answers, "read_shop", fake_shop)
     monkeypatch.setattr(brain, "_quick_action", fake_quick)
     await brain.turn("Can you find me the best earbuds? My budget is $30.")
     await settle(brain)
     said = " ".join(s["text"] for s in rec.of("say"))
     assert "$25" not in said and "Nothing I can confirm" in said
     assert not rec.of("answer")  # the card was not shown
-    # Their shop's search for the pick, capped at the budget, was opened by Pyxi itself.
-    assert opened == [("open_url", "https://www.amazon.ca/s?k=Wren+Two&rh=p_36%3A-3000&s=review-rank")]
+    # Their shop's search for the pick, capped at the budget, was read by Pyxi itself, and
+    # nothing was opened over the page they are on.
+    assert not opened
+    assert read == ["https://www.amazon.ca/s?k=Wren+Two&rh=p_36%3A-3000&s=review-rank"]
+    assert not rec.of("confirm")  # Pyxi built that address itself: no "Let Pyxi open...?" card
+    assert "Other Buds" in llm.prompts[-1]
     assert "not from a shop they can buy at" in llm.prompts[-1]
     assert "They are in Canada" in llm.prompts[0]
 

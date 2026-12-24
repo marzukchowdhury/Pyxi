@@ -486,8 +486,22 @@ PRICE_BOXES = (
 ADD_ON = re.compile(r"warranty|protection plan|accessor|attach|add to your order|bundle", re.I)
 
 
+_AMAZON_PRICE = re.compile(
+    r'(?:id|class)="[^"]*(?:corePrice|priceToPay|apexPriceToPay)[^"]*".{0,2500}?class="a-offscreen">\s*([^<]*\d[^<]*)<', re.S
+)
+
+
+def amazon_price(page: str) -> str:
+    """The price in Amazon's buy box, whole. What is drawn beside it is in pieces ("$34 . 99"),
+    which read as $34."""
+    m = _AMAZON_PRICE.search(page)
+    return _strip(m.group(1)) if m else ""
+
+
 def _main_price(page: str, currency: str) -> tuple[float, str] | None:
     """The item's price from its price box; never a protection plan's or an accessory's."""
+    if p := parse_price(amazon_price(page), currency):
+        return p
     for pattern in PRICE_BOXES:
         for m in re.finditer(pattern, page, re.S):
             tag_start = page.rfind("<", 0, m.start())

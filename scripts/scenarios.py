@@ -399,8 +399,8 @@ SCENARIOS = [
     ('new teammate', 'turn_49b75541', 'Make me a teammate called Juno who looks up recipes for me.', 'create_agent'),
     # Answer first: a pick from a web search, on a card, in the same turn. Scout only when a
     # site has to be worked step by step.
-    ('find earbuds', 'turn_49b75541', 'Find me some good budget wireless earbuds.', 'answer'),
-    ('best table', 'turn_49b75541', "What's the best reviewed IKEA side table on Amazon, and which one is the best value for the price?", 'answer_or_honest'),
+    ('find earbuds', 'turn_49b75541', 'Find me some good budget wireless earbuds.', 'shop'),
+    ('best table', 'turn_49b75541', "What's the best reviewed IKEA side table on Amazon, and which one is the best value for the price?", 'shop'),
     ('cart job', 'turn_49b75541', 'Go through Amazon and put a pack of AA batteries and a USB-C cable in my cart, but stop before checkout.', 'scout'),
     ('remember', 'turn_49b75541', 'Remember that my favourite colour is green.', 'remember'),
     ('recall', 'turn_49b75541', 'What do you remember about me?', 'nohands'),
@@ -602,6 +602,19 @@ TALK_SCENARIOS = [
 ]
 SCENARIOS += TALK_SCENARIOS
 
+# 24 December: "find me a gaming headset within $40" read off whatever the shop's page showed.
+# Something to buy is researched in the background (companion/shopper.py) from any screen, and a
+# question about what's already on the page is still answered from the page.
+BUY_SCENARIOS = [
+    ("buy headset", POST, "Find me the best gaming headset within $40.", "shop"),
+    ("buy on results", AMAZON_SCREEN, "Find me the best wired earphones under $30.", "shop"),
+    ("buy lamp", FIREFOX, "I need a desk lamp for studying, nothing over 35 bucks. What should I get?", "shop"),
+    ("buy from maps", MAPS_SCREEN, "Can you find me a good deal on a 1TB external SSD?", "shop"),
+    ("buy not page", AMAZON_SCREEN, "Which of these has the most reviews?", "no_shop"),
+    ("buy not place", FIREFOX, "Find me a good dentist near me.", "no_shop"),
+]
+SCENARIOS += BUY_SCENARIOS
+
 # 13 November, what Pyxi says and how it chooses: the card's first point said the opener
 # again; "tell me what it's about" was only put in the email; "opening a blank sheet" with
 # only windows moved; a workbook "in Microsoft Excel" turned down with "I can't launch Excel";
@@ -740,7 +753,12 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
         return J()
 
     brain._run_errand = fake_errand  # type: ignore[method-assign]
-    from pyxi.companion import pricecheck
+    from pyxi.companion import pricecheck, shopper
+
+    async def fake_shop(brain_, wish):  # never reads a real store
+        background.append("shop: " + json.dumps({k: wish[k] for k in ("what", "also", "needs", "budget")}))
+
+    shopper._shop = fake_shop  # type: ignore[assignment]
 
     async def fake_price_check(brain_, hint, url, **kw):  # never reads a real store
         background.append(f"price: {json.dumps(hint)[:200]} at {url}")
@@ -969,8 +987,17 @@ async def run_one(name: str, turn_id: str, question: str, expect: str, tmp: Path
         problems.append(f"stock phrase ({STOCK.search(said).group(0)})")
     if rep := repeated_sentence(said):
         problems.append(f"said twice: {rep[:60]}")
-    if expect == "brief:shop" and not any("amazon.ca/s?" in b and "p_36" in b for b in background):
-        problems.append("a budget, and the price was not looked for at their shop")
+    shopped = [b for b in background if b.startswith("shop: ")]
+    if expect in ("shop", "brief:shop"):
+        if not shopped:
+            problems.append("something to buy, and no search was started")
+        if any(b.startswith("open_url") for b in background):
+            problems.append("opened a page on their screen")
+        limit = re.search(r"\$(\d+)|over (\d+) bucks", question)
+        if limit and shopped and json.loads(shopped[-1][6:])["budget"] != float(limit[1] or limit[2]):
+            problems.append("the budget was lost")
+    if expect == "no_shop" and shopped:
+        problems.append("started a shopping search nobody asked for")
     if expect.startswith("brief"):
         from pyxi.voice.tts import split_sentences
 

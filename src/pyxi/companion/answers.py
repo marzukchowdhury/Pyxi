@@ -42,8 +42,8 @@ log = logging.getLogger(__name__)
 TOOL = ToolSpec(
     "show_answer",
     "Put the answer you just found on a card beside your spoken line: for a pick or a lookup "
-    "answered from web_search ('find me budget earbuds', 'what's a good standing desk?', 'which "
-    "robot vacuum is best under $300?'). Call it in the same reply as the `say` that gives the "
+    "answered from web_search ('what's a good note app?', 'which streaming service has it?'). A thing "
+    "to buy is find_products, which shows its own cards. Call it in the same reply as the `say` that gives the "
     "pick, its price and who says so: the card never replaces saying it. A price, a fare, a "
     "rating, stock or hours on it must be from a page you READ this turn (read_page, a shop's "
     "results, find_fares, the page on screen), never from a search snippet or memory: a card "
@@ -638,8 +638,8 @@ def unchecked_price(brain: Brain, args: dict[str, Any]) -> str | None:
         f"their own shops. {args.get('figure') or 'That pick'} is from {seen_at or 'a review'}, not from a shop "
         "they can buy at: it may be another country's dollars or an old price (live, a '$25' "
         "pick was $56 at their shop). Don't say that price. Their shop's own search for your "
-        "pick, with the price built in, is being opened for you now. When it is on their "
-        "screen, answer from what that page shows is on sale, naming the shop and its price. "
+        "pick, with the price built in, is being read for you now, without opening it on their "
+        "screen. Answer from what it lists as on sale, naming the shop and its price. "
         "If your pick isn't there at that price, say so and give the best that is."
     )
 

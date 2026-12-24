@@ -1676,6 +1676,11 @@ async def before_fetch(brain: Brain, name: str, args: dict[str, Any]) -> str | N
     said = str(getattr(brain, "_user_text", "") or "")
     if name == "read_page":
         urls = [str(args.get("url") or "")]
+        if urls[0] and urls[0] == getattr(brain, "_shop_search", ""):
+            # Their shop's own search, built by Pyxi's code (answers.shop_url_for), not an
+            # address the model wrote. Good for that one read.
+            brain._shop_search = ""
+            return None
     else:
         urls = _URL.findall(str(args.get("query") or ""))
     labels = ", ".join(sorted({label for label, _ in reads}))

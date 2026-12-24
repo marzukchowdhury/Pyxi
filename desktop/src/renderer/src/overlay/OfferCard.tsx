@@ -56,7 +56,7 @@ if (isPrimary)
 
 export function OfferCard() {
   const showing = useTastes((s) => s.showing);
-  const others = useOverlay((s) => [s.places ? "places" : null, s.answerCard ? "answer" : null, s.worked ? "worked" : null].filter(Boolean).join(","));
+  const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.answerCard ? "answer" : null, s.worked ? "worked" : null].filter(Boolean).join(","));
   const [leaving, setLeaving] = useState(false);
   const over = useRef(false);
 

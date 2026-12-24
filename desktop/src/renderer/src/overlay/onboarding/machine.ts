@@ -15,18 +15,21 @@
  *            first words, answered by name
  *   screen   "point me at something": one real question about their screen (in demo mode,
  *            where the brain is scripted, one honest line instead)
- *   about    the jar: email, date of birth, what they like, what the PC is for
- *   google   connect Google, or maybe later
- *   demos    three tiny demos to tap, or skip; "Tidy my desktop" rehearses the first Allow
+ *   about    "Let me get to know you": Pyxi looks around the PC, if they say so, and what it
+ *            picked up is on the card, each with a tick; two taps more, and the form details
+ *            are folded away for whoever wants them
+ *   google   connect Google, or maybe later; connected, their own day is on the card
+ *   browser  add Pyxi to their browser: one press, one paste
+ *   demos    four tiny demos to tap, or skip; "Tidy my desktop" rehearses the first Allow
  *   landing  the lights come back on at once; the firefly flies up into the notch
  *
  * Every step can be skipped (Esc), the whole tour can be skipped from any step, and nothing
  * waits forever: a step that needs them offers "Next" after a while.
  */
 
-export type Step = "code" | "arrival" | "talk" | "screen" | "about" | "google" | "demos" | "landing";
+export type Step = "code" | "arrival" | "talk" | "screen" | "about" | "google" | "browser" | "demos" | "landing";
 /** The tour itself. The invite code step ("code") comes before it, for those who need one. */
-export const STEPS: Step[] = ["arrival", "talk", "screen", "about", "google", "demos", "landing"];
+export const STEPS: Step[] = ["arrival", "talk", "screen", "about", "google", "browser", "demos", "landing"];
 
 export type Phase =
   // code: the box, asking the beta server, "You're in." (the brain restarts), going on without one
@@ -38,18 +41,20 @@ export type Phase =
   | "fly" | "hello" | "ask"
   // talk and screen ("demo": the scripted brain can't answer about their screen, and says so)
   | "wait" | "working" | "answered" | "demo"
-  // about
-  | "form" | "saving" | "thanks" | "underage"
+  // about ("look": may I look around? "looking": it is)
+  | "look" | "looking" | "form" | "saving" | "thanks" | "underage"
   // google ("later": "They stay dark until you say.")
   | "offer" | "connecting" | "connected" | "later"
+  // browser ("add": which one; "adding": its page is open and the code is copied; "paired")
+  | "add" | "adding" | "paired"
   // demos ("allow": the rehearsed Allow card is waiting; "declined": they pressed Don't)
   | "pick" | "play" | "allow" | "declined"
   // landing
   | "rise" | "glow";
 
 export type Ending = "finished" | "skipped" | "underage" | "failed";
-export type Demo = "explain" | "build" | "tidy";
-export const DEMOS: Demo[] = ["explain", "build", "tidy"];
+export type Demo = "explain" | "draw" | "build" | "tidy";
+export const DEMOS: Demo[] = ["explain", "draw", "build", "tidy"];
 
 export interface Tour {
   step: Step;
@@ -100,6 +105,10 @@ export interface Tour {
   up: boolean;
   /** The app in front when the tour began, when it is one that is safe to name (title.ts). */
   front: string;
+  /** The brain can look around this PC to get to know them (signed in, not asked before). */
+  canLook: boolean;
+  /** How many things the look picked up (0: nothing, or no look). */
+  found: number;
 }
 
 export type TourEvent =
@@ -120,7 +129,7 @@ export type TourEvent =
   | { type: "use_code" }
   | { type: "use_sign_in" }
   /** The brain is ready for the tour itself (back from its restart after a join). */
-  | { type: "ready"; demo: boolean }
+  | { type: "ready"; demo: boolean; look?: boolean }
   | { type: "name"; name: string }
   | { type: "keys"; down: boolean }
   /** Their words in the talk step, as the brain heard them ("" when it could not). */
@@ -128,6 +137,12 @@ export type TourEvent =
   /** A real turn began (their question, when the brain says what it was), and ended. */
   | { type: "asked"; text?: string }
   | { type: "answered" }
+  /** "Have a look", and what it picked up. */
+  | { type: "look" }
+  | { type: "found"; n: number }
+  /** Add Pyxi to a browser: its page is open; the browser is paired. */
+  | { type: "add_browser" }
+  | { type: "paired" }
   /** The about card was sent. `told: false`: nothing was filled in, so its lamp stays unlit. */
   | { type: "submit"; told?: boolean }
   | { type: "saved" }
@@ -161,12 +176,14 @@ export const T = {
   saving: 4000, // the brain not answering "saved" never holds the tour
   thanks: 1500,
   underage: 9000,
-  connected: 2600,
+  looking: 50000, // the look around; no answer by then and the card comes up without one
+  connected: 7000, // their day is on the card: time to read it
+  paired: 3200,
   later: 2600, // "They stay dark until you say."
   demo: 5200,
   allow: 60000, // the rehearsed Allow card, left alone: back to the three, as if they said Don't
   declined: 3200, // "Left exactly as it was."
-  rise: 2600, // up into the notch
+  rise: 3400, // up into the notch, with something to try first
   glow: 2400,
   maxSpeaking: 15000, // a line still being said holds a phase this long at most
   joining: 25000, // the beta server not answering never holds the code step
@@ -184,11 +201,12 @@ export function needsCode(beta: { joined: boolean; can_join: boolean; own_key?: 
   return !dev && !!beta && beta.can_join && !beta.joined && !beta.own_key;
 }
 
-export function begin(opts: { code?: boolean; demo?: boolean; signIn?: boolean; inviteCodes?: boolean; offline?: boolean; only?: boolean; front?: string } = {}): Tour {
+export function begin(opts: { code?: boolean; demo?: boolean; signIn?: boolean; inviteCodes?: boolean; offline?: boolean; only?: boolean; front?: string; look?: boolean } = {}): Tour {
   return {
     step: opts.code ? "code" : "arrival", phase: "fly", name: "", elapsed: 0, hint: false, keys: false, again: false, demo: null, played: [], demoMode: !!opts.demo, note: "",
     signIn: !!opts.signIn, inviteCodes: opts.inviteCodes ?? true, offline: !!opts.offline, only: !!opts.only && !!opts.code, welcome: "", ended: null,
     withCode: !!opts.code, lit: [], passed: [], held: 0, written: false, said: "", up: false, front: opts.front ?? "",
+    canLook: !!opts.look, found: 0,
   };
 }
 
@@ -202,11 +220,11 @@ function through(t: Tour, how: Ending): Tour {
   return t.only ? { ...t, ended: how } : arrive(t);
 }
 
-const FIRST_PHASE: Record<Step, Phase> = { code: "fly", arrival: "fly", talk: "wait", screen: "wait", about: "form", google: "offer", demos: "pick", landing: "rise" };
+const FIRST_PHASE: Record<Step, Phase> = { code: "fly", arrival: "fly", talk: "wait", screen: "wait", about: "form", google: "offer", browser: "add", demos: "pick", landing: "rise" };
 
 function enter(t: Tour, step: Step): Tour {
   // A scripted brain would only pretend to look at their screen: it says so instead.
-  const first = step === "screen" && t.demoMode ? "demo" : FIRST_PHASE[step];
+  const first = step === "screen" && t.demoMode ? "demo" : step === "about" && t.canLook ? "look" : FIRST_PHASE[step];
   return { ...t, step, phase: first, elapsed: 0, hint: false, again: false, demo: null, held: 0, said: "", up: false };
 }
 
@@ -218,6 +236,7 @@ function done(t: Tour): boolean {
     case "screen": return t.phase === "working" || t.phase === "answered";
     case "about": return t.phase === "saving" || t.phase === "thanks";
     case "google": return t.phase === "connected";
+    case "browser": return t.phase === "paired";
     case "demos": return t.played.length > 0;
     default: return false; // arrival is done by giving a name; the landing has no lamp
   }
@@ -263,11 +282,13 @@ function timeout(t: Tour): number | null {
     case "screen/demo": return T.screenDemo;
     case "screen/working": return T.screenWorking;
     case "screen/answered": return T.screenAnswered;
+    case "about/looking": return T.looking;
     case "about/saving": return T.saving;
     case "about/thanks": return T.thanks;
     case "about/underage": return T.underage;
     case "google/connected": return T.connected;
     case "google/later": return T.later;
+    case "browser/paired": return T.paired;
     case "demos/play": return T.demo;
     case "demos/allow": return T.allow;
     case "demos/declined": return T.declined;
@@ -286,6 +307,7 @@ function timedOut(t: Tour): Tour {
     case "arrival/fly": return phase(t, "hello");
     case "arrival/hello": return phase(t, "ask");
     case "screen/working": return phase(t, "answered");
+    case "about/looking": return phase(t, "form");
     case "about/saving": return phase(t, "thanks");
     case "about/underage": return { ...t, ended: "underage" };
     case "demos/play":
@@ -357,7 +379,7 @@ export function reduce(t: Tour, e: TourEvent): Tour {
     case "use_sign_in":
       return t.step === "code" && t.phase === "enter" && t.signIn ? { ...phase(t, "signin"), note: "" } : t;
     case "ready":
-      return t.step === "code" ? through({ ...t, demoMode: e.demo }, "finished") : t;
+      return t.step === "code" ? through({ ...t, demoMode: e.demo, canLook: e.look ?? t.canLook }, "finished") : t;
     case "name": {
       if (t.step !== "arrival") return t;
       const name = tidyName(e.name);
@@ -370,6 +392,15 @@ export function reduce(t: Tour, e: TourEvent): Tour {
       return t.step === "screen" && t.phase === "wait" ? { ...phase(t, "working"), said: (e.text ?? "").trim() } : t;
     case "answered":
       return t.step === "screen" && t.phase === "working" ? phase(t, "answered") : t;
+    case "look":
+      return t.step === "about" && t.phase === "look" ? phase(t, "looking") : t;
+    case "found":
+      // Late is still welcome, while the card is up.
+      return t.step === "about" && (t.phase === "looking" || t.phase === "form") ? { ...(t.phase === "looking" ? phase(t, "form") : t), found: e.n } : t;
+    case "add_browser":
+      return t.step === "browser" && t.phase === "add" ? phase(t, "adding") : t;
+    case "paired":
+      return t.step === "browser" && t.phase !== "paired" ? phase(t, "paired") : t;
     case "submit":
       // Nothing told: the card is passed by, whatever comes next.
       return t.step === "about" && t.phase === "form" ? phase(e.told === false ? mark(t, false) : t, "saving") : t;
@@ -394,7 +425,8 @@ export function reduce(t: Tour, e: TourEvent): Tour {
       if (t.step === "code") return t.phase === "fly" ? phase(t, firstWay(t)) : t.phase === "without" ? through(t, "skipped") : t; // the box's own form sends the code
       if (t.step === "arrival" && t.phase !== "ask") return phase(t, "ask"); // straight to the question
       if (t.step === "arrival") return enter(mark(t, false), "talk"); // no name given
-      if (t.step === "about" && t.phase === "form") return t; // the card's own button submits it
+      if (t.step === "about" && t.phase === "look") return phase(t, "form"); // "I'll tell you myself"
+      if (t.step === "about" && (t.phase === "form" || t.phase === "looking")) return t; // the card's own button submits it
       if (t.step === "google" && t.phase === "offer" && !e.done) return phase(t, "later"); // "Maybe later"
       if (t.step === "demos" && t.phase === "allow") return t; // the card's own buttons answer it
       if (t.step === "demos" && (t.phase === "play" || t.phase === "declined")) return { ...phase(t, "pick"), demo: null };
@@ -458,26 +490,41 @@ export function lineFor(t: Tour, keys: string[] = ["Ctrl", "Alt"]): Line | null 
     case "screen/wait": return { id: "screen", text: "Now point me at something.", sub: `Hover anything on your screen, ${hold[0].toLowerCase()}${hold.slice(1)}, and ask what it is.` };
     case "screen/working": return { id: "screen-working", text: "Looking." };
     case "screen/answered": return { id: "screen-answered", text: "That's it.", sub: "Anything you can see, you can ask me about." };
-    case "about/form": return { id: "about", text: "A few things about you,", sub: "so I can help." };
+    case "about/look": return { id: "about-look", text: `Let me get to know you${named}.`, sub: "So you never have to explain yourself. I have a look, you decide what I keep." };
+    case "about/looking": return { id: "about-looking", text: "Having a look around.", sub: "Only at names. I'm not opening anything." };
+    case "about/form": return t.found
+      ? { id: "about-found", text: "Did I get it right?", sub: "Untick anything that's off. I only keep what you leave." }
+      : { id: "about", text: "A few things about you,", sub: "so I can help." };
     case "about/saving":
     case "about/thanks": return { id: "about-thanks", text: `Thank you${named}.` };
     case "about/underage": return { id: "underage", text: "Pyxi is for people 13 and over.", sub: "I haven't kept anything you typed. Come back when you're older." };
     case "google/offer":
-    case "google/connecting": return { id: "google", text: "Want me to help with your calendar, email, Sheets and Docs?" };
-    case "google/connected": return { id: "google-connected", text: "Connected.", sub: "Ask me what's on your calendar any time." };
+    case "google/connecting": return { id: "google", text: "Shall I keep an eye on your day?", sub: "Connect Google, and I know what's coming up and can work in your Docs, Sheets and Slides." };
+    case "google/connected": return { id: "google-connected", text: "Connected.", sub: "Ask me about your day any time." };
     case "google/later": return { id: "google-later", text: "They stay dark until you say.", sub: "Settings, Connected accounts, any time." };
+    case "browser/add": return { id: "browser", text: "Now, let me into your browser.", sub: "Then I can read a page, fill a form or draft a reply right in your tab, without taking your mouse." };
+    case "browser/adding": return { id: "browser-adding", text: "Two presses and a paste.", sub: "Its page just opened. I've already copied your code." };
+    case "browser/paired": return { id: "browser-paired", text: "We're in.", sub: "Ask me about any page you have open." };
     case "demos/pick": return { id: "demos", text: "A few things I can do.", sub: "Tap one, or carry on." };
     case "demos/allow": return { id: "demo-allow", text: "First, I ask.", sub: "I list exactly what I'd touch, and wait. Nothing moves until you say." };
     case "demos/declined": return { id: "demo-declined", text: "Left exactly as it was.", sub: "Don't always means don't." };
     case "demos/play":
       if (t.demo === "explain") return { id: "demo-explain", text: "I read it, so you don't have to.", sub: "A page, a contract, an error message. Anything you can see." };
+      if (t.demo === "draw") return { id: "demo-draw", text: "I draw it while you watch.", sub: "Ask for a picture, in 3D if you like, and it appears in Paint." };
       if (t.demo === "build") return { id: "demo-build", text: "Sketch builds it.", sub: "Ask how something works, and you get a model to turn over. Not a paragraph." };
       if (t.demo === "tidy") return { id: "demo-tidy", text: "Done.", sub: "Six files, two folders. That is all Allow ever is: one plain question, and I wait." };
       return { id: "demos", text: "A few things I can do.", sub: "Tap one, or carry on." };
     case "landing/rise":
-    case "landing/glow": return { id: "landing", text: "I'll be right here.", sub: `${hold} whenever you need me.` };
+    case "landing/glow": return { id: "landing", text: "I'll be right here.", sub: `${hold} whenever you need me. Try: ${firstAsk(t)}` };
     default: return null;
   }
+}
+
+/** Something to ask first that will really work, from what they have just set up. */
+export function firstAsk(t: Tour): string {
+  if (t.lit.includes("google")) return "\u201cWhat's on my calendar this week?\u201d";
+  if (t.lit.includes("browser")) return "\u201cSum up this page for me.\u201d";
+  return "\u201cDraw me a 3D chess board.\u201d";
 }
 
 /** The words to speak for a line (the big line and the small one, as one sentence run). */
@@ -502,6 +549,7 @@ export function screenClear(t: Tour): boolean {
   // card sat on the list of accounts, so a tester could not see what to click.
   if (t.step === "google" && t.phase === "connecting") return true;
   if (t.step === "code" && t.phase === "browser") return true; // the same, signing in to Pyxi
+  if (t.step === "browser" && t.phase === "adding") return true; // the store's page is under this
   // The landing: the lights are up from its first moment (lights.ts, dimFor).
   return (t.step === "screen" && t.phase !== "demo") || t.step === "landing";
 }

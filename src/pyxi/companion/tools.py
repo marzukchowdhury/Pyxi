@@ -609,7 +609,7 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "Search the web (the answer is a few seconds away). Use it for anything that changes or that you're not sure of: "
         "news, prices, scores, results, release dates, who runs what, whether a claim or quote is "
         "real, facts about a specific person, product or place. It is also how you answer 'find me / what's a "
-        "good / the cheapest / the best X' (a product, an app, a service): search, then say your pick with its "
+        "good / the cheapest / the best X' for an app or a service (a thing to buy is find_products, never this): search, then say your pick with its "
         "price and source and put it on a card with show_answer, in the same turn, instead of sending a teammate "
         "to click through a shop. Searches the web and the news together, and "
         "news comes with its outlet and age. In the reply where you search, say one short starting line, never "
@@ -1412,6 +1412,11 @@ COMPANION_TOOLS.append(CHECK_PRICES)
 from pyxi.companion.answers import TOOL as SHOW_ANSWER  # noqa: E402
 
 COMPANION_TOOLS.append(SHOW_ANSWER)
+
+# Something to buy, researched in the background and shown as picture cards (companion/shopper.py).
+from pyxi.companion.shopper import SPEC as FIND_PRODUCTS  # noqa: E402
+
+COMPANION_TOOLS.append(FIND_PRODUCTS)
 
 # Where to go and what to get there, on one card (companion/places.py).
 from pyxi.companion.places import READ_MENUS  # noqa: E402

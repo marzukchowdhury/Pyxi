@@ -127,6 +127,8 @@ RECEIPT = """
 NEXT = ("0.1.27", "Ask it to book, and it books.", [
     ("New", [
         "Asked to book something, Pyxi books it on the page you have open. It asks before holding a seat, a table or a time.",
+        "“Find me the best headset under $40”, from any page: Pyxi goes through a hundred or so products and the reviews in the background, then shows its two or three picks on small picture cards at the side. Press one to open it.",
+        "A new first tour: Pyxi gets to know you, shows what's left of your day, and helps you add it to your browser in two presses and a paste.",
         "Ask for a drawing and watch it appear in Paint: a 3D chess board, a sports car, a dragon at sunset. Then say “add a moon” and it does.",
         "Get to know me: Pyxi looks at which apps you use and what you're busy with, shows you what it found, and remembers only what you tick.",
         "“Open the water cycle diagram”: Pyxi finds your file and opens it.",

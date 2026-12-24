@@ -126,6 +126,42 @@ export interface PlacesCard {
   place?: [number, number] | null;
 }
 
+/** A thing to buy, on its own small card. Every figure, the picture and the link come from a
+ * page the brain read (companion/shopper.py). */
+export interface Product {
+  id: string;
+  name: string;
+  /** "Best pick", "Best mic". */
+  label?: string;
+  price: string;
+  /** What it was listed at, and how many percent less it is now. */
+  was?: string;
+  off?: number;
+  /** "CA$6.00 less than Amazon, same model". */
+  deal?: string;
+  store: string;
+  url: string;
+  rating?: number;
+  ratings?: number;
+  why?: string;
+  good?: string[];
+  catch?: string;
+  /** A data URL. */
+  photo?: string;
+}
+
+/** The two or three things to buy that Pyxi picked in the background (overlay/ProductsCard.tsx). */
+export interface ProductsCard {
+  id: string;
+  title: string;
+  budget?: string;
+  /** How many products were looked at, and how many review pages read. */
+  looked?: number;
+  reviews?: number;
+  items: Product[];
+  sources?: { name: string; url: string }[];
+}
+
 export type Shape =
   | "box" | "sphere" | "cylinder" | "cone" | "torus" | "capsule" | "card" | "chip" | "screen"
   | "server" | "user" | "database" | "cloud"
@@ -628,7 +664,7 @@ export type AccountMessage =
  * and tells the brain where it is; the brain keeps the marker, voices the lines, hands over
  * their first spoken words, and saves what they chose to tell it. Nothing here leaves the PC.
  */
-export type OnboardingStep = "code" | "arrival" | "talk"| "screen" | "about" | "google" | "demos" | "landing";
+export type OnboardingStep = "code" | "arrival" | "talk"| "screen" | "about" | "google" | "browser" | "demos" | "landing";
 export type OnboardingEnding = "finished" | "skipped" | "underage" | "failed";
 /** What they told the tour. Every field is optional; the brain keeps only what looks right. */
 export interface OnboardingDetails {
@@ -640,13 +676,15 @@ export interface OnboardingDetails {
   postal_code?: string;
   likes?: string[];
   use?: string;
+  /** What Pyxi picked up by looking around, and they left ticked. */
+  facts?: string[];
 }
 export type OnboardingEvent =
   /** Play it. `have`: what is already saved (someone updating), so the card can show it.
    * `code`: it opens with the step before the tour (the brain agrees they need it): "Continue
    * with Google" when the server has `sign_in` on, else the invite code. `offline`: the server
    * could not be asked. `only`: that step by itself, for someone who signed out. */
-  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>> }
+  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; look?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>> }
   /** Which step it is on, told to every screen (the notch and the firefly may be on another). */
   | { type: "onboarding"; event: "step"; step: OnboardingStep }
   /** One of the tour's lines in Pyxi's voice (`audio` null: quiet was asked for, or no voice yet). */
@@ -655,6 +693,12 @@ export type OnboardingEvent =
   | { type: "onboarding"; event: "heard"; text: string; typed?: boolean }
   /** What was kept. `underage`: nothing was, and the tour is over. */
   | { type: "onboarding"; event: "saved"; ok: boolean; underage: boolean; errors: Record<string, string>; saved: string[] }
+  /** What the look around picked up ([]: nothing). Kept only if they leave it ticked. */
+  | { type: "onboarding"; event: "found"; facts: string[] }
+  /** Google was connected: what is left of today. Shown, never spoken. */
+  | { type: "onboarding"; event: "glimpse"; today: { title: string; time: string }[] }
+  /** The browsers Pyxi can be added to, the one their links open in first. */
+  | { type: "onboarding"; event: "browser"; connected: boolean; browsers: { key: string; name: string }[] }
   | { type: "onboarding"; event: "ended"; how: OnboardingEnding };
 export type OnboardingMessage =
   /** The overlay is about to play it (ignored when it isn't due); `replay` from Settings.
@@ -665,6 +709,9 @@ export type OnboardingMessage =
   | { type: "onboarding"; action: "step"; step: OnboardingStep }
   | { type: "onboarding"; action: "say"; line: string; text: string }
   | { type: "onboarding"; action: "save"; details: OnboardingDetails }
+  /** "Have a look", what is on today, which browsers there are, and adding Pyxi to one. */
+  | { type: "onboarding"; action: "look" | "glimpse" | "browser" }
+  | { type: "onboarding"; action: "browser_add"; browser: string }
   | { type: "onboarding"; action: "finish"; how: OnboardingEnding }
   /** Settings: delete what the tour kept. */
   | { type: "onboarding"; action: "forget" };
@@ -763,6 +810,7 @@ export type BrainEvent =
   | { type: "answer"; card: AnswerCard }
   | { type: "answer_gone"; id: string }
   | { type: "places"; card: PlacesCard }
+  | { type: "products"; card: ProductsCard }
   | { type: "action"; kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep"; value: string }
   /** How a dictation ended: typed where the cursor is, copied (no text box had the keyboard),
    * or nothing at all (a password box, silence, Esc). `note` is the line for the sign. */

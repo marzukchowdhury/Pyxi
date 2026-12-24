@@ -108,8 +108,8 @@ export function stripJobs<T extends StripJob>(jobs: T[], now: number, shownElsew
 
 /** Is anything on this screen that Clear would take away (ClearChip.tsx)? A mark counts until
  * its time runs out. */
-export function somethingDrawn(s: { annotations: { bornAt: number; ttl_s: number }[]; notes: unknown; sketch: unknown; answerCard: unknown; places: unknown; worked: unknown; scene: unknown; object: unknown; pins: unknown[] }, now: number): boolean {
-  return s.annotations.some((a) => now - a.bornAt < a.ttl_s * 1000) || !!s.notes || !!s.sketch || !!s.answerCard || !!s.places || !!s.worked || !!s.scene || !!s.object || s.pins.length > 0;
+export function somethingDrawn(s: { annotations: { bornAt: number; ttl_s: number }[]; notes: unknown; sketch: unknown; answerCard: unknown; places: unknown; products?: unknown; worked: unknown; scene: unknown; object: unknown; pins: unknown[] }, now: number): boolean {
+  return s.annotations.some((a) => now - a.bornAt < a.ttl_s * 1000) || !!s.notes || !!s.sketch || !!s.answerCard || !!s.places || !!s.products || !!s.worked || !!s.scene || !!s.object || s.pins.length > 0;
 }
 
 /** A task's name on the job strip: its first line, short. A long string (live, a paragraph of
