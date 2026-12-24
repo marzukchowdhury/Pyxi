@@ -299,7 +299,16 @@ function fit(w, h, { sharp = 1, x = 0, y = 0 } = {}) {
 // everything is made ready before it is shown, the neighbours and the fire too, so nothing stutters on the way
 fit(64, 36);
 engines.forEach((e) => { e.root.visible = e.fire.visible = true; });
-await renderer.compileAsync(scene, camera);
+// Built for where they are really drawn, which is the glow's buffer and not the screen: a material
+// made ready for the wrong one is made all over again, at once, on the first real frame.
+const quads = (mats) => { const g = new THREE.Scene(), plane = new THREE.PlaneGeometry(2, 2); for (const m of mats) g.add(new THREE.Mesh(plane, m)); return g; };
+renderer.setRenderTarget(composer.renderTarget1);
+const ready = [renderer.compileAsync(scene, camera)];
+await breath();
+ready.push(renderer.compileAsync(quads([bloom.materialHighPassFilter, ...bloom.separableBlurMaterials, bloom.compositeMaterial, bloom.blendMaterial]), camera));
+renderer.setRenderTarget(null);
+await Promise.all(ready);
+for (const m of [right, left, lines]) await m.decode().catch(() => {});
 for (const t of [3, 7, B + 0.05, T.end]) { await breath(); draw(t); }
 return { T, draw, fit };
 }
