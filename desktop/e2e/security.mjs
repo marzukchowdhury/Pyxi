@@ -220,11 +220,14 @@ try {
   await app.evaluate(({ BrowserWindow, screen }) => {
     const id = screen.getPrimaryDisplay().id;
     const o = BrowserWindow.getAllWindows().find((w) => decodeURIComponent(w.webContents.getURL()).includes(`"id":${id},`));
-    o?.setIgnoreMouseEvents(false); // what hovering a card does
+    // What hovering a card does. Held, because the page tells its window again every 0.4 s
+    // whether the pointer is over something (Interactive.tsx), and here it is not.
+    globalThis.__held = setInterval(() => o?.setIgnoreMouseEvents(false), 25);
   });
   await new Promise((r) => setTimeout(r, 400));
   const onCard = probe(spots.middle);
   check("hands refuse the overlay while a card is clickable", onCard.ours && onCard.own, JSON.stringify(onCard));
+  await app.evaluate(() => clearInterval(globalThis.__held));
   await app.evaluate(({ BrowserWindow }) => {
     for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().includes("overlay")) w.setIgnoreMouseEvents(true, { forward: true });
   });
