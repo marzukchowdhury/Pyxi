@@ -695,6 +695,11 @@ class JobManager:
             raise ValueError(f"No agent called {agent_ref!r}.")
         if agent.role == "companion":
             raise ValueError("Pyxi can't delegate to itself; pick a teammate.")
+        new = not files or bool((params or {}).get("new_piece"))
+        if then is not None and agent.role == "writer" and new and not then.params and getattr(self.registry.get(then.agent), "id", "") == agent.id and document_mode(then.task) == "fix":
+            # Written, and then only checked by the one who wrote it: one job. Live, 25 December: the
+            # report was ready, and the card spoke of "job_8afe1d-quill (fixed by Pyxi).md".
+            task, then = f"{task.rstrip()}\n{then.task.strip()}", None
         job = Job(
             agent_id=agent.id,
             agent_name=agent.name,
@@ -709,7 +714,7 @@ class JobManager:
             kind=kind,
             params=dict(params or {}),
         )
-        if agent.role == "writer" and parent is None and not job.params:
+        if agent.role == "writer" and parent is None and (not job.params or set(job.params) == {"new_piece"}):
             job.params["said"] = self.their_words()[:3000]
         self.jobs[job.id] = job
         await self._update(job)

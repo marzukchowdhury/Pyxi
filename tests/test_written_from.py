@@ -131,6 +131,26 @@ async def test_the_file_named_only_in_the_task_goes_with_it(settings, book, monk
     assert started[0][0] == "quill" and started[0][1]["files"] == [str(book)] and started[0][1]["params"] == {"new_piece": True}
 
 
+async def test_written_and_then_checked_by_the_writer_is_one_job(settings, monkeypatch):
+    from conftest import FakeScreen
+    from pyxi.agents.jobs import Handoff
+    from pyxi.companion.brain import Brain
+    from pyxi.demo import DemoLLM
+    from pyxi.hub import Hub
+
+    brain = Brain(settings, Hub(), llm=DemoLLM(), screen=FakeScreen())
+
+    async def run(*_):
+        return None
+
+    monkeypatch.setattr(brain.jobs, "_run", run)
+    one = await brain.jobs.start("quill", "Write a report.", then=Handoff(agent="Quill", task="Check it reads clearly."))
+    assert one.then is None and "Check it reads clearly." in one.task
+    two = await brain.jobs.start("quill", "Write a report.", then=Handoff(agent="Quill", task="Translate it into French."))
+    three = await brain.jobs.start("quill", "Write a report.", then=Handoff(agent="Pixel", task="Make it a PDF."))
+    assert two.then is not None and three.then is not None
+
+
 def test_a_report_that_says_it_read_nothing_is_not_a_report():
     from pyxi.agents.jobs import refusal
 
