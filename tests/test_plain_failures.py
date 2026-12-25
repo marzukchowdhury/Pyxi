@@ -143,6 +143,7 @@ def test_model_failures_each_have_their_own_line(monkeypatch):
     monkeypatch.delenv("PYXI_BETA", raising=False)
     assert both(model_error(401, "No auth credentials found")) == pw.MODEL_KEY
     assert both(model_error(402, "Insufficient credits")) == pw.MODEL_CREDIT
+    assert both(model_error(403, "Key limit exceeded (total limit). $60.00 of $60.00 used")) == pw.MODEL_CREDIT
     assert both(model_error(429, "Rate limit exceeded")) == pw.MODEL_BUSY
     assert both(model_error(529, "Overloaded")) == pw.MODEL_BUSY
     assert both(model_error(503, "The beta server has no model key set.")) == pw.BETA_DOWN

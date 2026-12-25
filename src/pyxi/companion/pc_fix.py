@@ -461,7 +461,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if said_no(brain):
         return "fix_pc: NOT done, nothing was changed, and they weren't asked again: they just said no. Tell them it was left as it is, in a few words, and stop."
     if (key, said.casefold(), getattr(brain, "_turn_id", None)) == getattr(brain, "_pc_done", None):
-        return "fix_pc: that was done and checked a moment ago in this turn: don't do it again. Tell them it is mended, and ask if what they came for works now."
+        return "fix_pc: YOU did that and checked it a moment ago, in this very turn, after they pressed Allow: don't do it again. Tell them it is done now (never that it was \"already\" so before), and ask if what they came for works now."
     if fix is None:
         return f"fix_pc: nothing was changed: {key[:30]!r} isn't on the list ({', '.join(FIXES)}). Give them the step to do themselves."
     if sys.platform != "win32" and not isinstance(hands, Pretend):

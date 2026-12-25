@@ -124,7 +124,9 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = None
+NEXT = ("0.1.31", "It looks again when a trouble comes back.", [
+    ("Fixed", ["An app that froze again was called “already closed”, from the time before. Pyxi now looks again before it answers.", "When the key you brought yourself reaches its limit, Pyxi says so. It used to say “try again”."]),
+])
 
 CHANGES = [
     ("0.1.30", "25 December 2026", "Timers that mean it, and sheets that add up.", [

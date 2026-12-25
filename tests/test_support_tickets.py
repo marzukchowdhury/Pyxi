@@ -518,6 +518,20 @@ async def test_a_repair_through_the_whole_loop_and_a_command_that_is_turned_away
     assert kinds == ["check", "fix"]
 
 
+def test_a_mended_trouble_that_comes_back_is_looked_at_again():
+    """Live, 25 December: the app froze a second time, and Pyxi said it was "already closed"."""
+    said = "Excel is frozen. Can you close it?"
+    b = desk(said)
+    assert "came back" not in " ".join(pc_case.for_turn(b, said))
+    pc_case.note(b, "seen", "Not responding: Excel", ["frozen_app"])
+    assert "came back" not in " ".join(pc_case.for_turn(b, said)), "nothing was mended yet"
+    pc_case.note(b, "changed", "Force Excel to close. Before: not responding. Looked at again after: closed", ["frozen_app"])
+    again = " ".join(pc_case.for_turn(b, said))
+    assert "came back" in again and '["frozen_app"]' in again and "true at its own time" in again
+    for other in ("thanks, it works now", "what's on my calendar today?", "my printer is offline"):
+        assert "came back" not in " ".join(pc_case.for_turn(b, other))
+
+
 async def test_after_a_no_the_turn_is_over_and_pyxi_says_only_that(settings, monkeypatch):
     model = Scripted([call("fix_pc", "f", fix="end_app", target="Excel"), say("Force closing Excel now.")], [say("It will lose anything not saved, so I'll end it for you now.", "s2")])
     brain, rec = make_brain(settings, model)
