@@ -186,7 +186,10 @@ def as_point(value: Any) -> Point:
     """A point as the model writes one: a line, or {"head", "text", "icon"}."""
     if isinstance(value, dict):
         head = _clean(value.get("head") or value.get("heading") or value.get("label"))
-        return Point(head, _clean(value.get("text") or value.get("body")), _icon(value.get("icon")))
+        text = _clean(value.get("text") or value.get("body"))
+        if not head and not text:  # {"figure": "$18,200", "what": "sales"}: its words, under names of its own
+            text = _clean(" ".join(str(v) for k, v in value.items() if k != "icon" and isinstance(v, (str, int, float)) and not isinstance(v, bool)))
+        return Point(head, text, _icon(value.get("icon")))
     return Point("", _clean(value))
 
 
@@ -941,6 +944,8 @@ class DeckWriter(MoreLayouts):
         w, h = (CW - gap) / 2, 3.65 if verdict else 4.5
         sides = self._sides(s)
         size = min((fit(items, t.body, w - 1.2, h - 1.65, 22, 13, gap=0.45) or 13) for _, _, items, _ in sides if items)
+        figures = [_figure_of(items) for _, _, items, _ in sides] if versus else []
+        told = bool(figures) and all(figures)  # two figures set against each other: they are the slide
         for i, (side, heading, items, icon) in enumerate(sides):
             x = MX + i * (w + gap)
             strong = i == 0
@@ -951,6 +956,12 @@ class DeckWriter(MoreLayouts):
                 self._badge(slide, icon, i + 1, left, top + 0.32, 0.7, fill=t.on_accent if strong else t.accent, ink=t.accent if strong else t.on_accent)
                 left += 0.95
             self._text(slide, f"{side} heading", [heading], left, top + 0.32, x + w - left - (0.7 if versus and strong else 0.35), 0.7, big=26, small=15, colour=ink, font=t.head, anchor="middle")
+            if told:
+                figure, rest = figures[i]
+                self._text(slide, f"{side} figure", [figure], x + 0.4, top + 1.15, w - 0.8, 1.35, big=72, small=36, colour=ink if strong else t.accent, font=t.head, bold=t.head_bold, align="center", anchor="middle")
+                if rest:
+                    self._text(slide, f"{side} points", rest, x + 0.4, top + 2.55, w - 0.8, h - 2.75, big=20, small=13, colour=ink, align="center")
+                continue
             self._text(slide, f"{side} points", items, x + 0.4, top + 1.3, w - 0.9, h - 1.65, big=size, small=13, bullets=True, gap=0.45, colour=ink, mark=ink if strong else "")
         if versus:
             d = 0.86
@@ -1228,20 +1239,49 @@ class DeckWriter(MoreLayouts):
             self._wash(slide)
             self._emblem(slide, t.icon, W - 1.5, 1.7, 3.0, t.glow, alpha=0.4)
             wide = CW - 2.4
-        self._title(slide, s.get("title") or "Thank you", y=0.7, w=wide, h=1.35, big=44, small=26, colour="FFFFFF", anchor="bottom")
         points = [p for p in map(as_point, s.get("takeaways") or s.get("bullets") or []) if p.whole][:4]
+        if not points and not s.get("next"):  # one line to end on: in the middle, and large
+            self._title(slide, s.get("title") or "Thank you", y=1.9, w=min(wide, 8.6), h=3.4, big=60, small=34, colour="FFFFFF", anchor="middle")
+            return slide
+        self._title(slide, s.get("title") or "Thank you", y=0.7, w=wide, h=1.35, big=44, small=26, colour="FFFFFF", anchor="bottom")
         points = [Point("", p.whole, p.icon or "check") for p in points]
         if points:
             self._rows(slide, points, MX, 2.45, wide, min(3.4, 1.15 * len(points)), on_dark=True)
         if s.get("next"):
-            self._box(slide, MX, 6.05, wide, 0.78, t.accent, shape="round", radius=0.5)
-            self._text(slide, "closing line", [s["next"]], MX + 0.45, 6.05, wide - 0.9, 0.78, big=20, small=13, colour=t.on_accent, anchor="middle")
+            tall = 0.78 if measure([_clean(s["next"])], t.body, 16, wide - 0.9) < 0.4 else 1.0  # two lines need the room
+            self._box(slide, MX, 6.05, wide, tall, t.accent, shape="round", radius=0.5)
+            self._text(slide, "closing line", [s["next"]], MX + 0.45, 6.05, wide - 0.9, tall, big=20, small=13, colour=t.on_accent, anchor="middle")
         return slide
 
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.prs.save(str(path))
         return path
+
+
+_ONE_FIGURE = re.compile(r"(?<![\w.,])((?:[A-Z]{2,3})?[$\u20ac\u00a3]?\s?\d[\d,]*(?:\.\d+)?(?:\s?%|[kKmM]\b|\s?bn\b)?)(?![\w%]|[.,]\d)")
+_LINK_WORDS = re.compile(r"(?i)\s*\b(?:was|is|were|are|of|at|came to|reached|stood at|now)\b\s*$|\s*[:=\u2013-]\s*$")
+
+
+def _figure_of(items: list[str]) -> tuple[str, list[str]] | None:
+    """The one figure a side is about, and what is said with it: "Revenue was 10800" is 10,800
+    and "Revenue". None when its first point has no figure, or several, or there is more to say."""
+    if items and ", " in items[0]:  # "$18,200 in sales, up about 14.5%": the figure, then more on it
+        items = [*items[0].split(", ", 1), *items[1:]]
+        items[1] = items[1][:1].upper() + items[1][1:]
+    if not 1 <= len(items) <= 2:
+        return None
+    found = _ONE_FIGURE.findall(items[0])
+    if len(found) != 1 or len(items[0]) > 48:
+        return None
+    before, _, after = items[0].partition(found[0])
+    if re.search(r"(?i)\b(?:in|on|since|by|from|until|step|week|day|version|q)\s*$", before) or re.fullmatch(r"(?:19|20)\d\d", found[0].strip()):
+        return None  # a date
+    figure = re.sub(r"\d{5,}", lambda m: f"{int(m[0]):,}", found[0].strip())
+    if per := re.match(r"/\w+", after):  # $99/month stays one figure
+        figure, after = figure + per[0], after[per.end() :]
+    words = " ".join(p for p in (_LINK_WORDS.sub("", before).strip(), after.strip(" .,;:")) if p)
+    return figure, [w for w in (words[:1].upper() + words[1:], *items[1:]) if w]
 
 
 def _shade(theme: Theme, i: int) -> str:

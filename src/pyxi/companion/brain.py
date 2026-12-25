@@ -671,7 +671,9 @@ class Brain:
         """'Set a timer for 10 minutes': shows in the task tray, rings when it's up, and Stop
         everything cancels it."""
         span = alarms.spoken_span(timer.seconds)
-        job = await self.jobs.track("Pyxi", f"Timer, {span}" + (f": {timer.label}" if timer.label else ""), role="reminder")
+        # When it rings and what for: its sign counts down (overlay/timerText.ts).
+        data = {"due": time.time() + timer.seconds, "label": timer.label}
+        job = await self.jobs.track("Pyxi", f"Timer, {span}" + (f": {timer.label}" if timer.label else ""), role="reminder", data=data)
 
         async def wait_and_ring() -> None:
             await asyncio.sleep(timer.seconds)
@@ -1621,6 +1623,10 @@ class Brain:
         if action == "tabs":
             return await self._tabs(value)
         if action == "keys":
+            if not getattr(self, "_synthetic", False) and only_a_question(self._user_text) and not re.search(r"(?i)\b(?:for me|do it|show me)\b", self._user_text or ""):
+                # Live, 24 December: "how do I take a screenshot of part of my screen" was told, and
+                # then a card asked to press the keys, over whatever they were doing.
+                return "keys: not pressed, they asked how it is done. Tell them which keys, and nothing about pressing it here."
             return await self._keys(value)
         if action == "listening":
             # Live: the founder read the switch's name aloud ("Turn my speech into text on this
@@ -5534,7 +5540,7 @@ class Brain:
                             if m.group(1).lower() == "note"
                         }
                         self._pending_say = ""
-                        self._speak(strip_filler(first))
+                        self._speak(strip_filler(first, self._first_name()))
                 elif name == "explain_in_3d" and not scene_preview["shown"]:
                     # Nodes and edges are in once the steps begin: show the scene now, and let
                     # its narration (half of the JSON) finish arriving while it flies in.
@@ -5929,6 +5935,13 @@ class Brain:
                     # Live, 24 December: "opening the Recycle Bin for you", five times in one turn.
                     entry["outcome"] = "looked"
                     notes.append(f"quick_action: {args.get('value')} is open already, from a moment ago. Don't open it again, and don't say so again.")
+                    continue
+                if call.name == "quick_action" and pc_check.needless(self, args):
+                    entry["outcome"] = "looked"
+                    notes.append(
+                        f"quick_action: {args.get('value')} not opened: the check just found that part right. Don't say it "
+                        "is opening; the next step is one the check can't see for itself."
+                    )
                     continue
                 try:
                     note = await self._act(call.name, args)
@@ -6376,7 +6389,7 @@ class Brain:
         if name != "say" and (no := await addresscheck.before(self, name, args)):
             return no  # an email address they gave was not confirmed: nothing is sent or searched
         if name == "say":
-            text = addresscheck.spoken(self, strip_filler(str(args.get("text", ""))))
+            text = addresscheck.spoken(self, strip_filler(str(args.get("text", "")), self._first_name()))
             self._pending_say = ""
             self._noted |= {
                 int(m.group(2)) for m in MARKER.finditer(text) if m.group(1).lower() == "note"
@@ -6723,6 +6736,13 @@ class Brain:
                 f"Drawing '{board.title}' ({len(board.shapes)} shapes, {len(board.steps)} steps)."
             )
             return f"{note} Repairs: {'; '.join(board.notes[:4])}" if board.notes else None
+        if name == "draw_diagram" and (kept := filework.a_file_not_a_drawing(self._user_text)) and getattr(self, "_kept_nudge", "") != self._turn_id:
+            self._kept_nudge = self._turn_id
+            return (
+                f"draw_diagram: not drawn. They asked for a {kept} to keep and use, so it is a file: call edit_document "
+                f"now with files ['new xlsx: <title>'] and everything they said in the task (a week: the days across, "
+                "the times down, each thing in its place). Don't say it is being drawn."
+            )
         if name == "draw_diagram":
             spoken = []
             if not args.get("steps") and isinstance(args.get("items"), list):
@@ -8120,6 +8140,8 @@ class Brain:
             )
             return
         fixed = data.get("fixed") or []
+        if job.role == "writer" and job.status == "done" and not fixed and await self._an_email(job):
+            return
         files = [str(f) for f in (fixed or job.outputs)]
         if job.role == "writer" and job.status == "done" and files and all(f.lower().endswith(".md") for f in files):
             # Quill's working draft is Markdown; they get a copy under the draft's own name
@@ -8312,6 +8334,24 @@ class Brain:
         )
         if job.role in specialists.ROLES:  # reminders, check-ins, the next monthly summary
             await specialists.after_job(self, job)
+
+    async def _an_email(self, job: Job) -> bool:
+        """A finished email is for pasting: it is copied and shown whole, like a short one Pyxi
+        writes itself, never handed over as a Word file unless they asked for a file."""
+        from pyxi.agents.jobs import an_email
+
+        text = an_email(job.summary or "")
+        said = str((job.params or {}).get("said") or "") or job.task
+        if not text or re.search(r"(?i)\b(?:word|docx?|document|pdf|file|google docs?|save (?:it|this)|folder)\b", said):
+            return False
+        await self.hub.emit("action", kind="copy", value=text)
+        await self.hub.emit("answer", card=answers.written(text))
+        self.history = [
+            *self.history[-11:],
+            (f"(job {job.id} finished: {answers.for_later(job)})", "(the email was copied and shown to the user on a card)"),
+        ]
+        self._announce(job, ok=True, title="Your email is ready", body="It's copied, ready to paste.", own_card=True)
+        return True
 
     async def google_expired_card(self) -> None:
         """The card that mends an expired Google sign-in: one button, which opens Google's own
@@ -9270,6 +9310,8 @@ def strip_filler(text: str, name: str = "") -> str:
     rest = _FILLER_LEAD.sub("", text, count=1)
     if rest != text and name.strip():
         rest = re.sub(rf"^\s*{re.escape(name.strip())}\s*[.!?]\s+(?=\S)", "", rest, count=1, flags=re.I)
+        if re.fullmatch(rf"\s*{re.escape(name.strip())}\s*[.!?,]*\s*", rest, re.I):
+            return text  # nothing after it yet: "Sure, Sam." is whole, "Sam." is not
     return rest[0].upper() + rest[1:] if rest.strip() and rest != text else text
 
 

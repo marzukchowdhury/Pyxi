@@ -315,8 +315,8 @@ def test_every_area_has_a_guide_and_every_probe_only_looks():
 def test_check_pc_shows_its_card_and_is_kept_to_come_back_to(monkeypatch):
     sent = []
 
-    async def emit(kind, **data):
-        sent.append((kind, data))
+    async def emit(event, **data):
+        sent.append((event, data))
 
     async def look(areas):
         return [pc_check.Row("Volume", "muted", "bad")], 0
@@ -584,7 +584,7 @@ def _reading(path: Path, text: str, **more) -> SimpleNamespace:
         hub=SimpleNamespace(), _spawn=lambda c: c.close(), **more,
     )  # fmt: skip
 
-    async def emit(kind, **data):
+    async def emit(event, **data):
         brain.shown.append(data["card"])
 
     brain.hub.emit = emit
@@ -631,7 +631,7 @@ def test_two_quotes_to_compare_go_to_the_one_who_reads_both(tmp_path, monkeypatc
         begun.append((agent, task, files))
 
     jobs = SimpleNamespace(start=start, active=list, recent=list)
-    brain = SimpleNamespace(_user_text="compare quote A and quote B, which is the better deal over two years", registry=object(), jobs=jobs, _turn_id="t1")
+    brain = SimpleNamespace(_user_text="compare quote A and quote B, which is the better deal over two years", registry=object(), jobs=jobs, _turn_id="t1", settings=SimpleNamespace(data_dir=tmp_path))
     # The job itself is started, not only asked for.
     assert "has been started" in asyncio.run(filework.compare_files(brain, files[0]))
     assert begun == [("quill", brain._user_text, files)] and filework.comparing_now(brain)
@@ -837,3 +837,281 @@ def test_a_game_controller_as_the_microphone_is_worth_a_look():
     assert mic_in_use("Headset Microphone (3- DualSense Wireless Controller)").state == "look"
     assert mic_in_use("Microphone Array (Realtek(R) Audio)").state == "info"
     assert mic_in_use("Headset (Jabra Evolve2 65)").state == "info"
+
+
+# ------------------------------------------ a folder they name, and what never happened (0.1.28)
+def _two_clients(tmp_path):
+    from pyxi.files_access import FileAccess
+
+    for folder in ("Clients/Alpha", "Clients/Beta", "Old work"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "quote.docx").write_text("x", encoding="utf-8")
+    (tmp_path / "Clients/Alpha" / "notes.txt").write_text("x", encoding="utf-8")
+    return FileAccess(True, [str(tmp_path)])
+
+
+@pytest.mark.parametrize(
+    ("query", "said"),
+    [
+        ("quote", "open the quote in alpha"),
+        ("alpha quote", "open that quote"),
+        ("quote", "read me the quote from my Alpha folder"),
+    ],
+)
+def test_the_folder_they_name_is_the_one_looked_in(tmp_path, query, said):
+    from pyxi import files_access
+
+    access = _two_clients(tmp_path)
+    hits = files_access.search(query, access, said=said, use_index=False)
+    assert [Path(h.path).parent.name for h in hits] == ["Alpha"]
+    assert files_access.elsewhere(said, [h.path for h in hits], access) == ""
+
+
+def test_a_file_that_isnt_in_the_folder_they_named_is_said_to_be_elsewhere(tmp_path):
+    from pyxi import files_access
+
+    access = _two_clients(tmp_path)
+    (tmp_path / "Clients/Gamma").mkdir()
+    said = "compare the quotes in gamma"
+    hits = files_access.search("quote", access, said=said, use_index=False)
+    assert len(hits) == 3  # still found, but not as if they were Gamma's
+    assert files_access.elsewhere(said, [h.path for h in hits], access) == "Gamma"
+    # Words that only happen to be a folder's name put nothing in it.
+    assert files_access.elsewhere("is this old work any good", [hits[0].path], access) == ""
+    assert len(files_access.search("quote", access, said="alpha sent me a quote", use_index=False)) == 3
+
+
+def test_a_blue_screen_that_isnt_on_record_is_not_agreed_with():
+    booted = datetime(2026, 12, 18, 3, 40).timestamp()
+    rows = [*pc_check.judge_starts(booted, "", ""), pc_check.Row("Apps that crashed", "11 times in a week", "look", "Notes (5)")]
+    told = pc_check.told(["crashes"], rows, 0, "my pc got a blue screen yesterday and restarted by itself")
+    assert "no blue screen and no power cut on record" in told and "Friday 18 December at 03:40" in told
+    assert "has to name this one" not in told and "likeliest cause in one plain sentence" not in told
+    # Asked about an app, the app is still what is named.
+    assert "has to name this one: Apps that crashed" in pc_check.told(["crashes"], rows, 0, "why does Notes keep crashing")
+
+
+def test_a_restart_by_windows_update_is_named_as_that():
+    booted = datetime(2026, 12, 18, 3, 40)
+    by = r"C:\WINDOWS\uus\AMD64\MoUsoCoreWorker.exe (PC)"
+    assert [r.value for r in pc_check.judge_starts(booted.timestamp(), by, "2026-12-18T03:38:00")] == ["none on record", "by Windows Update"]
+    assert len(pc_check.judge_starts(booted.timestamp(), by, "2026-12-02T03:38:00")) == 1  # an older one
+    assert len(pc_check.judge_starts(booted.timestamp(), r"C:\Windows\explorer.exe (PC)", "2026-12-18T03:38:00")) == 1
+
+
+def test_bluetooth_that_is_gone_isnt_told_to_be_switched_on():
+    gone = pc_check._no_radio([{"n": "Acme Wireless Bluetooth", "i": r"USB\VID_1&PID_2\5"}])
+    never = pc_check._no_radio([])
+    assert gone.value == "gone missing" and "Acme" in gone.note and never.value == "not on this PC"
+    assert not gone.page and not never.page  # a page without the switch helps nobody
+
+
+def test_updates_waiting_are_windows_own_and_drivers_are_only_offered():
+    rows = pc_check.judge_waiting([{"n": "Realtek - Net", "driver": True}, {"n": "Security Update KB1", "driver": False}])
+    assert [(r.label, r.value, r.state) for r in rows] == [("Updates waiting", "1", "look"), ("Optional driver updates", "1", "info")]
+    assert pc_check.judge_waiting([])[0].value == "none"
+
+
+def test_a_page_the_check_found_right_isnt_opened_unless_they_ask():
+    rows = [pc_check.Row("Camera permission", "on", "good", "", "camera"), pc_check.Row("Camera", "Acme cam", "good")]
+    brain = SimpleNamespace(_turn_id="t", _pc_fine=("t", pc_check.ruled_out(rows)), _user_text="my webcam isnt working in meetings")
+    opens = lambda value: {"action": "open_app", "value": value}  # noqa: E731
+    assert pc_check.needless(brain, opens("camera privacy settings")) and pc_check.needless(brain, opens("ms-settings:privacy-webcam"))
+    assert not pc_check.needless(brain, opens("sound settings")) and not pc_check.needless(brain, opens("Camera"))  # the app itself
+    brain._user_text = "open my camera settings"
+    assert not pc_check.needless(brain, opens("camera privacy settings"))
+    brain._user_text, brain._turn_id = "my webcam isnt working", "later"
+    assert not pc_check.needless(brain, opens("camera privacy settings"))
+    off = [pc_check.Row("Camera permission", "off", "bad", "", "camera")]
+    assert not pc_check.ruled_out(off)
+
+
+def test_the_title_stands_above_the_answer_and_names_the_file():
+    text = "Go with Acme: it is $400 less.\n\n# Acme or Birch\n\n*Two quotes for the site.*\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+    got = jobs.title_first(text)
+    assert got.startswith("# Acme or Birch\n\n*Two quotes for the site.*\n\nGo with Acme") and got.count("Go with Acme") == 1
+    assert "| 1 | 2 |" in got and jobs.draft_title(got) == jobs.draft_title(text) == "Acme or Birch"
+    for kept in ("# Title\n\nWords.", "Dear Tom,\n\nThanks.", "| a |\n|---|\n# Title\nWords", "# One\n\n# Two"):
+        assert jobs.title_first(kept) == kept
+
+
+@pytest.mark.parametrize(
+    ("words", "choose"),
+    [
+        ("compare the two quotes and tell me which one i should go with", True),
+        ("compare quote A and B, which is the better deal", True),
+        ("compare these two phones, which one to buy? recommend one", True),
+        ("compare the two reports side by side", False),
+        ("what changed between the two versions", False),
+    ],
+)
+def test_asked_to_choose_it_chooses(words, choose):
+    assert bool(jobs._CHOOSE.search(words)) is choose
+
+
+@pytest.mark.parametrize(
+    ("words", "kind"),
+    [
+        ("make a weekly schedule for me, i work 9 to 5 from home", "schedule"),
+        ("can you create a budget for my freelance work", "budget"),
+        ("i need a packing checklist for monday", "checklist"),
+        ("draw me a schedule of how a day in space goes", ""),
+        ("explain how a budget works", ""),
+        ("why is the sky blue", ""),
+    ],
+)
+def test_something_to_keep_is_made_as_a_file(words, kind):
+    from pyxi.companion.filework import a_file_not_a_drawing
+
+    assert a_file_not_a_drawing(words) == kind
+
+
+def test_a_running_timer_is_not_work_under_way():
+    async def go():
+        manager = SimpleNamespace(jobs={}, _update=lambda job: asyncio.sleep(0))
+        timer = await jobs.JobManager.track(manager, "Pyxi", "Timer, 2 minutes: stretch", role="reminder", data={"due": 5.0, "label": "stretch"})
+        await jobs.JobManager.track(manager, "Scout", "Find a desk")
+        return timer, jobs.JobManager.active(manager)
+
+    timer, busy = asyncio.run(go())
+    assert timer.data == {"due": 5.0, "label": "stretch"} and [j.agent_name for j in busy] == ["Scout"]
+
+
+def test_notes_made_into_an_email_are_written_not_summed_up():
+    for task in (
+        "Read the team meeting notes and write a clear, friendly email to the whole team summarising the meeting",
+        "turn the meeting notes into an email with who does what",
+        "Draft a short letter from these notes",
+    ):
+        assert jobs._A_MESSAGE.search(task), task
+    for task in ("write a summary of this email", "summarize the letter", "make the summary of the post shorter", "give me the key points of this message"):
+        assert not jobs._A_MESSAGE.search(task), task
+
+
+def test_an_email_is_shown_to_paste_not_saved_as_a_file():
+    from pyxi.companion.brain import Brain
+
+    text = "**Subject:** Team call\n\nHi all,\n\n- **Marcus:** the photos\n\nThanks,\nSam"
+    assert jobs.an_email(text).startswith("Subject: Team call\n\nHi all,\n\n- Marcus: the photos")
+    assert jobs.an_email("# Team call\n\nHi") == ""
+    sent = []
+
+    async def emit(event, **data):
+        sent.append((event, data))
+
+    def turn(said):
+        sent.clear()
+        brain = SimpleNamespace(hub=SimpleNamespace(emit=emit), history=[], _announce=lambda *a, **k: None)
+        job = jobs.Job(agent_id="quill", agent_name="Quill", role="writer", task="write it", status="done", summary=text, params={"said": said})
+        return asyncio.run(Brain._an_email(brain, job))
+
+    assert turn("turn my notes into an email for everyone")
+    assert [k for k, _ in sent] == ["action", "answer"] and sent[1][1]["card"]["kind"] == "written"
+    assert not turn("turn my notes into an email and save it as a word document") and not sent
+
+
+def test_when_the_pc_is_fine_the_next_step_is_somewhere_else():
+    told = pc_check.told(["display"], [pc_check.Row("Screens in use", "2", "good")], 0, "i cant see my second monitor")
+    assert "Windows+P isn't it" in told and "All of that is right" in told
+    assert "All of that is right" not in pc_check.told(["display"], [pc_check.Row("Screens in use", "1", "look")], 0)
+
+
+def test_an_email_is_asked_for_as_one():
+    for task in ("write a short, clear follow-up email to everyone", "Draft an email to Kite Travel", "turn the notes into an email"):
+        assert jobs._IS_EMAIL.search(task), task
+    for task in ("write a guide to email marketing", "make an email template for invoices", "write a proposal and email it"):
+        assert not jobs._IS_EMAIL.search(task), task
+
+
+@pytest.mark.parametrize(
+    ("task", "files"),
+    [
+        ('Create a new Excel workbook titled "Weekly Meal Plan" with two sheets.', ["new xlsx: Weekly Meal Plan"]),
+        ("Build a new monthly budget workbook for Sam.", ["new xlsx: Monthly budget"]),
+        ('Create a presentation called "Q4 update" from this', ["new pptx: Q4 update"]),
+        ('Make a new Word document named "Notes: May.docx".', ["new docx: Notes May"]),
+        ("Make a habit tracker for May 2027 as a new Excel workbook. One sheet.", ["new xlsx: Habit tracker for May 2027"]),
+        ("Create a chart in the workbook", []),
+        ("Make a copy of the spreadsheet with a new column", []),
+        ("Add a new sheet titled 'May' to the workbook", []),
+        ("Make a table in the open spreadsheet", []),
+    ],
+)
+def test_a_new_file_described_is_never_the_one_that_happens_to_be_open(task, files):
+    from pyxi.companion import filework
+
+    assert filework._new_by_its_words(task) == files
+
+
+def test_a_hot_pc_is_told_what_makes_the_heat():
+    busy, card = pc_check.judge_heat(46, [("Python", 17), ("Chrome", 1)], (81, 20))
+    assert busy.state == "look" and "Python 17%" in busy.note and "Chrome" not in busy.note
+    assert card.state == "look" and "81" in card.value
+    assert [r.state for r in pc_check.judge_heat(4, [], None)] == ["good"]
+    assert "hot" in pc_check.AREAS and "hot" in pc_check.GUIDES
+
+
+def test_pyxi_s_own_part_is_never_named_as_a_stranger():
+    import os
+
+    assert pc_check._named(os.getpid(), "python.exe") == "Pyxi" and pc_check._named(0, "chrome.exe") != "Pyxi"
+
+
+def test_when_they_are_back_is_theirs_to_say():
+    from pyxi.companion import claims
+
+    asked = "write a slack message to my team that im off tomorrow afternoon for a dentist"
+    note = "Hi team, I'm off tomorrow afternoon for a dentist appointment. I'll be back online after that. Thanks!"
+    assert claims.without_a_return(note, asked) == "Hi team, I'm off tomorrow afternoon for a dentist appointment. Thanks!"
+    assert claims.without_a_return(note, asked + ", back by 4") == note
+    assert claims.without_a_return("I'll check the figures tonight.", "tell Ana I'll look tonight") == "I'll check the figures tonight."
+
+
+def test_two_figures_set_against_each_other_are_the_slide():
+    from pyxi.agents.deck_design import _figure_of
+
+    assert _figure_of(["Revenue was 10800"]) == ("10,800", ["Revenue"])
+    assert _figure_of(["Revenue is $12,400", "Up 14.8%"]) == ("$12,400", ["Revenue", "Up 14.8%"])
+    assert _figure_of(["$99/month"]) == ("$99/month", [])
+    assert _figure_of(["CA$18,200 in sales, up about 14.5%"]) == ("CA$18,200", ["In sales", "Up about 14.5%"])
+    for items in (["Opened in 2019"], ["From 3 to 5"], ["Fast"], ["1 site", "2 staff", "3 cats"], []):
+        assert _figure_of(items) is None, items
+
+
+def test_wrong_letters_are_the_layout_or_a_helper_that_is_on():
+    rows = pc_check.judge_keyboard("English (United Kingdom)", ["English (United States)", "English (United Kingdom)"], ["Sticky Keys"], True, 1, 1)
+    assert [(r.label, r.state) for r in rows] == [("Typing as", "look"), ("Sticky Keys", "look"), ("Num Lock", "info"), ("Keyboard and mouse", "good")]
+    assert "United States" in rows[0].note and "Windows+Space" in rows[0].note
+    assert pc_check.judge_keyboard("English", ["English"], [], False, 0, 1)[-1].state == "bad"
+    assert "keyboard" in pc_check.AREAS and "keyboard" in pc_check.GUIDES
+
+
+def test_a_comparison_says_only_what_tells_the_sides_apart():
+    from pyxi.agents.deck_build import _told_apart
+
+    a, b = ["Sales: $15,900", "In Canadian dollars", "Baseline for comparison"], ["Sales: $18,200", "In Canadian dollars", "Up $2,300"]
+    assert _told_apart({"heading": "Before"}, a, b)["points"] == ["Sales: $15,900"]
+    assert _told_apart({"heading": "After"}, b, a)["points"] == ["Sales: $18,200", "Up $2,300"]
+    assert _told_apart({}, ["Same"], ["Same"])["points"] == ["Same"]
+
+
+def test_a_name_after_a_dropped_opener_is_not_left_on_its_own():
+    from pyxi.companion.brain import strip_filler
+
+    assert strip_filler("Sure, Sam. Ledger's on the tracker.", "Sam") == "Ledger's on the tracker."
+    assert strip_filler("Sure, Sam.", "Sam") == "Sure, Sam."
+    assert strip_filler("Sure, Paris. That's the capital.", "Sam") == "Paris. That's the capital."
+
+
+def test_a_planned_slide_is_never_left_out_for_how_its_words_came_back():
+    from pyxi.agents import deck_build, deck_design
+
+    assert deck_design.as_point({"figure": "$21,000", "what": "sales", "icon": "chart"}).whole == "$21,000 sales"
+    sales = deck_build.Slide(3, "comparison", "Sales rose by $2,800 this period", "Sales rose from $18,200 to $21,000.")
+    drawn = deck_build._from_the_plan(sales)
+    assert drawn["layout"] == "comparison" and drawn["left"]["points"] == ["$18,200"] and drawn["right"]["points"] == ["$21,000"]
+    back = deck_build._from_the_plan(deck_build.Slide(3, "chart", "Sales", "Sales rose to $21,000, up from $18,200."))
+    assert back["left"]["points"] == ["$18,200"] and back["right"]["points"] == ["$21,000"]
+    blog = deck_build._from_the_plan(deck_build.Slide(4, "bullets", "Next month we start the blog", "The blog starts next month."))
+    assert blog["layout"] == "statement" and blog["support"] == "The blog starts next month."
+    assert deck_build._from_the_plan(deck_build.Slide(4, "bullets", "Costs", "")) is None

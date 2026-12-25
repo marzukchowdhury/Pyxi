@@ -448,7 +448,9 @@ COMPANION_TOOLS: list[ToolSpec] = [
     ),
     ToolSpec(
         "draw_diagram",
-        "Draw a tidy diagram of an idea that inks itself in while you talk. You choose the type and give only "
+        "Draw a tidy diagram of an idea that inks itself in while you talk. Not for something they'll keep and "
+        "use (a weekly schedule, timetable, planner, tracker, budget, checklist): that is a file, edit_document with "
+        "'new xlsx: <title>'. You choose the type and give only "
         "the content; Pyxi lays it out, so nothing overlaps. Types: steps (a process in order), flowchart (a "
         "decision with branches), timeline (events in order, each with `when`), comparison (two `columns` "
         "with a `side` on each item, or two `axes` with x and y on each item), tree (a hierarchy), loop (a "

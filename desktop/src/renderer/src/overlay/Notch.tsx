@@ -33,6 +33,7 @@ import { Interactive } from "./Interactive";
 import { saidCount, wordsOf } from "./saidWords";
 import { useOverlay, voice } from "./store";
 import { offlineWords } from "../shared/waking";
+import { timerOf } from "./timerText";
 
 type Mode = "idle" | "peek" | "hint" | "working" | "paused" | "offline" | "notice" | "speaking" | "thinking" | "listening" | "open" | "full" | "result";
 // Resting states: the pointer on the notch turns these (and only these) into the small tab.
@@ -155,7 +156,8 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
     return () => window.clearInterval(id);
   }, []);
 
-  const running = Object.values(jobs).filter((j) => j.status === "running" || j.status === "queued");
+  // (A timer counting down is on its own pill beside the notch: it isn't Pyxi at work.)
+  const running = Object.values(jobs).filter((j) => (j.status === "running" || j.status === "queued") && !timerOf(j));
   // The small chat is open only when asked for (double-tap Ctrl) or while you're typing in
   // it, never because the pointer wandered over the top edge. Status states (Listening,
   // Thinking, captions, notices) never catch the mouse.

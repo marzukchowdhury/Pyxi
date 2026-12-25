@@ -1335,7 +1335,7 @@ def build_answer(args: dict[str, Any], button: CardLink | None = None) -> Answer
         return None
     given = args.get("facts")  # a list; one fact written as a plain string is still one fact
     given = [given] if isinstance(given, str) else given if isinstance(given, list) else []
-    facts = [f for f in (_line(x, 90) for x in given if isinstance(x, str)) if f]
+    facts = [f for f in (_line(x, 170) for x in given if isinstance(x, str)) if f]
     return AnswerCard(
         title=title,
         figure=_line(args.get("figure"), 28) or None,

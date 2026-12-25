@@ -603,6 +603,21 @@ _NEW_FILE = re.compile(
 _NEW_DOC = re.compile(
     r"(?i)^\s*new\s+(?:docx?|word(?: file| document| doc)?|document|letter|report)\s*[:\-]\s*(.+?)\s*$"
 )
+# Something to keep and use, not an idea to be shown. Live, 24 December: "make a weekly schedule for
+# me" was drawn as one weekday's timeline, gone with the next card.
+_KEEPSAKE = re.compile(
+    r"(?i)\b(?:make|create|build|write|prepare|set up|put together|give|plan|need|want|do)\b[^.?!\n]{0,60}?"
+    r"\b(schedule|time ?table|planner|rota|roster|tracker|budget|check ?list|shopping list|meal plan|calendar|log ?sheet)s?\b"
+)
+_AS_A_PICTURE = re.compile(r"(?i)\b(?:draw|diagram|sketch|picture|chart|graph|explain|show me (?:how|what|why)|how (?:do|does|to)|what is)\b")
+
+
+def a_file_not_a_drawing(words: str) -> str:
+    """What they want made and kept ("schedule"), when the words ask for that and not a picture."""
+    m = _KEEPSAKE.search(words)
+    return m[1].lower() if m and not _AS_A_PICTURE.search(words) else ""
+
+
 _DECK_WORD = re.compile(r"(?i)^(pptx?|powerpoint|deck|presentation|slide)")
 
 
@@ -624,6 +639,33 @@ def _new_on_this_pc(brain: Brain, args: dict[str, Any], given: list[Any]) -> tup
     kinds = {"she": "xlsx", "spr": "xlsx", "doc": "docx"}
     files = [f"new {kinds.get(m.group(1).lower()[:3], 'pptx')}: {m.group(2)}" for m in made if m]
     return {**args, "google": [], "files": files}, files
+
+
+_NEW_BY_WORDS = re.compile(
+    r"(?i)^\W*(?:create|build|make|start|set up|write|draft|prepare)\s+(?:(?:me|us|them|\w+)\s+)?an?\s+(?P<new>(?:brand[- ]?)?new\s+)?(?P<name>(?:(?!for\b|from\b|of\b|in\b|with\b|and\b|to\b)[\w&'-]+\s+){0,6}?)"
+    r"(?P<kind>workbook|spreadsheet|excel(?: file)?|xlsx|power ?point|presentation|slide deck|deck|word (?:document|file|doc)|document)\b(?P<rest>[^\n]{0,120})"
+)
+# "Make a habit tracker for May 2027 as a new Excel workbook."
+_AS_NEW = re.compile(
+    r"(?i)^\W*(?:create|build|make|set up|prepare)\s+(?:an?\s+|the\s+)?(?P<name>[^\n.;:]{3,70}?)\s+(?:as|in)\s+an?\s+(?P<new>new\s+)(?P<kind>(?:excel\s+)?(?:workbook|spreadsheet|file)|xlsx|power ?point|presentation|slide deck|deck|word (?:document|file|doc))\b(?P<rest>[^\n]{0,120})"
+)
+_TITLED = re.compile(r"""(?i)\b(?:titled|called|named|title[d:]*)\s*[:]?\s*["'\u201c\u2018]([^"\u201d\n]{2,80}?)["'\u201d\u2019](?=\W|$)""")
+
+
+def _new_by_its_words(task: str) -> list[str]:
+    """"Create a new Excel workbook titled "Weekly Meal Plan" ..." with no file given: that is the
+    new file's own entry. Live, 24 December, the workbook open from the job before was taken for
+    it, and "make me a meal plan" ended "the files Ledger has open are a packing checklist"."""
+    m = _AS_NEW.match(task) or _NEW_BY_WORDS.match(task)
+    if not m or not (m["new"] or _TITLED.search(m["rest"])):
+        return []
+    kind = m["kind"].lower()
+    ext = "pptx" if re.search(r"power|presentation|deck", kind) else "docx" if re.search(r"word|document", kind) else "xlsx"
+    named = _TITLED.search(m["rest"])
+    title = named[1] if named else re.sub(r"(?i)\b(?:new|excel|word|blank|simple)\b", " ", m["name"])
+    title = re.sub(r"[\\/:*?\"<>|]+", " ", re.sub(r"(?i)\.(?:xlsx|docx|pptx)$", "", title))
+    title = " ".join(title.split())
+    return [f"new {ext}: {title[:1].upper()}{title[1:]}"] if title else []
 
 
 def comparing_now(brain: Brain) -> bool:
@@ -663,9 +705,11 @@ async def compare_files(brain: Brain, opening: str) -> str:
         return ""
     brain._compare_sent = getattr(brain, "_turn_id", "")  # type: ignore[attr-defined]
     await brain.jobs.start("quill", str(brain._user_text), files=two)
+    away = await asyncio.to_thread(files_access.elsewhere, str(brain._user_text), two, files_access.load(brain.settings.data_dir))
+    where = f" They aren't in {away}, as they said, but in {Path(two[0]).parent.name}: say that too." if away else ""
     return (
         f"read_file: Quill has been started on comparing {' and '.join(Path(f).name for f in two)}, and the answer "
-        "comes to them on a card of its own. Say one short line that Quill is on it, and no figure or answer of your own."
+        f"comes to them on a card of its own. Say one short line that Quill is on it, and no figure or answer of your own.{where}"
     )
 
 
@@ -1214,6 +1258,9 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         given = args.get("files")
         given = given if isinstance(given, list) else [given] if given else []
         args, given = _new_on_this_pc(brain, args, given)
+        if not given and not args.get("google") and not args.get("app") and (made := _new_by_its_words(task)):
+            given = made
+            args = {**args, "files": given}
         # "Make this PowerPoint more beautiful": every slide drawn again (deck_restyle.py). Their
         # own words go too, since they may have named a look, or asked for more than one.
         looks: dict[str, Any] = {}
@@ -1588,12 +1635,14 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         if name == "search_files":
             query = str(args.get("query") or "").strip()
             hits = await asyncio.to_thread(
-                files_access.search, query, access, str(args.get("kind") or "")
+                files_access.search, query, access, str(args.get("kind") or ""), said=str(getattr(brain, "_user_text", "") or "")
             )
             if not hits:
                 return f"search_files: nothing matching {query!r} in {', '.join(Path(f).name for f in access.folders)}."
+            away = await asyncio.to_thread(files_access.elsewhere, str(getattr(brain, "_user_text", "") or ""), [h.path for h in hits], access)
             return (
                 "search_files: in the folders they allowed (their real files), newest first:\n"
+                + (f"(NOTHING like it is in {away}, where they said it is. Say that, and which folder these are in, in your first line.)\n" if away else "")
                 + "\n".join(f"- {h.line()}" for h in hits)
                 + "\nIf one clearly fits, hand it over now with one short `say`; don't mention "
                 "the search. If several fit, ask which. To open one on their screen: show_file with its path."

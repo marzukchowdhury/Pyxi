@@ -98,6 +98,19 @@ def _header_row(ws) -> int:
     return 1
 
 
+def _headings(ws) -> int:
+    """The header row of a sheet Pyxi made: a figure worked out over the table ("Packing progress",
+    "0 of 21 packed") is not its headings."""
+    first = _header_row(ws)
+    for r in range(first, min(ws.max_row, first + 10) + 1):
+        said = [v for c in range(1, ws.max_column + 1) if (v := ws.cell(r, c).value) not in (None, "")]
+        if len(said) >= 2 and all(isinstance(v, str) and not v.startswith("=") for v in said):
+            return r
+        if len(said) >= 2 and not any(isinstance(v, str) and v.startswith("=") for v in said):
+            return first
+    return first
+
+
 def _last_row(ws) -> int:
     for r in range(ws.max_row, 0, -1):
         if any(ws.cell(r, c).value not in (None, "") for c in range(1, ws.max_column + 1)):
@@ -1046,9 +1059,17 @@ class Workbook(WorkbookExtras):
 
     def _dress(self) -> None:
         """A workbook Pyxi made gets Pyxi's look. Someone's own workbook never does."""
+        from pyxi.agents import sheet_designs
+
+        sheet_designs.tidy_away(self.wb)
         for ws in self.wb.worksheets:
+            if ws not in self.wb.worksheets:
+                continue  # it only said again what another one counts, and went with its drawing
             try:
-                dress_sheet(ws, _header_row(ws), _last_row(ws), self._palette())
+                look, head, last = self._palette(), _headings(ws), _last_row(ws)
+                name = self.path.stem if len(self.wb.worksheets) - len(sheet_designs.repeats(ws)) == 1 else ws.title
+                if not sheet_designs.design(ws, head, last, name, look):
+                    dress_sheet(ws, head, last, look)
             except Exception:  # only the look: the file is saved either way
                 log.warning("ledger: %s is saved without its look", ws.title, exc_info=True)
 

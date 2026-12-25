@@ -224,10 +224,55 @@ def search_walk(
     return hits[:limit]
 
 
+def folders_called(query: str, said: str, folders: list[str], budget_s: float = 1.5) -> tuple[list[Path], str]:
+    """The folders these words name, and the query without that name. Their own words count when
+    they put something in it ("the quotes in work7", "my Clients folder"), the query whenever the
+    name is in it whole. Live, 24 December: "compare the two quotes in work7" compared the ones
+    of the same names in work6."""
+    flat = lambda t: " " + " ".join(re.findall(r"\w+", t.lower())) + " "  # noqa: E731
+    asked, words, found = flat(query), flat(said), {}
+    deadline = time.monotonic() + budget_s
+    for root in map(Path, folders):
+        for dirpath, dirnames, _ in os.walk(root) if root.is_dir() else ():
+            deep = len(Path(dirpath).relative_to(root).parts)
+            dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_DIRS and not d.startswith(".")]
+            for d in dirnames:
+                name = flat(d).strip()
+                if len(name) < 3:
+                    continue
+                theirs = re.search(rf" (?:in|inside|from|under|within|into)(?: (?:my|the|our|a|that|this))?(?: folder)?(?: called| named)? {re.escape(name)} | {re.escape(name)} folder ", words)
+                if theirs or f" {name} " in asked:
+                    found.setdefault(name, (bool(theirs), []))[1].append(Path(dirpath) / d)
+            if deep >= 4:
+                dirnames[:] = []
+            if time.monotonic() > deadline:
+                break
+    if not found:
+        return [], query
+    # Their own words before the query's, and the longest name of those.
+    name = max(found, key=lambda n: (found[n][0], len(n)))
+    left = asked.replace(f" {name} ", " ").replace(" folder ", " ").strip()
+    return found[name][1], left
+
+
+def elsewhere(said: str, paths: list[str], access: FileAccess) -> str:
+    """The folder they put these in, when none of them is there ("" when they are, or named none).
+    What stands somewhere else is theirs to be told about, never used as if it were the one."""
+    where, _ = folders_called("", said, access.folders)
+    if not where or not paths or any(w == Path(p) or w in Path(p).parents for w in where for p in paths):
+        return ""
+    return where[0].name
+
+
 def search(
-    query: str, access: FileAccess, kind: str = "", limit: int = 15, use_index: bool = True
+    query: str, access: FileAccess, kind: str = "", limit: int = 15, use_index: bool = True, said: str = ""
 ) -> list[Hit]:
     kinds = _kinds(kind) if kind else set()
+    where, left = folders_called(query, said, access.folders)
+    if where:
+        inside = [h for h in search_walk(left, [str(f) for f in where], limit, kinds=kinds or None) if allowed(Path(h.path), access)]
+        if inside:
+            return inside
     hits = search_index(query, access.folders, limit * 3) if use_index else None
     if hits:
         hits = [h for h in hits if allowed(Path(h.path), access)]

@@ -115,11 +115,26 @@ def sources(brain: Brain) -> str:
     )  # fmt: skip
 
 
+_RETURN = re.compile(
+    r"(?i)(?:(?<=[.!?] )|(?<=\n)|^)(?:I['\u2019]?ll|I will|I should)\s+(?:be\s+)?(?:back|available|reachable|online|around|check(?:ing)?|respond|reply|catch up)\b[^.!?\n]*[.!?]?[ ]?"
+)
+
+
+def without_a_return(text: str, said: str) -> str:
+    """ "I'm off tomorrow afternoon" without "I'll be back online after that", which nobody said.
+    Live, 24 December, twice, with the prompt telling it not to; a short message is never read over."""
+    if re.search(r"(?i)\b(?:back|return\w*|available|reach\w*|online|respond|reply|catch up|check\w*)\b", said) or not re.search(r"(?i)\b(?:off|away|out|leave|leaving|sick|holiday|vacation|dentist|doctor|appointment)\b", said):
+        return text
+    out = re.sub(r"\n{3,}", "\n\n", _RETURN.sub("", text))
+    return out if re.search(r"\w{3}", out) else text
+
+
 async def only_given(brain: Brain, text: str) -> str:
     """The text without details nobody gave. As it was when it is short, or when the check fails
     or takes too long: never a wait they'd notice as one."""
     from otto.llm.base import Message, TextPart
 
+    text = without_a_return(text, str(getattr(brain, "_user_text", "") or ""))
     if len(text) < LONG:
         return text
     try:

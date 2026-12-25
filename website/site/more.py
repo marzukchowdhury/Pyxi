@@ -124,7 +124,25 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = None
+NEXT = ("0.1.28", "Spreadsheets you'd want to keep open.", [
+    ("New", [
+        "Ask for a weekly schedule, a monthly budget, a meal plan, a packing or shopping list or a habit tracker, and it comes designed for what it is: a planner in coloured blocks, what is left at the top of a budget, boxes to tick.",
+        "“My keyboard is typing the wrong letters” and “my laptop is hot and loud”: Pyxi checks for both, and tells you what it found.",
+        "A timer shows its name and counts down at the top of your screen.",
+    ]),
+    ("Better", [
+        "Slides that compare two figures show the figures, large. A short update stays a short deck, and no part of it is left out.",
+        "Two quotes or two contracts side by side end with the one Pyxi would pick, and why.",
+        "Meeting notes turned into an email come back as the email, ready to paste.",
+        "The card for a new spreadsheet says what is in it.",
+        "Asked about your PC, Pyxi no longer agrees that something happened when Windows has no record of it, and sends you to a setting only when that setting is the trouble.",
+    ]),
+    ("Fixed", [
+        "Files are looked for in the folder you named first, and Pyxi says so when they aren't there.",
+        "A new file is never mixed up with the one you have open.",
+        "“How do I take a screenshot?” gets an answer, not a key press.",
+    ]),
+])
 
 CHANGES = [
     ("0.1.27", "24 December 2026", "Ask it to book, and it books.", [

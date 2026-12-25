@@ -466,6 +466,34 @@ def has_topic(task: str, title: str = "") -> bool:
     return len(re.findall(r"[A-Za-z]{3,}", left)) >= 1
 
 
+_WENT = re.compile(r"(?i)\bfrom\s+(?P<a>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)\b.{0,40}?\bto\s+(?P<b>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)|\bto\s+(?P<b2>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)\b.{0,40}?\bfrom\s+(?P<a2>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)")
+
+
+def _from_the_plan(s: Slide) -> dict[str, Any] | None:
+    """A slide whose own words couldn't be used, from what it was planned to say. Live, 24
+    December: "sales 21000 up from 18200" was a third of what they asked for, and was left out."""
+    if any("already on an earlier slide" in n for n in s.notes):
+        return None
+    title, point = s.title.strip(), (s.point or "").strip()
+    if not point and len(title.split()) < 4:
+        return None  # a topic, with nothing said about it
+    base = {"title": title, "point": point, "notes": design._clean(s.spec.get("notes")) or point or title}
+    if m := _WENT.search(point) or _WENT.search(title):
+        was, now = m["a"] or m["a2"], m["b"] or m["b2"]
+        return {**base, "layout": "comparison", "left": {"heading": "Before", "points": [was]}, "right": {"heading": "Now", "points": [now]}, "verdict": ""}
+    return {**base, "layout": "statement", "statement": title, "support": "" if point.strip(".").casefold() == title.strip(".").casefold() else point}
+
+
+def _told_apart(side: dict[str, Any], own: list[Any], other: list[Any]) -> dict[str, Any]:
+    """A side of a comparison without what is the same on both ("Measured in dollars") or says
+    only that it is compared ("Baseline for comparison"). Live, 24 December: both were on a slide
+    that had one figure a side to show."""
+    said = lambda b: design.as_point(b).whole.strip(" .").casefold()  # noqa: E731
+    same = {said(b) for b in other}
+    kept = [b for b in own if said(b) not in same and not re.search(r"\b(?:baseline|for comparison|starting point|point of reference)\b", said(b))]
+    return {**side, "points": kept or own[:1], "bullets": None}
+
+
 # ---------------------------------------------------------------------------- prompts
 _LAYOUT_NOTES = {
     "title": "the opening slide (always slide 1)",
@@ -499,7 +527,10 @@ PLANNER = (
     "Layouts:\n{layouts}\n"
     "Themes (the fonts and the manner): {theme_notes}. Pick the one that suits the subject, or the "
     "one they named. Colours: {palette_notes}. Pick the ones the subject itself has.\n"
-    "Rules: one point a slide. Slide 1 is the title slide and the last is the closing slide. "
+    "Rules: one point a slide. Little to say makes a short deck: a slide that has one fact is a big_number (a "
+    "count, a figure) or a statement, never bullets filled up with points nobody gave. A figure before and "
+    "after is a comparison, once. Steps, dates and plans of THEIR own work only as given: 'we start the blog next "
+    "month' is one fact, not a timeline. Slide 1 is the title slide and the last is the closing slide. "
     "{count} Vary the layouts: never the same one three times running, and use bullets for no "
     "more than half the slides. Tell a story in order: where things stand, what was found, what "
     "it means, what to do. When the subject is a set with a known number of members (the seven wonders, the "
@@ -537,14 +568,14 @@ WRITER = (
     "You are {name}, the documents specialist on the user's team, writing slides for a deck "
     "that is already planned. Write ONLY the slides asked for, each to its plan: its layout, "
     "its title and the one point it makes. Return JSON only: {\"slides\": [{\"n\": <slide "
-    "number>, ...the fields of its layout..., \"notes\": \"<speaker notes: two to four full "
-    "sentences the presenter says aloud, adding what the slide leaves out>\"}]}\n"
+    "number>, ...the fields of its layout..., \"notes\": \"<speaker notes: one to four full "
+    "sentences the presenter says aloud; little to go on makes them short>\"}]}\n"
     "Fields by layout:\n"
     '- statement: "statement" (one sentence, 16 words at most), "support" (one short line). Where the plan\'s visual asks for a photo, also "find", as for a picture slide.\n'
     '- gallery: "items": 2 to 4 of {"find": "<the photo, as for a picture slide>", "head": "<the thing\'s name, 1 to 4 words>", "text": "<14 words at most about it>", "icon": "<a picture\'s name>"}.\n'
     '- bullets: "bullets": 2 to 6 of {"head": "<2 to 4 words>", "text": "<14 words at most, a whole thought>", "icon": "<a picture\'s name>"}, no two with the same icon. Where the plan\'s visual asks for a photo, also "find", as for a picture slide, and then 4 points at most.\n'
     '- two_columns: "left" and "right", each {"heading": "..", "icon": "<a picture\'s name>", "bullets": [2 to 4 short points]}.\n'
-    '- comparison: "left" and "right", each {"heading": "..", "icon": "<a picture\'s name>", "points": [2 to 4, matched point for point]}, and "verdict" (one line).\n'
+    '- comparison: "left" and "right", each {"heading": "..", "icon": "<a picture\'s name>", "points": [1 to 4, matched point for point; one figure against another is ONE point a side, a line like \'Sales: $15,900\']}, and "verdict" (one line).\n'
     '- timeline: "steps": [{"label": "<a date, or Step 1>", "text": "<9 words at most>", "icon": "<a picture\'s name>"}], 3 to 6 of them, in order.\n'
     '- cycle: the same "steps" as a timeline, each label 1 to 3 words naming the stage; the last leads back to the first.\n'
     '- big_number: "number" (the figure as it should be read, like 42% or 7,286), "label" (what it is, 8 words at most), "context" (one line). Where the plan\'s visual asks for a photo, also "find".\n'
@@ -562,6 +593,10 @@ WRITER_SOURCE = (
     "speaker notes too."
 )
 WRITER_TOPIC = (
+    "When it is about THEIR work (an update, results, a plan, a pitch), only what the request says "
+    "happened: never add on a slide or in its notes that something was checked, went well, was hard, "
+    "will be tracked or confirmed, was delivered as agreed, nor why a figure moved: a slide with one fact has "
+    "one line, even where its layout asks for more. "
     "Write from what is well known about the subject. Do not make up statistics, quotes, dates "
     "or people; a figure only when the request itself gives it."
 )
@@ -982,6 +1017,10 @@ class Builder:
             if len(steps) < 2:
                 texts = [design._clean(st.get("text")) for st in steps]
                 return {**out, "layout": "bullets", "bullets": texts} if any(texts) else None
+            if len(steps) == 2 and all(design._figure_of([design._clean(st.get("text"))]) for st in steps):
+                # A before and an after with a figure each is no timeline: the figures are the slide.
+                left, right = ({"heading": st.get("label"), "icon": st.get("icon"), "points": [st.get("text")]} for st in steps)
+                return {**out, "layout": "comparison", "left": left, "right": right, "verdict": ""}
             return {**out, "steps": steps, "layout": "timeline" if len(steps) < 3 else s.layout}
         if s.layout in ("two_columns", "comparison"):
             left, right = (spec.get(k) if isinstance(spec.get(k), dict) else {} for k in ("left", "right"))
@@ -989,6 +1028,8 @@ class Builder:
             if not items(left) or not items(right):
                 both = items(left) + items(right)
                 return {**out, "layout": "bullets", "bullets": both} if both else None
+            if s.layout == "comparison":
+                left, right = _told_apart(left, items(left), items(right)), _told_apart(right, items(right), items(left))
             return {**out, "left": left, "right": right, "verdict": spec.get("verdict")}
         if s.layout == "closing":
             takeaways = [b for b in (spec.get("takeaways") or spec.get("bullets") or []) if design.as_point(b).whole]
@@ -1111,11 +1152,17 @@ class Builder:
                 section += 1
             ready = self.ready(s, title, subtitle, section)
             if ready is None:
+                ready = _from_the_plan(s)
+            if ready is None:
                 s.state = "dropped"
                 self.problems.append(f"Left out the slide \"{s.title[:60]}\": the source had nothing to put on it.")
                 continue
             if ready["layout"] == "title":
                 ready["icons"] = icons
+            points = [p for b in ready.get("bullets") or [] if (p := design.as_point(b)).whole]
+            if ready["layout"] == "bullets" and len(points) == 1:  # one point is said large, not as a list of one
+                only, line = points[0].text or points[0].whole, ready["title"]
+                ready = {**ready, "layout": "statement", "statement": line, "support": "" if only.strip(".").casefold() == line.strip(".").casefold() else only}
             before = writer.n
             writer.add(ready)
             if writer.n == before:

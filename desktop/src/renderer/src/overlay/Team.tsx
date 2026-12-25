@@ -19,6 +19,7 @@ import { useNotchEdges } from "./notchEdges";
 import { shortTask, stripJobs } from "./resultText";
 import { type PlanStep, progress } from "./jobPlan";
 import { useOverlay } from "./store";
+import { countdown, ringsAt, timerOf } from "./timerText";
 
 export function Team() {
   const jobs = useOverlay((s) => s.jobs);
@@ -46,17 +47,18 @@ export function Team() {
         {visible.map((j) => {
           const live = j.status === "running" || j.status === "queued";
           const doing = live ? (status[j.id] ?? (j.steps ? `step ${j.steps}` : "starting")) : j.status === "done" ? "done" : j.status;
+          const timer = timerOf(j);
           const tally = live ? progress(plans[j.id]) : "";
           return (
             <span key={j.id} role="listitem" className={`job-pill ${live ? "working" : j.status} ${open === j.id ? "open" : ""}`}>
               <button className="job-pill-main" aria-expanded={open === j.id} title={shortTask(chipTitle(j.task), 120)} onClick={() => setOpen(open === j.id ? null : j.id)}>
                 <i className="job-dot" aria-hidden="true" />
-                <b>{j.agent_name}</b>
+                <b>{timer?.name ?? j.agent_name}</b>
                 {tally && <em className="job-tally">{tally}</em>}
-                <span>{doing}</span>
+                <span>{timer ? countdown(timer.due, now) : doing}</span>
               </button>
               {live && (
-                <button className="job-stop" title={`Stop ${j.agent_name}`} aria-label={`Stop ${j.agent_name}`} onClick={trusted(() => stop(j.id))}>
+                <button className="job-stop" title={`Stop ${timer?.name ?? j.agent_name}`} aria-label={`Stop ${timer?.name ?? j.agent_name}`} onClick={trusted(() => stop(j.id))}>
                   <Stop width={13} height={13} />
                 </button>
               )}
@@ -73,7 +75,7 @@ export function Team() {
         <div className={`pc-card job-card ${shown.status}`}>
           <div className="job-title">{shortTask(chipTitle(shown.task))}</div>
           <div className="job-doing">
-            {shown.status === "running" || shown.status === "queued"
+            {timerOf(shown) ? `${countdown(timerOf(shown)!.due, now)} left` : shown.status === "running" || shown.status === "queued"
               ? (status[shown.id] ?? (shown.steps ? `Step ${shown.steps}` : "Starting"))
               : shown.status === "done" ? "Finished" : shown.status === "failed" ? "Could not finish" : "Stopped"}
           </div>
@@ -84,7 +86,7 @@ export function Team() {
             <img className="job-frame" src={`data:image/jpeg;base64,${frames[shown.id]}`} alt={`What ${shown.agent_name} sees`} />
           ) : (
             <p className="job-words">
-              {shown.status !== "running" && shown.status !== "queued" && shown.summary
+              {timerOf(shown) ? ringsAt(timerOf(shown)!.due) : shown.status !== "running" && shown.status !== "queued" && shown.summary
                 ? shown.summary
                 : `${shown.agent_name} is working without a screen to show.`}
             </p>

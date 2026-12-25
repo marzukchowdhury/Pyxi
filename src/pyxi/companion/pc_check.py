@@ -38,6 +38,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -183,6 +184,23 @@ def judge_cpu(busy: float, top: list[tuple[str, float]]) -> Row:
     return Row("Processor", f"{busy:.0f}% busy", state, note, fill=round(busy))
 
 
+def judge_heat(busy: float, top: list[tuple[str, float]], card: tuple[float, float] | None) -> list[Row]:
+    """Hot, or the fan loud: whatever is working, long before it makes anything slow. ``card`` is
+    the graphics card's (degrees, percent busy), when it says."""
+    hogs = [(n, p) for n, p in top if p >= 3]
+    work = "Busiest now: " + listed([f"{n} {p:.0f}%" for n, p in hogs], 3) if hogs else ""
+    if busy >= 25:
+        rows = [Row("Processor", f"{busy:.0f}% busy", "bad" if busy >= 70 else "look", f"Enough to make it warm and spin the fan up. {work}".strip(), fill=round(busy))]
+    else:
+        rows = [Row("Processor", f"{busy:.0f}% busy", "good", work or "Nothing is working hard right now", fill=round(busy))]
+    if card:
+        hot, used = card
+        state = "bad" if hot >= 87 else "look" if hot >= 78 or used >= 50 else "good"
+        note = "Too hot: shut the game or app using it and check the vents" if state == "bad" else "A game, a video or an AI model is using it" if used >= 50 else ""
+        rows.append(Row("Graphics card", f"{hot:.0f} \u00b0C, {used:.0f}% busy", state, note))
+    return rows
+
+
 def judge_space(drive: str, free: float, total: float, system: bool) -> Row:
     share = 100 * free / max(total, 1)
     if system:
@@ -238,7 +256,20 @@ def judge_battery(percent: float, plugged: bool, full: float, design: float) -> 
 # ------------------------------------------------------------------------------ the probes
 def _named(pid: int, name: str) -> str:
     """Pyxi's own part is called Pyxi, whatever its program is called ("Python" while it is built)."""
-    return "Pyxi" if pid == os.getpid() else friendly(name)
+    return "Pyxi" if pid in _own(int(time.monotonic() // 20)) else friendly(name)
+
+
+@lru_cache(maxsize=1)
+def _own(_now: int = 0) -> frozenset[int]:
+    """Pyxi's own programs: this one, the window it was started by, and all that window started."""
+    import psutil
+
+    mine = {os.getpid()}
+    with contextlib.suppress(Exception):
+        me = psutil.Process()
+        shell = next((p for p in reversed(me.parents()) if re.match(r"(?i)(?:pyxi|electron)\b", p.name() or "")), me)
+        mine |= {shell.pid, *(p.pid for p in shell.children(recursive=True))}
+    return frozenset(mine)
 
 
 def p_memory() -> list[Row]:
@@ -253,7 +284,7 @@ def p_memory() -> list[Row]:
     return [judge_memory(m.total - m.available, m.total, by.most_common(4))]
 
 
-def p_cpu() -> list[Row]:
+def _working() -> tuple[float, list[tuple[str, float]]]:
     import psutil
 
     def times() -> dict[tuple[int, str], float]:
@@ -272,7 +303,21 @@ def p_cpu() -> list[Row]:
     for key, t in after.items():
         if key in before:
             by[_named(*key)] += 100 * (t - before[key]) / spent / (psutil.cpu_count() or 1)
-    return [judge_cpu(psutil.cpu_percent(None), by.most_common(3))]
+    return psutil.cpu_percent(None), by.most_common(3)
+
+
+def p_cpu() -> list[Row]:
+    return [judge_cpu(*_working())]
+
+
+def p_heat() -> list[Row]:
+    busy, top = _working()
+    card = None
+    with contextlib.suppress(Exception):  # only NVIDIA's own tool says, and only where it is
+        said = _run(["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"], 5)
+        hot, used = (float(x) for x in said.strip().splitlines()[0].split(","))
+        card = (hot, used)
+    return judge_heat(busy, top, card)
 
 
 def _drives() -> list[tuple[str, float, float, bool]]:
@@ -369,6 +414,30 @@ def p_restart() -> list[Row]:
     return [Row("Restart waiting", "yes", "look", "An update finishes at the next restart. Save your work first", "update")] if restart_wanted() else []
 
 
+def judge_waiting(waiting: list[dict[str, Any]]) -> list[Row]:
+    """What Windows has found and not put in yet: its own updates, and drivers it only offers.
+    Live, 24 December: "nothing is waiting to install", said without having asked Windows."""
+    # "Realtek - Net - 7/5/2017 12:00:00 AM - 10.19.705.2017" is "Realtek, Net" to a person.
+    short = lambda n: re.sub(r"\s+-\s+", ", ", re.sub(r"\s+-\s+\d+[/.].*$", "", n))[:70]  # noqa: E731
+    titles = lambda kind: [short(str(w.get("n") or "")) for w in waiting if bool(w.get("driver")) is kind]  # noqa: E731
+    own, drivers = titles(False), titles(True)
+    rows = [Row("Updates waiting", str(len(own)) if own else "none", "look" if own else "good", listed(own, 2), "update")]
+    if drivers:
+        rows.append(Row("Optional driver updates", str(len(drivers)), "info", "Only worth adding if that part gives trouble: " + listed(drivers, 2)))
+    return rows
+
+
+def p_waiting() -> list[Row]:
+    # Asked of what Windows found at its own last look: nothing is fetched or put in.
+    data = _powershell(
+        "$s=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher();$s.Online=$false;"
+        "$u=@($s.Search('IsInstalled=0 and IsHidden=0').Updates|%{@{n=[string]$_.Title;driver=($_.Type -eq 2);opt=[bool]$_.BrowseOnly}});@{u=$u}"
+    )
+    if data is None:
+        raise ValueError("no answer")
+    return judge_waiting([w for w in _many((_many(data) or [{}])[0].get("u")) if w.get("driver") or not w.get("opt")])
+
+
 def p_updates() -> list[Row]:
     data = _powershell(
         "$h=Get-HotFix|?{$_.InstalledOn}|sort InstalledOn -Descending|select -First 1;"
@@ -414,6 +483,52 @@ def p_battery() -> list[Row]:
     return p_power() or [Row("Battery", "none", "info", "This is a desktop PC, or Windows can't see the battery")]
 
 
+def judge_keyboard(now: str, layouts: list[str], held: list[str], num_lock: bool, boards: int, mice: int) -> list[Row]:
+    """Wrong letters are nearly always the layout, or a helper switched on by holding a key."""
+    rows = []
+    if now:
+        others = [x for x in layouts if x != now]
+        rows.append(Row("Typing as", now, "look" if others else "good", f"Also set up: {listed(others)}. Windows+Space goes from one to the next, and is easy to press by accident" if others else "The only layout set up"))
+    rows += [Row(name, "on", "look", note) for name, note in (
+        ("Sticky Keys", "Shift, Ctrl and Alt stay down after a press: five presses of Shift switch it on"),
+        ("Filter Keys", "Short presses are ignored: holding the right Shift for 8 seconds switches it on"),
+    ) if name in held]  # fmt: skip
+    rows.append(Row("Num Lock", "on" if num_lock else "off", "info", "On some small laptops, on means letters such as J, K and L type numbers" if num_lock else "Off: the number pad moves the cursor and types nothing"))
+    rows.append(Row("Keyboard and mouse", "both found" if boards and mice else "no keyboard found" if mice else "no mouse found", "good" if boards and mice else "bad"))
+    return rows
+
+
+def _layout_name(hkl: int) -> str:
+    """"English (Canada), US" for the handle Windows gives a layout."""
+    lang, layout = hkl & 0xFFFF, (hkl >> 16) & 0xFFFF
+    buf = ctypes.create_unicode_buffer(120)
+    ctypes.windll.kernel32.GetLocaleInfoW(lang, 0x2, buf, 120)  # LOCALE_SLOCALIZEDDISPLAYNAME
+    path = "SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\"
+    text = "" if layout >= 0xF000 else str(_reg("HKEY_LOCAL_MACHINE", f"{path}{layout:08x}", "Layout Text") or "")
+    return f"{buf.value}, {text} keys" if text and text.lower() not in buf.value.lower() else buf.value
+
+
+def p_keyboard() -> list[Row]:
+    user32 = ctypes.windll.user32
+    user32.GetKeyboardLayout.restype = ctypes.c_void_p
+    got = (ctypes.c_void_p * 16)()
+    n = user32.GetKeyboardLayoutList(16, got)
+    layouts = list(dict.fromkeys(filter(None, (_layout_name(int(h or 0) & 0xFFFFFFFF) for h in got[:n]))))
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    thread = user32.GetWindowThreadProcessId(ctypes.c_void_p(user32.GetForegroundWindow()), None)
+    now = _layout_name(int(user32.GetKeyboardLayout(thread) or 0) & 0xFFFFFFFF)
+
+    def is_on(ask: int, words: int) -> bool:  # SPI_GET...KEYS fills a size, the flags, then numbers
+        data = (ctypes.c_uint32 * words)(words * 4)
+        return bool(user32.SystemParametersInfoW(ask, words * 4, data, 0) and data[1] & 1)
+
+    held = [name for name, ask, words in (("Sticky Keys", 0x3A, 2), ("Filter Keys", 0x32, 6)) if is_on(ask, words)]
+    # SM_MOUSEPRESENT; keyboards by what is plugged in.
+    found = _many(_powershell("@{k=@(Get-PnpDevice -PresentOnly -Class Keyboard).Count}"))
+    boards = int((found or [{"k": 1}])[0].get("k") or 0)
+    return judge_keyboard(now, layouts, held, bool(user32.GetKeyState(0x90) & 1), boards, int(user32.GetSystemMetrics(19)))
+
+
 def p_hung() -> list[Row]:
     """Apps whose window has stopped answering Windows, by name (never the window's title)."""
     import psutil
@@ -442,7 +557,8 @@ def p_crashes() -> list[Row]:
         "$a=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error','Application Hang';StartTime=$s} -MaxEvents 80|%{[string]$_.Properties[0].Value});"
         "$b=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WER-SystemErrorReporting';StartTime=(Get-Date).AddDays(-30)} -MaxEvents 20|%{$_.TimeCreated.ToString('yyyy-MM-dd')+' '+([string]$_.Properties[0].Value).Substring(0,10)});"
         "$k=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-Kernel-Power';Id=41;StartTime=(Get-Date).AddDays(-30)} -MaxEvents 20).Count;"
-        "@{apps=$a;blue=$b;off=$k}"
+        "$r=Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='User32';Id=1074} -MaxEvents 1;"
+        "@{apps=$a;blue=$b;off=$k;by=$(if($r){[string]$r.Properties[0].Value});at=$(if($r){$r.TimeCreated.ToString('s')})}"
     )
     if data is None:
         raise ValueError("no answer")
@@ -455,10 +571,33 @@ def p_crashes() -> list[Row]:
     if off > len(blue):
         n = off - len(blue)
         rows.append(Row("Sudden power-offs", f"{n} in 30 days", "look", "It went off without shutting down: power lost, held off, overheated, or froze"))
+    import psutil
+
+    if not rows:
+        rows += judge_starts(psutil.boot_time(), str(d.get("by") or ""), str(d.get("at") or ""))
     apps = Counter(friendly(a) for a in many(d.get("apps")))
     if apps:
         rows.append(Row("Apps that crashed", f"{sum(apps.values())} time{'' if sum(apps.values()) == 1 else 's'} in a week", "look" if max(apps.values()) >= 3 else "info", listed([f"{n} ({c})" if c > 1 else n for n, c in apps.most_common(4)])))
-    return rows or [Row("Crashes", "none in a week", "good")]
+    else:
+        rows.append(Row("Apps that crashed", "none in a week", "good"))
+    return rows
+
+
+_RESTARTED = re.compile(r"(?i)blue ?screen|bsod|restart|reboot|shut(?:s|ting)?\b.{0,12}\b(?:down|off)|turn(?:s|ed|ing)?\b.{0,12}\boff|power(?:s|ed)? off|switch(?:es|ed) off")
+_NONE = "Blue screens and power cuts"
+
+
+def judge_starts(booted: float, by: str, at: str) -> list[Row]:
+    """No blue screen and no sudden power-off on record: said plainly, with the last start, which
+    either one would have caused. Live, 24 December: "my pc got a blue screen yesterday" was
+    agreed with, and blamed on two apps, on a PC that had been running for six days."""
+    then = datetime.fromtimestamp(booted)
+    rows = [Row(_NONE, "none on record", "good", f"In 30 days. Either one makes Windows start again, and it last started on {then:%A} {then.day} {then:%B} at {then:%H:%M}")]
+    with contextlib.suppress(ValueError):
+        # The last orderly restart, when it is the one that led to this start.
+        if at and 0 <= (then - datetime.fromisoformat(at)).total_seconds() < 1800 and re.search(r"(?i)trustedinstaller|usocore|mousocore|usoclient|wuauclt|musnotif", by):
+            rows.append(Row("The last restart", "by Windows Update", "info", "It restarts by itself outside the active hours you set", "update"))
+    return rows
 
 
 def p_devices() -> list[Row]:
@@ -693,11 +832,19 @@ def p_display() -> list[Row]:
     return rows
 
 
+def _no_radio(remembered: list[dict[str, Any]]) -> Row:
+    """No Bluetooth at all, so nothing in Settings to turn on: did this PC ever have one?"""
+    had = next((str(f.get("n")) for f in remembered if re.match(r"(?i)(?:USB|PCI|ACPI)", str(f.get("i")))), "")
+    if had:
+        return Row("Bluetooth", "gone missing", "bad", f"This PC had it ({had}), but Windows can't see it any more, so Settings has no switch for it")
+    return Row("Bluetooth", "not on this PC", "bad", "Windows finds no Bluetooth part, so Settings has no switch for it. A small USB Bluetooth adapter adds it")
+
+
 def p_bluetooth() -> list[Row]:
     found = _many(_powershell("@(Get-PnpDevice -Class Bluetooth -PresentOnly|%{@{n=[string]$_.FriendlyName;s=[string]$_.Status;i=[string]$_.InstanceId}})"))
     radio = [f for f in found if re.match(r"(?i)(?:USB|PCI|ACPI)", str(f.get("i")))]
     if not radio:
-        return [Row("Bluetooth", "not found", "bad", "This PC has no Bluetooth, or it is turned off in the BIOS or by a switch", "bluetooth")]
+        return [_no_radio(_many(_powershell("@(Get-PnpDevice -Class Bluetooth|%{@{n=[string]$_.FriendlyName;i=[string]$_.InstanceId}})")))]
     rows = [Row("Bluetooth", "there and working" if all(f.get("s") == "OK" for f in radio) else "has a problem", "good" if all(f.get("s") == "OK" for f in radio) else "bad", "", "bluetooth")]
     paired = [str(f.get("n")) for f in found if re.match(r"(?i)BTHENUM\\DEV_|BTHLE\\DEV_", str(f.get("i")))]
     rows.append(Row("Paired with", listed(list(dict.fromkeys(paired)), 5) or "nothing yet", "info", "Paired isn't the same as connected right now" if paired else "", "bluetooth"))
@@ -913,6 +1060,7 @@ def p_about() -> list[Row]:
 AREAS: dict[str, tuple[str, list[Callable[[], list[Row]]]]] = {
     "checkup": ("Your PC, checked over", [p_space, p_memory, p_cpu, p_disk, p_uptime, p_restart, p_updates, p_startup, p_security, p_crashes, p_devices, p_power]),
     "slow": ("Why it's slow", [p_cpu, p_memory, p_space, p_disk, p_uptime, p_restart, p_startup, p_power, p_hung]),
+    "hot": ("Heat and fan noise", [p_heat, p_power, p_uptime, p_updates]),
     "frozen_app": ("What has frozen", [p_hung, p_memory, p_cpu]),
     "storage": ("What's using your space", [p_space, p_filling]),
     "sound": ("Sound", [p_sound]),
@@ -922,7 +1070,8 @@ AREAS: dict[str, tuple[str, list[Callable[[], list[Row]]]]] = {
     "printer": ("Printing", [p_printer]),
     "display": ("Your screens", [p_display]),
     "bluetooth": ("Bluetooth", [p_bluetooth]),
-    "updates": ("Windows Update", [p_updates, p_restart, p_space]),
+    "keyboard": ("Keyboard and mouse", [p_keyboard]),
+    "updates": ("Windows Update", [p_waiting, p_updates, p_restart, p_space]),
     "crashes": ("Crashes and restarts", [p_crashes, p_devices, p_disk, p_memory, p_updates]),
     "battery": ("Battery", [p_battery, p_cpu]),
     "startup": ("What opens at startup", [p_startup, p_uptime]),
@@ -938,7 +1087,8 @@ _RULES = (
     "a look: name that line. If nothing above explains it, say that plainly and ask the one thing that would tell (when does it "
     "happen, in which app, what does it say?). Advice must fit THIS PC as found. A card with "
     "these findings is already on their screen, each with a button to its Settings page: don't draw another "
-    "and don't read it out. If what they need next is one Settings page, open it for them (quick_action "
+    "and don't read it out. What is marked fine is ruled out: never send them to its settings, start with what "
+    "the check can't see. If what they need next is one Settings page, open it for them (quick_action "
     "open_app with the page's name) and say what to press there. Anything that changes the PC goes through "
     "run_command, one change at a time, with its card; never say it is done before its output is back. "
     "Settings that are theirs to choose (turning an app off at startup, removing an app) they press themselves."
@@ -946,22 +1096,37 @@ _RULES = (
 GUIDES: dict[str, str] = {
     "checkup": "Say how it stands overall in one sentence, then the one or two things most worth doing, worst first. All good is a fine answer: don't invent a problem.",
     "slow": "In order: 1. one app using most of the processor or memory: close it (they save first). 2. A restart waiting, or a week without one: Restart, not Shut down. 3. System drive nearly full: check_pc storage. 4. Many startup apps: Settings, Apps, Startup, turn off what isn't needed daily (not the touchpad, sound, graphics or virus protection ones). 5. Power saver plan, or running on battery: plug in, Power mode Best performance. 6. An old-style hard disk, or 8 GB or less of memory that is always full: an upgrade is the honest answer. If everything is fine now, ask WHEN it is slow and in which app, and check again while it happens. Never suggest 'PC cleaner' or 'registry cleaner' apps.",
+    "hot": "Something busy: name it, say it is what makes the heat. An app they would know by its name: suggest closing it, saving first. A name they may not know (Python, Node, a server, a service): ask what they have running, never say to close it. Pyxi's own part is small and rests when it isn't asked anything. Nothing busy: air. On a table, not a bed or a lap; vents clear; dust blown out with it switched off; a laptop raised at the back. Virus scans, Windows updates and photo sorting run for a while and stop by themselves. Quieter at once: Settings, Power, Power mode, Best power efficiency. Shuts itself off, or too hot to touch: switch it off and have the fan looked at. A swollen battery: stop using it. This check can't read the processor's own temperature: never name one.",
     "frozen_app": "Named as not responding: wait half a minute first if it was saving or opening something big. Then offer to close it: it loses what wasn't saved, so say that, and run_command Stop-Process -Name <process> (without .exe) on their yes. Office apps often offer the lost file again when reopened (AutoRecover). Taskbar or desktop frozen: run_command Stop-Process -Name explorer (it comes back by itself). The whole PC frozen: Windows+Ctrl+Shift+B restarts the graphics; last of all hold the power button 10 seconds.",
-    "storage": "Say what takes the most and what is safest to clear. Safe: temporary files, update leftovers, Windows' old copy (it means no going back to the last version) and thumbnails, all in Settings, System, Storage, Temporary files: untick Downloads there, it empties their Downloads folder. Then the Recycle Bin after a look inside, then big apps they don't use, then moving videos and photos to another drive or the cloud. 'Apps' own data' (AppData) is never deleted by hand. Never delete anything of theirs without them choosing it.",
+    "storage": "Say what takes the most and what is safest to clear. Safe: temporary files, update leftovers, Windows' old copy (it means no going back to the last version) and thumbnails, all in Settings, System, Storage, Temporary files: untick Downloads there, it empties their Downloads folder. Downloads, Desktop, Documents, Pictures and Videos are THEIR files: never call one safe to clear, or give its size as room to win back; at most suggest looking through it, biggest first. Name what fills the drive that is short of room, not the other one. Then the Recycle Bin after a look inside, then big apps they don't use, then moving videos and photos to another drive or the cloud. 'Apps' own data' (AppData) is never deleted by hand. Never delete anything of theirs without them choosing it.",
     "sound": "In order: 1. muted, or volume near zero: turn it up (quick_action volume). 2. Playing through the wrong device (a monitor, a headset that is off): pick the right one in Sound settings. 3. Only one app is silent: Volume mixer, or the speaker choice inside the app itself (Teams, Zoom and Meet each have their own, and a browser tab can be muted: right-click the tab). 4. Sound service stopped or still nothing: restart the PC. 5. Then the driver: Device Manager, Sound, right-click the device, Uninstall device (not the driver box), restart. In a call, others may simply be muted: play any video to tell the PC's sound from the call's.",
     "microphone": "In order: 1. permission off: open 'microphone privacy' and turn on both Microphone access and Let desktop apps. 2. Muted on the headset itself, on the keyboard's mic key, or in the call. 3. The call uses another microphone: choose it in the call's own audio settings. 4. Level low: Sound settings, Input. 5. In a browser: the padlock or camera icon beside the address, allow the microphone, reload.",
-    "camera": "In order: 1. a cover, a switch or the camera key on the keyboard. 2. Permission off: open 'camera privacy', turn on both switches. 3. Another app has it: close that one. 4. The call uses another camera: choose it in the call's video settings; in a browser allow it at the padlock and reload. 5. Not found at all: unplug and plug in again in another socket, restart, then Windows Update, optional updates, for its driver.",
+    "camera": "Found and allowed: open nothing here; the likeliest is that the call uses another camera, or none: tell them to pick the one named above in the call's own video settings. In order: 1. a cover, a switch or the camera key on the keyboard. 2. Permission off: open 'camera privacy', turn on both switches. 3. Another app has it: close that one. 4. The call uses another camera: choose it in the call's video settings; in a browser allow it at the padlock and reload. 5. Not found at all: unplug and plug in again in another socket, restart, then Windows Update, optional updates, for its driver.",
     "network": "Where it breaks tells whose trouble it is. Router slow or losing tries: it is the Wi-Fi: move closer, use 5 GHz, or a cable. Router fine, internet not: the router or the provider: unplug the router 30 seconds, look for an outage on a phone. Connected but names not found: run_command ipconfig /flushdns, then turn a VPN or proxy off. All good here but one site or call is bad: that service, or the VPN. Drops again and again: forget the network and join again (they need its password), update the Wi-Fi driver, and in Device Manager, the Wi-Fi adapter, Power Management, untick letting Windows turn it off. Before a call: a cable, close other video, camera off saves the most. Last of all Network reset in Settings: it removes every saved Wi-Fi and VPN.",
     "printer": "In order: 1. none added: Printers settings, Add device; it must be on and on the same Wi-Fi (many printers only join 2.4 GHz). 2. Offline: turn it off and on, check its Wi-Fi light or cable; in its queue's Printer menu untick Use Printer Offline. 3. Documents stuck: cancel them all, or run_command Get-PrintJob -PrinterName '<name>' | Remove-PrintJob on their yes. 4. Wrong one is the default. 5. Remove it and add it again. Something urgent: save it as PDF and print from a phone.",
     "display": "In order: 1. plugged in but unused: Windows+P, Extend (never this when the check says every screen is in use: then it is the monitor's power, its own input button, or the cable). 2. Not seen at all: the cable at both ends, the monitor's own input or source button (HDMI 1, HDMI 2, DisplayPort), then a different cable or socket; through a dock, unplug the dock 10 seconds; a USB-C socket must be one that carries video. 3. Blurry or wrong size: Display settings, Scale and Display resolution, both at (Recommended). 4. Screens in the wrong places: drag them in Display settings. 5. Flicker or a black screen: Windows+Ctrl+Shift+B, then the graphics driver.",
-    "bluetooth": "In order: 1. turn Bluetooth off and on in its settings. 2. The thing itself: charged, near, and not joined to a phone that takes it first. 3. Remove it in Bluetooth settings, hold its own button until the light blinks, Add device. 4. A headset that sounds bad in calls: Windows switches to its call mode when its microphone is used; choose the laptop's microphone and the music sound comes back. 5. Restart, then Windows Update for the driver.",
-    "updates": "In order: 1. a restart waiting: save and restart. 2. Under 20 GB free: make room first (check_pc storage). 3. Failed: try again once more after a restart; the same one failing again and again: Settings, System, Troubleshoot, Other troubleshooters, Windows Update. 4. Stuck at one percent: leave it an hour with the power in; never switch off in the middle. Not now, in a working day: Pause for 1 week, and set Active hours. Error codes: look the exact code up (web_search) before saying what it means.",
-    "crashes": "A stop code: look it up (web_search) before saying what it means. In order: 1. what is new: an app, a driver, a device: take it back off. 2. Windows Update with the optional driver updates. 3. One app crashing again and again: update it, then repair it in Settings, Apps. 4. Sudden power-offs without a blue screen: heat (vents, dust), the charger or battery. 5. Often, or different codes each time: Windows Memory Diagnostic, and a copy of their files now. Never guess at hardware as certain.",
+    "keyboard": "Wrong letters, first: another layout is on: Windows+Space until it is the right one; to be rid of the other for good, open 'language settings', the language, its options, remove that keyboard. Quote mark and @ swapped: English (United Kingdom) against (United States). Numbers for letters: Num Lock. Sticky or Filter Keys on: open 'accessibility keyboard settings' and turn it off. All fine here: one key alone is dirt or wear (switched off, turned over, tapped; compressed air); the wrong letter in one app only is that app's own language; after a spill: off, unplugged, upside down, a day. Dead keyboard or mouse: another USB socket, its batteries, its receiver. Touchpad not working: its key (often F-something with a pad on it), then open 'touchpad settings'. They may not be able to type: say what to press, briefly.",
+    "bluetooth": "Missing altogether: there is nothing to turn on or open in Settings, so don't. If the PC had it: 1. shut down fully, pull the power (a laptop: hold the power button) for 30 seconds, start again: that often brings it back. 2. The Bluetooth or wireless driver from the PC or board maker's site; in the BIOS, that it is on. 3. A small USB Bluetooth adapter. If it never had it: the adapter, or the headphones' cable. It is there: 1. turn Bluetooth off and on in its settings. 2. The thing itself: charged, near, and not joined to a phone that takes it first. 3. Remove it in Bluetooth settings, hold its own button until the light blinks, Add device. 4. A headset that sounds bad in calls: Windows switches to its call mode when its microphone is used; choose the laptop's microphone and the music sound comes back. 5. Restart, then Windows Update for the driver.",
+    "updates": "Asked whether it is up to date, and no updates of its own are waiting: the answer is yes. Optional driver updates don't change that, and nobody has to add them. Something is wrong with it: 1. a restart waiting: save and restart. 2. Under 20 GB free: make room first (check_pc storage). 3. Failed: try again once more after a restart; the same one failing again and again: Settings, System, Troubleshoot, Other troubleshooters, Windows Update. 4. Stuck at one percent: leave it an hour with the power in; never switch off in the middle. Not now, in a working day: Pause for 1 week, and set Active hours. Error codes: look the exact code up (web_search) before saying what it means.",
+    "crashes": "None on record though they saw one: it may have been one screen or one app going black, or another PC: ask what the screen said. An app that crashes never restarts the PC. A stop code: look it up (web_search) before saying what it means. In order: 1. what is new: an app, a driver, a device: take it back off. 2. Windows Update with the optional driver updates. 3. One app crashing again and again: update it, then repair it in Settings, Apps. 4. Sudden power-offs without a blue screen: heat (vents, dust), the charger or battery. 5. Often, or different codes each time: Windows Memory Diagnostic, and a copy of their files now. Never guess at hardware as certain.",
     "battery": "What uses it now, then: screen brightness, Energy saver, closing calls and many tabs. Health under 60%: the battery is worn and only a new one helps. Always plugged in: many makers' own apps have a limit at 80%, which is good for it. Swollen, or very hot: stop using it and have it seen to.",
     "startup": "Name the ones worth turning off first (chat, games, launchers, updaters, a second cloud drive) and the ones to leave (virus protection, touchpad, sound, graphics, the cloud drive they work in). They turn them off in Settings, Apps, Startup, or right here if they ask you to open it. Turning one off removes nothing: the app still opens when they want it.",
     "deleted": "In order: 1. deleted a moment ago in File Explorer: Ctrl+Z there brings it back. 2. In the Recycle Bin: open it for them (quick_action open_app 'recycle bin'): right-click the file, Restore, and it goes back to the folder it was in. 3. Not there: the bin of the cloud it was in (OneDrive, Google Drive, Dropbox keep things about 30 days, on their website), then right-click the folder it was in, Restore previous versions; then another copy (search_files, or what they mailed). 4. Deleted with Shift, from a memory stick or a shared drive, or the bin was emptied: it never was in the bin. Windows File Recovery from the Microsoft Store may get it back; use that drive as little as possible until then, and say that on a modern drive it often can't. Never empty the bin.",
     "security": "A remote control app that is running is said first of all, by name: with a scam pop-up it matters most (did somebody on the phone have you put it there?). A pop-up with a phone number, a countdown or a siren is always a scam: Microsoft never puts a number there. Don't call, don't pay, don't install anything. Close the browser with Task Manager (Ctrl+Shift+Esc, the browser, End task) and don't let it restore the tabs; it is often a site's notifications: turn those off in the browser's settings. ONLY if they called or let someone in: disconnect from the internet, remove the remote app, change passwords from another device starting with email and bank, call the bank on the number on the card. Then a full scan in Windows Security. Say what was found in the check without alarm.",
     "about": "Answer what they asked from these. Whether it can run something: look that thing's requirements up first.",
+}
+
+# Everything this check can see is fine: where to look next, since it isn't Windows. Live, 24
+# December: "I can't see my second monitor", both in use, and the advice was still Windows+P.
+_BEYOND = {
+    "display": "every screen Windows knows of is in use, so Windows+P isn't it: is that monitor switched on, and on the right input (its own button: HDMI 1, HDMI 2, DisplayPort)? Then its cable",
+    "camera": "the call's own video settings: pick the camera named above there",
+    "microphone": "the call's own audio settings: pick the microphone named above there, and look for a mute",
+    "sound": "the app itself: its own speaker choice or mute, then the volume on the speakers or headset",
+    "network": "the one site, app or call that is slow: try another one",
+    "keyboard": "only one layout is set up and no helper is on, so it isn't Windows: is it one key, or every key, and in one app or everywhere? Try another keyboard, or the on-screen one (Windows+Ctrl+O), to tell the keyboard from the PC",
+    "bluetooth": "the thing itself: charged, near, in pairing mode, and not joined to a phone",
+    "printer": "the printer itself: switched on, paper, no light blinking, on the same Wi-Fi",
 }
 
 SPEC = ToolSpec(
@@ -971,7 +1136,7 @@ SPEC = ToolSpec(
     "look.\"), then this. ALWAYS the first step for anything wrong with the PC "
     "or a question about it: slow, laggy, hot or loud; an app frozen; disk full or what takes the "
     "space; no sound; the mic or camera not working in a call; Wi-Fi slow or dropping; printer; a "
-    "second screen; Bluetooth; Windows Update; blue screens, crashes, restarting by itself; battery; "
+    "second screen; Bluetooth; keyboard typing the wrong letters, mouse or touchpad; Windows Update; blue screens, crashes, restarting by itself; battery; "
     "what opens at startup; a virus warning or scam pop-up, is it safe; a file deleted by accident; which PC, how much memory; "
     "'check my PC over'. It answers with what it found and how to fix it. Not for one app's own "
     "feature or an error in their code.",
@@ -1036,7 +1201,7 @@ def card_of(areas: list[str], rows: list[Row], unknown: int = 0) -> dict[str, An
     }
 
 
-def told(areas: list[str], rows: list[Row], unknown: int) -> str:
+def told(areas: list[str], rows: list[Row], unknown: int, said: str = "") -> str:
     """What the model gets: every finding, what couldn't be told, and that area's guide."""
     marks = {"bad": "LIKELY TROUBLE", "look": "worth a look", "good": "fine", "info": "fact"}
     lines = [f"- [{marks.get(r.state, 'fact')}] {r.label}: {r.value}" + (f". {r.note}" if r.note else "") for r in sorted(rows, key=lambda r: _ORDER.get(r.state, 3))]
@@ -1044,6 +1209,20 @@ def told(areas: list[str], rows: list[Row], unknown: int) -> str:
     guide = "\n".join(f"{a}: {GUIDES[a]}" for a in areas)
     worst = min((r for r in rows if r.state in ("bad", "look")), key=lambda r: (_ORDER[r.state], not r.label.startswith("Remote control")), default=None)
     first = f"\nYour next line has to name this one: {worst.label} ({worst.value}). Unless you said it already." if worst else ""
+    beyond = _BEYOND.get(areas[0]) if len(areas) == 1 and rows and not worst and not unknown else None
+    if beyond:
+        first = f"\nAll of that is right on this PC: say so in a few words, then this one next step, and no Windows setting: {beyond}."
+    none = next((r for r in rows if r.label == _NONE), None)
+    if none and _RESTARTED.search(said):
+        since = none.note.rsplit("last started on ", 1)[-1]
+        return (
+            f"check_pc looked at {' and '.join(areas)} just now (nothing was changed):\n"
+            + safety.fence("what Windows says about this PC", facts)
+            + f"\nWindows has no blue screen and no power cut on record, and it has been running since {since}: so what they "
+            "describe didn't happen to this PC since then, or it was something else that looked like it (one screen or one "
+            "app going black, another PC). An app that crashes never restarts a PC, so blame none. Say exactly that in two "
+            "short sentences, with the day, then ask what the screen said or showed. Name no likely cause and open nothing."
+        )
     lost = f"\n{unknown} of the checks gave no answer: don't guess at those." if unknown else ""
     return (
         f"check_pc looked at {' and '.join(areas)} just now (nothing was changed):\n"
@@ -1052,12 +1231,40 @@ def told(areas: list[str], rows: list[Row], unknown: int) -> str:
     )
 
 
+_PAGES = {
+    "camera": r"camera|webcam", "microphone": r"micro?phone", "update": r"update", "bluetooth": r"bluetooth", "sound": r"\bsound|audio",
+    "security": r"security|defender|virus", "network": r"network|internet|wi-?fi", "printers": r"printer", "power": r"power|battery",
+}  # fmt: skip
+
+
+def ruled_out(rows: list[Row]) -> set[str]:
+    """The Settings pages where all the check saw was fine."""
+    return {r.page for r in rows if r.page and r.state == "good"} - {r.page for r in rows if r.page and r.state != "good"}
+
+
+def needless(brain: Brain, args: dict[str, Any]) -> bool:
+    """Opening a Settings page the check just found right. Live, 24 December: the camera was found
+    and allowed, and they were sent to the page that allows it "to be sure". Asked for by them, it opens."""
+    turn, fine = getattr(brain, "_pc_fine", ("", set()))
+    value = str(args.get("value") or "")
+    if args.get("action") != "open_app" or not fine or turn != getattr(brain, "_turn_id", None) or not re.search(r"(?i)settings|privacy", value):
+        return False
+    if re.search(r"(?i)\b(?:open|show|settings|take me)\b", str(getattr(brain, "_user_text", "") or "")):
+        return False
+    return any(re.search(_PAGES[p], value, re.I) for p in fine if p in _PAGES)
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name != SPEC.name:
         return None
     asked = args.get("areas") or args.get("area") or []
     asked = [asked] if isinstance(asked, str) else list(asked) if isinstance(asked, (list, tuple)) else []
-    areas = [a for a in dict.fromkeys(str(x).strip().lower().replace(" ", "_") for x in asked) if a in AREAS][:3] or ["checkup"]
+    areas = [a for a in dict.fromkeys(str(x).strip().lower().replace(" ", "_") for x in asked) if a in AREAS][:3] or ([] if asked else ["checkup"])
+    if not areas:  # Live, 24 December: "keyboard" was asked for before there was one, and they got a check of the whole PC
+        return (
+            f"check_pc: nothing was looked at: it can't check {listed([str(a)[:30] for a in asked])}. Don't check anything else instead. "
+            "Help from what you know: the likeliest cause in one sentence, then the one next step."
+        )
     if sys.platform != "win32":
         return "check_pc: this only works on a Windows PC. Say so in one sentence."
     t0 = time.monotonic()
@@ -1065,6 +1272,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     log.info("check_pc: %s in %.1f s, %d findings, %d unknown", "+".join(areas), time.monotonic() - t0, len(rows), unknown)
     if rows:
         await brain.hub.emit("products", card=card_of(areas, rows, unknown))
+    brain._pc_fine = (getattr(brain, "_turn_id", None), ruled_out(rows))  # type: ignore[attr-defined]
     if areas == ["deleted"]:
         rows = deleted_told(rows, str(getattr(brain, "_user_text", "") or ""))
-    return told(areas, rows, unknown)
+    return told(areas, rows, unknown, str(getattr(brain, "_user_text", "") or ""))

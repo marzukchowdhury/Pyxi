@@ -359,9 +359,28 @@ def plain_markdown(text: str) -> str:
     return re.sub(r"(?m)^([ \t]*)[*+][ \t]+", r"\1- ", text).strip()
 
 
+def title_first(text: str) -> str:
+    """The one # title at the top, where a sentence or two came before it. Live, 24 December: the
+    answer stood above the title, and the file was named after half of that sentence."""
+    lines = text.splitlines()
+    at = [i for i, line in enumerate(lines) if re.match(r"# +\S", line)]
+    if len(at) != 1 or not at[0]:
+        return text
+    before = [line for line in lines[: at[0]] if line.strip()]
+    if not 0 < len(before) <= 3 or any(re.match(r"\s*(?:#|\||```|---|[-*] |\d+[.)] )", line) for line in before):
+        return text
+    rest = lines[at[0] + 1 :]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    # The small line in italics that says what it is stays with the title.
+    sub = [rest.pop(0), ""] if rest and re.fullmatch(r"\s*([*_])[^*_].*\1\s*", rest[0]) else []
+    return "\n".join([lines[at[0]], "", *sub, "\n\n".join(before), "", *rest]).strip() + "\n"
+
+
 def draft_title(text: str, task: str = "") -> str:
     """A file name for a draft: its first heading or line, else the first words of the task."""
-    for line in [*text.splitlines(), task]:
+    head = [line for line in text.splitlines()[:12] if re.match(r"# +\S", line)][:1]
+    for line in [*head, *text.splitlines(), task]:
         name = re.sub(r"[^\w\s'&,()-]", " ", line.strip().lstrip("#").strip())
         name = " ".join(name.split())[:60].strip(" .-,")
         if len(name) >= 3:
@@ -542,6 +561,32 @@ def _oldest_first(docs: list[Path], task: str) -> list[Path]:
     return sorted(docs, key=lambda d: d.stat().st_mtime)
 
 
+# A message to be written out of a file of theirs: notes into an email is writing, not a summary.
+# Live, 24 December: "turn the meeting notes into an email" went to the summariser, for its
+# "summarising the meeting", and began with "I can't save files or write to your computer".
+_A_MESSAGE = re.compile(
+    r"(?i)\b(?:(?:write|draft|compose|prepare|make|create)\s+(?:(?:me|us|them)\s+)?|(?:turn|make|put|rewrite)\b[^.?!\n]{1,80}?\binto\s+)"
+    r"(?:an?|the|one|my|our)\s+(?:(?!summar|(?:of|from|to|for|about|on|with|by)\b|and\s+e-?mail|recap|overview)[\w-]+,?\s+){0,5}?(?:e-?mail|message|letter|announcement|post|memo|newsletter|invitation|reply)\b"
+)
+
+
+# The email itself is the piece asked for, not a file about one.
+_IS_EMAIL = re.compile(
+    r"(?i)\b(?:(?:write|draft|compose|prepare|make|create)\s+(?:(?:me|us|them)\s+)?|(?:turn|make|put|rewrite)\b[^.?!\n]{1,80}?\binto\s+)"
+    r"(?:an?|the|one|my|our)\s+(?:(?!summar|(?:of|from|to|for|about|on|with|by)\b|and\s+e-?mail|recap|overview|template|list)[\w-]+,?\s+){0,6}?e-?mail\b(?!\s+(?:template|list|policy|campaign|sequence|series|address))"
+)
+
+
+def an_email(text: str) -> str:
+    """The piece as an email to paste, its subject line first, without Markdown's marks; "" when
+    it isn't one."""
+    plain = plain_markdown(text)
+    return plain if re.match(r"(?i)subject(?: line)?:\s*\S", plain) and len(plain) <= 4000 else ""
+
+
+# Asked to choose, not only to lay two things side by side.
+_CHOOSE = re.compile(r"(?i)\b(?:which|what)\b[^.?!\n]{0,40}\b(?:(?:should|would|do) (?:i|we|you)|(?:i|we) (?:should|ought to|can|could))\b|\b(?:better|best|cheaper|recommend|worth it)\b|\bwhich (?:one )?to (?:take|pick|choose|go)\b")
+
 _REFUSAL = re.compile(
     r"(?i)\A\W*(?:(?:i['’]m |i am )?sorry[,.:]? (?:but )?|unfortunately,? )?"
     r"i(?:['’]m| am)? ?(?:can['’]?t|cannot|unable to|not able to|don['’]t have|don['’]t see)\b"
@@ -631,7 +676,7 @@ class JobManager:
         self._tasks[job.id] = asyncio.create_task(self._run(job, agent))
         return job
 
-    async def track(self, agent_name: str, task: str, role: str = "errand") -> Job:
+    async def track(self, agent_name: str, task: str, role: str = "errand", data: Any = None) -> Job:
         """A job record for work the brain runs itself (errands), so it shows up like any other."""
         job = Job(
             agent_id=agent_name.lower(),
@@ -640,6 +685,7 @@ class JobManager:
             task=task,
             title=job_title(task),
             status="running",
+            data=data,
         )
         self.jobs[job.id] = job
         await self._update(job)
@@ -658,7 +704,9 @@ class JobManager:
         await self._update(job)
 
     def active(self) -> list[Job]:
-        return [j for j in self.jobs.values() if j.status in {"queued", "running"}]
+        """Work under way. A timer counting down isn't: with one running, "are you done?" got
+        "Pyxi is still working on it"."""
+        return [j for j in self.jobs.values() if j.status in {"queued", "running"} and j.role != "reminder"]
 
     def recent(self, n: int = 8) -> list[Job]:
         return sorted(self.jobs.values(), key=lambda j: j.created_at)[-n:]
@@ -1089,11 +1137,12 @@ class JobManager:
             job.params = {**job.params, "operation": "compare_documents"}
             await self._run_files(job, agent)
             return
-        if docs and mode == "summarize" and not side_by_side:
+        message = bool(docs) and mode == "summarize" and not side_by_side and bool(_A_MESSAGE.search(job.task[:300]))
+        if docs and mode == "summarize" and not side_by_side and not message:
             await self._summarize_documents(job, docs, llm)
             return
         made_from = ""
-        if docs and (side_by_side or (mode in ("fix", "rewrite") and makes_new(job.task))):
+        if docs and (side_by_side or message or (mode in ("fix", "rewrite") and makes_new(job.task))):
             parts = [f"{d.name}:\n{await asyncio.to_thread(whole_text, d)}" for d in docs[:6]]
             if any(len(p) > len(d.name) + 40 for p, d in zip(parts, docs, strict=False)):
                 made_from = "\n\n".join(p[:40_000] for p in parts)
@@ -1114,13 +1163,19 @@ class JobManager:
             )
         if made_from and side_by_side:
             prompt += (
-                "\n\nThis is a comparison: open with the answer in one or two plain sentences (which one, and why, "
+                "\n\nThis is a comparison: a # title of at most six words with both names in it (\"Acme or Birch\"), then the answer in one or two plain sentences (which one, and why, "
                 "or what matters most), then one table with a row for each point that differs and a column for each "
                 "document, the figures exactly as written there. Head each column with whose it is (the supplier, the version), never "
                 "the file's name. A total they want is worked out in one line for each document, and nothing beyond it: no "
                 "what-ifs or break-even sums. Say \"not stated\" where one of them is silent, "
                 "and end with what to ask or check before deciding."
             )
+            if _CHOOSE.search(f"{job.task[:400]} {job.params.get('said') or ''}"):
+                prompt += (
+                    " They asked you to choose, so choose: the first sentence is \"Go with X\" and its strongest reason in "
+                    "figures, the second says in what case the other is the better one. Something not stated is for the "
+                    "checks at the end, not a reason to leave the choice open."
+                )
         from pyxi.agents.doc_looks import ONE_PAGE
 
         if (said := str(job.params.get("said") or "")) and not side_by_side and _AN_OFFER.search(f"{said} {job.task[:300]}"):
@@ -1131,6 +1186,12 @@ class JobManager:
                 "add some of its own: leave those out. Two or three such points that a paper like this can't do without "
                 "are left open for them in square brackets, like \"[number] rounds of changes\" or \"Payment: [when]\", and "
                 "nothing says that something is free, unlimited or included unless they said so."
+            )
+        if _IS_EMAIL.search(job.task[:300]):
+            prompt += (
+                "\n\nIt is an email, to be pasted into one: the first line is \"Subject: ...\", then a greeting, the message and a "
+                "sign-off with their name if you know it. No title, no table, no bold, no line about what it is; a short "
+                "list with \"- \" where there are several things or people."
             )
         if ONE_PAGE.search(job.task):
             prompt += "\n\nIt has to fit on ONE page with its title: at most 260 words, five parts and one small table in all."
@@ -1155,7 +1216,7 @@ class JobManager:
         )
         # No em dashes in what they send, even when the model slips one in (a spaced en dash
         # is the same thing; "9-5" style ranges are left alone).
-        text = shares_worked_out(the_piece(re.sub(r"\s*—\s*|\s+–\s+", ", ", response.text)), job.task)
+        text = title_first(shares_worked_out(the_piece(re.sub(r"\s*—\s*|\s+–\s+", ", ", response.text)), job.task))
         if not text:
             raise RuntimeError("The writer returned nothing.")
         if why := refusal(text):
@@ -1785,6 +1846,13 @@ class JobManager:
                 parts.append(f"{n} edit{'s' if n != 1 else ''} in it didn't work.")
         if result.made:  # a new file, not a copy of one: where it is, so it can be opened
             made = Path(result.made[0])
+            if made.suffix.lower() == ".xlsx" and not result.headline and not result.problems:
+                from pyxi.agents.sheet_designs import about
+
+                # What is in it, not the list of edits that made it.
+                if says := await asyncio.to_thread(about, made):
+                    parts = [says]
+                    job.data["changes"] = []
             parts.append(f"It's a new file, {made.name}, in {made.parent}.")
         elif result.kept:
             # Asked for in the file itself: say which it was, the file or a copy, and never
