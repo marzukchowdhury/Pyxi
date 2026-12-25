@@ -57,7 +57,7 @@ MODEL_KEY_BETA = (
     "once more."
 )
 MODEL_CREDIT = (
-    "The AI account has run out of credit. Add credit to the account your key belongs to, "
+    "The AI account is out of credit, or your key has reached its limit. Look at the account your key belongs to, "
     "then ask me again."
 )
 MODEL_MISSING = (
@@ -262,6 +262,8 @@ def _model(text: str, low: str, names: set[str], beta: bool) -> str:
         return MODEL_MISSING
     code = re.search(r"(?i)error code:\s*(\d{3})|\bstatus(?:[ _]code)?[:= ]+(\d{3})\b", text)
     status = int(next(g for g in code.groups() if g)) if code else 0
+    if "key limit exceeded" in low:  # OpenRouter's 403 for a key at the limit its owner set. Live, 25 December: "my brain hiccupped, try again"
+        return BETA_DOWN if beta else MODEL_CREDIT
     if status == 401 or "AuthenticationError" in names or re.search(
         r"authentication|invalid (x-)?api.?key|no auth credentials|\b401\b", low
     ):

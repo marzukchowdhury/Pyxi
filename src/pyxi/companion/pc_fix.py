@@ -461,7 +461,10 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if said_no(brain):
         return "fix_pc: NOT done, nothing was changed, and they weren't asked again: they just said no. Tell them it was left as it is, in a few words, and stop."
     if (key, said.casefold(), getattr(brain, "_turn_id", None)) == getattr(brain, "_pc_done", None):
-        return "fix_pc: that was done and checked a moment ago in this turn: don't do it again. Tell them it is mended, and ask if what they came for works now."
+        brain._pc_again = getattr(brain, "_pc_again", 0) + 1  # type: ignore[attr-defined]
+        if brain._pc_again > 1 and (line := _is_done(brain)):  # type: ignore[attr-defined]
+            return f"fix_pc: that was done and checked, and they have been told so in these words: \"{line}\" Say nothing more and call no tool."
+        return "fix_pc: YOU did that and checked it a moment ago, in this very turn, after they pressed Allow: don't do it again. Tell them it is done now (never that it was \"already\" so before), and ask if what they came for works now."
     if fix is None:
         return f"fix_pc: nothing was changed: {key[:30]!r} isn't on the list ({', '.join(FIXES)}). Give them the step to do themselves."
     if sys.platform != "win32" and not isinstance(hands, Pretend):
@@ -518,6 +521,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     good, how = bool(after and after.ok), wrong
     if good:
         brain._pc_done = (key, said.casefold(), getattr(brain, "_turn_id", None))  # type: ignore[attr-defined]
+        brain._pc_again, brain._pc_stands = 0, f"{f(fix.label)}: {after.value}"  # type: ignore[attr-defined, union-attr]
         brain._pc_undo = (fix, it, before, time.monotonic()) if fix.undo and before.keep else None  # type: ignore[attr-defined]
     elif fix.undo:  # not better: as it was, and looked at once more
         with contextlib.suppress(Exception):
@@ -531,7 +535,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     await brain.hub.emit("products", card=pc_case.dressed(brain, _card(fix, label, before, after, how)))
     if good:
         return Worked(
-            f"fix_pc: done AND checked: {f(fix.label)} was {before.value}, and is now {stands}. Say that in one sentence, then ask if what they "
+            f"fix_pc: done AND checked: {f(fix.label)} was {before.value}, and is now {stands}. Any picture you have of the screen is from before that: never tell them of a window you see in it. Say what was done in one sentence, then ask if what they "
             "came for works now: only they can see that. If it doesn't, the next likely cause."
         )
     asking = key == "close_app" and after is not None
@@ -567,6 +571,24 @@ def _left_alone(brain: Brain, what: str, said_no: bool) -> str:
     elif _ENGLISH.search(asked):
         it = f"{what} as it is" if what else "everything as it was"
         line = f"OK, I've left {it}." if said_no else f"You didn't answer the card, so I've left {it}."
+    else:
+        return ""
+    speak(line, result=True)
+    brain._end_turn = True  # type: ignore[attr-defined]
+    return line
+
+
+def _is_done(brain: Brain) -> str:
+    """A repair called for again and again in the turn it was done in: Pyxi says itself how it stands,
+    and the turn ends; "" when the model has to say it (as in _left_alone). Live, 25 December: the app
+    was closed and checked, and the last they heard was "I'm closing it"."""
+    asked, speak = str(getattr(brain, "_user_text", "") or ""), getattr(brain, "_speak", None)
+    if speak is None or _MORE_ASKED.search(asked):
+        return ""
+    if re.search(r"[\u0980-\u09ff]", asked):
+        line = "হয়ে গেছে, আবার দেখেও নিয়েছি।"
+    elif _ENGLISH.search(asked):
+        line = f"Done, and I looked again. {getattr(brain, '_pc_stands', '')}."
     else:
         return ""
     speak(line, result=True)

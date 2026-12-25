@@ -151,7 +151,16 @@ def for_turn(brain: Brain, said: str) -> list[str]:
         elif not known and re.search(r"(?i)^0x|^aadsts", code):
             out.append(f"{code}: {means}. Say you don't know this one, {mend}. Never make up a meaning.")
     case = open_now(brain)
-    if (area := look_first(said)) and not (case and area in case.areas):
+    area = look_first(said)
+    mended = next((ln for ln in reversed(case.lines) if ln.kind != "said"), None) if case and area in case.areas else None
+    if mended and mended.kind in ("changed", "seen") and any(ln.kind == "changed" for ln in case.lines):  # type: ignore[union-attr]
+        # Live, 25 December: an app that was closed for them froze a second time, and they heard that it
+        # was "already closed". The record was right, about the first time.
+        out.append(
+            f"They bring this trouble up again, after it was mended: it came back, or it never went. Look now (check_pc areas [\"{area}\"]) in this reply, before a word on how it stands. "
+            "Never tell them from the record that it is closed, fixed or done already: that was then."
+        )
+    elif area and not (case and area in case.areas):
         out.append(f"That is a trouble with their PC, so look before you say what it is: check_pc areas [\"{area}\"] in this reply, unless they only ask what something means.")
     if part := theirs_not(said):
         out.append(f"Never only say that you won't: they need the reason. Your answer after any look begins with this sentence, in their language: \"{part} is a part of Windows or of what protects this PC, and ending it can crash the PC or leave it open to harm, so I won't.\" Then look at what is really the trouble.")
@@ -161,7 +170,7 @@ def for_turn(brain: Brain, said: str) -> list[str]:
         lines = "\n".join(f"{datetime.fromtimestamp(ln.at):%H:%M} {KINDS[ln.kind]}: {ln.text}" for ln in case.lines[-8:])
         out.append(
             "A trouble with their PC is still open. Only if what they say now is about it: go on from here, never offer again what didn't help or "
-            "wasn't wanted, and look again (check_pc) when they say something changed.\n" + safety.fence("the record so far", lines)
+            "wasn't wanted, and look again (check_pc) when they say something changed. Each line was true at its own time, and says nothing about now.\n" + safety.fence("the record so far", lines)
         )
     return out
 

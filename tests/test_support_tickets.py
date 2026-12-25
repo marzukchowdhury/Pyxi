@@ -143,6 +143,39 @@ def test_after_a_no_pyxi_says_so_itself_and_the_turn_ends(asked, answer, line):
     assert b.spoken == ([line] if line else []) and bool(getattr(b, "_end_turn", False)) is bool(line)
 
 
+@pytest.mark.parametrize(("asked", "line"), [
+    ("It froze again, close it please.", "Done, and I looked again. Excel: closed."),
+    ("এক্সেল বন্ধ করে দাও", "হয়ে গেছে, আবার দেখেও নিয়েছি।"),
+    ("Close Excel and then open my budget", ""),
+])  # fmt: skip
+def test_a_repair_called_for_again_and_again_ends_on_how_it_stands(asked, line):
+    """Live, 25 December: closed and checked, and the last they heard was "I'm closing it"."""
+    b = desk(asked)
+    b.spoken = []
+    b._speak = lambda text, result=False: b.spoken.append(text)
+    assert "from before that" in fix(b, "end_app", "excel") and not b.spoken
+    assert "YOU did that" in fix(b, "end_app", "excel") and not b.spoken, "the model has its chance first"
+    fix(b, "end_app", "excel")
+    assert len(b.did) == len(b.asked) == 1, "done once, asked once"
+    assert b.spoken == ([line] if line else []) and bool(getattr(b, "_end_turn", False)) is bool(line)
+    b._turn_id, b._end_turn, b.spoken = "t2", False, []
+    assert "YOU did that" not in fix(b, "end_app", "excel") and not b.spoken, "a later turn looks again"
+
+
+async def test_the_turn_ends_on_the_repair_that_was_done(settings, monkeypatch):
+    again = [[call("fix_pc", f"f{n}", fix="end_app", target="Excel")] for n in range(3)]
+    model = Scripted(*again, [say("I'm closing it.", "s2")])
+    brain, rec = make_brain(settings, model)
+    did: list[str] = []
+    brain._pc_hands = pc_fix.Pretend(did)
+    asked = at_the_pc(brain, monkeypatch, [], answer=True)
+    await brain.turn("excel is not responding, force close it please")
+    await asyncio.sleep(0.3)
+    said = " ".join(e["text"] for e in rec.of("say"))
+    assert len(asked) == len(did) == 1 and len(model.tools) == 3
+    assert "Excel: closed" in said and "I'm closing it" not in said
+
+
 def test_a_repair_that_does_not_help_is_said_so_and_put_back():
     b = desk(out={"name": "S", "muted": True, "level": 12}, stubborn=("unmute",))
     said = fix(b, "unmute_sound")
@@ -516,6 +549,20 @@ async def test_a_repair_through_the_whole_loop_and_a_command_that_is_turned_away
     assert "run_command: not done" in model.prompts[2] and "fix_pc" in model.tools[1]
     kinds = [c["card"]["check"].get("kind", "check") for c in rec.of("products")]
     assert kinds == ["check", "fix"]
+
+
+def test_a_mended_trouble_that_comes_back_is_looked_at_again():
+    """Live, 25 December: the app froze a second time, and Pyxi said it was "already closed"."""
+    said = "Excel is frozen. Can you close it?"
+    b = desk(said)
+    assert "came back" not in " ".join(pc_case.for_turn(b, said))
+    pc_case.note(b, "seen", "Not responding: Excel", ["frozen_app"])
+    assert "came back" not in " ".join(pc_case.for_turn(b, said)), "nothing was mended yet"
+    pc_case.note(b, "changed", "Force Excel to close. Before: not responding. Looked at again after: closed", ["frozen_app"])
+    again = " ".join(pc_case.for_turn(b, said))
+    assert "came back" in again and '["frozen_app"]' in again and "true at its own time" in again
+    for other in ("thanks, it works now", "what's on my calendar today?", "my printer is offline"):
+        assert "came back" not in " ".join(pc_case.for_turn(b, other))
 
 
 async def test_after_a_no_the_turn_is_over_and_pyxi_says_only_that(settings, monkeypatch):
