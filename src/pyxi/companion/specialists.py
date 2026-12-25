@@ -322,12 +322,15 @@ ASK_SHEET = ToolSpec(
                 "type": "string",
                 "description": "The column to add up, by its heading ('Revenue') or letter. Or "
                 "arithmetic on headings in square brackets when there is no such column: "
-                "'[Units]*[Unit price]*(1-[Discount %]/100)'.",
+                "'[Units]*[Unit price]*(1-[Discount %]/100)'. Times of day count in hours, so the hours "
+                "in a timesheet are '[End]-[Start]-[Break (min)]/60'.",
             },
+            "called": {"type": "string", "description": "With arithmetic in `value`: what it comes to, in a word or two ('Sales', 'Hours')."},
+            "rate": {"type": "string", "description": "What each one is paid at, with their sign: '$65' for 'what am I owed at $65 an hour'. The answer gives the total and what it comes to."},
             "by": {"type": "string", "description": "Group by this column: 'Region', 'Rep', 'Date'."},
             "period": {
                 "type": "string",
-                "enum": ["month", "quarter", "year", "weekday"],
+                "enum": ["week", "month", "quarter", "year", "weekday"],
                 "description": "When `by` is a date column.",
             },
             "where": {

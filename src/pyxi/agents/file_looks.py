@@ -202,6 +202,8 @@ def workbook(book: Any) -> Dressed:
     done = Dressed()
     tables = 0
     for ws in book.wb.worksheets:
+        if ws.title in getattr(book, "own_look", ()):  # a summary comes designed (ledger_summary.py)
+            continue
         try:
             n = _dress_sheet(ws, _header_row(ws), look)
         except Exception:
@@ -268,16 +270,35 @@ def _dress_sheet(ws: Any, head: int, look: Palette) -> int:
                 longest = max((_shown(v) for r in range(top, last + 1) if (v := ws.cell(r, c).value) not in (None, "")), default=8)
                 ws.column_dimensions[letter].width = max(ws.column_dimensions[letter].width or 13, min(52, longest + 5))
                 _tags(ws, top, last, c)
-            dress_table(ws, top, last, first, final, total=label in ("total", "totals", "grand total", "sum", "average"), look=look)
+            dress_table(ws, top, last, first, final, total=label in _TOTALS, look=look)
         n += 1
-    if n and len(blocks) > 1:
+        beside = _columns(ws, top, final + 1)
+        while beside is not None:  # totals per client, to the right of the timesheet
+            a, b = beside
+            end = top
+            while end < last and any(ws.cell(end + 1, c).value not in (None, "") for c in range(a, b + 1)):
+                end += 1
+            if end > top:
+                _plain(ws, top, end, a, b)
+                _figures(ws, top, end, a, b)
+                for c in range(a, b + 1):
+                    letter = ws.cell(top, c).column_letter
+                    longest = max((_shown(v) for r in range(top, end + 1) if (v := ws.cell(r, c).value) not in (None, "")), default=8)
+                    ws.column_dimensions[letter].width = max(12, min(52, longest + 5))
+                dress_table(ws, top, end, a, b, total=str(ws.cell(end, a).value or "").strip().casefold() in _TOTALS, look=look)
+                n += 1
+            beside = _columns(ws, top, b + 1)
+    if n > 1:
         ws.print_area = None  # all of the tables, not only the first
     return n
 
 
-def _columns(ws: Any, head: int) -> tuple[int, int] | None:
-    """The table's first and last column, when that row reads as headings."""
-    filled = [c for c in range(1, ws.max_column + 1) if ws.cell(head, c).value not in (None, "")]
+_TOTALS = ("total", "totals", "grand total", "sum", "average")
+
+
+def _columns(ws: Any, head: int, start: int = 1) -> tuple[int, int] | None:
+    """The table's first and last column from ``start`` on, when that row reads as headings."""
+    filled = [c for c in range(start, ws.max_column + 1) if ws.cell(head, c).value not in (None, "")]
     if len(filled) < 2 or not all(isinstance(ws.cell(head, c).value, str) and not ws.cell(head, c).value.startswith("=") for c in filled):
         return None
     final = filled[0]

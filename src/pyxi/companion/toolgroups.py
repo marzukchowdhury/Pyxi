@@ -65,6 +65,18 @@ GROUPS: dict[str, Group] = {
         ),
         "code: run a command, fix code",
     ),
+    # check_pc looks and is always there; these words bring what mends the PC along with it.
+    "support": Group(
+        frozenset({"run_command"}),
+        re.compile(
+            r"\b(slow\w*|lag\w*|laptop|computer|my pc|this pc|frozen|freez\w*|not responding|hang(s|ing)|stuck|crash\w*|blue ?screens?|restart\w*|"
+            r"reboot\w*|disk|storage|(no|out of|low on|more|free( up)?) space|no sound|sound|audio|speakers?|headset|microphone|mic|camera|webcam|"
+            r"wi-?fi|internet|network|router|vpn|bluetooth|print(er|ers|ing)|driver\w*|windows updates?|virus\w*|malware|scam\w*|hacked|recycle bin|deleted|undelete|"
+            r"battery|startup|start up|troubleshoot\w*|not working|isn'?t working|won'?t (open|start|connect|turn on|print|work))\b",
+            _W,
+        ),
+        "support: mend the PC itself with a command (after check_pc has looked)",
+    ),
     "study": Group(
         frozenset({"quiz", "make_flashcards", "format_assignment"}),
         re.compile(r"\b(quiz\w*|flash ?cards?|study\w*|revis\w*|exams?|midterms?|finals|test me|memori[sz]e|"

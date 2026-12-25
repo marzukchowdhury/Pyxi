@@ -125,7 +125,7 @@ export interface Bridge {
   openExternal(url: string): void;
   /** Open a Windows settings page from the app's short list, by name (main/windowsSettings.ts).
    * It shows the page and changes nothing; links still go through openExternal (http, https). */
-  openWindowsPage(page: "microphone"): void;
+  openWindowsPage(page: string): void;
   displays(): Promise<DisplayInfo[]>;
   /** One voice across monitors: other overlays send clips to the main screen's player. */
   voicePlay(clip: { id: string; b64: string | null; text: string }): void;

@@ -201,6 +201,25 @@ def document_mode(task: str) -> str:
     return next((mode for mode in order if _asked(HINTS[mode], low)), "fix")
 
 
+_PIECE = (
+    r"(?:action (?:list|items?|points?|plan)|to-?do list|check-?list|task list|list of (?:actions|tasks|to-?dos)|reports?|proposals?|"
+    r"minutes|agenda|plans?|guides?|how-?to|manual|procedures?|sop|polic(?:y|ies)|faqs?|hand-?outs?|brief|one-?pager|letters?|"
+    r"e-?mails?|posts?|articles?|blogs?|newsletters?|press release|scripts?|speech|tables?|schedules?|timeline|quotes?|invoices?|"
+    r"job (?:description|ad|post)|cv|resume|cover letter|statement of work|contract|agreement|story|essay|word doc(?:ument)?s?|doc(?:ument)?s?)"
+)
+_NEW_PIECE = re.compile(
+    rf"(?i)\b(?:turn|convert|make|transform|organi[sz]e|rework|shape|put)\b[^.\n]{{0,90}}?\b(?:in)?to\s+(?:an?\s+|some\s+|one\s+)?(?:[\w-]+,?\s+){{0,4}}?{_PIECE}\b|"
+    rf"\b(?:write|draft|create|prepare|produce|build|make|put together)\s+(?:me\s+|us\s+)?(?:an?|the|some|one)\s+(?:[\w-]+,?\s+){{0,4}}?{_PIECE}\b[^.\n]{{0,60}}?\b(?:from|out of|based on|using)\b"
+)
+
+
+def makes_new(task: str) -> bool:
+    """Is the file only what a new piece is made FROM? Live, 24 December: "turn my meeting notes
+    into an action list, as a Word document I can share" came back as the notes themselves with
+    a list typed under them, in a text file."""
+    return bool(_NEW_PIECE.search(_without_names(task)))
+
+
 def _describe(change: object) -> str:
     if isinstance(change, dict):
         a, b, why = (str(change.get(k, "")).strip() for k in ("from", "to", "why"))
@@ -1004,7 +1023,7 @@ class SummaryResult:
     cost_usd: float = 0.0
 
 
-def _whole_text(path: Path) -> str:
+def whole_text(path: Path) -> str:
     ext = path.suffix.lower()
     if ext == ".pdf":
         from pyxi.agents.pixel_pdf import page_texts
@@ -1022,7 +1041,7 @@ def _whole_text(path: Path) -> str:
 
 def document_text(path: Path, limit: int = SUMMARY_CHARS) -> str:
     """The words of a document (PDF scans read with OCR), for summaries."""
-    return _whole_text(path)[:limit]
+    return whole_text(path)[:limit]
 
 
 async def summarize_document(path: Path, instructions: str, llm: LLMProvider) -> SummaryResult:
@@ -1031,7 +1050,7 @@ async def summarize_document(path: Path, instructions: str, llm: LLMProvider) ->
 
     if path.suffix.lower() not in SUMMARY_EXTS:
         raise ValueError(f"I can summarize {', '.join(sorted(SUMMARY_EXTS))} files, not {path.suffix}.")
-    whole = _whole_text(path)
+    whole = whole_text(path)
     text = whole[:SUMMARY_CHARS]
     if not text.strip():
         raise ValueError(f"I couldn't find any text in {path.name}.")

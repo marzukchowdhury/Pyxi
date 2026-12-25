@@ -193,6 +193,27 @@ export interface ProductsCard {
   sources?: { name: string; url: string }[];
   /** Set for a book: the card is a price ladder. */
   book?: BookFound;
+  /** Set for a look at their own PC: the card is what was found (overlay/PcCheck.tsx). */
+  check?: PcCheckup;
+}
+
+/** One finding about their PC (pyxi/companion/pc_check.py). */
+export interface PcFinding {
+  label: string;
+  value: string;
+  state: "good" | "look" | "bad" | "info";
+  note?: string;
+  /** A Windows settings page by name (main/windowsSettings.ts). */
+  page?: string;
+  /** 0 to 100 when it is a share of something. */
+  fill?: number | null;
+}
+
+export interface PcCheckup {
+  title: string;
+  verdict: string;
+  rows: PcFinding[];
+  more?: number;
 }
 
 /** One thing to order, named and priced exactly as that restaurant's menu has it. */

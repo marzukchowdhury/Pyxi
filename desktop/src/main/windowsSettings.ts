@@ -4,10 +4,30 @@
 //
 // The app's link opener (openExternalSafe in index.ts) stays http and https only.
 
-/** Every page there is. Add one here only when a notice needs it. */
+/** Every page there is. Add one here only when a notice or the PC check card needs it. */
 export const WINDOWS_PAGES = {
   /** Privacy & security > Microphone: where a blocked microphone is let through. */
   microphone: "ms-settings:privacy-microphone",
+  camera: "ms-settings:privacy-webcam",
+  // The PC check's findings (pyxi/companion/pc_check.py), each beside the page that mends it.
+  sound: "ms-settings:sound",
+  mixer: "ms-settings:apps-volume",
+  storage: "ms-settings:storagesense",
+  cleanup: "ms-settings:storagerecommendations",
+  apps: "ms-settings:appsfeatures",
+  startup: "ms-settings:startupapps",
+  update: "ms-settings:windowsupdate",
+  network: "ms-settings:network-status",
+  wifi: "ms-settings:network-wifi",
+  vpn: "ms-settings:network-vpn",
+  proxy: "ms-settings:network-proxy",
+  power: "ms-settings:powersleep",
+  battery: "ms-settings:batterysaver",
+  printers: "ms-settings:printers",
+  display: "ms-settings:display",
+  bluetooth: "ms-settings:bluetooth",
+  security: "ms-settings:windowsdefender",
+  about: "ms-settings:about",
 } as const;
 
 export type WindowsPage = keyof typeof WINDOWS_PAGES;

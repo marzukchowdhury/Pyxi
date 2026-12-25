@@ -41,7 +41,7 @@ _BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 _NUMBERED = re.compile(r"^\s*\d+[.)]\s+(.*)$")
 _TABLE_ROW = re.compile(r"^\s*\|.+\|\s*$")
 _TABLE_RULE = re.compile(r"^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$")
-_INLINE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__|\*(.+?)\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)")
+_INLINE = re.compile(r"\*\*(.+?)\*\*|__(?![_\s])(.+?)(?<![_\s])__(?!_)|\*(.+?)\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)")
 
 
 def plain(md: str) -> str:
@@ -132,13 +132,13 @@ def _paper(md: str, path: Path) -> None:
     doc.save(str(path))
 
 
-def _docx(md: str, path: Path) -> None:
+def _docx(md: str, path: Path, *, one_page: bool = False) -> None:
     if any(_SOURCES.match(ln.strip()) for ln in md.splitlines()) and not any(_TABLE_ROW.match(ln) for ln in md.splitlines()):
         _paper(md, path)
         return
     from pyxi.agents import doc_looks
 
-    doc_looks.write(md, path)
+    doc_looks.write(md, path, one_page=one_page)
 
 
 # Words to the person around the piece ("I can't save the .docx from here, but here is the
@@ -153,10 +153,20 @@ _OFFER = re.compile(r"(?i)^\W*(?:if you (?:tell|give|send|share|want|would|'d)|l
 _RULE = re.compile(r"(?m)^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 
 
+# Live, 24 December: a Word file that began "I can't save or create the file from here, but the
+# email text is below, ready to paste into a new file", with the email under it.
+_CANT_SAVE = re.compile(
+    r"(?i)\A\W*(?:(?:i['\u2019]m |i am )?sorry[,.:]? (?:but )?|(?:just )?(?:a )?note:? )?i(?:['\u2019]m| am)? ?(?:can['\u2019]?t|cannot|unable to|not able to)\b"
+    r"[^\n]{0,60}?\b(?:save|create|make|write|attach|export|produce|open|access|edit|name)\b[^\n]{0,40}?\b(?:file|document|folder|disk|computer)s?\b[^\n]*(?:\n[^\n]+)?\n\s*\n"
+)
+
+
 def the_piece(text: str) -> str:
     """The draft without what was said to the person around it, when a line across the page
     sets that apart. Only a short opening or closing goes, and never all there is."""
     text = text.strip()
+    if (first := _CANT_SAVE.match(text)) and len(text) - first.end() > 60:
+        text = re.sub(r"\A[-*_ \t]{3,}\n", "", text[first.end() :].strip()).strip()
     if (first := _RULE.search(text)) and 0 < first.start() <= 600 and _ASIDE.search(text[: first.start()]):
         text = text[first.end() :].strip() or text
     rules = list(_RULE.finditer(text))
@@ -215,8 +225,8 @@ def asked_name(task: str) -> str:
     return re.sub(r"(?i)\.(?:docx?|txt|md|pdf|rtf)$", "", m.group(1).strip()).strip(" .") if m else ""
 
 
-def put_where_asked(files: list[str], task: str) -> list[str]:
-    """The person's copy, in the folder they named, else in Documents\\Pyxi with the rest of
+def put_where_asked(files: list[str], task: str, beside: str = "") -> list[str]:
+    """The person's copy, in the folder they named, else beside the file it was made from, else in Documents\\Pyxi with the rest of
     what Pyxi makes. Never over a file that is there; where it is, when it can't be moved."""
     import shutil
 
@@ -229,7 +239,7 @@ def put_where_asked(files: list[str], task: str) -> list[str]:
         try:
             if "for you" not in path.parts:
                 raise OSError("Quill's own draft: it stays")
-            folder = asked_folder(task) or pixel_common.pyxi_folder()
+            folder = asked_folder(task) or (Path(beside) if beside and Path(beside).is_dir() else pixel_common.pyxi_folder())
             folder.mkdir(parents=True, exist_ok=True)
             out.append(str(shutil.copy2(path, tidy._free(folder / path.name))))
         except OSError as exc:
@@ -238,7 +248,7 @@ def put_where_asked(files: list[str], task: str) -> list[str]:
     return out
 
 
-async def hand_over(md_path: Path, title: str, google: Any = None) -> tuple[list[str], str]:
+async def hand_over(md_path: Path, title: str, google: Any = None, *, one_page: bool = False) -> tuple[list[str], str]:
     """(the files for the card, a link for it). A PC with an app for Word documents gets the
     Word copy. One without, with Google connected, gets the draft as a new Google Doc in their
     Drive (opened in the browser, where they already work), and the plain-text copy kept on
@@ -247,10 +257,10 @@ async def hand_over(md_path: Path, title: str, google: Any = None) -> tuple[list
 
     word_app = await asyncio.to_thread(can_open, ".docx")
     if word_app:
-        return [str(await asyncio.to_thread(reader_copy, md_path, title, word=True))], ""
+        return [str(await asyncio.to_thread(reader_copy, md_path, title, word=True, one_page=one_page))], ""
     if google is not None and google.connected() and not getattr(google, "expired", False):
         try:
-            docx = await asyncio.to_thread(reader_copy, md_path, title, word=True)
+            docx = await asyncio.to_thread(reader_copy, md_path, title, word=True, one_page=one_page)
             if docx.suffix == ".docx":
                 link = await google.docx_to_doc(docx, title)
                 txt = await asyncio.to_thread(reader_copy, md_path, title, word=False)
@@ -260,7 +270,7 @@ async def hand_over(md_path: Path, title: str, google: Any = None) -> tuple[list
     return [str(await asyncio.to_thread(reader_copy, md_path, title, word=False))], ""
 
 
-def reader_copy(md_path: Path, title: str, *, word: bool | None = None) -> Path:
+def reader_copy(md_path: Path, title: str, *, word: bool | None = None, one_page: bool = False) -> Path:
     """The draft as a file a person opens: "<title>.docx" when this PC opens Word documents,
     else "<title>.txt". Beside the draft, in a folder of its own. The draft itself on doubt."""
     try:
@@ -269,7 +279,7 @@ def reader_copy(md_path: Path, title: str, *, word: bool | None = None) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
         if word if word is not None else can_open(".docx"):
             path = folder / f"{title}.docx"
-            _docx(md, path)
+            _docx(md, path, one_page=one_page)
         else:
             path = folder / f"{title}.txt"
             path.write_text(plain(md), encoding="utf-8")

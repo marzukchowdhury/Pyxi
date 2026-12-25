@@ -151,7 +151,7 @@ def dress_table(ws: Any, head: int, last: int, first_col: int, last_col: int, *,
                 )  # fmt: skip
             if summed:
                 cell.font = Font(bold=True, color=look.ink, size=11)
-            if isinstance(cell.value, str):
+            if isinstance(cell.value, str) and not cell.value.startswith("="):  # a formula shows its result
                 width = max(8.0, (ws.column_dimensions[cell.column_letter].width or 13) - 3)
                 lines = max(lines, sum(-(-len(part) // int(width)) or 1 for part in cell.value.split("\n")))
         ws.row_dimensions[r].height = max(ws.row_dimensions[r].height or 0, 7 + 15.5 * min(lines, 12))
@@ -237,7 +237,10 @@ def dress_sheet(ws: Any, head: int, last: int, look: Palette = PLAIN) -> None:
     if ws.freeze_panes is None:
         ws.freeze_panes = ws.cell(head + 1, 1)
     if last - head <= MOST_ROWS and not ws.print_area:
-        wide, deep = final, last
+        # Every column with something in it, not only the first table's. Live, 24 December: an
+        # invoice whose "Billed to" lines were two columns wide printed without its prices.
+        used = [(r, c) for (r, c), cell in ws._cells.items() if cell.value not in (None, "")]
+        wide, deep = max([final, *(c for _, c in used)]), max([last, *(r for r, _ in used)])
         for chart in ws._charts:  # printed whole, with the table
             at = getattr(chart.anchor, "_from", None)
             col, row = (at.col + 1, at.row + 1) if at is not None else _corner(chart.anchor)

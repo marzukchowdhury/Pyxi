@@ -10,7 +10,8 @@ import { bridge } from "../shared/bridge";
 import { Close } from "../shared/icons";
 import { trusted } from "../shared/trusted";
 import { cardButton, cardImage, cardKicker, cardSources, lingerMs } from "./answerCardText";
-import { CardTab, Facts } from "./cardKit";
+import { CardTab, Facts, Poster } from "./cardKit";
+import { heroOf } from "./cardShape";
 import { SIDE_WIDTHS, type SideCard, sideSpot, TOP_STRIP } from "./cardPlace";
 import { Interactive } from "./Interactive";
 import "./notesCard.css";
@@ -68,15 +69,9 @@ export function AnswerCard() {
     >
       <CardTab label={cardKicker(card)} />
       <button className="pc-close" onClick={close} aria-label="Close"><Close /></button>
-      {/* The picture, with the one thing to do about it fixed to its corner. */}
-      {image && (
-        <div className="answer-picture">
-          <img src={image} alt="" draggable={false} />
-          {open}
-        </div>
-      )}
-      <div className="pc-title">{card.title}</div>
-      {card.figure && <div className="answer-figure"><span>{card.figure}</span></div>}
+      <Poster hero={heroOf(card.title, card.figure)}>
+        {image && <div className="answer-picture"><img src={image} alt="" draggable={false} /></div>}
+      </Poster>
       {card.note && <div className="answer-note">{card.note}</div>}
       <Facts id={card.id} facts={card.facts} title={card.title} />
       {sources.length > 0 && (
@@ -90,7 +85,7 @@ export function AnswerCard() {
           ))}
         </div>
       )}
-      {!image && open}
+      {open}
     </Interactive>
   );
 }

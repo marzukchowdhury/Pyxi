@@ -23,7 +23,14 @@ _TABLE_ROW = re.compile(r"^\s*\|.+\|\s*$")
 _TABLE_RULE = re.compile(r"^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$")
 _NOTE = re.compile(r"(?i)^\**(note|tip|important|warning|remember|key (?:point|takeaway|idea)|takeaway|in short|bottom line)\**\s*:\s*\**\s*(.*)$")
 _LETTER = re.compile(r"(?im)^\**\s*(?:dear\b|to whom it may concern|hi\b|hello\b)[^\n]{0,60}[,:]?\s*\**$")
-_INLINE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)")
+# (A line to sign on, "Name: ______", is not bold.)
+_INLINE = re.compile(r"\*\*(.+?)\*\*|__(?![_\s])(.+?)(?<![_\s])__(?!_)|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)")
+
+
+# "$390.00", "12%", "6 h", "$65.00/hour".
+_FIGURE = re.compile(r"[\s$€£+\-\d.,%]*\d[\s\d.,%]*(?:[A-Za-z°]{1,3}|/ ?[A-Za-z]{1,6})?")
+# "Client: ______  Date: ____": somewhere to sign.
+_SIGN = re.compile(r"^\W{0,2}([^_|]{2,40}?):?\W*_{3,}(?:\s*([^_|]{2,20}?):?\W*_{3,})?\W*$")
 
 
 def is_letter(md: str) -> bool:
@@ -57,7 +64,8 @@ def _edges(cell: Any, **sides: tuple[int, str] | None) -> None:
         f'<w:{side} w:val="single" w:sz="{line[0]}" w:space="0" w:color="{line[1]}"/>' if line else f'<w:{side} w:val="nil"/>'
         for side in ("top", "left", "bottom", "right") if side in sides for line in (sides[side],)
     )  # fmt: skip
-    cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:tcBorders {nsdecls("w")}>{inner}</w:tcBorders>'))
+    later = ("w:shd", "w:noWrap", "w:tcMar", "w:textDirection", "w:tcFitText", "w:vAlign", "w:hideMark")  # Word wants them in this order
+    cell._tc.get_or_add_tcPr().insert_element_before(parse_xml(f'<w:tcBorders {nsdecls("w")}>{inner}</w:tcBorders>'), *later)
 
 
 def _padding(table: Any, top: int, side: int) -> None:
@@ -66,7 +74,7 @@ def _padding(table: Any, top: int, side: int) -> None:
     from docx.oxml.ns import nsdecls
 
     inner = "".join(f'<w:{k} w:w="{v}" w:type="dxa"/>' for k, v in (("top", top), ("left", side), ("bottom", top), ("right", side)))
-    table._tbl.tblPr.append(parse_xml(f'<w:tblCellMar {nsdecls("w")}>{inner}</w:tblCellMar>'))
+    table._tbl.tblPr.insert_element_before(parse_xml(f'<w:tblCellMar {nsdecls("w")}>{inner}</w:tblCellMar>'), "w:tblLook", "w:tblCaption", "w:tblDescription")
 
 
 _AFTER_BORDER = ("shd", "tabs", "suppressAutoHyphens", "spacing", "ind", "contextualSpacing", "jc", "textAlignment", "outlineLvl", "rPr")
@@ -96,19 +104,20 @@ def _border(style_or_par: Any, fill: str = "", **sides: tuple[int, str, int]) ->
 
 
 class Doc:
-    def __init__(self, look: Palette, *, letter: bool = False, doc: Any = None) -> None:
-        """``doc``: a document someone already has, that gets the look (file_looks.py)."""
+    def __init__(self, look: Palette, *, letter: bool = False, doc: Any = None, tight: int = 0) -> None:
+        """``doc``: a document someone already has, that gets the look (file_looks.py).
+        ``tight``: 0 as it should look, up to 3 to get it on one page (write)."""
         from docx import Document
         from docx.shared import Inches
 
-        self.look, self.letter = look, letter
+        self.look, self.letter, self.tight = look, letter, tight
         self.count = 0  # the numbered list now running
         self.panels: dict[str, tuple[str, dict[str, tuple[int, str, int]]]] = {}
         self.theirs = doc is not None
         self.doc = doc if self.theirs else Document()
         for s in self.doc.sections:
             s.left_margin = s.right_margin = Inches(1.05 if letter else 1.0)
-            s.top_margin, s.bottom_margin = Inches(1.0 if letter else 0.75), Inches(0.9)
+            s.top_margin, s.bottom_margin = Inches((1.0 if letter else 0.75) - 0.1 * tight), Inches(0.9 - 0.1 * tight)
         self.wide = self.doc.sections[0].page_width - self.doc.sections[0].left_margin - self.doc.sections[0].right_margin
         self._styles()
 
@@ -130,7 +139,10 @@ class Doc:
         ]
         if self.theirs:
             hand += [("List Paragraph", BODY, 11.5, None, False, 0, 5, 1.2), ("Caption", BODY, 10, look.muted, False, 2, 12, 1.15)]
+        less, near = 1 - 0.065 * self.tight, 1 - 0.18 * self.tight
         for name, font, size, colour, bold, before, after, spacing in hand:
+            if self.tight:
+                size, before, after, spacing = round(size * less * 2) / 2, before * near, after * near, max(1.0, spacing - 0.05 * self.tight)
             st = self._named(name)
             st.font.name, st.font.size, st.font.bold, st.font.italic = font, Pt(size), bold, False
             if colour:
@@ -160,10 +172,10 @@ class Doc:
             st.paragraph_format.left_indent = st.paragraph_format.right_indent = Pt(25)
             st.paragraph_format.keep_with_next = True
         under.paragraph_format.line_spacing = 1.35  # no space before it: some programs leave that white
-        note = self._style("Note", BODY, 11.5, look.ink)
+        note = self._style("Note", BODY, round(11.5 * less * 2) / 2, look.ink)
         self._panel("Note", look.soft, top=(4, look.soft, 9), bottom=(4, look.soft, 9), right=(4, look.soft, 10), left=(36, look.accent, 12))
         f = note.paragraph_format
-        f.left_indent, f.right_indent, f.space_before, f.space_after, f.line_spacing = Pt(15), Pt(11), Pt(14), Pt(18), 1.2
+        f.left_indent, f.right_indent, f.space_before, f.space_after, f.line_spacing = Pt(15), Pt(11), Pt(14 * near), Pt(18 * near), 1.2 - 0.05 * self.tight
 
     def _named(self, name: str) -> Any:
         """A style by its name; a document of someone's own may not have it yet."""
@@ -280,7 +292,7 @@ class Doc:
         if line:
             last = self._on_panel("Title Line")
             self.runs(last, line)
-        last.paragraph_format.space_after = Pt(22)
+        last.paragraph_format.space_after = Pt(22 - 3 * self.tight)
 
     def lead(self, text: str) -> None:
         self.runs(self.doc.add_paragraph(style="Subtitle"), text)
@@ -310,12 +322,29 @@ class Doc:
         numPr.get_or_add_numId().val = self.count
         self.runs(par, text)
 
+    def sign(self, who: str, when: str) -> None:
+        """A line to sign on, and one for the date beside it, each as long as the next one's."""
+        from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
+        from docx.shared import Pt
+
+        par = self.doc.add_paragraph()
+        par.paragraph_format.space_before = Pt(14 - 3 * self.tight)
+        stops = par.paragraph_format.tab_stops
+        stops.add_tab_stop(int(self.wide * 0.62), WD_TAB_ALIGNMENT.LEFT, WD_TAB_LEADER.LINES)
+        if who:
+            self.runs(par, who.strip() + ":  ")
+        par.add_run("\t")
+        if when:
+            stops.add_tab_stop(self.wide, WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.LINES)
+            self.runs(par, "   " + when.strip() + ":  ")
+            par.add_run("\t")
+
     def _breath(self) -> None:
         from docx.shared import Pt
 
         gap = self.doc.add_paragraph()
         gap.paragraph_format.space_after = Pt(0)
-        gap.paragraph_format.line_spacing = Pt(10)
+        gap.paragraph_format.line_spacing = Pt(10 - 2 * self.tight)
 
     def table(self, rows: list[list[str]]) -> None:
         from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -330,7 +359,7 @@ class Doc:
         rows = [[*row, *[""] * (wide - len(row))] for row in rows]
         table = self.doc.add_table(rows=0, cols=wide)
         table.autofit = False
-        _padding(table, 90, 130)
+        _padding(table, 90 - 22 * self.tight, 130)
         # Its edge on the margin, where Word would put the words of its first column.
         for old in table._tbl.tblPr.findall(qn("w:tblInd")):
             table._tbl.tblPr.remove(old)
@@ -340,7 +369,10 @@ class Doc:
         widths = [Emu(int(self.wide * n / sum(need))) for n in need]
         for column, w in zip(table.columns, widths, strict=True):
             column.width = w
-        numbers = [all(re.fullmatch(r"[\s$€£+\-\d.,%]*\d[\s\d.,%]*(?:[A-Za-z°]{1,3})?", r[c]) or not r[c].strip() for r in rows[1:]) and len(rows) > 1 for c in range(wide)]
+        # As read, without the marks round a total ("**$600.00**"). A first column of figures
+        # ("Week 1, 2, 3") names the rows: it stays on the left.
+        read = [[re.sub(r"[*_`]", "", c).strip() for c in r] for r in rows[1:]]
+        numbers = [c > 0 and any(r[c] for r in read) and all(_FIGURE.fullmatch(r[c]) or not r[c] for r in read) for c in range(wide)]
         for i, row in enumerate(rows):
             line = table.add_row()
             line._tr.get_or_add_trPr().append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
@@ -406,7 +438,7 @@ class Doc:
                 tblW.set(qn("w:w"), str(room))
         even = all(len(r) == len(rows[0]) for r in rows)
         numbers = [
-            even and all(re.fullmatch(r"[\s$€£+\-\d.,%]*\d[\s\d.,%]*(?:[A-Za-z°]{1,3})?", r[c]) or not r[c] for r in words[1:]) and any(r[c] for r in words[1:])
+            even and c > 0 and all(_FIGURE.fullmatch(r[c]) or not r[c] for r in words[1:]) and any(r[c] for r in words[1:])
             for c in range(len(rows[0]))
         ]
         top = rows[0][0].getparent()
@@ -481,14 +513,36 @@ class Doc:
                 run._r.append(parse_xml(part.format(nsdecls("w"))))
 
 
-def write(md: str, path: Path) -> None:
-    """The draft as a designed Word document."""
+ONE_PAGE = re.compile(r"(?i)\b(?:one|1|single)[- ]page(?:r|d)?\b|\b(?:on|to|onto|within|under|than) (?:one|1|a single|a) page\b")
+
+
+def write(md: str, path: Path, *, one_page: bool = False) -> None:
+    """The draft as a designed Word document. ``one_page``: they asked for one page, so it is
+    set closer until it is one. Live, 24 December: a "one page proposal" came as two."""
+    _write(md, path)
+    if not one_page:
+        return
+    import tempfile
+
+    from pyxi.agents.pixel_render import to_pdf
+
+    with tempfile.TemporaryDirectory() as folder:
+        for tight in (1, 2, 3):
+            try:
+                if to_pdf(path, Path(folder) / f"{tight}.pdf") <= 1:
+                    return
+            except Exception:  # pages that can't be counted: left as it should look
+                return
+            _write(md, path, tight)
+
+
+def _write(md: str, path: Path, tight: int = 0) -> None:
     letter = is_letter(md)
     lines = md.splitlines()
     first = next((ln.strip() for ln in lines if ln.strip()), "")
     head = _HEADING.match(first)
     bare = re.sub(r"[*_`]", "", head.group(2) if head else first).strip()
-    d = Doc(suits(bare, md), letter=letter)
+    d = Doc(suits(bare, md), letter=letter, tight=tight)
     d.doc.core_properties.title, d.doc.core_properties.author = bare[:200] if head else "", ""
 
     rows: list[list[str]] = []
@@ -509,6 +563,9 @@ def write(md: str, path: Path) -> None:
             continue
         finish()
         text = line.strip()
+        if re.fullmatch(r"_{12,}", text):  # a line to sign on, the name under it
+            d.sign("", "")
+            continue
         if not text or re.fullmatch(r"([-*_])\1{2,}", text):
             continue
         if h := _HEADING.match(text):
@@ -536,6 +593,8 @@ def write(md: str, path: Path) -> None:
             d.note(kind.group(1).capitalize() if kind else "", kind.group(2) if kind else whole)
         elif (n := _NOTE.match(text)) and not letter and n.group(2):
             d.note(n.group(1).capitalize(), n.group(2))
+        elif s := _SIGN.match(text):
+            d.sign(re.sub(r"[*`]", "", s.group(1)), re.sub(r"[*`]", "", s.group(2) or ""))
         elif b := _BULLET.match(line):
             words = b.group(2)
             if check := _CHECK.match(words):

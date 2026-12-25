@@ -12,10 +12,10 @@ import { Close, Send } from "../shared/icons";
 import { brain } from "../shared/socket";
 import { trusted } from "../shared/trusted";
 import { webLink } from "./answerCardText";
-import { CardTab, Facts } from "./cardKit";
+import { CardTab, Facts, Poster } from "./cardKit";
 import { useCardLife } from "./cardLife";
 import { type SideCard, SIDE_WIDTHS, sideSpot, TOP_STRIP } from "./cardPlace";
-import { figureOf } from "./cardShape";
+import { heroOf } from "./cardShape";
 import { Interactive } from "./Interactive";
 import { checklist, summaryOf } from "./resultText";
 import { useOverlay } from "./store";
@@ -32,7 +32,6 @@ export function ResultSheet() {
   const [typing, setTyping] = useState(false);
   if (!worked) return null;
   const view = { w: innerWidth, h: innerHeight };
-  const head = figureOf(worked.title);
   const summary = summaryOf(worked);
   const checks = checklist(worked);
   const link = webLink(worked.link);
@@ -52,8 +51,7 @@ export function ResultSheet() {
     >
       <CardTab label={`${worked.agent?.trim() || "Pyxi"} finished`} />
       <button className="pc-close" onClick={close} aria-label="Close"><Close /></button>
-      <div className="pc-title">{head ? head.label : worked.title}</div>
-      {head && <div className="answer-figure"><span>{head.figure}</span>{head.rest && <small>{head.rest}</small>}</div>}
+      <Poster hero={heroOf(worked.title, null, true)} />
       {summary && <div className="answer-note">{summary}</div>}
       <Facts id={worked.job_id} facts={worked.changes} title={worked.title} />
       {checks.length > 0 && (

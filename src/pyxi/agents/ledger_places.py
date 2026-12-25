@@ -426,7 +426,7 @@ class Places:
                 else:
                     for k in range(min(lo, hi), max(lo, hi) + 1):
                         ax.took(k - 1)
-            elif name in ("sort", "remove_duplicates"):
+            elif name in ("sort", "remove_duplicates", "clean_table"):
                 self.axis(index, "row", tab).lost = True  # rows took new places
         if kind in DECKS:
             ax = self.axis(index, "slide")

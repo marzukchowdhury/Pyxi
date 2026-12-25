@@ -28,6 +28,10 @@ Find every specific factual claim in it that its sources don't give: how a thing
 made of, an award, a number, a price, a date, opening hours, a place, a person, an ingredient, a \
 quality that can be checked ("slow-fermented", "family-run", "locally sourced", "since 1998", \
 "limited stock", "free delivery"), something they supposedly did, felt or experienced.
+In a message to someone, also: anything it gives away or promises in their name that they didn't say \
+(paying for a loss, a refund, a discount, free work, a date; `put` a sentence that leaves it open: \
+"I'll come back to you on the $140."), and in the sign-off a business or job title that belongs to \
+the person they are writing to (the name under THAT person's message is never theirs: `put` "").
 Not claims: greetings, enthusiasm, opinion ("delicious", "we can't wait"), an invitation to come by \
 or comment, hashtags that only repeat the subject, common knowledge about the subject, a \
 [placeholder], a restatement in other words. A story, poem, joke, lyrics, code, an example or \
@@ -63,6 +67,35 @@ def applied(text: str, fixes: Any) -> tuple[str, int]:
 
         out = re.sub(r"(^|[.!?]\s+)([a-z])(\w*)", begin, out)
     return out, n
+
+
+_NOTE = re.compile(r"\[(?!\s*[xX]?\s*\])[^\[\]\n]{3,160}\](?!\()")
+_LETTER = re.compile(r"(?im)^\s*(?:subject:|hi\b|hello\b|hey\b|dear\b)")
+_BLANKS_WANTED = re.compile(r"(?i)\b(?:template|placeholders?|blanks?|brackets?|fill[- ]in)\b")
+
+
+def left_open(text: str) -> list[str]:
+    """The places in a draft left for them to fill in: "[number]", "[when]"."""
+    return _NOTE.findall(text)
+
+
+def note_inside(brain: Brain, text: str) -> str:
+    """A message "ready to paste" with a note to its writer still in it. Live, 24 December: "On
+    the $140: I'd like to make that right. [decision for Sam: how you want to handle the $140]".
+    Sent back once a turn; what really can't be known may stay the second time."""
+    turn = getattr(brain, "_turn_id", None) or getattr(brain, "_user_text", "")
+    if not _LETTER.search(text or "") or _BLANKS_WANTED.search(str(getattr(brain, "_user_text", "") or "")):
+        return ""
+    notes = _NOTE.findall(text)
+    if not notes or getattr(brain, "_note_sent_back", None) == turn:
+        return ""
+    brain._note_sent_back = turn  # type: ignore[attr-defined]
+    return (
+        f"not done yet: {notes[0]} would go out inside the message. Write it again so that it is ready to send as it is: use "
+        "what you know (their name, the names in what you read), and where they must decide something, write a sentence that is "
+        "true whatever they decide (\"I'm looking at the $140 and will come back to you on it\") or leave the point out. "
+        "Then call this again, and tell them in one sentence which decision is theirs."
+    )
 
 
 def sources(brain: Brain) -> str:

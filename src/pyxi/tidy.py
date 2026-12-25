@@ -86,6 +86,19 @@ def find_folder(name: str, roots: list[Path] | None = None) -> Path | None:
     return None
 
 
+def the_one_inside(folder: Path, said: str) -> Path:
+    """"Tidy the messy folder in work6" is the one called "messy folder", not work6. Live, 24
+    December: the plan was for all of work6."""
+    try:
+        inside = [p for p in folder.iterdir() if p.is_dir() and not _hidden(p)]
+    except OSError:
+        return folder
+    for p in sorted(inside, key=lambda p: -len(p.name)):
+        if re.search(rf"(?i)\b{re.escape(p.name)}\b\W+(?:(?:sub)?folder\W+)?(?:in|inside|on|under|from|of)\W+(?:\w+\W+){{0,3}}{re.escape(folder.name)}\b", said):
+            return p
+    return folder
+
+
 def _child(folder: Path, name: str) -> Path | None:
     """A folder directly inside, or one level further down, by its name."""
     wants = {name.strip().lower(), _bare(name).lower()}

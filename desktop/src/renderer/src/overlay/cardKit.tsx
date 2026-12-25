@@ -10,7 +10,7 @@
  *   value, a rating, two sides of a comparison, or a plain sentence (cardShape.ts decides).
  */
 import type { ReactNode } from "react";
-import { barShare, factShape, type Figure, rankingOf, type Tone, versusHeads } from "./cardShape";
+import { barShare, factShape, type Figure, type Hero, type Ranking, rankingOf, restOf, type Series, seriesOf, tilesOf, type Tone, versusHeads } from "./cardShape";
 
 /** Five bars, the way the website draws a voice. Moving while `live`. */
 export function VoiceBars({ live = true }: { live?: boolean }) {
@@ -42,13 +42,68 @@ export function RankBody({ fig, top, marked, grown = true }: { fig: Figure; top:
     <span className={`pc-rank ${marked ? "marked" : ""} ${grown ? "grown" : ""}`}>
       <span className="pc-rank-name">
         {fig.label}
-        {fig.rest && <small>{fig.rest}</small>}
+        {restOf(fig) && <small>{restOf(fig)}</small>}
       </span>
       <b className="pc-fig">{fig.figure}</b>
       <i className="pc-bar" aria-hidden="true">
         <i style={{ ["--share" as string]: barShare(fig.value, top) }} />
       </i>
     </span>
+  );
+}
+
+/** The head of an answer: a poster in butter, its title and the one figure to see. */
+export function Poster({ hero, children }: { hero: Hero; children?: ReactNode }) {
+  return (
+    <div className={`an-poster ${hero.big ? "" : "words"} ${hero.big.length > 11 ? "long" : ""}`}>
+      {children}
+      <div className="pc-title">{hero.title}</div>
+      {hero.big && (
+        <div className="answer-figure">
+          <span>{hero.big}</span>
+          {hero.beside && <small>{hero.beside}</small>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The same thing over time: a column each, left to right, the figure on top of it. */
+function Columns({ ranking, series }: { ranking: Ranking; series: Series }) {
+  const top = ranking.rows.reduce((best, f, i) => (f!.value > ranking.rows[best]!.value ? i : best), 0);
+  const more = ranking.rows.some((f) => restOf(f!).replace(/\(.*?\)/g, "").trim());
+  return (
+    <div className="an-columns" style={{ ["--n" as string]: ranking.rows.length }}>
+      {ranking.rows.map((f, i) => (
+        <div key={i} className={`an-column ${i === top ? "top" : ""}`} style={{ ["--i" as string]: i, ["--share" as string]: barShare(f!.value, ranking.top) }}>
+          <b>{f!.figure}</b>
+          <i aria-hidden="true" />
+          <span>{series.lead && <em>{series.lead} </em>}{series.names[i]}</span>
+          {more && <small>{restOf(f!).replace(/\(.*?\)/g, "").trim()}</small>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One line of a list of winners: the bar is the row itself, filled as far as its share. */
+function Lane({ fig, top, marked, place }: { fig: Figure; top: number; marked: boolean; place: number }) {
+  const stars = fig.unit === "star"; // 4.7 beside 4.6 says nothing as a bar: its place does
+  const words = (
+    <>
+      {stars && <em>{place}</em>}
+      <span>
+        {fig.label}
+        {restOf(fig) && <small>{restOf(fig)}</small>}
+      </span>
+      <b>{stars ? fig.figure.replace(/\s*stars?$/i, "") : fig.figure}{stars && <i aria-label="stars">★</i>}</b>
+    </>
+  );
+  return (
+    <div className={`an-lane ${marked ? "marked" : ""} ${stars ? "stars" : ""}`} style={{ ["--share" as string]: stars ? 1 : barShare(fig.value, top), ["--i" as string]: place - 1 }}>
+      {words}
+      {marked && <span className="an-lane-on" aria-hidden="true">{words}</span>}
+    </div>
   );
 }
 
@@ -79,18 +134,29 @@ export function Facts({ id, facts, title }: { id: string; facts: string[]; title
   const shapes = facts.map((f, i) => (ranking?.rows[i] ? null : factShape(f)));
   const firstVersus = shapes.findIndex((s) => s?.kind === "versus");
   const heads = firstVersus >= 0 ? versusHeads(title) : null;
+  if (!facts.length) return null;
+  const series = ranking && seriesOf(ranking);
+  if (series) return <Columns ranking={ranking} series={series} />;
+  const tiles = ranking ? null : tilesOf(facts);
+  if (tiles)
+    return (
+      <div className="an-tiles">
+        {tiles.map((t, i) => (
+          <div key={i} style={{ ["--i" as string]: i }}>
+            <span>{t.label}</span>
+            <b>{t.value}</b>
+            {t.more && <small>{t.more}</small>}
+          </div>
+        ))}
+      </div>
+    );
   return (
     <div className="pc-facts">
       {facts.map((_fact, i) => {
         const key = `${id}-${i}`;
         const delay = { ["--i" as string]: i };
         const fig = ranking?.rows[i];
-        if (fig)
-          return (
-            <div key={key} className="pc-row pc-rank-row" style={delay}>
-              <RankBody fig={fig} top={ranking!.top} marked={ranking!.marked === i} />
-            </div>
-          );
+        if (fig) return <Lane key={key} fig={fig} top={ranking!.top} marked={ranking!.marked === i} place={ranking!.rows.slice(0, i + 1).filter(Boolean).length} />;
         const s = shapes[i]!;
         if (s.kind === "rating") return <Rating key={key} value={s.value} of={s.of} text={s.text} />;
         if (s.kind === "versus")

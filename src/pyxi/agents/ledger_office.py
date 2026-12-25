@@ -1033,6 +1033,37 @@ class WorkbookExtras:
             self._move(ws, False, r, -1)
         return f"Removed {_plural(len(gone), 'duplicate row')} on {ws.title}"
 
+    def op_clean_table(self, op: dict[str, Any]) -> str:
+        """Every row of the table cleaned by rule (sheet_clean.py)."""
+        from pyxi.agents import sheet_clean
+
+        ws = self.sheet(op.get("sheet"))
+        head, last, width = self._block(ws)
+        if last <= head:
+            raise LedgerError(f"{ws.title} has no rows under its header to clean.")
+        rows = [[ws.cell(r, c).value for c in range(1, width + 1)] for r in range(head + 1, last + 1)]
+        done = sheet_clean.clean(
+            [ws.cell(head, c).value for c in range(1, width + 1)], rows,
+            dates=str(op.get("dates") or "").lower(), keep_repeats=op.get("keep_repeats") is True,
+        )  # fmt: skip
+        for i, row in enumerate(done.rows):
+            for c, v in enumerate(row, 1):
+                cell = ws.cell(head + 1 + i, c)
+                if type(cell).__name__ != "MergedCell" and v != cell.value:
+                    cell.value = v
+        for c, fmt in done.formats.items():
+            for r in range(head + 1, last + 1):
+                if type(ws.cell(r, c + 1).value) is not str and ws.cell(r, c + 1).number_format in ("General", "@", "mm-dd-yy", "yyyy-mm-dd h:mm:ss"):
+                    ws.cell(r, c + 1).number_format = fmt
+        for c in range(1, width + 1):
+            v = ws.cell(head, c).value
+            if isinstance(v, str) and not v.startswith("="):
+                ws.cell(head, c).value = " ".join(v.split())
+        for i in reversed(done.gone):
+            self._move(ws, False, head + 1 + i, -1)
+        self.cleaned = True
+        return done.said(ws.title)
+
     def op_trim(self, op: dict[str, Any]) -> str:
         ws = self.sheet(op.get("sheet"))
         n = 0

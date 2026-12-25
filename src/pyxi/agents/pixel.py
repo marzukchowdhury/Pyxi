@@ -925,7 +925,7 @@ def _run_one(
     if op == "make_searchable":
         return pixel_pdf.make_searchable(paths, num("dpi") or 200, out)
     if op == "compare_documents":
-        return pixel_pdf.compare_documents(paths, out)
+        return pixel_pdf.compare_documents(paths, out, o.get("matters"))
     if op == "pdf_to_images":
         return pdf_to_images(
             paths, str(o.get("format") or "png"), num("dpi") or 150, pages("pages", "ranges"), out

@@ -286,7 +286,8 @@ def where_line() -> str:
         f"shops are the .{_TLDS[cc]} ones (amazon.{_TLDS[cc]}). A US site's $ is not theirs. "
         f"Every price you give, on a card or in a task you write for a teammate (a sheet, a "
         f"document, an email), is in {money} and says so: {sign}, never US$ and never a bare $ "
-        "in a heading."
+        "in a heading. That is for prices you looked up. An amount they gave you, or one in "
+        "their own file, stays written the way they wrote it ($65 an hour is $65)."
     )
 
 
@@ -309,6 +310,10 @@ def in_their_money(brain: Brain, name: str, args: dict[str, Any]) -> dict[str, A
     task = str(args.get("task") or "")
     if name not in MONEY_TASKS or cc == "us" or not task or not _TASK_HAS_PRICE.search(task):
         return args
+    if _their_own_amounts(brain, name, args, task):
+        sign = MONEY[cc][1]  # "$65 an hour" stays $65, not CA$65
+        words = str(getattr(brain, "_user_text", "") or "")
+        return args if sign in words or sign not in task else {**args, "task": task.replace(sign, "$" if sign.endswith("$") else sign)}
     money, sign = MONEY[cc]
     if _US_LABEL.search(task) and read_their_shop(brain):
         task = _US_LABEL.sub(sign, task)
@@ -318,6 +323,81 @@ def in_their_money(brain: Brain, name: str, args: dict[str, Any]) -> dict[str, A
         "came from a US shop.)"
     )
     return {**args, "task": task if note in task else task + note}
+
+
+_AMOUNTS = re.compile(r"[$£€]\s?(\d[\d,]*(?:\.\d+)?)")
+
+
+def _their_own_amounts(brain: Brain, name: str, args: dict[str, Any], task: str) -> bool:
+    """Is all the money in this job the user's own: amounts they said themselves, or those in a
+    file of theirs? They know which money that is. Live, 24 December: "my rate is $65" went into
+    a timesheet as CA$65, and "Unit price" in an export became "Unit price (CA$)"."""
+    words = str(getattr(brain, "_user_text", "") or "")
+    if not words or _US_LABEL.search(task) or read_their_shop(brain):
+        return False
+    if looked_up(brain):  # prices read somewhere are that place's; only theirs alone stay bare
+        figures_said = {m.replace(",", "").removesuffix(".00") for m in _AMOUNTS.findall(words)}
+        in_task = {m.replace(",", "").removesuffix(".00") for m in _AMOUNTS.findall(task)}
+        return bool(in_task) and in_task <= figures_said
+    if (_AMOUNTS.search(words) and budget_in(words) is None) or _THEIR_FILE.search(words):
+        # What theirs come to is theirs too. Live, 24 December: "6 hours at $65 and a $210 setup"
+        # became an invoice in CA$, for CA$600.
+        return True
+    figures = lambda t: {m.replace(",", "").removesuffix(".00") for m in _AMOUNTS.findall(t)}  # noqa: E731
+    if amounts := figures(task):
+        return amounts <= figures(words)
+    return name == "edit_document" and bool(args.get("files"))
+
+
+_THEIR_FILE = re.compile(r"(?i)\.(?:xlsx?|csv|tsv|docx?|pdf|txt|md|pptx?)\b")
+_LOOKS_UP = {"web_search", "read_page", "find_fares", "find_products", "find_book", "find_food", "show_places", "read_menus", "check_prices", "travel"}
+
+
+def looked_up(brain: Brain) -> bool:
+    """Has this turn read a price anywhere but in what they said and gave?"""
+    return any(c.get("tool") in _LOOKS_UP for c in getattr(brain, "_calls", None) or []) or bool(
+        [*(getattr(brain, "_opened_urls", None) or ()), *(getattr(brain, "_shops_read", None) or ())]
+    )
+
+
+_THEIRS = {"read_file", "ask_sheet", "search_files"}  # tools that read what is theirs
+_SHEET_FILE = re.compile(r"(?i)\.(?:xlsx|xlsm|csv)\b")
+
+
+def from_their_files(brain: Brain) -> bool:
+    """Is this turn answered from a file of theirs, with nothing looked up? Then no shop and no
+    web page has a say in its figures. Live, 24 December: 107 hours and $6,955 from a timesheet
+    were sent back as unread prices, a shop was searched for the card's title, and the second
+    card had both figures wrong and was marked "Unconfirmed ... search results"."""
+    used = {c.get("tool") for c in getattr(brain, "_calls", None) or [] if c.get("outcome") not in ("refused", "failed")}
+    return bool(used & _THEIRS) and not looked_up(brain)
+
+
+def added_by_hand(brain: Brain, args: dict[str, Any]) -> str:
+    """A figure the model worked out in its head from a spreadsheet's rows goes back once: the
+    sheet is added up in code (ask_sheet)."""
+    calls = getattr(brain, "_calls", None) or []
+    sheets = [str((c.get("arguments") or {}).get("path") or "") for c in calls if c.get("tool") == "read_file"]
+    sheets = [s for s in sheets if _SHEET_FILE.search(s)]
+    if not sheets or any(c.get("tool") == "ask_sheet" for c in calls) or getattr(brain, "_sums_sent", None) is calls:
+        return ""
+    if all(pages.held_by(brain, f) for f in [str(args.get("figure") or ""), *map(str, args.get("facts") or [])] if re.search(r"\d", f)):
+        return ""  # every figure on it is written in the file
+    brain._sums_sent = calls  # type: ignore[attr-defined]
+    return (
+        "show_answer: not shown, and your line with it was not said. Its figures were added up by you, not "
+        f"read in the file. Call ask_sheet with file {sheets[-1]} now: it adds up every row in code, by week or "
+        "month, times an hourly rate, whatever they asked. Then say its figures exactly."
+    )
+
+
+def as_they_wrote(brain: Brain, text: str) -> str:
+    """"CA$600" said as "$600" to someone who gave every amount in plain dollars themselves."""
+    sign = MONEY.get(country(), ("", ""))[1]
+    words = str(getattr(brain, "_user_text", "") or "")
+    if not sign.endswith("$") or sign == "$" or sign not in (text or "") or sign in words or not _AMOUNTS.search(words) or budget_in(words) is not None or looked_up(brain):
+        return text
+    return text.replace(sign, "$")
 
 
 def read_their_shop(brain: Brain) -> bool:
@@ -648,7 +728,7 @@ def unchecked_price(brain: Brain, args: dict[str, Any]) -> str | None:
 def shop_url_for(brain: Brain, args: dict[str, Any]) -> str:
     """Their shop's search for the pick on this card, with the budget as its price filter."""
     query = " ".join(str(args.get("query") or args.get("title") or "").split())[:120]
-    if not query:
+    if not query or from_their_files(brain):
         return ""
     budget = budget_in(getattr(brain, "_user_text", "") or "")
     return shop_filter_url(country(), budget).replace("{q}", quote_plus(query))
@@ -657,6 +737,12 @@ def shop_url_for(brain: Brain, args: dict[str, Any]) -> str:
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name != "show_answer":
         return None
+    theirs = from_their_files(brain)
+    if theirs:
+        if no := added_by_hand(brain, args):
+            return no
+        await show_card(brain, args, None)
+        return None if args.get("title") else "show_answer: give the title."
     if no := unchecked_price(brain, args):
         return no
     if no := pages.check(brain, args):
@@ -670,13 +756,20 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         args,
         shop_search(str(args.get("shop") or ""), str(args.get("query") or args.get("title") or "")),
     )
+    if await show_card(brain, args, button) is None:
+        return "show_answer: give the pick's name as title."
+    return None
+
+
+async def show_card(brain: Brain, args: dict[str, Any], button: CardLink | None) -> AnswerCard | None:
     card = build_answer(args, button)
     if card is None:
-        return "show_answer: give the pick's name as title."
+        return None
     await show(brain, card)
     brain._unsaid_pick = card  # type: ignore[attr-defined]  # until the round has spoken (say_pick)
-    brain._spawn(add_picture(brain, card))
-    return None
+    if button or card.sources:  # their own figures have no picture to look for
+        brain._spawn(add_picture(brain, card))
+    return card
 
 
 def written(text: str) -> dict[str, Any]:

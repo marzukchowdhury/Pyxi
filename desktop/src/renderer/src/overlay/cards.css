@@ -35,14 +35,15 @@
 /* ============================================================ 1. tokens */
 .overlay {
   --pc-paper: #fffdf8; --pc-ink: #111; --pc-body: #34312c; --pc-soft: #625e56; --pc-line: #e4dfd3;
-  --pc-butter: #ffd84d; --pc-edge: #111; --pc-shade: #111; --pc-fill: #111; --pc-on-fill: #fff;
+  --pc-butter: #ffd84d; --pc-edge: #cfc7b4; --pc-rim: rgba(17, 17, 17, 0.16); --pc-shade: transparent; --pc-fill: #111; --pc-on-fill: #fff;
   --pc-hover: #f3efe6; --pc-wash: #ffefb3; --pc-ok: #14874d; --pc-bad: #c5321a; --pc-focus: #111;
   --pc-blue: #1d5fd0; --pc-gold: #9a6a00;
-  --pc-drop: 0 18px 34px rgba(0, 0, 0, 0.22);
+  --pc-drop: 0 2px 6px rgba(20, 16, 4, 0.12), 0 22px 48px -10px rgba(20, 16, 4, 0.34);
   /* What Pyxi draws on the screen itself: the website's ring red, with a paper halo. */
   --pc-ring: #f0452a; --pc-halo: #fffdf8; --pc-stamp: #111; --pc-on-stamp: #fffdf8;
   --pc-halo-f: drop-shadow(0 0 0.5px var(--pc-halo)) drop-shadow(0 0 1px var(--pc-halo));
   --pc-font: "Inter Card", "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --pc-column: #d9d1be; --pc-lane: #e9e2d1; --pc-lane-soft: #5a564d;
   --pc-spring: cubic-bezier(0.2, 0.9, 0.25, 1.12);
   /* the board's inks, on paper */
   --pc-sk-ink: #111; --pc-sk-ice: #1d5fd0; --pc-sk-amber: #b88400; --pc-sk-amber-text: #111; --pc-sk-rose: #c5321a;
@@ -50,10 +51,10 @@
 }
 .overlay[data-cards="dark"] {
   --pc-paper: #1f1e28; --pc-ink: #f6f1e5; --pc-body: #d6d0c3; --pc-soft: #a8a294; --pc-line: #3b3844;
-  --pc-edge: #e6dfcd; --pc-shade: #c9a52e; --pc-fill: #ffd84d; --pc-on-fill: #17140a;
+  --pc-edge: #55505f; --pc-rim: rgba(255, 246, 220, 0.2); --pc-shade: transparent; --pc-fill: #ffd84d; --pc-on-fill: #17140a;
   --pc-hover: #2b2935; --pc-wash: #40370b; --pc-ok: #6ad8a2; --pc-bad: #ff8f73; --pc-focus: #ffd84d;
-  --pc-blue: #9ecbff; --pc-gold: #ffd84d;
-  --pc-drop: 0 18px 34px rgba(0, 0, 0, 0.55);
+  --pc-blue: #9ecbff; --pc-gold: #ffd84d; --pc-column: #5b5668; --pc-lane: #3a3745; --pc-lane-soft: #c4bdae;
+  --pc-drop: 0 2px 6px rgba(0, 0, 0, 0.3), 0 24px 54px -8px rgba(0, 0, 0, 0.62);
   --pc-ring: #ff7a55; --pc-halo: #0b0b0d; --pc-stamp: #ffd84d; --pc-on-stamp: #17140a;
   --pc-sk-ink: #f6f1e5; --pc-sk-ice: #9ecbff; --pc-sk-amber: #ffd84d; --pc-sk-amber-text: #ffd84d; --pc-sk-rose: #ff8f73;
   --pc-sk-mint: #6ad8a2; --pc-sk-violet: #b9a2ff; --pc-sk-muted: #a8a294; --pc-swash: 0.16;
@@ -67,14 +68,14 @@
   --sk-ink: var(--pc-sk-ink); --sk-ice: var(--pc-sk-ice); --sk-amber: var(--pc-sk-amber); --sk-amber-text: var(--pc-sk-amber-text);
   --sk-rose: var(--pc-sk-rose); --sk-mint: var(--pc-sk-mint); --sk-violet: var(--pc-sk-violet); --sk-muted: var(--pc-sk-muted);
   box-sizing: border-box; pointer-events: auto !important;
-  background: var(--pc-paper); color: var(--pc-ink); border: 2px solid var(--pc-edge);
-  box-shadow: 5px 5px 0 var(--pc-shade), var(--pc-drop); backdrop-filter: none;
+  background: var(--pc-paper); color: var(--pc-ink); border: 0;
+  box-shadow: 0 0 0 1px var(--pc-rim), var(--pc-drop); backdrop-filter: none;
   font: 500 16px/1.4 var(--pc-font); letter-spacing: -0.011em; font-feature-settings: "cv11", "ss01", "tnum";
   color-scheme: light;
 }
 .overlay[data-cards="dark"] .pc-card, .overlay[data-cards="dark"] .pc-tag { color-scheme: dark; }
 .overlay .pc-card {
-  position: fixed; z-index: 27; padding: 42px 20px 18px; border-radius: 20px;
+  position: fixed; z-index: 27; padding: 42px 20px 18px; border-radius: 22px;
   overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--pc-line) transparent;
   animation: pc-in 0.34s var(--pc-spring) both; transition: opacity 0.7s ease, transform 0.7s ease;
 }
@@ -97,7 +98,7 @@
 .overlay .pc-tab.live .pc-lamp { animation: pc-lamp 1.1s ease-in-out infinite; }
 @keyframes pc-lamp { 50% { box-shadow: 0 0 10px 3px rgba(255, 200, 80, 0.95), 0 0 24px 8px rgba(255, 200, 80, 0.45); } }
 /* Lights off: the dark tab would sink into the dark sheet, so it takes the card's own edge. */
-.overlay[data-cards="dark"] .pc-tab { box-shadow: 0 0 0 2px var(--pc-edge); clip-path: inset(2px -12px -4px -12px); }
+.overlay[data-cards="dark"] .pc-tab { box-shadow: 0 0 0 1px var(--pc-rim); clip-path: inset(1px -12px -4px -12px); }
 
 /* Voice bars: five, as the website draws a voice. */
 .overlay .pc-wave { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 14px; color: inherit; }
@@ -124,9 +125,9 @@
 .overlay .pc-btn:hover, .overlay .pc-card .req-buttons button:hover, .overlay .pc-tag .price-tag-open:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--pc-shade); background: var(--pc-paper); }
 .overlay .pc-btn:active, .overlay .pc-card .req-buttons button:active { transform: none; box-shadow: none; }
 .overlay .pc-btn.primary, .overlay .pc-card .req-buttons button.yes, .overlay .pc-tag .price-tag-open { border-color: var(--pc-fill); background: var(--pc-fill); color: var(--pc-on-fill); }
-.overlay .pc-btn.primary:hover, .overlay .pc-card .req-buttons button.yes:hover, .overlay .pc-tag .price-tag-open:hover { background: var(--pc-fill); transform: translate(-2px, -2px); box-shadow: 3px 3px 0 var(--pc-butter), 3px 3px 0 2px var(--pc-edge); }
-.overlay[data-cards="dark"] .pc-btn.primary, .overlay[data-cards="dark"] .pc-card .req-buttons button.yes, .overlay[data-cards="dark"] .pc-tag .price-tag-open { box-shadow: 0 0 18px rgba(255, 216, 77, 0.22); }
-.overlay[data-cards="dark"] .pc-btn.primary:hover, .overlay[data-cards="dark"] .pc-card .req-buttons button.yes:hover { box-shadow: 3px 3px 0 var(--pc-ink), 0 0 22px rgba(255, 216, 77, 0.3); }
+.overlay .pc-btn.primary:hover, .overlay .pc-card .req-buttons button.yes:hover, .overlay .pc-tag .price-tag-open:hover { background: var(--pc-fill); transform: translate(-2px, -2px); box-shadow: 0 8px 18px -6px rgba(0, 0, 0, 0.5); }
+.overlay[data-cards="dark"] .pc-btn.primary, .overlay[data-cards="dark"] .pc-card .req-buttons button.yes, .overlay[data-cards="dark"] .pc-tag .price-tag-open { box-shadow: none; }
+.overlay[data-cards="dark"] .pc-btn.primary:hover, .overlay[data-cards="dark"] .pc-card .req-buttons button.yes:hover { box-shadow: 0 8px 22px -6px rgba(255, 216, 77, 0.45); }
 .overlay .pc-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .overlay .pc-chip { display: inline-flex; align-items: center; gap: 5px; height: 29px; max-width: 100%; padding: 0 10px 0 11px; overflow: hidden; border-radius: 999px; border: 1.5px solid var(--pc-edge); background: var(--pc-paper); color: var(--pc-ink); font: 600 13px/1 var(--pc-font); white-space: nowrap; text-overflow: ellipsis; }
 .overlay .pc-chip:hover { background: var(--pc-butter); color: #111; border-color: #111; }
@@ -156,14 +157,14 @@
 .overlay[data-cards="dark"] .pc-rank.marked .pc-bar > i { box-shadow: 0 0 10px rgba(255, 216, 77, 0.5); }
 .overlay[data-cards="dark"] .pc-rank.marked .pc-fig { background: none; color: var(--pc-butter); }
 
-.overlay .pc-facts { display: grid; margin-top: 14px; border-top: 2px solid var(--pc-edge); }
+.overlay .pc-facts { display: grid; margin-top: 12px; }
 .overlay .pc-row { display: flex; align-items: baseline; gap: 12px; padding: 9px 0; border-bottom: 1.5px solid var(--pc-line); font: 500 15.5px/1.4 var(--pc-font); color: var(--pc-ink); user-select: text; }
 .overlay .pc-facts > :last-child, .overlay .pc-facts > :last-child .pc-row:last-child { border-bottom: 0; }
 .overlay .pc-k { flex: none; width: 34%; max-width: 132px; font: 600 13.5px/1.4 var(--pc-font); color: var(--pc-soft); overflow-wrap: anywhere; }
 .overlay .pc-v { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .overlay .pc-plain { color: var(--pc-body); }
 .overlay .pc-plain > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.overlay .pc-dot { flex: none; align-self: flex-start; width: 7px; height: 7px; margin: 8px 3px 0 2px; border-radius: 50%; background: var(--pc-ink); }
+.overlay .pc-dot { flex: none; align-self: flex-start; width: 14px; height: 5px; margin: 9px 1px 0 0; border-radius: 3px; background: var(--pc-butter); }
 .overlay .pc-rating { align-items: center; }
 .overlay .pc-rating .pc-fig { font-size: 20px; }
 .overlay .pc-pips { flex: none; display: inline-flex; gap: 3px; }
@@ -175,7 +176,6 @@
 .overlay .pc-versus-row > span, .overlay .pc-versus-row > b { min-width: 0; overflow-wrap: anywhere; }
 
 /* ============================================================ 4. the cue card */
-.overlay .pc-notes .pc-title { margin-bottom: 10px; }
 .overlay .pc-points { display: grid; gap: 1px; margin: 0 -9px; }
 .overlay .pc-point { position: relative; display: flex; align-items: flex-start; gap: 11px; min-height: 38px; padding: 7px 9px; border-radius: 11px; font: 500 16.5px/1.38 var(--pc-font); color: var(--pc-ink); transition: background 0.25s ease, color 0.25s ease; }
 .overlay .pc-point-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -205,23 +205,94 @@
 .overlay .pc-card .note-diagram-caption { padding: 2px 12px 0; text-align: center; font: 600 13px/1.3 var(--pc-font); color: var(--pc-soft); letter-spacing: 0; }
 
 /* ============================================================ 5. the answer card */
-.overlay .pc-answer .pc-title { font-size: 22px; }
-.overlay .answer-picture { position: relative; margin: 0 0 30px; border: 2px solid var(--pc-edge); border-radius: 14px; background: #fff; }
-.overlay .answer-picture img { display: block; width: 100%; height: 168px; object-fit: contain; border-radius: 12px; }
-/* The one thing to do about the picture, fixed to its corner. */
-.overlay .answer-picture .answer-open { position: absolute; right: 12px; bottom: -19px; max-width: calc(100% - 24px); height: 38px; overflow: hidden; text-overflow: ellipsis; box-shadow: 3px 3px 0 var(--pc-butter), 3px 3px 0 2px var(--pc-edge); }
-.overlay[data-cards="dark"] .answer-picture .answer-open { box-shadow: 3px 3px 0 #0b0b0d, 0 0 18px rgba(255, 216, 77, 0.3); }
-.overlay .pc-answer > .answer-open { width: 100%; margin-top: 14px; }
-.overlay .pc-answer .answer-figure { margin-top: 8px; font: 700 38px/1.05 var(--pc-font); letter-spacing: -0.045em; font-variant-numeric: tabular-nums; color: var(--pc-ink); }
-.overlay .pc-answer .answer-figure span { padding: 0 6px; margin: 0 -6px; border-radius: 6px; background: linear-gradient(var(--pc-butter), var(--pc-butter)) 0 78% / 100% 52% no-repeat; }
-.overlay[data-cards="dark"] .pc-answer .answer-figure span { background: none; color: var(--pc-butter); text-shadow: 0 0 22px rgba(255, 200, 60, 0.4); }
-.overlay .pc-answer .answer-note { margin-top: 7px; font: 500 13.5px/1.4 var(--pc-font); color: var(--pc-soft); }
+/* The poster: the head of an answer, in butter from edge to edge, with the notch hanging into
+   it. One figure on it can be read from across the room; the working is on the sheet below. */
+.overlay .pc-answer { padding-top: 0; }
+.overlay .an-poster { margin: 0 -20px 16px; padding: 45px 20px 17px; background: var(--pc-butter); color: #17140a; }
+.overlay .an-poster .pc-title { padding-right: 12px; font: 700 18px/1.2 var(--pc-font); letter-spacing: -0.028em; color: #17140a; }
+.overlay .an-poster.words .pc-title { font-size: 25px; line-height: 1.12; letter-spacing: -0.042em; }
+.overlay .an-poster .answer-figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 5px; color: #17140a; font: 700 52px/1 var(--pc-font); letter-spacing: -0.058em; font-variant-numeric: tabular-nums; }
+.overlay .an-poster.long .answer-figure { font-size: 35px; letter-spacing: -0.045em; }
+.overlay .an-poster .answer-figure small { font: 600 16px/1.2 var(--pc-font); letter-spacing: -0.02em; }
+.overlay .pc-answer .pc-close { color: #17140a; }
+.overlay .pc-answer .pc-close:hover, .overlay .pc-answer .pc-close:focus-visible { color: #17140a; border-color: transparent; background: rgba(23, 20, 10, 0.12); }
+.overlay .pc-answer.failed .an-poster { background: #ff9a80; }
+.overlay .pc-answer.kind-written .an-poster { background: #bcd6ff; }
+.overlay .answer-picture { margin: 0 0 14px; border-radius: 14px; background: #fff; overflow: hidden; }
+.overlay .answer-picture img { display: block; width: 100%; height: 176px; object-fit: contain; }
+.overlay .pc-answer > .answer-open { width: 100%; height: 44px; margin-top: 16px; }
+.overlay .pc-answer .answer-note { font: 500 14px/1.42 var(--pc-font); color: var(--pc-soft); }
 /* Something Pyxi wrote: every line of it, as it will paste, and it can be selected. */
-.overlay .pc-answer.kind-written .answer-note { max-height: 60vh; overflow-y: auto; white-space: pre-wrap; user-select: text; color: var(--pc-ink); }
-.overlay .pc-answer .answer-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
-.overlay .pc-answer .answer-sources > span { margin-right: 4px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
+.overlay .pc-answer.kind-written .answer-note { max-height: 60vh; overflow-y: auto; white-space: pre-wrap; user-select: text; font-size: 15px; color: var(--pc-ink); }
+.overlay .pc-answer .answer-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
+.overlay .pc-answer .answer-sources > span, .overlay .pc-places .answer-sources > span { margin-right: 3px; font: 600 13px/1 var(--pc-font); letter-spacing: -0.005em; text-transform: none; color: var(--pc-soft); }
 .overlay .pc-answer.failed .pc-lamp { background: #ff8f73; box-shadow: 0 0 6px 1px rgba(255, 143, 115, 0.85); }
 .overlay .pc-answer.failed .pc-dot { background: var(--pc-bad); }
+.overlay .pc-answer .pc-row { border-bottom: 0; }
+.overlay .pc-answer .pc-plain { padding: 6px 0; }
+.overlay .pc-answer .pc-pair { padding: 8px 0; }
+
+/* The cards Pyxi talks through and the places card wear the same head, drawn behind their title
+   so that nothing about how they are measured and placed changes. */
+.overlay .pc-notes, .overlay .pc-places { isolation: isolate; }
+.overlay .pc-notes .pc-title, .overlay .pc-places .pc-title { position: relative; color: #17140a; }
+.overlay .pc-notes .pc-title::before, .overlay .pc-places .pc-title::before { content: ""; position: absolute; inset: -42px -20px -13px; z-index: -1; background: var(--pc-butter); }
+.overlay .pc-notes .pc-title { margin-bottom: 25px; }
+.overlay .pc-places .pc-title { margin-bottom: 26px; }
+.overlay .pc-notes .pc-close, .overlay .pc-places .pc-close { color: #17140a; }
+.overlay .pc-notes .pc-close:hover, .overlay .pc-places .pc-close:hover { border-color: transparent; background: rgba(23, 20, 10, 0.12); }
+
+/* A short screen: the picture gives way before the button does. */
+@media (max-height: 860px) { .overlay .answer-picture img { height: 104px; } }
+
+/* Over time: a column each. The tallest is the one in butter. */
+.overlay .an-columns { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.overlay .an-column { display: grid; grid-template-rows: 146px auto auto; align-items: end; text-align: center; color: var(--pc-ink); }
+.overlay .an-column b { grid-area: 1 / 1; align-self: end; margin-bottom: calc(var(--share) * 114px + 7px); font: 700 17px/1.1 var(--pc-font); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.overlay .an-column > i { grid-area: 1 / 1; height: calc(var(--share) * 114px); border-radius: 12px 12px 4px 4px; background: var(--pc-column); transform-origin: bottom; animation: an-rise 0.6s var(--pc-spring) both; animation-delay: calc(var(--i) * 80ms); }
+.overlay .an-column.top > i { background: var(--pc-butter); }
+.overlay .an-column span { margin-top: 9px; font: 600 14px/1.25 var(--pc-font); }
+.overlay .an-column em { font-style: normal; color: var(--pc-soft); }
+.overlay .an-column small { font: 500 13.5px/1.3 var(--pc-font); font-variant-numeric: tabular-nums; color: var(--pc-soft); }
+@keyframes an-rise { from { transform: scaleY(0.04); } }
+
+/* Winners: the row is its own bar, filled as far as its share of the largest. */
+.overlay .an-lane { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 6px; padding: 8px 14px; border-radius: 12px; background: var(--pc-hover); overflow: hidden; isolation: isolate; font: 600 15.5px/1.25 var(--pc-font); color: var(--pc-ink); user-select: text; }
+.overlay .an-lane::before { content: ""; position: absolute; inset: 0 auto 0 0; z-index: -1; width: calc(var(--share) * 100%); border-radius: 12px; background: var(--pc-lane); transform-origin: left; animation: pc-grow 0.55s var(--pc-spring) both; animation-delay: calc(var(--i) * 70ms); }
+/* The one to notice is in butter, its words in ink exactly as far as the butter goes: the same
+   line drawn twice, the upper one cut off at the bar's end. */
+.overlay .an-lane.marked::before { display: none; }
+.overlay .an-lane-on { position: absolute; inset: 0; display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--pc-butter); color: #17140a; clip-path: inset(0 calc(100% - var(--share) * 100%) 0 0 round 12px); animation: an-wipe 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.overlay .an-lane .an-lane-on small, .overlay .an-lane .an-lane-on em, .overlay .an-lane .an-lane-on b i { color: #17140a; }
+@keyframes an-wipe { from { clip-path: inset(0 100% 0 0 round 12px); } }
+.overlay .an-lane span:not(.an-lane-on) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.overlay .an-lane small { display: block; margin-top: 1px; font: 500 13.5px/1.3 var(--pc-font); color: var(--pc-lane-soft); }
+.overlay .an-lane b { font: 700 18px/1.1 var(--pc-font); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.overlay .an-lane.stars::before { display: none; }
+.overlay .an-lane em { flex: none; width: 17px; font: 700 18px/1 var(--pc-font); color: var(--pc-soft); }
+.overlay .an-lane b i { margin-left: 4px; font-style: normal; font-size: 15px; color: var(--pc-gold); }
+
+/* A few short facts: tiles, the value first. */
+.overlay .an-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-top: 14px; }
+.overlay .an-tiles > div { display: grid; align-content: start; gap: 3px; padding: 11px 12px 12px; border-radius: 13px; background: var(--pc-hover); user-select: text; }
+.overlay .an-tiles span { font: 600 13px/1.2 var(--pc-font); color: var(--pc-soft); }
+.overlay .an-tiles b { font: 700 21px/1.1 var(--pc-font); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.overlay .an-tiles small { font: 500 13px/1.25 var(--pc-font); color: var(--pc-soft); }
+
+/* Two things side by side: a column each, on its own ground. */
+.overlay .pc-answer .pc-versus-row { position: relative; gap: 0; padding: 0; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 1fr); }
+.overlay .pc-answer .pc-versus-row > * { padding: 9px 12px; }
+.overlay .pc-answer .pc-versus-row > :first-child { padding-left: 0; }
+.overlay .pc-answer .pc-versus-row > :nth-child(2) { background: var(--pc-lane); font-weight: 700; }
+.overlay .pc-answer .pc-versus-row > :nth-child(3) { background: var(--pc-hover); }
+.overlay .pc-answer .pc-versus-row.head { align-items: stretch; }
+.overlay .pc-answer .pc-versus-row.head b { padding-top: 11px; font: 700 15px/1.25 var(--pc-font); letter-spacing: -0.02em; }
+.overlay .pc-answer .pc-versus-row { align-items: stretch; }
+.overlay .pc-answer .pc-versus:first-child .pc-versus-row:first-child > :nth-child(2) { border-radius: 13px 0 0 0; }
+.overlay .pc-answer .pc-versus:first-child .pc-versus-row:first-child > :nth-child(3) { border-radius: 0 13px 0 0; }
+.overlay .pc-answer .pc-versus:last-child .pc-versus-row:last-child > :nth-child(2) { border-radius: 0 0 0 13px; }
+.overlay .pc-answer .pc-versus:last-child .pc-versus-row:last-child > :nth-child(3) { border-radius: 0 0 13px 0; }
+@media (prefers-reduced-motion: reduce) { .overlay .an-column > i, .overlay .an-lane::before, .overlay .an-lane-on { animation: none; } }
 
 /* ============================================================ 6. requests */
 .overlay .pc-card.pc-request { position: relative; z-index: auto; width: 460px; max-width: calc(100vw - 40px); padding: 42px 20px 18px; border-radius: 20px; border: 2px solid var(--pc-edge); background: var(--pc-paper); backdrop-filter: none; overflow: visible; }
@@ -467,25 +538,33 @@
 .overlay .notch-file .file-note { font: 500 13.5px/1.45 var(--pc-font); color: #d6d0c3; }
 .overlay .notch-file .file-actions { gap: 8px; margin-top: 12px; }
 .overlay .notch-file .file-actions button { height: 34px; padding: 0 13px; border-radius: 10px; border: 2px solid #e6dfcd; background: none; color: #f6f1e5; font: 600 13.5px/1 var(--pc-font); }
-.overlay .notch-file .file-actions button:hover { color: #f6f1e5; border-color: #e6dfcd; transform: translate(-1px, -1px); box-shadow: 3px 3px 0 #c9a52e; }
+.overlay .notch-file .file-actions button:hover { color: #f6f1e5; border-color: #ffd84d; }
 .overlay .notch-file .file-actions button.primary { border-color: #ffd84d; background: #ffd84d; color: #17140a; }
 .overlay .notch-file .file-actions button:focus-visible { outline: 3px solid #ffd84d; outline-offset: 2px; }
 .overlay .notch-file .file-hint { margin-top: 8px; font: 500 12.5px/1.3 var(--pc-font); color: #a8a294; }
-.overlay .notch-file .file-tile { border-radius: 8px; box-shadow: 0 0 0 2px #e6dfcd, 4px 4px 0 #c9a52e; }
+.overlay .notch-file .file-tile { border-radius: 8px; box-shadow: 0 0 0 1px rgba(255, 246, 220, 0.25), 0 8px 18px -6px rgba(0, 0, 0, 0.6); }
 
 /* ============================================================ 10c. things to buy */
 /* Small picture cards down the side (ProductsCard.tsx), each one press to its own page. */
 .overlay .pd-side { position: absolute; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; border-radius: 18px; transition: opacity 0.3s ease, transform 0.3s ease; }
 .overlay .pd-side.leaving { opacity: 0; transform: translateX(14px); }
 .overlay .pd-stack { display: grid; gap: 9px; padding: 3px 7px 7px 3px; }
-.overlay .pd-side .pc-card { position: relative; left: auto; top: auto; width: auto; max-height: none; overflow: visible; border-radius: 15px; box-shadow: 3px 3px 0 var(--pc-shade); }
+.overlay .pd-side .pc-card { position: relative; left: auto; top: auto; width: auto; max-height: none; overflow: visible; border-radius: 16px; box-shadow: 0 0 0 1px var(--pc-rim), 0 10px 24px -8px rgba(0, 0, 0, 0.35); }
+/* The head of a stack of cards is the same poster, small. */
+.overlay .pd-side .pc-card.pd-head { background: var(--pc-butter); color: #17140a; }
+.overlay .pd-side .pd-head .pc-title, .overlay .pd-side .pd-head .pc-close { color: #17140a; }
+.overlay .pd-side .pd-head .pd-looked { color: #4f430d; }
+.overlay .pd-side .pd-head .pd-budget { background: #17140a; color: var(--pc-butter); }
+.overlay .pd-side .pd-head .pc-lamp { box-shadow: 0 0 0 3px #17140a, 0 0 10px 4px rgba(255, 246, 200, 0.9); }
+.overlay .pd-side .pd-head .dn-holiday { color: #8c1f0b; }
+.overlay .pd-side .pd-head .pc-close:hover { border-color: transparent; background: rgba(23, 20, 10, 0.12); }
 .overlay .pd-side .pd-head { padding: 10px 40px 10px 13px; }
 .overlay .pd-side .pd-head .pc-close { top: 9px; right: 9px; }
 .overlay .pd-head .pc-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; padding: 0; font-size: 17px; }
 .overlay .pd-budget { padding: 1px 6px; border-radius: 6px; background: var(--pc-butter); color: #111; font: 700 12.5px/1.4 var(--pc-font); letter-spacing: 0; }
 .overlay .pd-looked { margin-top: 3px; font: 500 12.5px/1.3 var(--pc-font); color: var(--pc-soft); }
 .overlay .pd-side .pd-card { display: grid; grid-template-columns: 92px 1fr; gap: 7px 12px; padding: 9px 12px 10px 9px; text-align: left; color: var(--pc-ink); cursor: pointer; animation: pd-in 0.42s var(--pc-spring) both; animation-delay: calc(var(--n) * 90ms + 120ms); transition: translate 0.14s ease, box-shadow 0.14s ease; }
-.overlay .pd-side .pd-card:hover, .overlay .pd-side .pd-card:focus-visible { translate: -1px -1px; box-shadow: 4px 4px 0 var(--pc-butter); }
+.overlay .pd-side .pd-card:hover, .overlay .pd-side .pd-card:focus-visible { translate: 0 -2px; box-shadow: 0 0 0 2px var(--pc-butter), 0 14px 28px -8px rgba(0, 0, 0, 0.45); }
 .overlay .pd-side .pd-card:hover .pd-go, .overlay .pd-side .pd-card:focus-visible .pd-go { background: var(--pc-fill); border-color: var(--pc-fill); color: var(--pc-on-fill); }
 @keyframes pd-in { from { opacity: 0; transform: translateX(26px); } }
 .overlay .pd-photo { width: 92px; height: 92px; border-radius: 10px; overflow: hidden; background: #fff; display: grid; place-items: center; }
@@ -540,6 +619,48 @@
 .overlay .bk-saves { color: var(--pc-ok); font-weight: 700; }
 @keyframes bk-out { from { opacity: 0; transform: scaleX(0.55); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .overlay .bk-card, .overlay .bk-rung { animation: none; } }
+/* How their PC is doing: a computer with a face, then the findings, worst first. */
+.overlay .ck-card { padding: 13px 14px 11px; animation: pd-in 0.42s var(--pc-spring) both; }
+.overlay .ck-top { display: grid; grid-template-columns: 76px 1fr; gap: 14px; align-items: center; padding-right: 26px; }
+.overlay .ck-pc { width: 76px; height: auto; overflow: visible; }
+.overlay .ck-pc .case { fill: var(--pc-paper); stroke: var(--pc-edge); stroke-width: 2.4; }
+.overlay .ck-pc .stand { fill: var(--pc-line); stroke: var(--pc-edge); stroke-width: 2.4; stroke-linejoin: round; }
+.overlay .ck-pc .foot { stroke: var(--pc-edge); stroke-width: 2.8; stroke-linecap: round; }
+.overlay .ck-pc .glass { fill: #bfe8cf; }
+.overlay .ck-pc.look .glass { fill: #ffd84d; }
+.overlay .ck-pc.bad .glass { fill: #ffb09c; }
+.overlay .ck-pc .eyes { fill: #17140a; transform-origin: 42px 26px; animation: ck-blink 4.6s 1.2s infinite; }
+.overlay .ck-pc .mouth, .overlay .ck-pc .brow { fill: none; stroke: #17140a; stroke-width: 2.6; stroke-linecap: round; }
+.overlay .ck-title { font: 700 18px/1.14 var(--pc-font); letter-spacing: -0.035em; color: var(--pc-ink); }
+.overlay .ck-verdict { display: inline-block; margin-top: 7px; padding: 4px 9px; border-radius: 999px; background: #bfe8cf; color: #0f3d24; font: 700 12.5px/1.15 var(--pc-font); }
+.overlay .ck-verdict.look { background: #ffd84d; color: #17140a; }
+.overlay .ck-verdict.bad { background: #ffb09c; color: #4a1206; }
+.overlay .ck-rows { display: grid; gap: 7px; margin-top: 13px; }
+.overlay .ck-row { display: grid; grid-template-columns: 18px auto minmax(0, 1fr); align-items: baseline; gap: 4px 8px; color: var(--pc-ink); font: 500 13.5px/1.3 var(--pc-font); animation: ck-in 0.34s ease both; animation-delay: calc(var(--n) * 55ms + 150ms); }
+.overlay .ck-row.bad, .overlay .ck-row.look { padding: 9px 11px 10px 9px; border-radius: 10px; border: 1.5px solid var(--pc-line); }
+.overlay .ck-row.bad { border-color: var(--pc-bad); }
+.overlay .ck-row b { font-weight: 700; letter-spacing: -0.015em; }
+.overlay .ck-value { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.overlay .ck-row.good .ck-value, .overlay .ck-row.info .ck-value { color: var(--pc-soft); }
+.overlay .ck-bar { grid-column: 2 / -1; height: 5px; border-radius: 3px; background: var(--pc-line); overflow: hidden; }
+.overlay .ck-bar i { display: block; height: 100%; border-radius: 3px; background: var(--pc-ok); transform-origin: 0 50%; animation: pc-grow 0.5s 0.3s var(--pc-spring) both; }
+.overlay .ck-row.look .ck-bar i { background: var(--pc-gold); }
+.overlay .ck-row.bad .ck-bar i { background: var(--pc-bad); }
+.overlay .ck-row small { grid-column: 2 / -1; font: 500 12.5px/1.35 var(--pc-font); color: var(--pc-soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.overlay .ck-row button { grid-column: 2 / -1; justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; margin-top: 2px; padding: 4px 10px; border: 1.5px solid var(--pc-edge); border-radius: 8px; background: var(--pc-paper); color: var(--pc-ink); font: 700 12.5px/1.1 var(--pc-font); cursor: pointer; pointer-events: auto; transition: background 0.14s ease, color 0.14s ease; }
+.overlay .ck-row button:hover, .overlay .ck-row button:focus-visible { background: var(--pc-fill); color: var(--pc-on-fill); }
+.overlay .ck-row button svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.overlay .ck-mark { align-self: start; margin-top: 1px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--pc-ok); color: var(--pc-paper); }
+.overlay .ck-mark svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.overlay .ck-row.look .ck-mark { background: #ffd84d; color: #17140a; }
+.overlay .ck-row.bad .ck-mark { background: var(--pc-bad); }
+.overlay .ck-row.info .ck-mark { background: var(--pc-line); color: var(--pc-soft); }
+.overlay .ck-foot { margin-top: 11px; padding-top: 9px; border-top: 1.5px dashed var(--pc-line); font: 500 12px/1.3 var(--pc-font); color: var(--pc-soft); }
+.overlay .pd-side.short .ck-rows { gap: 5px; }
+.overlay .pd-side.short .ck-row small { -webkit-line-clamp: 2; }
+@keyframes ck-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ck-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(0.1); } }
+@media (prefers-reduced-motion: reduce) { .overlay .ck-card, .overlay .ck-row, .overlay .ck-bar i, .overlay .ck-pc .eyes { animation: none; } }
 .overlay .pd-side.short .pd-card { grid-template-columns: 78px 1fr; gap: 5px 11px; padding: 8px 11px 8px 8px; }
 .overlay .pd-side.short .pd-photo { width: 78px; height: 78px; }
 .overlay .pd-side.short .pd-card:not(.best) .pd-catch { display: none; }
@@ -591,7 +712,7 @@
 .overlay .dn-side button:focus-visible { outline: 3px solid var(--pc-butter); outline-offset: 1px; }
 /* The other places: one press shows their dishes. */
 .overlay .dn-side .dn-small { display: grid; grid-template-columns: 74px 1fr auto; gap: 0 12px; align-items: center; padding: 8px 13px 8px 8px; text-align: left; color: var(--pc-ink); cursor: pointer; animation: pd-in 0.42s var(--pc-spring) both; animation-delay: calc(var(--n) * 90ms + 120ms); transition: translate 0.14s ease, box-shadow 0.14s ease; }
-.overlay .dn-side .dn-small:hover, .overlay .dn-side .dn-small:focus-visible { translate: -1px -1px; box-shadow: 4px 4px 0 var(--pc-butter); }
+.overlay .dn-side .dn-small:hover, .overlay .dn-side .dn-small:focus-visible { translate: 0 -2px; box-shadow: 0 0 0 2px var(--pc-butter), 0 14px 28px -8px rgba(0, 0, 0, 0.45); }
 .overlay .dn-thumb { width: 74px; height: 74px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
 .overlay .dn-thumb .dn-art { width: 62px; height: 62px; }
 .overlay .dn-small-body { min-width: 0; display: grid; gap: 3px; }
@@ -624,7 +745,7 @@
 .overlay .pl-legend i.x { margin-left: 7px; box-shadow: inset 0 0 0 1px var(--pc-soft); }
 .overlay .pl-tickets { display: grid; gap: 12px; margin-top: 14px; }
 .overlay .pl-ticket { position: relative; border: 2px solid var(--pc-edge); border-radius: 16px; background: var(--pc-paper); transition: opacity 0.25s ease; }
-.overlay .pl-ticket.focus { box-shadow: 4px 4px 0 var(--pc-butter), 4px 4px 0 2px var(--pc-edge); margin: 0 5px 5px 0; }
+.overlay .pl-ticket.focus { border-color: var(--pc-butter); box-shadow: 0 0 0 1px var(--pc-butter); }
 .overlay[data-cards="dark"] .pl-ticket.focus { box-shadow: 4px 4px 0 var(--pc-shade); }
 /* Not reached yet: there, and quiet. */
 .overlay .pl-ticket.tone-waiting { border-color: var(--pc-line); border-style: dashed; }
@@ -692,7 +813,8 @@
 .overlay .pl-bar.over i.x { background: repeating-linear-gradient(135deg, var(--pc-bad) 0 2px, transparent 2px 5px); }
 /* A short screen (a 768 px laptop): the same card with less air, so all of it is in view. */
 .overlay .pc-places.short { padding: 38px 16px 12px; }
-.overlay .pc-places.short .pc-title { font-size: 21px; }
+.overlay .pc-places.short .pc-title { margin-bottom: 21px; font-size: 21px; }
+.overlay .pc-places.short .pc-title::before { inset: -38px -16px -10px; }
 .overlay .pc-places.short .pl-sub { margin-top: 3px; font-size: 14px; }
 .overlay .pc-places.short .pl-budget-head { margin-top: 6px; }
 .overlay .pc-places.short .pl-tickets { gap: 8px; margin-top: 10px; }
@@ -720,20 +842,18 @@
 .overlay .pl-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 13px 13px; }
 .overlay .pl-actions .pc-btn { height: 36px; padding: 0 13px; border-radius: 11px; font-size: 14px; }
 .overlay .pc-places .answer-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
-.overlay .pc-places .answer-sources > span { margin-right: 4px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
 .overlay .pc-ink .pl-frame { fill: none; stroke-width: 2.4; }
 
 /* ============================================================ 10c. the result sheet */
-.overlay .pc-worked .answer-figure small { margin-left: 10px; font: 600 15px/1 var(--pc-font); letter-spacing: -0.01em; color: var(--pc-soft); }
 .overlay .rs-checks { display: grid; gap: 2px; margin-top: 14px; }
-.overlay .rs-head { margin-bottom: 4px; font: 700 11.5px/1 var(--pc-font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--pc-soft); }
+.overlay .rs-head { margin-bottom: 4px; font: 600 13px/1 var(--pc-font); color: var(--pc-soft); }
 .overlay .rs-check { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; font: 500 15px/1.4 var(--pc-font); color: var(--pc-ink); cursor: pointer; }
 .overlay .rs-check input { appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 2px 0 0; border: 2px solid var(--pc-edge); border-radius: 5px; background: var(--pc-paper); cursor: pointer; }
 .overlay .rs-check input:checked { background: var(--pc-butter); }
 .overlay .rs-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 5px; height: 9px; border: solid #111; border-width: 0 2.2px 2.2px 0; transform: rotate(40deg); }
 .overlay .rs-check.done span { color: var(--pc-soft); text-decoration: line-through; }
 .overlay .rs-open { margin-top: 12px; }
-.overlay .rs-ask { display: flex; gap: 6px; margin-top: 14px; padding: 4px 4px 4px 6px; border: 2px solid var(--pc-edge); border-radius: 16px; background: var(--pc-paper); box-shadow: 3px 3px 0 var(--pc-shade); }
+.overlay .rs-ask { display: flex; gap: 6px; margin-top: 14px; padding: 4px 4px 4px 6px; border: 0; border-radius: 16px; background: var(--pc-hover); }
 .overlay .rs-ask:focus-within { outline: 3px solid var(--pc-focus); outline-offset: 2px; }
 .overlay .rs-ask input { flex: 1; min-width: 0; height: 36px; padding: 0 8px; border: 0; outline: none; background: none; color: var(--pc-ink); font: 500 15px/1 var(--pc-font); user-select: text; }
 .overlay .rs-ask input::placeholder { color: var(--pc-soft); opacity: 1; }

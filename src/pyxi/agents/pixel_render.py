@@ -852,7 +852,7 @@ def pptx_blocks(path: Path) -> list[Block]:
 def _md_inline(text: str) -> str:
     t = escape(text)
     t = re.sub(r"`([^`]+)`", r'<font face="Courier">\1</font>', t)
-    t = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: f"<b>{m.group(1) or m.group(2)}</b>", t)
+    t = re.sub(r"\*\*(.+?)\*\*|__(?![_\s])(.+?)(?<![_\s])__(?!_)", lambda m: f"<b>{m.group(1) or m.group(2)}</b>", t)
     t = re.sub(
         r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)|(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)",
         lambda m: f"<i>{m.group(1) or m.group(2)}</i>",

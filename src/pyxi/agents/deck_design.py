@@ -364,6 +364,19 @@ class Placed:
     cut: bool = False
 
 
+def figures_as(s: dict[str, Any], values: list[float]) -> str:
+    """How a chart's figures are written: 16,250 and never 16250, with the money sign when the
+    slide's own words write one of them with it ("$16,250, the largest month")."""
+    plain = "#,##0" if all(abs(v - round(v)) < 1e-9 for v in values) else "#,##0.0#"
+    if values and all(1900 <= v <= 2100 and v == round(v) for v in values):
+        return "0"  # years
+    said = " ".join(str(x) for x in [s.get("title"), s.get("takeaway"), *(as_point(b).whole for b in (s.get("bullets") or []))] if x)
+    for v in values:
+        if m := re.search(rf"([$£€])\s?{re.escape(f'{v:,.0f}')}(?![\d,])", said):
+            return f'"{m.group(1)}"{plain}'
+    return plain
+
+
 def _rgb(hex6: str) -> Any:
     from pptx.dml.color import RGBColor
 
@@ -373,7 +386,7 @@ def _rgb(hex6: str) -> Any:
 def _clean(text: Any) -> str:
     """Words for a slide: no markdown marks, no em dashes, one line."""
     t = " ".join(str(text if text is not None else "").split())
-    t = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), t)
+    t = re.sub(r"\*\*(.+?)\*\*|__(?![_\s])(.+?)(?<![_\s])__(?!_)", lambda m: m.group(1) or m.group(2), t)
     t = re.sub(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+", "", t)
     t = re.sub(r"\s*—\s*|\s+–\s+", ", ", t)
     return t.strip().strip("`")
@@ -1054,7 +1067,7 @@ class DeckWriter(MoreLayouts):
 
     def _draw_chart(self, s: dict[str, Any]) -> Any:
         from pptx.chart.data import CategoryChartData
-        from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+        from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION
         from pptx.util import Inches, Pt
 
         t = self.theme
@@ -1132,8 +1145,14 @@ class DeckWriter(MoreLayouts):
             plot.has_data_labels = True
             plot.data_labels.font.size, plot.data_labels.font.bold = Pt(14), True
             plot.data_labels.font.color.rgb = _rgb(t.text)
-            plot.data_labels.number_format = s.get("number_format") or "General"
+            plot.data_labels.number_format = s.get("number_format") or figures_as(s, [v for _, vs in series for v in vs])
             plot.data_labels.number_format_is_linked = False
+            if kind == "bar" and t.dark and all(v >= 0.16 * max(vs) for _, vs in series for v in vs):
+                # GenOffice draws the figures of a sideways bar in dark grey whatever colour the
+                # file gives them (24 December: they could not be read on a dark deck). At the
+                # end of a light bar they are dark on light there and in PowerPoint alike.
+                plot.data_labels.position = XL_LABEL_POSITION.INSIDE_END
+                plot.data_labels.font.color.rgb = _rgb(mix(t.card, "000000", 0.45))
         self.charts[self.n] = {"categories": cats, "series": series, "source": s.get("data_source") or ""}
         if not wide:
             x = MX + cw + 0.45

@@ -23,7 +23,14 @@ const SCALE: Record<string, number> = { k: 1e3, m: 1e6, bn: 1e9, million: 1e6, b
 const NOT_UNITS = new Set(["and", "or", "of", "to", "in", "on", "at", "for", "from", "the", "a", "an", "is", "are", "was", "per", "with", "by", "than", "out", "more", "less", "vs", "am", "pm", "st", "nd", "rd", "th"]);
 const MONTHS = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
 
-const tidy = (s: string) => s.replace(/^[\s,;:.\-–(]+|[\s,;:\-–(]+$/g, "").trim();
+/** A length of time in hours and minutes: "30h 40m", "2 hours 15 minutes", "30h10". */
+const DURATION = /(\d{1,4})\s?h(?:(?:ou)?rs?)?\.?(?:\s?(\d{1,2})\s?m(?:in(?:ute)?s?)?\b|(\d{2})\b)/i;
+
+const tidy = (s: string) => {
+  const t = s.replace(/^[\s,;:.\-–(]+|[\s,;:\-–(]+$/g, "").trim();
+  // "(25 rows), highest": without its opening bracket, the closing one goes too.
+  return t.includes(")") && !t.includes("(") ? t.replace(")", "") : t;
+};
 
 /** The first figure in a line that has a name before it ("West: CA$2,130 total"), or null.
  * A line that starts with its number, a date, or a line with no number is not a figure line. */
@@ -31,6 +38,11 @@ export function figureOf(text: string): Figure | null {
   const colon = text.match(/^(.{1,48}?)(?::\s+|\s+[-–]\s+)(.+)$/);
   const head = colon ? colon[1] : "";
   const body = colon ? colon[2] : text;
+  const long = DURATION.exec(body);
+  if (long && head && !tidy(body.slice(0, long.index))) {
+    const minutes = Number(long[2] ?? long[3]);
+    if (minutes < 60) return { label: head, figure: `${long[1]}h ${minutes}m`, value: Number(long[1]) + minutes / 60, unit: "h", rest: tidy(body.slice(long.index + long[0].length)) };
+  }
   const m = NUMBER.exec(body);
   if (!m) return null;
   const before = body.slice(0, m.index);
@@ -72,7 +84,8 @@ export interface Ranking {
 /** Two or more lines that carry the same kind of figure are a ranking: each gets a bar to compare
  * by. null when there is nothing to compare (fewer than two, or apples and pears). */
 export function rankingOf(texts: string[], focus: number | null = null): Ranking | null {
-  const found = texts.map(figureOf);
+  // "Build: $2,400 vs $2,950" is two figures side by side, never one with a bar of its own.
+  const found = texts.map((t) => (factShape(t).kind === "versus" ? null : figureOf(t)));
   const counts = new Map<string, number>();
   for (const f of found) if (f) counts.set(f.unit, (counts.get(f.unit) ?? 0) + 1);
   let unit: string | null = null;
@@ -95,6 +108,66 @@ export function rankingOf(texts: string[], focus: number | null = null): Ranking
 /** How long a row's bar is, 0 to 1. Never so short it cannot be seen. */
 export function barShare(value: number, top: number): number {
   return top > 0 ? Math.max(0.04, Math.min(1, value / top)) : 0;
+}
+
+const TIME = /^(?:week\b|wk\b|day\b|q[1-4]\b|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|(?:19|20)\d\d\b|\d{1,2}(?:st|nd|rd|th)?\s(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))/i;
+
+export interface Series {
+  /** What every label begins with, said once: "Week of". */
+  lead: string;
+  names: string[];
+}
+
+/** Are these lines the same thing over time (weeks, months, years)? Then they are drawn as
+ * columns, left to right, and not as a list of winners. */
+export function seriesOf(r: Ranking): Series | null {
+  const figs = r.rows;
+  if (figs.length < 2 || figs.length > 8 || figs.some((f) => !f || f.unit === "star")) return null;
+  const names = figs.map((f) => f!.label);
+  if (!names.every((n) => TIME.test(n))) return null;
+  const words = names.map((n) => n.split(" "));
+  let same = 0;
+  while (words.every((w) => w.length > same + 1 && w[same] === words[0][same])) same += 1;
+  return { lead: words[0].slice(0, same).join(" "), names: words.map((w) => w.slice(same).join(" ")) };
+}
+
+/** What follows a figure, without what the drawing already says (which one is the highest). */
+export const restOf = (f: Figure) => tidy(f.rest.replace(/,?\s*(?:the )?(?:highest|lowest)\b/i, ""));
+
+/** Two or three short "name: value" facts read as tiles: the value large, its name under it.
+ * What follows a comma in the value is its small print ("2:40 pm, Toronto"). null otherwise. */
+export function tilesOf(facts: string[]): { label: string; value: string; more: string }[] | null {
+  if (facts.length < 2 || facts.length > 3) return null;
+  const out = facts.map((f) => {
+    const s = factShape(f);
+    if (s.kind !== "pair") return null;
+    const [value, ...more] = s.value.split(/,\s+/);
+    return { label: s.label, value, more: more.join(", ") };
+  });
+  return out.every((t) => t && t.value.length <= 9 && t.more.length <= 16 && t.label.length <= 14) ? (out as { label: string; value: string; more: string }[]) : null;
+}
+
+/** The head of a card: its title, the one figure to see from across the room, and what that
+ * figure is. */
+export interface Hero {
+  title: string;
+  big: string;
+  beside: string;
+}
+
+export function heroOf(title: string, figure: string | null, own = false): Hero {
+  const name = title.trim();
+  // How a sheet's answer is worded (src/pyxi/agents/sheet_ask.py).
+  const top = name.match(/^(.+?): (highest|lowest) is (.+) with ([^\s]+?)\.?$/i);
+  if (top) return { title: top[1], big: top[4], beside: `${top[3]}, the ${top[2].toLowerCase()}` };
+  const all = name.match(/^((?:Total )?(.+?)(?: by \w+)?(?: where .+)?): ([\d.,]+) in all(?:, which is (\S+) at (.+?))?\.?$/i);
+  if (all) return all[4] ? { title: all[1], big: all[4], beside: `${all[3]} ${all[2]} at ${all[5].replace(/ each$/, "")}` } : { title: all[1], big: all[3], beside: "in all" };
+  if (figure) {
+    const two = name.match(/^(.{3,48}?): (.{1,18})$/);
+    return two && /\d/.test(two[2]) && two[2] !== figure ? { title: two[1], big: figure, beside: two[2] } : { title: name, big: figure, beside: "" };
+  }
+  const f = own ? figureOf(name) : null;
+  return f ? { title: f.label, big: f.figure, beside: f.rest } : { title: name, big: "", beside: "" };
 }
 
 export type FactShape =

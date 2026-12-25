@@ -34,6 +34,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ from pyxi.agents import deck_design as design
 from pyxi.agents import vector
 from pyxi.agents.ledger_build import _turned_away, read_json
 from pyxi.agents.palettes import PALETTES, suits
+from pyxi.agents.sheet_facts import not_added
 
 log = logging.getLogger(__name__)
 
@@ -172,9 +174,32 @@ def known(value: float, places: int, have: list[float]) -> bool:
 
 
 def _shown(v: Any) -> str:
+    if isinstance(v, (date, datetime)):
+        return f"{v:%Y-%m-%d}" if not isinstance(v, datetime) or (v.hour, v.minute) == (0, 0) else f"{v:%Y-%m-%d %H:%M}"
     if isinstance(v, float):
         return f"{v:,.2f}".rstrip("0").rstrip(".") if abs(v) < 1e15 else str(v)
     return " ".join(str("" if v is None else v).split())
+
+
+def _worked_out(t: SrcTable, src: Source) -> str:
+    """A spreadsheet's table cleaned, with what its rows come to as tables of their own."""
+    from pyxi.agents.sheet_facts import cleaned, split
+
+    out = ""
+    try:
+        rows, left_out = cleaned(t.header, t.rows)
+        t.rows = rows
+        out = _table_text(t) + (f"\n({left_out}, so {len(rows)} rows count.)" if left_out else "")
+        for name, header, lines in split(t.header, rows):
+            made = SrcTable(name, header, lines)
+            src.tables.append(made)
+            out += "\n\n" + _table_text(made)
+        if len(src.tables) > 1 and "\n\n" in out:
+            out += "\n\nBuild the slides on the tables that say \"by\": they are what the rows come to. Chart those."
+    except Exception as exc:
+        log.info("deck: the rows weren't worked out: %s", type(exc).__name__)
+        return out or _table_text(t)
+    return out
 
 
 def _table_text(t: SrcTable) -> str:
@@ -188,7 +213,9 @@ def _table_text(t: SrcTable) -> str:
     stats = []
     for c, h in enumerate(t.header):
         nums = t.numeric(c)
-        if len(nums) >= max(2, len(t.rows) // 2):
+        if not_added(h) and len(nums) >= max(2, len(t.rows) // 2):
+            stats.append(f"{h}: lowest {_shown(float(min(nums)))}, highest {_shown(float(max(nums)))} (never add these up)")
+        elif len(nums) >= max(2, len(t.rows) // 2):
             stats.append(
                 f"{h}: total {_shown(float(sum(nums)))}, average {_shown(round(sum(nums) / len(nums), 2))}, "
                 f"lowest {_shown(float(min(nums)))}, highest {_shown(float(max(nums)))}"
@@ -333,7 +360,7 @@ def _read_one(path: Path, src: Source) -> str:
             t = _as_table(title, _trim(rows))
             if t is not None:
                 src.tables.append(t)
-                out.append(_table_text(t))
+                out.append(_worked_out(t, src))
         if len(src.tables) == n:
             return ""
         return "\n\n".join(out)
@@ -347,7 +374,7 @@ def _read_one(path: Path, src: Source) -> str:
         if t is None:
             return ""
         src.tables.append(t)
-        return _table_text(t)
+        return _worked_out(t, src)
     if ext == ".pptx":
         from pyxi.agents.pixel_pdf import document_lines
 

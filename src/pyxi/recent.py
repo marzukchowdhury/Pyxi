@@ -29,6 +29,8 @@ def entry(type: str, data: dict[str, Any]) -> dict[str, Any] | None:
         written = card.get("kind") == "written"
         title = _line(card.get("note") or card.get("title"), 70) if written else _line(card.get("title"), 70)
         note = "Written for you" if written else f"{len(items)} {'place' if type != 'products' else 'product'}{'' if len(items) == 1 else 's'}" if items else "Answer"
+        if isinstance(card.get("check"), dict):  # how their PC is doing (companion/pc_check.py)
+            note = _line(card["check"].get("verdict"), 40) or "PC check"
         return {"id": str(card["id"]), "kind": "written" if written else type, "title": title or "A card", "note": note, "files": [], "link": ""}
     if type == "job_ready" and data.get("ok"):
         files = [str(f) for f in data.get("files") or [] if f]
@@ -88,7 +90,7 @@ class Recent:
 
 
 _ANY = {"card", "that", "those", "these", "this", "the", "last", "previou", "one", "result", "option", "popup", "pop", "list", "thing", "just", "you", "showed", "had"}
-_SAME = {"booking": "salon barber dentist clinic spa appointment booking", "dining": "restaurant dinner lunch food menu", "products": "shopping pick deal", "answer": "answer post"}
+_SAME = {"booking": "salon barber dentist clinic spa appointment booking", "dining": "restaurant dinner lunch food menu", "products": "shopping pick deal pc check computer laptop", "answer": "answer post"}
 
 _AGAIN = re.compile(
     r"^\W*(?:(?:hey|ok|okay|pyxi|please|can you|could you|i missed (?:it|that)|wait|sorry)\W+)*"

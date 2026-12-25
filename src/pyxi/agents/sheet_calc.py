@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Any
 
 DEPTH = 60  # a chain of formulas this long is a loop, or not worth following
@@ -272,8 +272,19 @@ class _Parser:
         while self.peek() in (("op", "="), ("op", "<>"), ("op", "<"), ("op", ">"), ("op", "<="), ("op", ">=")):
             op = self.take()[1]
             right = self.concat()
-            left = self._compare(self._one(left), op, self._one(right))
+            left = self._each(left, right, lambda a, b, op=op: self._compare(self._one(a), op, self._one(b)))
         return left
+
+    @staticmethod
+    def _each(a: Any, b: Any, does: Any) -> Any:
+        """Two values, or a whole range taken cell by cell, as SUMPRODUCT's (D2:D9="West")*F2:F9."""
+        ra, rb = (isinstance(x, _Range) and len(x) > 1 for x in (a, b))
+        if not (ra or rb):
+            return does(a, b)
+        if ra and rb and len(a) != len(b):
+            raise Unknown("ranges of different sizes")
+        n = len(a) if ra else len(b)
+        return _Range(does(x, y) for x, y in zip(a if ra else [a] * n, b if rb else [b] * n, strict=True))
 
     @staticmethod
     def _compare(a: Any, op: str, b: Any) -> bool:
@@ -310,22 +321,22 @@ class _Parser:
         left = self.mul()
         while self.peek() in (("op", "+"), ("op", "-")):
             op = self.take()[1]
-            a, b = self._num(left), self._num(self.mul())
-            left = a + b if op == "+" else a - b
+            sign = 1 if op == "+" else -1
+            left = self._each(left, self.mul(), lambda a, b, sign=sign: self._num(a) + sign * self._num(b))
         return left
 
     def mul(self) -> Any:
         left = self.power()
         while self.peek() in (("op", "*"), ("op", "/")):
             op = self.take()[1]
-            a, b = self._num(left), self._num(self.power())
-            if op == "/":
-                if b == 0:
-                    raise CellError("#DIV/0!")
-                left = a / b
-            else:
-                left = a * b
+            left = self._each(left, self.power(), self._over if op == "/" else lambda a, b: self._num(a) * self._num(b))
         return left
+
+    def _over(self, a: Any, b: Any) -> float:
+        x, y = self._num(a), self._num(b)
+        if y == 0:
+            raise CellError("#DIV/0!")
+        return x / y
 
     def power(self) -> Any:
         left = self.unary()
@@ -425,7 +436,16 @@ class _Parser:
         v = self._one(v)
         if isinstance(v, datetime | date):
             raise Unknown("arithmetic on dates")
+        if isinstance(v, time):
+            return (v.hour * 3600 + v.minute * 60 + v.second) / 86400
         n = number(v)
+        if n is None and isinstance(v, str):
+            # "08:30" typed as text is a time to Excel's arithmetic, and "3 Jan 2026" a date.
+            if m := re.fullmatch(r"\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?\s*", v, re.I):
+                hour = int(m[1]) % 12 + (12 if m[4].lower() == "pm" else 0) if m[4] else int(m[1])
+                return (hour * 3600 + int(m[2]) * 60 + int(m[3] or 0)) / 86400
+            if re.search(r"\d", v):
+                raise Unknown("arithmetic on words that may be a date")
         if n is None:
             raise CellError("#VALUE!")
         return n
@@ -499,4 +519,28 @@ class _Parser:
             if not ns:
                 raise CellError("#DIV/0!")
             return math.fsum(ns) / len(ns)
+        if name in ("SUMIFS", "COUNTIFS", "AVERAGEIFS"):
+            over = None if name == "COUNTIFS" else args.pop(0)
+            if not args or len(args) % 2:
+                raise Unknown(f"{name} with the wrong number of parts")
+            areas = [a if isinstance(a, _Range) else _Range([a]) for a in args[::2]]
+            values = areas[0] if over is None else over if isinstance(over, _Range) else _Range([over])
+            if any(len(a) != len(values) for a in areas):
+                raise CellError("#VALUE!")
+            if any(isinstance(v, datetime | date | time) for a in areas for v in a):
+                raise Unknown("conditions on dates")
+            tests = [_matches(self._one(a)) for a in args[1::2]]
+            picked = [v for i, v in enumerate(values) if all(test(a[i]) for test, a in zip(tests, areas, strict=True))]
+            if name == "COUNTIFS":
+                return float(len(picked))
+            ns = [float(v) for v in picked if isinstance(v, int | float) and not isinstance(v, bool)]
+            if name == "AVERAGEIFS" and not ns:
+                raise CellError("#DIV/0!")
+            return math.fsum(ns) / (len(ns) if name == "AVERAGEIFS" else 1)
+        if name == "SUMPRODUCT" and args:
+            lists = [a if isinstance(a, _Range) else _Range([a]) for a in args]
+            if len({len(a) for a in lists}) > 1:
+                raise CellError("#VALUE!")
+            as_number = lambda v: float(v) if isinstance(v, int | float) and not isinstance(v, bool) else 0.0  # noqa: E731
+            return math.fsum(math.prod(as_number(v) for v in row) for row in zip(*lists, strict=True))
         raise Unknown(f"the function {name}")

@@ -829,6 +829,53 @@ class SheetExtras:
         )
         return f"Removed {_plural(int(n), 'duplicate row')} on {title}"
 
+    async def x_clean_table(self, op: dict[str, Any]) -> str:
+        """Every row of the table cleaned by rule (sheet_clean.py). Only the cells that change are
+        written, and rows go from the bottom up."""
+        from datetime import datetime
+
+        from pyxi.agents import sheet_clean
+
+        title, sid, grid, rows, head = self._data(op)
+        top, last, width = grid["startRowIndex"], grid["endRowIndex"], grid["endColumnIndex"]
+        was = [[r[c] if c < len(r) else None for c in range(width)] for r in rows[top:last]]
+        if not was:
+            raise LedgerError(f"{title} has no rows under its header to clean.")
+        done = sheet_clean.clean(
+            [rows[head][c] if c < len(rows[head]) else None for c in range(width)], was,
+            dates=str(op.get("dates") or "").lower(), keep_repeats=op.get("keep_repeats") is True,
+        )  # fmt: skip
+
+        def cell(v: Any) -> dict[str, Any]:
+            if v in (None, ""):
+                return {}
+            if isinstance(v, datetime):
+                return {"userEnteredValue": {"numberValue": (v - datetime(1899, 12, 30)).days}}
+            if isinstance(v, bool):
+                return {"userEnteredValue": {"boolValue": v}}
+            if isinstance(v, (int, float)):
+                return {"userEnteredValue": {"numberValue": v}}
+            return {"userEnteredValue": {"formulaValue" if str(v).startswith("=") else "stringValue": str(v)}}
+
+        reqs: list[dict[str, Any]] = []
+        for c in range(width):
+            changed = [i for i, row in enumerate(done.rows) if row[c] != was[i][c]]
+            if changed:
+                a, b = changed[0], changed[-1] + 1
+                area = {"sheetId": sid, "startRowIndex": top + a, "endRowIndex": top + b, "startColumnIndex": c, "endColumnIndex": c + 1}
+                reqs.append({"updateCells": {"range": area, "rows": [{"values": [cell(done.rows[i][c])]} for i in range(a, b)], "fields": "userEnteredValue"}})
+        for c, fmt in done.formats.items():
+            kind = "DATE" if "yy" in fmt else "PERCENT" if "%" in fmt else "NUMBER"
+            area = {"sheetId": sid, "startRowIndex": top, "endRowIndex": last, "startColumnIndex": c, "endColumnIndex": c + 1}
+            reqs.append({"repeatCell": {"range": area, "cell": {"userEnteredFormat": {"numberFormat": {"type": kind, "pattern": fmt}}}, "fields": "userEnteredFormat.numberFormat"}})
+        reqs += [
+            {"deleteDimension": {"range": {"sheetId": sid, "dimension": "ROWS", "startIndex": top + i, "endIndex": top + i + 1}}}
+            for i in reversed(done.gone)
+        ]
+        if reqs:
+            await self._batch(*reqs)
+        return done.said(title)
+
     async def x_trim(self, op: dict[str, Any]) -> str:
         title, _, grid, _ = self._grid(op, whole=True)
         await self._batch({"trimWhitespace": {"range": grid}})

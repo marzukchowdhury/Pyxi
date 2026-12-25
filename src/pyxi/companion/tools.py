@@ -1447,6 +1447,12 @@ from pyxi.companion.bookshop import SPEC as FIND_BOOK  # noqa: E402
 
 COMPANION_TOOLS.append(FIND_BOOK)
 
+# What is wrong with their PC, looked up at once and without asking (companion/pc_check.py).
+from pyxi.companion.pc_check import SPEC as CHECK_PC  # noqa: E402
+
+COMPANION_TOOLS.append(CHECK_PC)
+INFO_TOOLS.add(CHECK_PC.name)
+
 # Somewhere to eat, found in the background and shown as dish cards (companion/dining.py).
 from pyxi.companion.dining import SPEC as FIND_FOOD  # noqa: E402
 
