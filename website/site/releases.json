@@ -1,5 +1,11 @@
 [
  {
+  "tag": "v0.1.29",
+  "name": "Pyxi 0.1.29 beta",
+  "published": "2026-12-25T08:11:01Z",
+  "notes": "IT support that looks first, asks, and checks its work. Pyxi can mend a few PC troubles itself (a stuck app or print job, muted sound, a vanished taskbar, websites that won't open), each on a card you allow, and looks again to see if it helped. It writes a trouble up for your IT help desk, explains error codes or says it doesn't know them, and puts first steps on screen at once for a spill, a swollen battery or a scam caller, in English or Bangla.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
   "tag": "v0.1.28",
   "name": "Pyxi 0.1.28 beta",
   "published": "2026-12-25T05:57:07Z",
