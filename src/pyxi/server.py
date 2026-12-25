@@ -26,6 +26,7 @@ from pyxi import (
     brainkey,
     cloud,
     files_access,
+    knowthem,
     mcpbridge,  # coding tools (Claude Code, Cursor) using Pyxi's eyes and hands
     onboarding,
     plainwords,
@@ -132,8 +133,8 @@ def create_app(
         needs_code=lambda: not cloud.in_beta() and not cloud.had_own_key(),
     )
 
-    async def _tour_hello(text: str) -> bool:
-        return await onboarding.heard(tour, hub, text)
+    async def _tour_hello(text: str, typed: bool = False) -> bool:
+        return await onboarding.heard(tour, hub, text, typed=typed)
 
     def _tour_question(text: str) -> str | None:
         """Their question in the tour's "point me at something" step, with the note that
@@ -253,6 +254,10 @@ def create_app(
             finally:
                 telling.cancel()
                 await asyncio.gather(telling, return_exceptions=True)
+            # The model is only half of it: the libraries that speak it are their own download
+            # in the installed app. With that one missing, "ready" was said and the Windows
+            # voice went on talking (a fresh install, 24 December).
+            await asyncio.to_thread(voice_tts.load_speech_libraries)
             log.info("voice model ready")
             # A line spoken while it was still downloading switched Pyxi to the Windows voice
             # "for good" (tts.FallbackTTS.failed): with the voice here, that is undone, or
@@ -399,6 +404,7 @@ def create_app(
             },
             # The Pyxi account (pyxi/account.py): signed in or not, the plan, the allowance.
             "account": brain.account.public(),
+            "recent": hub.recent(),  # cards and files to open again (recent.py)
             "onboarding": tour.public(),  # is the first-run tour due at this start?
             "version": __version__,
             "demo": demo,
@@ -610,7 +616,7 @@ def create_app(
                 log.exception("the first-run tour failed")
                 tour.finish("failed")
                 await hub.emit("onboarding", event="ended", how="failed")
-        elif kind == "text" and msg.get("text", "").strip() and await _tour_hello(msg["text"]):
+        elif kind == "text" and msg.get("text", "").strip() and await _tour_hello(msg["text"], typed=True):
             pass  # typed instead of spoken, in the tour's "say hello" step
         elif kind == "text" and msg.get("text", "").strip():
             # A picture dropped or pasted into the chat box comes with the words.
@@ -663,6 +669,13 @@ def create_app(
 
                 brain._spawn(_wipe())
             await hub.emit("memories", memories=brain.memories_public())
+        elif kind == "get_to_know":  # the button in the Memory tab
+
+            async def _know() -> None:
+                if line := await knowthem.get_to_know(brain):
+                    await hub.emit("notice", message=line)
+
+            brain._spawn(_know())
         elif kind in ("audit_get", "audit_undo"):
             if kind == "audit_undo" and msg.get("id"):
                 done = await asyncio.to_thread(brain.audit.undo, str(msg["id"]))
@@ -755,6 +768,12 @@ def create_app(
             brain.interrupt()
         elif kind == "object_closed":
             brain.object_closed(by_them=bool(msg.get("by_them", True)))
+        elif kind == "show_again" and msg.get("id"):  # a card or file from Chat's "Recent"
+            await hub.show_again(str(msg["id"]))
+        elif kind == "quiz":  # a press on the quiz card
+            from pyxi.companion import quizcard
+
+            brain._spawn(quizcard.on_message(brain, msg))
         elif kind == "stop_everything":
             await brain.stop_everything()
         elif kind == "listen":

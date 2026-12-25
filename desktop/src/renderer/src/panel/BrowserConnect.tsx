@@ -71,7 +71,7 @@ function SetUp({ setup }: { setup: BrowserSetup | null }) {
       ) : (
         <button className="primary" onClick={start}>{firefox && setup.addon ? "Add to Firefox" : setup.store ? `Add to ${setup.browser}` : `Set it up for me in ${setup.browser}`}</button>
       )}
-      {setup.store && <p className="muted">Pyxi opens its extension on the Chrome Web Store in {setup.browser}. Press Add to Chrome, then paste the code Pyxi copies for you.{setup.key === "edge" ? " Edge first asks to allow extensions from other stores: press Allow." : ""}</p>}
+      {setup.store && <p className="muted">Pyxi opens its extension on the Chrome Web Store in {setup.browser}. Press {setup.key === "edge" ? "Get" : "Add to Chrome"}, then paste the code Pyxi copies for you.{setup.key === "edge" ? " Edge first asks to allow extensions from other stores: press Allow." : ""}</p>}
       {firefox && setup.addon && <p className="muted">Firefox opens and asks if you want to add it. Pyxi copies a code for you: click the Pyxi button in Firefox, paste it and press Connect.</p>}
       {firefox && setup.addon === false && <p className="muted">The Firefox add-on that stays installed isn't published yet. Pyxi can load it for now, until Firefox closes.</p>}
       {!firefox && !setup.store && <p className="muted">Pyxi opens a new {setup.browser} window on its extensions page, copies the folder's address for you (what you had copied comes back afterwards) and points at each step: Developer mode, Load unpacked, paste. {setup.notice}</p>}

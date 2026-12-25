@@ -67,6 +67,11 @@ class Option:
     site: str  # its domain
     url: str
     about: str = ""  # a line from the result, for the card
+    address: str = ""
+    away: str = ""  # "0.4 km", from the middle of the area
+    phone: str = ""
+    how: str = ""  # "Books online"
+    page: str = field(default="", repr=False, compare=False)  # its front page, for a picture
 
 
 @dataclass
@@ -74,6 +79,45 @@ class Found:
     direct: Option | None = None  # the place they named: go there
     options: list[Option] = field(default_factory=list)  # places to choose from
     query: str = ""
+
+
+_NO_TITLE = frozenset(
+    ["movie", "movies", "film", "films", "cinema", "theatre", "theater", "ticket", "tickets", "seat", "seats", "show", "showing", "showtime", "two", "three", "four", "five", "six", "seven", "eight", "good", "best", "nice", "any", "some", "something", "new", "see", "watch", "go", "going", "please", "people", "adults", "kids", "together", "tonight", "around", "about"]
+)
+
+
+def film_unnamed(what: str) -> bool:
+    """"Two seats for a movie": tickets for a film, and no film. Live, 24 December: that went off
+    to book "2 movie tickets"."""
+    if not re.search(r"(?i)\b(movies?|films?|cinema)\b", what or ""):
+        return False
+    return not [w for w in _words(topic(what)) if w not in _NO_TITLE and not w.isdigit()]
+
+
+_PART = r"(?:downtown|midtown|uptown|central|east|west|north|south|(?:city|town) cent(?:re|er)|old town)"
+
+
+def area_in(where: str, said: str = "", city: str = "") -> str:
+    """The part of town they said, when ``where`` is one and not a business. Live, 24 December:
+    "a haircut near downtown Vancouver" went looking for a place called Downtown Vancouver, and
+    offered to book it on the neighbourhood association's site.
+
+    It is an area when they said it as one ("near", "around", "in" it), when it says so itself
+    ("near me", "downtown"), or when it is only their own town. '' for a place's name."""
+    where = " ".join((where or "").split()).strip(" ,.")
+    bare = re.sub(r"(?i)^(?:somewhere\s+)?(?:near(?:by)?|around|close to|in|within)\s+(?:the\s+)?", "", where)
+    if not where:
+        return ""
+    if re.fullmatch(r"(?i)(?:near(?:by| me)?|me|here|around here|close by|my area|anywhere|any)", bare):
+        return city or "near me"
+    rest = re.sub(rf"(?i)\b{_PART}\b", " ", bare)
+    alone = {w for w in _words(rest)} <= {w for w in _words(city)}
+    spoken = re.search(
+        rf"(?i)\b(?:near|around|in|close to|within)\s+(?:the\s+)?{re.escape(bare)}\b", said or ""
+    )
+    if bare == where and not alone and not spoken:
+        return ""
+    return f"{bare} {city}".strip() if alone and city and city.lower() not in bare.lower() else bare
 
 
 def _words(text: str) -> list[str]:
@@ -124,7 +168,7 @@ def _ranked(hits: list[Any], city: str) -> list[Any]:
     talks of booking leads; one that does neither is an article or a shop somewhere else, and
     is left out. When enough results name the town, the ones that don't are left out too (a
     search engine with no cookies answers for wherever it thinks the PC is)."""
-    town = city.lower().strip()
+    town = " ".join(re.sub(rf"\b{_PART}\b", " ", city.lower()).split())
     scored = []
     for i, h in enumerate(hits):
         text = f"{h.title} {h.snippet} {h.url}".lower()
@@ -228,9 +272,13 @@ async def find(what: str, where: str = "", city: str = "", search: Any = None) -
     return found
 
 
-def lines(found: Found) -> list[str]:
-    """The options for the card: "1. Name (site)"."""
-    return [f"{i}. {o.name} ({o.site})" for i, o in enumerate(found.options, start=1)]
+def together(mapped: list[Option], searched: list[Option]) -> list[Option]:
+    """The map's places first (they are certainly there, and near), then what the search added."""
+    out: list[Option] = []
+    for o in [*mapped, *searched]:
+        if not any(o.site == x.site or o.name.casefold() == x.name.casefold() for x in out):
+            out.append(o)
+    return out[:MAX_OPTIONS]
 
 
 def note(what: str, found: Found) -> str:

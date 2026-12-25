@@ -142,3 +142,64 @@ def test_the_prompt_says_opening_it_is_not_doing_it() -> None:
     from pyxi.companion import prompts
 
     assert "the tool call that does it goes in the same reply" in prompts.SYSTEM
+
+
+# ---------------------------------------------------------------- out of rounds, job undone
+SHEET = "Make me a spreadsheet of five fruits with their price per kilo and save it"
+WILL = "Checking prices per kilo, then I'll build the sheet."
+
+
+MAKE = ("edit_document", {"task": "Create a workbook of five fruits", "files": ["new xlsx: Fruit"]})
+# What it really did: six rounds, each its own kind of look, and a "no" in the middle.
+LOOKS = [
+    [("say", {"text": WILL}), ("web_search", {"query": "fruit prices per kilo"})],
+    [("read_page", {"url": "https://prices.example.com/fruit"})],
+    [("weather", {"place": "Vancouver"})],
+    [MAKE],
+    [("look_again", {"seconds": 1})],
+    [("web_search", {"query": "banana cost supermarket"})],
+]
+
+
+def world(settings, *replies, refuse: int = 1):
+    """A brain whose lookups find nothing, and whose sheet tool says no the first times."""
+    llm = Script(*replies)
+    settings.budget.max_tool_rounds = 6
+    brain, rec = make_brain(settings, llm=llm)
+    made: list[str] = []
+
+    async def act(name, args):
+        if name != "edit_document":
+            return f"{name}: nothing with prices on it."
+        made.append(name)
+        return "edit_document: not started. Some figures are guesses." if len(made) <= refuse else "Started job_1: Ledger is on it."
+
+    brain._act = act  # type: ignore[method-assign]
+    return brain, rec, llm, made
+
+
+async def test_rounds_all_spent_looking_still_leave_two_for_the_job(settings):
+    """Live, 24 December: "then I'll build the sheet", six rounds, and it ended with no sheet."""
+    brain, rec, llm, made = world(settings, *LOOKS, [MAKE])
+    await brain.turn(SHEET)
+    await asyncio.sleep(0.05)
+    assert len(made) == 2 and len(llm.prompts) >= 7
+    assert "still not done" in llm.prompts[6] and not any("still not done" in p for p in llm.prompts[:6])
+    assert not any("couldn't finish" in s["text"] for s in rec.of("say"))
+
+
+async def test_still_undone_after_that_is_said_out_loud(settings):
+    more = [[("weather", {"place": f"Town {n}"})] for n in range(5)]
+    brain, rec, llm, made = world(settings, *LOOKS, *more)
+    await brain.turn(SHEET)
+    await asyncio.sleep(0.05)
+    assert len(made) == 1 and len(llm.prompts) <= 8  # two more at most
+    assert "I couldn't" in rec.of("say")[-1]["text"]  # and never the promise as the last word
+
+
+async def test_a_question_gets_no_extra_rounds(settings):
+    looks = [LOOKS[1], LOOKS[2], LOOKS[4], LOOKS[5], [("read_page", {"url": "https://b.example.com/"})], [("weather", {"place": "Lima"})]]
+    brain, _rec, llm, _ = world(settings, *looks, *looks)
+    await brain.turn("What is the tallest tower in the world?")
+    await asyncio.sleep(0.05)
+    assert len(llm.prompts) <= 6 and not any("still not done" in p for p in llm.prompts)

@@ -206,7 +206,7 @@ _CELL_REF = re.compile(_ONE)
 _SPAN_REF = re.compile(_SPAN)
 # One side of =A2*B2, as a whole: a number or a cell (the same as _ONE, kept in one piece).
 _SIDE = rf"(?:{_NUMBER}|(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?\$?[A-Za-z]{{1,3}}\$?[0-9]{{1,7}})"
-_TWO = re.compile(rf"=\s*({_SIDE})\s*([*+\-])\s*({_SIDE})\s*")
+_TWO = re.compile(rf"=\s*({_SIDE})\s*([*+\-/])\s*({_SIDE})\s*")
 _SUM = re.compile(r"=\s*SUM\s*\((.*)\)\s*", re.I | re.S)
 _SUMIFS = re.compile(r"=\s*SUMIFS\s*\((.*)\)\s*", re.I | re.S)
 _TEXT = re.compile(r'"([^"]*)"')
@@ -315,6 +315,10 @@ class _Simple:
     def formula(self, ws: Any, text: str) -> Any:
         if m := _TWO.fullmatch(text):
             a, b = self.number(ws, m[1]), self.number(ws, m[3])
+            if m[2] == "/":
+                if not b:
+                    raise _Unknown  # #DIV/0! is Excel's to say
+                return a / b
             return a * b if m[2] == "*" else a + b if m[2] == "+" else a - b
         if m := _SUM.fullmatch(text):
             parts = m[1].split(",")

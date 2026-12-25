@@ -151,6 +151,15 @@ class ClientTTS:
         return Speech(text=strip_tags(text), wav=None)
 
 
+def load_speech_libraries() -> None:
+    """Bring in what speaks Pyxi's own voice (the installed app fetches it on first use).
+    Raises when it isn't here and couldn't be fetched."""
+    try:
+        import kokoro_onnx  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError("the speech libraries could not be fetched") from exc
+
+
 class KokoroTTS:
     name = "kokoro"
 

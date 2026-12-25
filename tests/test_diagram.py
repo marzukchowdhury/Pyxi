@@ -292,6 +292,24 @@ def test_bars_are_figures_side_by_side():
         with pytest.raises(DiagramError) as e:
             parse_diagram(bad)
         assert said in str(e.value)
+    # live, 24 December: a five-part budget was refused over "Hotel (3 nights)"
+    few = {**chart, "items": [{**it, "label": "Hotel (3 nights)"} for it in chart["items"][:5]]}
+    assert len(parse_diagram(few).items) == 5
     # other types carry no figure
     assert parse_diagram(REFUND).items[0].value is None
     assert "`bars`" in SYSTEM
+
+
+def test_an_item_wears_a_picture_only_when_there_is_one():
+    from pyxi.scenes.diagram import ICONS
+
+    items = [
+        {"id": "a", "label": "Sunlight", "step": 0, "icon": "sun"},
+        {"id": "b", "label": "Water", "step": 0, "icon": "Water"},
+        {"id": "c", "label": "Something", "step": 0, "icon": "unicorn"},
+        {"id": "d", "label": "Nothing", "step": 0},
+    ]
+    got = parse_diagram({"type": "steps", "title": "T", "items": items, "steps": [{"narration": "Hi."}]})
+    assert [it.icon for it in got.items] == ["sun", "drop", None, None]
+    assert got.as_board()["diagram"]["items"][0]["icon"] == "sun"
+    assert len(set(ICONS)) == len(ICONS)

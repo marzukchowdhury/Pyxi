@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from pyxi import booking
@@ -140,3 +142,88 @@ async def test_a_teammate_started_in_an_earlier_round_is_sent_back_once(settings
     assert brain._started_again("delegate", {"agent": "ledger"})
     brain._note_started("errand", {}, "errand: no accounts are connected yet")  # refused
     assert brain._started_again("errand", {}) is None
+
+
+def test_an_area_is_not_a_business():
+    """Live, 24 December: "a haircut near downtown Vancouver" was offered on the site of the
+    neighbourhood association, as if Downtown Vancouver cut hair."""
+    from pyxi.booking_find import area_in
+
+    asked = "Book me a haircut tomorrow afternoon near downtown Vancouver"
+    assert area_in("downtown Vancouver", asked, "Vancouver") == "downtown Vancouver"
+    assert area_in("near downtown", "", "Vancouver") == "downtown Vancouver"
+    assert area_in("Burnaby", "get me a dentist in Burnaby", "Vancouver") == "Burnaby"
+    assert area_in("near me", "", "Vancouver") == "Vancouver" and area_in("near me") == "near me"
+    for place, said in (
+        ("Maple Grove Dental", "book me a cleaning at Maple Grove Dental"),
+        ("Vancouver Barbers", "a haircut at Vancouver Barbers"),
+        ("Cineplex, downtown Vancouver", "two tickets in downtown Vancouver"),
+        ("", "a haircut"),
+    ):
+        assert area_in(place, said, "Vancouver") == ""
+
+
+async def test_no_to_a_booking_is_not_asked_again(settings):
+    """Live, 24 December: "Don't" was pressed and the same card came straight back."""
+    booking.save(settings.data_dir, {"first_name": "Ana", "email": "ana@example.com"})
+    brain, rec = make_brain(settings)
+    brain._turn_id = "turn_a"
+    args = {"what": "2 tickets", "url": "https://cinema.example.com/"}
+    task = asyncio.create_task(brain._book(args))
+    while not brain.hub._pending:
+        await asyncio.sleep(0.01)
+    brain.hub.resolve(next(iter(brain.hub._pending)), False)
+    assert "said no" in await task
+    assert "already said no" in await brain._book(args)
+    assert len(rec.of("confirm")) == 1
+
+
+def test_tickets_for_no_film_in_particular():
+    from pyxi.booking_find import film_unnamed
+
+    for what in ("2 movie tickets", "two seats for a movie tonight around 8", "Movie tickets for 2 people"):
+        assert film_unnamed(what), what
+    for what in ("2 tickets for Dune: Part Three", "movie tickets for Starfall", "a haircut", "two seats for Hamlet"):
+        assert not film_unnamed(what), what
+
+
+async def test_salons_come_off_the_map_and_the_ones_that_book_online_lead():
+    """Live, 24 December: "a haircut near downtown Vancouver" was offered no salon at all."""
+    from pyxi import booking_map
+
+    pages = {
+        "https://near.example.com/": '<a href="/about">About</a>',
+        "https://books.example.com/": '<a class="b" href="/book-now"><span>Book now</span></a>',
+        "https://asks.example.com/": '<a href="/contact-us">Book an appointment</a>',
+        "https://fresh.example.com/": '<a href="https://www.fresha.com/a/fresh">See our menu</a>',
+    }
+
+    async def get(url, limit):
+        return pages[url].encode(), "text/html"
+
+    async def spot(area, cc):
+        return {"lat": 49.28, "lon": -123.12, "exact": True}
+
+    async def elements(filters, here, radius):
+        assert filters == ['["shop"="hairdresser"]']
+        names = ("near", "asks", "books", "fresh")
+        rows = [{"lat": 49.28 + i / 1000, "lon": -123.12, "tags": {"name": n.title() + " Hair", "website": f"https://{n}.example.com/"}} for i, n in enumerate(names)]
+        return [*rows, {"lat": 49.28, "lon": -123.12, "tags": {"name": "No Site Hair"}}]
+
+    got = await booking_map.places("a haircut", "downtown Vancouver", get=get, elements=elements, spot=spot)
+    assert [o.name for o in got] == ["Books Hair", "Fresh Hair", "Near Hair", "Asks Hair"]
+    assert [o.url for o in got[:2]] == ["https://books.example.com/book-now", "https://www.fresha.com/a/fresh"]
+    assert "books online" in got[0].about and "books online" not in got[2].about + got[3].about
+    assert await booking_map.places("a passport", "Vancouver", get=get, elements=elements, spot=spot) == []
+
+
+async def test_a_map_that_fails_leaves_the_search():
+    from pyxi import booking_map
+    from pyxi.booking_find import Option, together
+
+    async def broken(area, cc):
+        raise OSError("down")
+
+    assert await booking_map.places("a haircut", "Vancouver", spot=broken) == []
+    a, b = Option("Corner Hair", "corner.example.com", "https://corner.example.com"), Option("Other", "other.example.com", "https://other.example.com")
+    assert together([a], [Option("corner hair", "x.example.com", "https://x.example.com"), b]) == [a, b]

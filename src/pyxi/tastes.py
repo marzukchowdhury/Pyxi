@@ -13,7 +13,7 @@ and Max).
 
 Every use has an id, and the same id is the same use: the server never counts it twice. A 3D
 build keeps its id until a model has really come up, so a build that fell over, or a reply
-that was lost on the way back, does not cost someone the one build they had.
+that was lost on the way back, does not cost someone a build they had.
 
 When the server cannot be reached the use goes ahead: a fault on the line must not stop
 someone in the middle of their taste. Never, though, for a feature the account's last known
@@ -49,7 +49,7 @@ INTEGRATION_ASK_EVERY_S = 600.0
 
 # For a lock known only from the account's `features`, when the server sent no sentence.
 LOCKED = {
-    MODELS: "You've built your free 3D model. More come with Pro and Max.",
+    MODELS: "You've built your two free 3D models. More come with Pro and Max.",
     ROUTINES: "Your routine has had its three free runs. Routines come with Pro and Max.",
     INTEGRATIONS: "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max.",
 }

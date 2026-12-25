@@ -34,12 +34,16 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from pyxi.agents import deck_design as design
+from pyxi.agents import vector
 from pyxi.agents.ledger_build import _turned_away, read_json
+from pyxi.agents.palettes import PALETTES, suits
+from pyxi.agents.sheet_facts import not_added
 
 log = logging.getLogger(__name__)
 
@@ -170,9 +174,32 @@ def known(value: float, places: int, have: list[float]) -> bool:
 
 
 def _shown(v: Any) -> str:
+    if isinstance(v, (date, datetime)):
+        return f"{v:%Y-%m-%d}" if not isinstance(v, datetime) or (v.hour, v.minute) == (0, 0) else f"{v:%Y-%m-%d %H:%M}"
     if isinstance(v, float):
         return f"{v:,.2f}".rstrip("0").rstrip(".") if abs(v) < 1e15 else str(v)
     return " ".join(str("" if v is None else v).split())
+
+
+def _worked_out(t: SrcTable, src: Source) -> str:
+    """A spreadsheet's table cleaned, with what its rows come to as tables of their own."""
+    from pyxi.agents.sheet_facts import cleaned, split
+
+    out = ""
+    try:
+        rows, left_out = cleaned(t.header, t.rows)
+        t.rows = rows
+        out = _table_text(t) + (f"\n({left_out}, so {len(rows)} rows count.)" if left_out else "")
+        for name, header, lines in split(t.header, rows):
+            made = SrcTable(name, header, lines)
+            src.tables.append(made)
+            out += "\n\n" + _table_text(made)
+        if len(src.tables) > 1 and "\n\n" in out:
+            out += "\n\nBuild the slides on the tables that say \"by\": they are what the rows come to. Chart those."
+    except Exception as exc:
+        log.info("deck: the rows weren't worked out: %s", type(exc).__name__)
+        return out or _table_text(t)
+    return out
 
 
 def _table_text(t: SrcTable) -> str:
@@ -186,7 +213,9 @@ def _table_text(t: SrcTable) -> str:
     stats = []
     for c, h in enumerate(t.header):
         nums = t.numeric(c)
-        if len(nums) >= max(2, len(t.rows) // 2):
+        if not_added(h) and len(nums) >= max(2, len(t.rows) // 2):
+            stats.append(f"{h}: lowest {_shown(float(min(nums)))}, highest {_shown(float(max(nums)))} (never add these up)")
+        elif len(nums) >= max(2, len(t.rows) // 2):
             stats.append(
                 f"{h}: total {_shown(float(sum(nums)))}, average {_shown(round(sum(nums) / len(nums), 2))}, "
                 f"lowest {_shown(float(min(nums)))}, highest {_shown(float(max(nums)))}"
@@ -331,7 +360,7 @@ def _read_one(path: Path, src: Source) -> str:
             t = _as_table(title, _trim(rows))
             if t is not None:
                 src.tables.append(t)
-                out.append(_table_text(t))
+                out.append(_worked_out(t, src))
         if len(src.tables) == n:
             return ""
         return "\n\n".join(out)
@@ -345,7 +374,7 @@ def _read_one(path: Path, src: Source) -> str:
         if t is None:
             return ""
         src.tables.append(t)
-        return _table_text(t)
+        return _worked_out(t, src)
     if ext == ".pptx":
         from pyxi.agents.pixel_pdf import document_lines
 
@@ -437,16 +466,46 @@ def has_topic(task: str, title: str = "") -> bool:
     return len(re.findall(r"[A-Za-z]{3,}", left)) >= 1
 
 
+_WENT = re.compile(r"(?i)\bfrom\s+(?P<a>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)\b.{0,40}?\bto\s+(?P<b>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)|\bto\s+(?P<b2>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)\b.{0,40}?\bfrom\s+(?P<a2>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)")
+
+
+def _from_the_plan(s: Slide) -> dict[str, Any] | None:
+    """A slide whose own words couldn't be used, from what it was planned to say. Live, 24
+    December: "sales 21000 up from 18200" was a third of what they asked for, and was left out."""
+    if any("already on an earlier slide" in n for n in s.notes):
+        return None
+    title, point = s.title.strip(), (s.point or "").strip()
+    if not point and len(title.split()) < 4:
+        return None  # a topic, with nothing said about it
+    base = {"title": title, "point": point, "notes": design._clean(s.spec.get("notes")) or point or title}
+    if m := _WENT.search(point) or _WENT.search(title):
+        was, now = m["a"] or m["a2"], m["b"] or m["b2"]
+        return {**base, "layout": "comparison", "left": {"heading": "Before", "points": [was]}, "right": {"heading": "Now", "points": [now]}, "verdict": ""}
+    return {**base, "layout": "statement", "statement": title, "support": "" if point.strip(".").casefold() == title.strip(".").casefold() else point}
+
+
+def _told_apart(side: dict[str, Any], own: list[Any], other: list[Any]) -> dict[str, Any]:
+    """A side of a comparison without what is the same on both ("Measured in dollars") or says
+    only that it is compared ("Baseline for comparison"). Live, 24 December: both were on a slide
+    that had one figure a side to show."""
+    said = lambda b: design.as_point(b).whole.strip(" .").casefold()  # noqa: E731
+    same = {said(b) for b in other}
+    kept = [b for b in own if said(b) not in same and not re.search(r"\b(?:baseline|for comparison|starting point|point of reference)\b", said(b))]
+    return {**side, "points": kept or own[:1], "bullets": None}
+
+
 # ---------------------------------------------------------------------------- prompts
 _LAYOUT_NOTES = {
     "title": "the opening slide (always slide 1)",
     "section": "a divider that opens a part of the deck (only in a deck of 8 slides or more)",
-    "statement": "one big sentence on its own: the claim the deck turns on",
-    "bullets": "two to five short points",
+    "statement": "one big sentence on its own: the claim the deck turns on; it can fill the slide with a photo behind it",
+    "bullets": "two to six short points, each with a small picture; it can have a photo down one side",
     "two_columns": "two groups of points side by side, each with a heading",
     "comparison": "two options or a before and after, point for point, with a one-line verdict",
+    "gallery": "two to four DIFFERENT things, places, animals or people that have names (three reef animals, four cities), side by side, each with its own photo and a line. Never facets of one thing (its location, its date, its builder): that is a bullets slide with one photo",
     "timeline": "three to six steps or dates in order",
-    "big_number": "one figure that matters, with what it is",
+    "cycle": "three to six steps that go round and start again (the water cycle, a life cycle, a feedback loop)",
+    "big_number": "one figure that matters, with what it is; it can have a photo behind it",
     "chart": "a native chart of figures from one of the source's tables",
     "picture": "a photo with a caption: one of the source's pictures, or a photo of a real person, place or thing, found for you by what it shows",
     "closing": "the last slide: what to remember and what happens next (always the last slide)",
@@ -457,27 +516,39 @@ PLANNER = (
     "slide is written afterwards from this plan, so the plan is the deck: decide what every "
     "slide is for. Return JSON only:\n"
     '{"title": "<the deck\'s title, 8 words at most>", "subtitle": "<one line under it, or empty>", '
-    '"theme": "<one of: {themes}>", "slides": [{"layout": "<one of the layouts below>", '
+    '"theme": "<one of: {themes}>", "colours": "<one of: {palettes}>", "icon": "<the small picture '
+    'that stands for the subject, one of: {icons}>", "cover": "<the photo for the opening slide, 1 to '
+    '3 words naming a real thing, place or person as you would search a photo library, like \'honey '
+    'bee\' or \'Tokyo skyline\'; or none for a subject no photo shows>", "slides": [{"layout": "<one of the layouts below>", '
     '"title": "<the slide\'s title, 9 words at most, said as the point and not as a topic>", '
     '"point": "<the ONE thing this slide says, in a sentence>", '
     '"visual": "<what it shows: chart: the table\'s name, its label column against its value '
-    'column; or picture: P1, or what the photo shows; or none>"}]}\n'
+    'column; or picture: P1, or what the photo shows (a gallery: what each photo shows); or none>"}]}\n'
     "Layouts:\n{layouts}\n"
-    "Themes: {theme_notes}. Pick the one that suits the subject, or the one they named.\n"
-    "Rules: one point a slide. Slide 1 is the title slide and the last is the closing slide. "
+    "Themes (the fonts and the manner): {theme_notes}. Pick the one that suits the subject, or the "
+    "one they named. Colours: {palette_notes}. Pick the ones the subject itself has.\n"
+    "Rules: one point a slide. Little to say makes a short deck: a slide that has one fact is a big_number (a "
+    "count, a figure) or a statement, never bullets filled up with points nobody gave. A figure before and "
+    "after is a comparison, once. Steps, dates and plans of THEIR own work only as given: 'we start the blog next "
+    "month' is one fact, not a timeline. Slide 1 is the title slide and the last is the closing slide. "
     "{count} Vary the layouts: never the same one three times running, and use bullets for no "
     "more than half the slides. Tell a story in order: where things stand, what was found, what "
-    "it means, what to do. {source_rule} A chart only where a table below holds the figures "
-    "(name the table and the columns in \"visual\"){picture_rule}. No em dashes."
+    "it means, what to do. When the subject is a set with a known number of members (the seven wonders, the "
+    "eight planets), or the request lists the things to cover, EVERY one of them is in the deck: with more of them than "
+    "slides, put two to four on a slide together (a gallery is made for it). {source_rule} A chart only where a table below holds the figures "
+    "(name the table and the columns in \"visual\"), and a table is charted once: a figure the "
+    "source only mentions or shows as a picture has no numbers, so it is never a chart, nor a "
+    "slide that says its numbers are missing{picture_rule}. No em dashes."
 )
 
 # What a slide's spec holds that isn't words on the slide: never checked for figures.
-_NOT_TEXT = ("chart", "n", "picture", "find", "_image", "_url", "_credit")
+_NOT_TEXT = ("chart", "n", "picture", "find", "icon", "_image", "_url", "_credit")
 
 PICTURE_RULE = (
     ". A picture slide where a photo of a real person, place or thing helps the story (a "
-    "deck about people, places, products or food usually has one or two), never more than two, "
-    "and never for an idea a photo can't show"
+    "deck about people, places, animals, nature, science, history, products or food reads like a magazine: "
+    "photos on about half its slides, as a gallery, as a picture slide, behind a statement or down the side "
+    "of a bullets slide), each of a different thing, and never for an idea a photo can't show"
 )
 
 SOURCE_RULE = (
@@ -497,18 +568,21 @@ WRITER = (
     "You are {name}, the documents specialist on the user's team, writing slides for a deck "
     "that is already planned. Write ONLY the slides asked for, each to its plan: its layout, "
     "its title and the one point it makes. Return JSON only: {\"slides\": [{\"n\": <slide "
-    "number>, ...the fields of its layout..., \"notes\": \"<speaker notes: two to four full "
-    "sentences the presenter says aloud, adding what the slide leaves out>\"}]}\n"
+    "number>, ...the fields of its layout..., \"notes\": \"<speaker notes: one to four full "
+    "sentences the presenter says aloud; little to go on makes them short>\"}]}\n"
     "Fields by layout:\n"
-    '- statement: "statement" (one sentence, 16 words at most), "support" (one short line).\n'
-    '- bullets: "bullets" (2 to 5, each 14 words at most, each a whole thought).\n'
-    '- two_columns: "left" and "right", each {"heading": "..", "bullets": [2 to 4 short points]}.\n'
-    '- comparison: "left" and "right", each {"heading": "..", "points": [2 to 4, matched point for point]}, and "verdict" (one line).\n'
-    '- timeline: "steps": [{"label": "<a date, or Step 1>", "text": "<9 words at most>"}], 3 to 6 of them, in order.\n'
-    '- big_number: "number" (the figure as it should be read, like 42% or 7,286), "label" (what it is, 8 words at most), "context" (one line).\n'
+    '- statement: "statement" (one sentence, 16 words at most), "support" (one short line). Where the plan\'s visual asks for a photo, also "find", as for a picture slide.\n'
+    '- gallery: "items": 2 to 4 of {"find": "<the photo, as for a picture slide>", "head": "<the thing\'s name, 1 to 4 words>", "text": "<14 words at most about it>", "icon": "<a picture\'s name>"}.\n'
+    '- bullets: "bullets": 2 to 6 of {"head": "<2 to 4 words>", "text": "<14 words at most, a whole thought>", "icon": "<a picture\'s name>"}, no two with the same icon. Where the plan\'s visual asks for a photo, also "find", as for a picture slide, and then 4 points at most.\n'
+    '- two_columns: "left" and "right", each {"heading": "..", "icon": "<a picture\'s name>", "bullets": [2 to 4 short points]}.\n'
+    '- comparison: "left" and "right", each {"heading": "..", "icon": "<a picture\'s name>", "points": [1 to 4, matched point for point; one figure against another is ONE point a side, a line like \'Sales: $15,900\']}, and "verdict" (one line).\n'
+    '- timeline: "steps": [{"label": "<a date, or Step 1>", "text": "<9 words at most>", "icon": "<a picture\'s name>"}], 3 to 6 of them, in order.\n'
+    '- cycle: the same "steps" as a timeline, each label 1 to 3 words naming the stage; the last leads back to the first.\n'
+    '- big_number: "number" (the figure as it should be read, like 42% or 7,286), "label" (what it is, 8 words at most), "context" (one line). Where the plan\'s visual asks for a photo, also "find".\n'
     '- chart: "chart": {"type": "column|bar|line|pie", "table": "<the table\'s name>", "labels": "<the header of the column of names or dates>", "values": ["<the header of a column of figures>", ..]}, "takeaway" (one line: what the chart shows), "bullets" (0 to 2 short points). Never type the figures: they are read from the table.\n'
     '- picture: "picture" (a source picture\'s id, like P1) or "find" (the subject of the photo in 1 to 3 words, as you would search a photo library: a named person, place or thing, like "Lionel Messi", "Camp Nou" or "sourdough loaf", never a scene described), "caption" (one or two lines; with "find", the photo is chosen after you write, so the caption speaks about the subject and never says what the photo shows: no kit, place, year or action).\n'
     '- closing: "takeaways" (3 at most, each 12 words at most), "next" (one line: the ask, or the next step).\n'
+    "The pictures' names, for \"icon\": {icons}. Pick what the words are about; leave it out when none fits.\n"
     "Every slide may also give \"title\" to sharpen the planned one (9 words at most). Plain "
     "words, no markdown, no em dashes, no emoji, nothing in brackets for someone to fill in. "
     "{source_rule}"
@@ -519,6 +593,10 @@ WRITER_SOURCE = (
     "speaker notes too."
 )
 WRITER_TOPIC = (
+    "When it is about THEIR work (an update, results, a plan, a pitch), only what the request says "
+    "happened: never add on a slide or in its notes that something was checked, went well, was hard, "
+    "will be tracked or confirmed, was delivered as agreed, nor why a figure moved: a slide with one fact has "
+    "one line, even where its layout asks for more. "
     "Write from what is well known about the subject. Do not make up statistics, quotes, dates "
     "or people; a figure only when the request itself gives it."
 )
@@ -599,6 +677,7 @@ class Builder:
         self.cost = 0.0
         self.gate = asyncio.Semaphore(PARALLEL)
         self.hold = 0.0
+        self.colours = self.icon = ""  # the palette and the picture the planner chose
         self.src = Source()
         self.problems: list[str] = []
         self.failed: Exception | None = None  # the last call that could not be made
@@ -645,7 +724,8 @@ class Builder:
 
     # ------------------------------------------------------------------ the plan
     def allowed(self) -> list[str]:
-        out = [k for k in design.LAYOUTS if k not in ("chart", "picture")]
+        # A gallery needs photos beside words, which a Google deck's slides don't have yet.
+        out = [k for k in _LAYOUT_NOTES if k not in ("chart", "picture") and not (k == "gallery" and self.google)]
         if self.chartable():
             out.append("chart")
         # A source's own picture, or a photo found by what it shows (pictures.py). Google takes
@@ -668,6 +748,9 @@ class Builder:
         system = (
             PLANNER.replace("{name}", self.name)
             .replace("{themes}", ", ".join(design.THEMES))
+            .replace("{palettes}", ", ".join(PALETTES))
+            .replace("{palette_notes}", "; ".join(f"{p.key} ({', '.join(p.words.split()[:4])})" for p in PALETTES.values()))
+            .replace("{icons}", ", ".join(vector.icons()))
             .replace("{layouts}", layouts)
             .replace("{theme_notes}", "; ".join(f"{t.key} ({t.suits})" for t in design.THEMES.values()))
             .replace("{count}", count)
@@ -684,6 +767,14 @@ class Builder:
                 else prompt + "\n\nYour last reply could not be read. Again: the JSON object only, shorter.",
             )
             if data and isinstance(data.get("slides"), list) and data["slides"]:
+                short = want and self.src.kind == "topic" and len(self.put_right(data["slides"], want)) < want
+                if not short or attempt:
+                    break
+                # They asked for seven and six were planned: once more, for the number they said.
+                best = data
+                data = await self.ask(system, f"{prompt}\n\nYou planned {len(data['slides'])} slides. The request is for {want}, the title and closing slides included. Plan all {want}.")
+                if not (data and isinstance(data.get("slides"), list) and len(data["slides"]) > len(best["slides"])):
+                    data = best
                 break
         else:
             if self.failed is not None:
@@ -693,6 +784,10 @@ class Builder:
             )
         title = design._clean(data.get("title")) or self.title or "Presentation"
         slides = self.put_right(data["slides"], want)
+        self.colours = str(data.get("colours") or "").strip().lower()
+        self.icon = design._icon(data.get("icon"))
+        cover = design._clean(data.get("cover"))[:60]
+        slides[0].spec = {} if cover.lower() in ("", "none") else {"find": cover}
         return title[:120], design._clean(data.get("subtitle"))[:160], str(data.get("theme") or ""), slides
 
     def put_right(self, raw: list[Any], want: int | None) -> list[Slide]:
@@ -704,7 +799,7 @@ class Builder:
             if not isinstance(item, dict):
                 continue
             layout = str(item.get("layout") or "bullets").strip().lower().replace(" ", "_").replace("-", "_")
-            layout = {"two_column": "two_columns", "bignumber": "big_number", "number": "big_number", "content": "bullets", "quote": "statement", "end": "closing"}.get(layout, layout)
+            layout = {"two_column": "two_columns", "bignumber": "big_number", "number": "big_number", "content": "bullets", "quote": "statement", "photos": "gallery", "end": "closing"}.get(layout, layout)
             if layout not in ok:
                 layout = "bullets"
             title = design._clean(item.get("title"))[:140]
@@ -716,6 +811,9 @@ class Builder:
         closing = next((s for s in reversed(items) if s.layout == "closing"), None)
         limit = (want or MAX_SLIDES) - 2
         body = body[: max(1, limit)]
+        for a, b, c in zip(body, body[1:], body[2:], strict=False):  # striking twice running, a habit the third time
+            if a.layout == b.layout == c.layout == "gallery":
+                c.layout = "bullets"
         if len(body) + 2 < 8:  # a short deck has no dividers
             for s in body:
                 if s.layout == "section":
@@ -733,7 +831,7 @@ class Builder:
         )
 
     def writer(self) -> str:
-        return WRITER.replace("{name}", self.name).replace(
+        return WRITER.replace("{name}", self.name).replace("{icons}", ", ".join(vector.icons())).replace(
             "{source_rule}", WRITER_TOPIC if self.src.kind == "topic" else WRITER_SOURCE
         )
 
@@ -809,6 +907,8 @@ class Builder:
         cols = [c for c in dict.fromkeys(cols) if len(table.numeric(c)) >= 2][:4]
         if not cols:
             return None, "the column it named holds no figures"
+        if label is None and _norm(spec.get("labels")):
+            return None, f"the table has no {str(spec.get('labels'))[:40]!r} column"
         if label is None:
             label = next((c for c in range(len(table.header)) if c not in cols and len(table.numeric(c)) < len(table.rows) / 2), None)
         if label is None:
@@ -849,8 +949,9 @@ class Builder:
             "point": s.point,
             "notes": design._clean(spec.get("notes")) or s.point or s.title,
         }
+        photo = {"image": spec.get("_image"), "image_url": spec.get("_url"), "credit": spec.get("_credit")} if spec.get("_image") else {}
         if s.layout == "title":
-            return {**out, "title": deck_title, "subtitle": subtitle, "notes": subtitle or f"This deck is about {deck_title}."}
+            return {**out, **photo, "title": deck_title, "subtitle": subtitle, "notes": subtitle or f"This deck is about {deck_title}."}
         if s.layout == "section":
             return {**out, "number": section, "notes": s.point or s.title}
         if s.state == "plain":
@@ -868,10 +969,18 @@ class Builder:
                 if len(side) == 1:
                     return {**out, "layout": "statement", "statement": side[0], "title": side[0]}
                 return {**out, "layout": "bullets", "bullets": side}
+            # The same figures under a second title are no second chart. Live, 24 December: the
+            # table of where the phone is kept came back as "Hours slept by age".
+            drawn = (tuple(found["data"]["categories"]), {n for n, _ in found["data"]["series"]})
+            if any(drawn[0] == cats and drawn[1] <= names for cats, names in self.charted):
+                s.notes.append("its chart was already on an earlier slide")
+                return None
+            self.charted.append(drawn)
             return {**out, **found, "takeaway": spec.get("takeaway"), "bullets": spec.get("bullets") or []}
         if s.layout == "picture":
             found = spec.get("_image")
-            image = found or (None if self.google else self.source_picture(s))
+            own = None if found or self.google else self.source_picture(s)
+            image = found or own
             if image is None:
                 if self.google and self.source_picture(s) is not None:
                     s.notes.append("no picture (Google Slides takes only a picture from the web, not one from the file)")
@@ -881,10 +990,20 @@ class Builder:
                     return None
                 return {**out, "layout": "statement", "statement": spec.get("caption"), "title": spec.get("caption")}
             extra = {"image_url": spec.get("_url"), "credit": spec.get("_credit")} if found else {}
-            return {**out, "image": image, "caption": spec.get("caption"), **extra}
+            return {**out, "image": image, "caption": spec.get("caption"), "whole": own is not None, **extra}
         if s.layout == "statement":
             statement = design._clean(spec.get("statement")) or s.point
-            return {**out, "statement": statement, "title": statement, "support": spec.get("support")}
+            return {**out, **photo, "statement": statement, "title": statement, "support": spec.get("support")}
+        if s.layout == "gallery":
+            items = [i for i in spec.get("items") or [] if isinstance(i, dict) and design.as_point(i).whole][:4]
+            items = [{**i, "image": i.get("_image"), "image_url": i.get("_url"), "credit": i.get("_credit")} for i in items]
+            if not items:
+                return None
+            if len(items) > 1 and all(i["image"] for i in items):
+                return {**out, "items": items}
+            # A photo short: its points beside the photo there is, never a frame with nothing in it.
+            one = next(({k: i[k] for k in ("image", "image_url", "credit")} for i in items if i["image"]), {})
+            return {**out, **one, "layout": "bullets", "bullets": [{k: i.get(k) or "" for k in ("head", "text", "icon")} for i in items]}
         if s.layout == "big_number":
             if not design._clean(spec.get("number")) or not re.search(r"\d", str(spec.get("number"))):
                 rest = [b for b in (spec.get("label"), spec.get("context")) if design._clean(b)]
@@ -892,27 +1011,33 @@ class Builder:
                     return None
                 s.notes.append("no figure for a big number, so it is a plain slide")
                 return {**out, "layout": "bullets", "bullets": rest}
-            return {**out, "number": spec.get("number"), "label": spec.get("label"), "context": spec.get("context")}
-        if s.layout == "timeline":
+            return {**out, **photo, "number": spec.get("number"), "label": spec.get("label"), "context": spec.get("context")}
+        if s.layout in ("timeline", "cycle"):
             steps = [st for st in spec.get("steps") or [] if isinstance(st, dict)]
             if len(steps) < 2:
                 texts = [design._clean(st.get("text")) for st in steps]
                 return {**out, "layout": "bullets", "bullets": texts} if any(texts) else None
-            return {**out, "steps": steps}
+            if len(steps) == 2 and all(design._figure_of([design._clean(st.get("text"))]) for st in steps):
+                # A before and an after with a figure each is no timeline: the figures are the slide.
+                left, right = ({"heading": st.get("label"), "icon": st.get("icon"), "points": [st.get("text")]} for st in steps)
+                return {**out, "layout": "comparison", "left": left, "right": right, "verdict": ""}
+            return {**out, "steps": steps, "layout": "timeline" if len(steps) < 3 else s.layout}
         if s.layout in ("two_columns", "comparison"):
             left, right = (spec.get(k) if isinstance(spec.get(k), dict) else {} for k in ("left", "right"))
-            items = lambda col: [b for b in (col.get("bullets") or col.get("points") or []) if design._clean(b)]  # noqa: E731
+            items = lambda col: [b for b in (col.get("bullets") or col.get("points") or []) if design.as_point(b).whole]  # noqa: E731
             if not items(left) or not items(right):
                 both = items(left) + items(right)
                 return {**out, "layout": "bullets", "bullets": both} if both else None
+            if s.layout == "comparison":
+                left, right = _told_apart(left, items(left), items(right)), _told_apart(right, items(right), items(left))
             return {**out, "left": left, "right": right, "verdict": spec.get("verdict")}
         if s.layout == "closing":
-            takeaways = [b for b in (spec.get("takeaways") or spec.get("bullets") or []) if design._clean(b)]
+            takeaways = [b for b in (spec.get("takeaways") or spec.get("bullets") or []) if design.as_point(b).whole]
             return {**out, "takeaways": takeaways, "next": spec.get("next")}
-        bullets = [b for b in (spec.get("bullets") or []) if design._clean(b)]
+        bullets = [b for b in (spec.get("bullets") or []) if design.as_point(b).whole]
         if not bullets:
             return None
-        return {**out, "layout": "bullets", "bullets": bullets}
+        return {**out, **(photo if len(bullets) <= 5 else {}), "layout": "bullets", "bullets": bullets}
 
     # ------------------------------------------------------------------ all of it
     def source_picture(self, s: Slide) -> bytes | None:
@@ -920,37 +1045,33 @@ class Builder:
         return next((img for pid, img, _ in self.src.pictures if pid.lower() == said), None)
 
     async def find_pictures(self, slides: list[Slide]) -> None:
-        """A real photo for each picture slide that asked for one by what it shows (pictures.py),
-        all at once. Its address goes with it, for Google, and its credit goes on the slide."""
-        from pyxi.agents import pictures
+        """A real photo for each slide that asked for one by what it shows (deck_photos.py), all
+        at once. Its address goes with it, for Google, and its credit goes on the slide."""
+        from pyxi.agents import deck_photos, pictures
 
-        want = [
-            s
-            for s in slides
-            if s.layout == "picture" and s.state != "dropped" and str(s.spec.get("find") or "").strip()
-            and (self.google or self.source_picture(s) is None)
-        ]
-        if not want:
+        spots: list[tuple[Slide, deck_photos.Spot]] = []
+        for s in slides:
+            if s.state == "dropped" or (self.google and s.layout != "picture"):
+                continue  # Google's slides have no photo behind words
+            if s.layout == "picture" and not self.google and self.source_picture(s) is not None:
+                continue
+            if s.layout not in ("picture", "title", "bullets", "statement", "big_number", "gallery"):
+                continue
+            own = [s.spec] if s.layout != "gallery" else [i for i in s.spec.get("items") or [] if isinstance(i, dict)][:4]
+            for d in own:
+                if what := str(d.get("find") or "").strip():
+                    about = ". ".join(filter(None, [s.title, str(d.get("head") or ""), str(d.get("text") or "")]))
+                    spots.append((s, deck_photos.Spot(what, about, d)))
+        # The picture slides first when there are more than the photo library will answer for.
+        spots.sort(key=lambda p: (p[0].layout not in ("picture", "title"), p[0].layout != "gallery"))
+        spots = spots[: deck_photos.MOST]
+        if not spots:
             return
         await self.say("finding pictures")
-        taken: set[str] = set()
-
-        async def one(s: Slide) -> None:
-            what = str(s.spec["find"]).strip()
-            for pic in await pictures.find(what, n=4, wide=True):
-                if pic.url in taken:
-                    continue
-                try:
-                    raw = await pictures.fetch(pic)
-                except Exception as exc:
-                    log.info("deck build: a picture of %r didn't come: %s", what, type(exc).__name__)
-                    continue
-                taken.add(pic.url)
-                s.spec.update({"_image": raw, "_url": pic.url, "_credit": pic.credit})
-                return
-            s.notes.append(f"no picture (none free to use was found of {pictures._query(what)})")
-
-        await asyncio.gather(*(one(s) for s in want))
+        await deck_photos.fill([spot for _, spot in spots], self.ask)
+        for s, spot in spots:
+            if s.layout == "picture" and not spot.found:  # the others are whole without one
+                s.notes.append(f"no picture (none free to use was found of {pictures._query(spot.what)})")
 
     async def run(self) -> Deck:
         if self.paths:
@@ -965,6 +1086,10 @@ class Builder:
                 )
         title, subtitle, theme_said, slides = await self.plan()
         theme = design.pick_theme(self.task, theme_said)
+        if not design.names_theme(self.task):  # a look they named keeps its own colours
+            about = " ".join(f"{s.title} {s.point}" for s in slides)
+            palette = PALETTES.get(self.colours) or suits(title, f"{self.task} {about}")
+            theme = design.tinted(theme, palette, self.icon)
         if self.google:
             theme = design.for_google(theme)
         await self.say(f"writing {len(slides)} slides")
@@ -998,7 +1123,7 @@ class Builder:
             for s in todo:
                 if s.n in wrong and (bad := self.strays(s)):
                     self.strip(s, bad)
-        await self.find_pictures(todo)
+        await self.find_pictures([slides[0], *todo])
         deck = Deck(title=title, theme=theme.key, slides=slides, asked=slides_asked(self.task), look=theme)
         deck.source = ", ".join(self.src.names)
         await self.say("laying out the slides")
@@ -1015,17 +1140,29 @@ class Builder:
         """Draw, save, and go over the saved file. Blocking."""
         from pyxi.agents.pixel_common import unique_path
 
-        writer = design.DeckWriter(theme, title)
+        writer = design.DeckWriter(theme, title, google=self.google)
         section = 0
+        # The small pictures of the deck's own points go round the one on its cover.
+        points = [p for s in deck.slides for k in ("bullets", "steps", "items") for p in (s.spec.get(k) or []) if isinstance(p, dict)]
+        icons = list(dict.fromkeys(i for p in points if (i := design._icon(p.get("icon")))))[:8]
         expected: dict[int, dict[str, Any]] = {}
+        self.charted = []
         for s in deck.slides:
             if s.layout == "section":
                 section += 1
             ready = self.ready(s, title, subtitle, section)
             if ready is None:
+                ready = _from_the_plan(s)
+            if ready is None:
                 s.state = "dropped"
                 self.problems.append(f"Left out the slide \"{s.title[:60]}\": the source had nothing to put on it.")
                 continue
+            if ready["layout"] == "title":
+                ready["icons"] = icons
+            points = [p for b in ready.get("bullets") or [] if (p := design.as_point(b)).whole]
+            if ready["layout"] == "bullets" and len(points) == 1:  # one point is said large, not as a list of one
+                only, line = points[0].text or points[0].whole, ready["title"]
+                ready = {**ready, "layout": "statement", "statement": line, "support": "" if only.strip(".").casefold() == line.strip(".").casefold() else only}
             before = writer.n
             writer.add(ready)
             if writer.n == before:

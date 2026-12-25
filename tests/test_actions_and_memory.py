@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from conftest import fake_context
 from pyxi.companion.actions import app_target, safe_url
 from test_brain_and_server import make_brain
 from test_notes_and_guides import Scripted
@@ -17,6 +16,16 @@ def test_only_web_addresses_and_known_apps():
         and app_target("sound settings") == "ms-settings:sound"
     )
     assert app_target("rm -rf") is None
+
+
+def test_a_plain_question_leaves_the_clipboard_alone():
+    """Live, 24 December: an answer to "how do you say ... in French" went over what they had copied."""
+    from pyxi.companion.brain import only_a_question
+
+    for asked in ("how do you say 'the library closes at nine' in french", "What's the capital of Peru?"):
+        assert only_a_question(asked)
+    for wanted in ("translate this to French", "what should I reply to Sam?", "how do I write a caption for this", "what's the formula for a sum", "copy that", ""):
+        assert not only_a_question(wanted)
 
 
 async def test_open_copy_and_insert_go_to_the_desktop_app(settings):
@@ -82,3 +91,14 @@ async def test_what_do_you_know_and_forget(settings):
     assert "- name: Marzuk" in llm.prompts[2]  # the lookup came back to the model
     await brain.turn("forget everything about me")
     assert brain.memory.all("agent:pyxi") == []
+
+
+async def test_writing_that_is_copied_is_shown_too(settings):
+    """Live, 24 December: an Instagram post went to the clipboard and nobody ever saw it."""
+    brain, rec = make_brain(settings)
+    post = "New at Crumb and Co: our sourdough loaf.\n\nSaturday, $8 a loaf. Come and get yours while it's warm."
+    assert await brain._act("quick_action", {"action": "copy", "value": post}) is None
+    [card] = [a["card"] for a in rec.of("answer")]
+    assert card["kind"] == "written" and card["note"] == post and rec.of("action")[0]["value"] == post
+    await brain._act("quick_action", {"action": "copy", "value": "ABC-123"})  # a code needs no card
+    assert len(rec.of("answer")) == 1

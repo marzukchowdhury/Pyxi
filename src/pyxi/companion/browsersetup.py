@@ -139,6 +139,42 @@ def front(key: str = "", open_windows: Any = None) -> tuple[Browser, str] | None
     return None
 
 
+def _registry(root: str, path: str, name: str = "") -> str:
+    """One text value of the registry, "" when it isn't there."""
+    if sys.platform != "win32":
+        return ""
+    import winreg
+
+    try:
+        with winreg.OpenKey(getattr(winreg, root), path) as key:
+            value = winreg.QueryValueEx(key, name)[0]
+    except OSError:
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def installed() -> list[tuple[Browser, str]]:
+    """The browsers on this PC that take Pyxi in one press (the Chrome Web Store, or Firefox
+    once its add-on is published), each with its program: the one their links open in first."""
+    from pyxi import windows
+
+    ours = windows.link_opener()
+    paths = [ours] if ours else []
+    for exe in BROWSERS:
+        for root in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
+            if at := _registry(root, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}"):
+                paths.append(at.strip().strip('"'))
+                break
+    out: list[tuple[Browser, str]] = []
+    for path in paths:
+        browser = browser_of(path)
+        if browser is None or browser in [b for b, _ in out] or not Path(path).is_file():
+            continue
+        if browser.store or (browser.kind == "firefox" and addon_known()):
+            out.append((browser, path))
+    return out
+
+
 def launch(exe: str, *args: str) -> None:
     """Start a browser, with an address or a switch."""
     subprocess.Popen([exe, *args], close_fds=True)
@@ -617,7 +653,7 @@ def steps(browser: Browser, addon: bool = False) -> list[str]:
         return [
             f"Open {STORE_URL} in {browser.name}"
             + (", and if Edge asks, press Allow extensions from other stores, then Allow." if browser.key == "edge" else "."),
-            f"Press Add to Chrome, then Add extension when {browser.name} asks.",
+            f"Press {store_button(browser)}, then Add extension when {browser.name} asks.",
             pair,
         ]
     if browser.kind == "firefox":
@@ -754,6 +790,14 @@ _ADD_CLICK = (
 )
 # Add from the Chrome Web Store, start to finish in one walk-through, like _ADD: the code is
 # made when the install starts, so it is on the clipboard and on Pyxi's card from step one.
+
+
+def store_button(browser: Browser) -> str:
+    """What the store page's blue button says there. Seen live: in Edge it is 'Get', and a new
+    user told to press 'Add to Chrome' looks for a button that isn't on the page."""
+    return "Get" if browser.key == "edge" else "Add to Chrome"
+
+
 _STORE_ADD = (
     "(I asked to add Pyxi to {name}, and its page on the Chrome Web Store is opening in "
     "{name}. Guide me through all of it with the guide tool, one step at a time, waiting for "
@@ -1003,7 +1047,7 @@ async def _store(brain: Brain, browser: Browser, exe: str) -> str:
         brain,
         browser,
         _STORE_ADD.replace("{edge}", _STORE_EDGE if browser.key == "edge" else ""),
-        "I've opened Pyxi on the Chrome Web Store. Press Add to Chrome.",
+        f"I've opened Pyxi on the Chrome Web Store. Press {store_button(browser)}.",
         _STORE_CLICK.format(name=browser.name),
         title=f"Adding Pyxi to {browser.name}",
         panel=f"Click the puzzle piece in {browser.name}'s toolbar, then Pyxi in your browser",
@@ -1086,6 +1130,61 @@ async def _add_and_pair(
             "notice", message="That code ran out. For a new one, " + _GET_A_CODE
         )
     return "left"
+
+
+async def ways(brain: Brain) -> dict[str, Any]:
+    """For the welcome tour: is a browser connected, and which ones could be."""
+    if addon_stale():
+        try:
+            await asyncio.wait_for(firefox_addon(), 4)
+        except Exception:
+            log.info("couldn't look for the Firefox add-on just now")
+    found = await asyncio.to_thread(installed)
+    return {
+        "connected": brain.browser.connected,
+        "browsers": [{"key": b.key, "name": b.name} for b, _ in found],
+    }
+
+
+async def quick(brain: Brain, key: str = "") -> bool:
+    """Add Pyxi to a browser from the welcome tour: their own press. The browser opens at the
+    extension's page and the pairing code is made and copied. The tour's card shows the three
+    steps, so no model is asked and nothing of their allowance is used. False: nothing to open."""
+    end_quick(brain)
+    found = await asyncio.to_thread(installed)
+    pick = next((f for f in found if f[0].key == key), found[0] if found else None)
+    if pick is None:
+        return False
+    browser, exe = pick
+    where = STORE_URL if browser.store else await firefox_addon()
+    if not where:
+        return False
+    _remember(brain, declined=0, ignored=0)
+    brain._quick_setup = asyncio.ensure_future(_quick(brain, exe, where))
+    brain._quick_setup.add_done_callback(_log_failure)
+    return True
+
+
+async def _quick(brain: Brain, exe: str, where: str) -> None:
+    try:
+        code = brain.browser.new_code()["code"]
+        await _lend_clipboard(brain, code)
+        await announce(brain, code=code, expires_in=int(PAIR_WAIT_S))
+        await asyncio.to_thread(launch, exe, where)
+        end = time.monotonic() + PAIR_WAIT_S
+        while time.monotonic() < end and not brain.browser.connected:
+            await asyncio.sleep(0.3)
+    finally:
+        _give_back(brain)
+
+
+def end_quick(brain: Brain) -> None:
+    """The tour has moved on: what they had copied comes back."""
+    task = getattr(brain, "_quick_setup", None)
+    brain._quick_setup = None
+    if task is not None and not task.done():
+        task.cancel()
+        _give_back(brain)
 
 
 async def _linked(brain: Brain, browser: Browser) -> None:

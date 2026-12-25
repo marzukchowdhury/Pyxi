@@ -123,7 +123,7 @@ It answers 200 `{"ok": true, "feature", "access": "yes" or "taste", "spent": tru
 
 | Status and code | When | The sentence |
 |---|---|---|
-| 402 `taste_used` | the taste is gone | "You've built your free 3D model. More come with Pro and Max." / "Your routine has had its three free runs. Routines come with Pro and Max." / "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max." |
+| 402 `taste_used` | the taste is gone | "You've built your two free 3D models. More come with Pro and Max." / "Your routine has had its three free runs. Routines come with Pro and Max." / "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max." |
 | 402 `taste_other` | the taste is for another routine or integration | "Your plan includes one routine to try. More come with Pro and Max." / "Your plan includes one connection beyond Google to try. More come with Pro and Max." |
 | 402 `trial_ended`, `subscription_ended`, `payment_failed`; 429 `allowance_used` | Pyxi itself is stopped; nothing is spent | the same sentences chat gives |
 | 400 `bad_taste_request` | not a feature, no `id`, no `item` | |

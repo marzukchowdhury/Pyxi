@@ -5,6 +5,7 @@
 
 import "@fontsource-variable/inter";
 import "./say.css";
+import "./spark.css";
 import { savePick } from "./pick.js";
 import { initRace, initSee } from "./alive.js";
 
@@ -254,6 +255,64 @@ if (film) {
   video.addEventListener("play", () => loops.forEach((v) => v.pause()));
 }
 
+// ---------------------------------------------------------------- the launch film, on the home page
+// Its poster is grey, like the film's first minute, and the colour comes back around the firefly: where
+// the pointer is, or over the cursor when there is none. Press play and the colour drains into the
+// film's own first shot. Nothing of the film is fetched before that.
+const stage = document.querySelector(".launch-stage");
+if (stage) {
+  const video = stage.querySelector("video");
+  const end = stage.querySelector(".launch-end");
+  const colour = stage.querySelector(".launch-colour");
+  new IntersectionObserver(([e]) => stage.classList.toggle("seen", e.isIntersecting), { threshold: 0.5 }).observe(stage);
+  stage.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch" || stage.classList.contains("playing")) return;
+    const r = stage.getBoundingClientRect();
+    stage.classList.add("near");
+    colour.style.setProperty("--x", `${((e.clientX - r.left) / r.width) * 100}%`);
+    colour.style.setProperty("--y", `${((e.clientY - r.top) / r.height) * 100}%`);
+  });
+  stage.addEventListener("pointerleave", () => {
+    stage.classList.remove("near");
+    colour.style.removeProperty("--x");
+    colour.style.removeProperty("--y");
+  });
+  const rest = () => {
+    video.controls = false;
+    stage.classList.remove("starting", "playing");
+  };
+  stage.addEventListener("click", (e) => {
+    if (e.target.closest("a") || stage.matches(".starting, .playing")) return;
+    // once it has ended, only its buttons do anything
+    if (stage.classList.contains("ended") && !e.target.closest(".launch-play")) return;
+    stage.classList.remove("ended");
+    stage.classList.add("starting");
+    video.currentTime = 0;
+    video.play().catch(rest); // it would not start: the button comes back
+  });
+  video.addEventListener("play", () => loops.forEach((v) => v.pause()));
+  video.addEventListener("playing", () => {
+    if (!stage.classList.contains("starting")) return;
+    stage.classList.replace("starting", "playing");
+    video.focus({ preventScroll: true });
+  });
+  // the player's own controls wait for a hand, so they don't cover the film's first line
+  const hand = (e) => {
+    if (e.type === "pointermove" && !e.movementX && !e.movementY) return;
+    if (stage.classList.contains("playing")) video.controls = true;
+  };
+  for (const type of ["pointermove", "pointerdown", "keydown"]) stage.addEventListener(type, hand);
+  // it ends where it began, in colour now
+  video.addEventListener("ended", () => {
+    if (document.fullscreenElement === video) document.exitFullscreen();
+    else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen();
+    rest();
+    stage.classList.add("ended");
+    stage.querySelector(".launch-go").hidden = true;
+    end.hidden = false;
+  });
+}
+
 // ---------------------------------------------------------------- a recording with Pyxi's voice
 // It waits on its poster and plays, with sound and its own controls, only when they press play.
 // While it plays the silent loops hold still, and when it ends the button comes back.
@@ -382,6 +441,21 @@ if (document.getElementById("b3")) {
   });
 }
 
+// ---------------------------------------------------------------- how many people press Download
+// Only on the pages that load Vercel's counting script (site/build.py; the privacy policy, "This
+// website", says what it counts). The queue holds a press that comes before the script has arrived.
+if (document.querySelector('script[src="/_vercel/insights/script.js"]')) {
+  window.va ??= (...a) => (window.vaq ??= []).push(a);
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a[href$='.exe']");
+    if (a) window.va("event", { name: "Download", data: { page: location.pathname } });
+  });
+}
+
+// ---------------------------------------------------------------- the engine you scroll through
+const spark = document.getElementById("spark");
+if (spark) import("./spark.js").then((m) => m.initSpark(spark, { reduced })).catch((err) => console.warn("The engine scene is unavailable:", err));
+
 // ---------------------------------------------------------------- lights off
 // The head of each page has already put data-lights="off" on <html> if that was the choice (so there
 // is no flash). This is the switch: it is remembered on this device, and the default is light.
@@ -440,7 +514,7 @@ const LINES = {
     "Tells: You just did step 6. Once Pyxi is installed, that same hold is how you ask.",
   ],
   privacy: [
-    "Tells: This page heard nothing. A website can't listen, and this one uses no cookies, no analytics and no trackers.",
+    "Tells: This page heard nothing. A website can't listen, and this one only counts visits, with no cookies and nothing that says who you are.",
     "Tells: In the app I look at your screen only when you talk or type to me, and passwords are blacked out first.",
     "Shows: The part most people come for is the table under \"What leaves your computer\".",
   ],

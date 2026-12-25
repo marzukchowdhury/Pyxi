@@ -24,6 +24,8 @@ from typing import Any
 
 from otto.llm.base import LLMProvider, Message
 
+from pyxi.safety import RULE as UNTRUSTED_RULE
+
 SUPPORTED = {".docx", ".txt", ".md", ".pdf"}
 
 EDITOR = (
@@ -197,6 +199,25 @@ def document_mode(task: str) -> str:
     if proofread:
         return "fix"
     return next((mode for mode in order if _asked(HINTS[mode], low)), "fix")
+
+
+_PIECE = (
+    r"(?:action (?:list|items?|points?|plan)|to-?do list|check-?list|task list|list of (?:actions|tasks|to-?dos)|reports?|proposals?|"
+    r"minutes|agenda|plans?|guides?|how-?to|manual|procedures?|sop|polic(?:y|ies)|faqs?|hand-?outs?|brief|one-?pager|letters?|"
+    r"e-?mails?|posts?|articles?|blogs?|newsletters?|press release|scripts?|speech|tables?|schedules?|timeline|quotes?|invoices?|"
+    r"job (?:description|ad|post)|cv|resume|cover letter|statement of work|contract|agreement|story|essay|word doc(?:ument)?s?|doc(?:ument)?s?)"
+)
+_NEW_PIECE = re.compile(
+    rf"(?i)\b(?:turn|convert|make|transform|organi[sz]e|rework|shape|put)\b[^.\n]{{0,90}}?\b(?:in)?to\s+(?:an?\s+|some\s+|one\s+)?(?:[\w-]+,?\s+){{0,4}}?{_PIECE}\b|"
+    rf"\b(?:write|draft|create|prepare|produce|build|make|put together)\s+(?:me\s+|us\s+)?(?:an?|the|some|one)\s+(?:[\w-]+,?\s+){{0,4}}?{_PIECE}\b[^.\n]{{0,60}}?\b(?:from|out of|based on|using)\b"
+)
+
+
+def makes_new(task: str) -> bool:
+    """Is the file only what a new piece is made FROM? Live, 24 December: "turn my meeting notes
+    into an action list, as a Word document I can share" came back as the notes themselves with
+    a list typed under them, in a text file."""
+    return bool(_NEW_PIECE.search(_without_names(task)))
 
 
 def _describe(change: object) -> str:
@@ -1002,7 +1023,7 @@ class SummaryResult:
     cost_usd: float = 0.0
 
 
-def _whole_text(path: Path) -> str:
+def whole_text(path: Path) -> str:
     ext = path.suffix.lower()
     if ext == ".pdf":
         from pyxi.agents.pixel_pdf import page_texts
@@ -1020,7 +1041,7 @@ def _whole_text(path: Path) -> str:
 
 def document_text(path: Path, limit: int = SUMMARY_CHARS) -> str:
     """The words of a document (PDF scans read with OCR), for summaries."""
-    return _whole_text(path)[:limit]
+    return whole_text(path)[:limit]
 
 
 async def summarize_document(path: Path, instructions: str, llm: LLMProvider) -> SummaryResult:
@@ -1029,7 +1050,7 @@ async def summarize_document(path: Path, instructions: str, llm: LLMProvider) ->
 
     if path.suffix.lower() not in SUMMARY_EXTS:
         raise ValueError(f"I can summarize {', '.join(sorted(SUMMARY_EXTS))} files, not {path.suffix}.")
-    whole = _whole_text(path)
+    whole = whole_text(path)
     text = whole[:SUMMARY_CHARS]
     if not text.strip():
         raise ValueError(f"I couldn't find any text in {path.name}.")
@@ -1051,3 +1072,78 @@ async def summarize_document(path: Path, instructions: str, llm: LLMProvider) ->
     out = unique_path(out_dir_for(path), f"{path.stem} (summary).md")
     out.write_text(summary, encoding="utf-8")
     return SummaryResult(out, summary, response.usage.cost_usd)
+
+
+# ------------------------------------------------------------------ writing a new part into it
+_ADDS = re.compile(
+    r"(?i)\b(?:answer(?:s|ing)?|add(?:s|ing)?|append(?:ing)?|insert(?:ing)?|include|including|write|writing|finish(?:ing)?|"
+    r"complete|completing)\b[^.\n]{0,60}?\b(?:questions?|answers?|introduction|intro|conclusion|paragraphs?|section|sentences?|"
+    r"summary|abstract|references?|bibliography|title|heading|essay|exercises?|problems?)\b"
+)
+
+
+def asks_to_add(task: str) -> bool:
+    """Is something to be written into the document, beside what is there being corrected?"""
+    return _asked(_ADDS.pattern, _without_names(task))
+
+
+async def add_asked(path: Path, task: str, llm: LLMProvider) -> tuple[list[str], float]:
+    """Write the parts they asked for into the copy: (what each one is, what it cost).
+
+    Live, 24 December: "proofread my assignment and answer the question at the end" came back
+    with two fixes and no answer, and nothing said so."""
+    if path.suffix.lower() not in (".docx", ".txt", ".md"):
+        return [], 0.0
+    texts, word = _read(path)
+    listing = "\n".join(f"[{i}] {t}" for i, t in enumerate(texts) if t.strip())[:40000]
+    response = await llm.complete(
+        system=(
+            "Someone's document is below, each paragraph with its number. It has been corrected already. Write only the "
+            "NEW parts their request asks for (an answer to a question in it, an introduction, a conclusion), "
+            "using what the document says and what is well established; never invent a source, a number or a "
+            "fact about them. Match the document's level and voice. Answer with JSON only: "
+            '{"add": [{"after": <paragraph number it goes after>, "what": "<3 to 6 words naming it>", '
+            '"paragraphs": ["..."]}]}. Plain text in the paragraphs, no Markdown. Nothing asked for: {"add": []}.'
+            + UNTRUSTED_RULE
+        ),
+        messages=[Message.user(f"Their request: {task}\n\nThe document:\n{listing}")],
+        max_tokens=3000,
+    )
+    cost = float(getattr(response.usage, "cost_usd", 0.0) or 0.0)
+    did: list[str] = []
+    puts: list[tuple[int, list[str]]] = []
+    for item in (_parse(response.text) or {}).get("add") or []:
+        if not isinstance(item, dict):
+            continue
+        lines = [str(t).strip() for t in item.get("paragraphs") or [] if str(t).strip()]
+        try:
+            after = min(max(int(item.get("after")), -1), len(texts) - 1)
+        except (TypeError, ValueError):
+            after = len(texts) - 1
+        if lines:
+            puts.append((after, lines))
+            did.append(str(item.get("what") or "the part you asked for").strip()[:80])
+    if not puts:
+        return [], cost
+    if word is None:
+        for after, lines in sorted(puts, key=lambda x: -x[0]):
+            texts[after + 1 : after + 1] = ["", *lines]
+        path.write_text("\n".join(texts), encoding="utf-8")
+        return did, cost
+    import copy
+
+    from docx.text.paragraph import Paragraph
+
+    doc, paras = word
+    for after, lines in sorted(puts, key=lambda x: -x[0]):
+        near = paras[max(after, 0)]
+        for line in reversed(lines):
+            new = copy.deepcopy(near)
+            fresh = Paragraph(new, None)
+            for child in list(new):
+                if not child.tag.endswith("}pPr"):
+                    new.remove(child)
+            fresh.add_run(line)
+            (near.addprevious if after < 0 else near.addnext)(new)
+    doc.save(str(path))
+    return did, cost

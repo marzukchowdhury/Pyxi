@@ -11,6 +11,7 @@ import csv
 import json
 from pathlib import Path
 
+from docx import Document
 from pptx import Presentation
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
@@ -93,6 +94,14 @@ def handout(path: Path) -> Path:
     return path
 
 
+def words_in(path: Path) -> str:
+    if path.suffix == ".pptx":
+        return "\n".join(s.text_frame.text for page in Presentation(str(path)).slides for s in page.shapes if s.has_text_frame)
+    if path.suffix == ".docx":
+        return "\n".join(t.text or "" for t in Document(str(path)).element.body.iter() if t.tag.endswith("}t"))
+    return path.read_text(encoding="utf-8-sig")
+
+
 def test_cards_are_checked_and_repeats_dropped():
     title, cards, quiz = sage.parse("Here: " + json.dumps(DECK))
     assert title == "The heart" and len(cards) == 5 and len(quiz) == 1
@@ -121,9 +130,9 @@ async def test_slides_become_flashcards_a_quiz_and_files(settings, tmp_path, mon
     assert ready["ok"] and ready["agent"] == "Sage" and ready["title"] == "Flashcards: The heart"
     assert ready["body"].startswith("4 cards and a 1-question quiz.") and "quiz me" in ready["body"]
     assert "mitral valve stops blood flowing back" in llm.prompts[0]  # it read the real slides
-    quiz_md, flash = (Path(f) for f in ready["files"])
+    pack, quiz_file, flash = (Path(f) for f in ready["files"])
     assert (
-        quiz_md.name == "Lecture 4 slides quiz.md"
+        (pack.name, quiz_file.name) == ("Lecture 4 slides flashcards.pptx", "Lecture 4 slides quiz.pptx")
         and flash.name == "Lecture 4 slides flashcards.csv"
     )
     rows = list(csv.reader(flash.open(encoding="utf-8-sig")))
@@ -131,8 +140,8 @@ async def test_slides_become_flashcards_a_quiz_and_files(settings, tmp_path, mon
         "What does the mitral valve stop?",
         "Blood flowing back from the left ventricle into the left atrium. (slide 3)",
     ]
-    md = quiz_md.read_text(encoding="utf-8")
-    assert "   B) Left ventricle" in md and "## Answers\n\n1. B) Left ventricle. Slide 4." in md
+    assert "Left ventricle" in words_in(quiz_file) and "Slide 4." in words_in(quiz_file)
+    assert "What does the mitral valve stop?" in words_in(pack)
     assert sage.find_deck(settings.data_dir, "heart").title == "The heart"
 
 
@@ -156,14 +165,14 @@ async def test_a_quiz_out_loud_keeps_score_and_repeats_the_misses(settings):
     brain, _rec, _ = connected(settings, [])
     first = await specialists.handle(brain, "quiz", {"action": "start", "questions": 3})
     assert "on The heart, 3 questions" in first and "Question 1 of 3:" in first
-    assert "for you only until they reply" in first
+    assert "comes to you with their reply" in first
     asked = []
     for right in (True, False, True):
         asked.append(brain.study_quiz.current().q)
         out = await specialists.handle(
             brain, "quiz", {"action": "answer", "right": right, "said": "something"}
         )
-    assert "That was the last one: 2 of 3 right" in out and "go again on the 1 they missed" in out
+    assert "2 of 3. Want another go at the one you missed?" in out
     again = await specialists.handle(brain, "quiz", {"action": "again"})
     assert "1 questions" in again and asked[1] in again  # only the one they missed
     stop = await specialists.handle(brain, "quiz", {"action": "stop"})
@@ -226,7 +235,7 @@ async def test_no_quiz_or_no_cards_is_said_right(settings, tmp_path, monkeypatch
     )
     [ready] = await until(rec, "job_ready")
     assert ready["body"].startswith("4 cards. Say") and "quiz" not in ready["body"].split(".")[0]
-    assert [Path(f).suffix for f in ready["files"]] == [".csv"]  # no empty quiz file
+    assert [Path(f).suffix for f in ready["files"]] == [".pptx", ".csv"]  # no empty quiz file
     await specialists.handle(
         brain, "make_flashcards", {"files": [str(lecture(tmp_path / "b.pptx"))]}
     )
@@ -234,6 +243,75 @@ async def test_no_quiz_or_no_cards_is_said_right(settings, tmp_path, monkeypatch
     assert not ready["ok"] and "didn't come out right" in ready["body"]
 
 
+async def test_a_file_with_nothing_to_study_says_so(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    note = tmp_path / "letter.txt"
+    note.write_text("Dear Robin, the flour delivery moves to Friday at 9. Thanks, Sam")
+    brain, rec, _ = connected(settings, [], llm=Script("There isn't enough here."))
+    await specialists.handle(brain, "make_flashcards", {"files": [str(note)]})
+    [ready] = await until(rec, "job_ready")
+    assert not ready["ok"] and "isn't enough to study in letter.txt" in ready["body"]
+    assert "Try again" not in ready["body"]
+
+
 def test_decks_with_unicode_names_keep_their_own_files():
     a, b = sage.Deck("x", r"C:\notes\生物学.pdf"), sage.Deck("x", r"C:\notes\化学.pdf")
     assert a.slug != b.slug and a.slug != "deck"
+
+
+async def test_notes_typed_in_the_chat_need_no_file(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    llm = Script(json.dumps(DECK))
+    brain, rec, _ = connected(settings, [], llm=llm)
+    notes = "Prophase: chromosomes condense. " * 3 + "Anaphase: sister chromatids separate."
+    out = await specialists.handle(brain, "make_flashcards", {"text": notes, "title": "Mitosis: the phases"})
+    assert out.startswith("Started job_")
+    [ready] = await until(rec, "job_ready")
+    assert ready["ok"] and "sister chromatids separate" in llm.prompts[0]
+    assert Path(ready["files"][0]).name == "Mitosis the phases flashcards.pptx"
+
+
+async def test_a_quiz_on_a_topic_needs_no_notes(settings, tmp_path, monkeypatch):
+    """Live, 24 December: "make a 5 question quiz on World War 2 as a Word document" was sent as
+    its own notes, and the answer was that there wasn't enough in them to study."""
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    llm = Script(json.dumps(DECK), json.dumps(DECK))
+    brain, rec, _ = connected(settings, [], llm=llm)
+    await specialists.handle(brain, "make_flashcards", {"topic": "World War 2", "questions": 5})
+    await specialists.handle(
+        brain,
+        "make_flashcards",
+        {"text": "Make a 5-question quiz on World War 2 as a Word document.", "questions": 5},
+    )
+    kinds = []
+    for ready in await until(rec, "job_ready", 2):
+        assert ready["ok"] and ready["title"] == "Quiz: The heart"
+        [quiz] = [Path(f) for f in ready["files"]]  # they asked for a quiz: no card file as well
+        assert quiz.name.startswith("World War 2 quiz")
+        kinds.append(quiz.suffix)
+        assert "General knowledge, not from your own notes." in words_in(quiz)
+    assert sorted(kinds) == [".docx", ".pptx"]  # slides to play, or the Word document they named
+    card = rec.of("quiz")[-1]["card"]
+    assert card["title"] == "The heart" and len(card["files"]) == 1  # on screen to play, its file a press away
+    assert all("Topic: World War 2" in p and "exactly 5 quiz" in p for p in llm.prompts)
+    assert sage.is_topic_deck(sage.find_deck(settings.data_dir, "World War"))
+
+
+async def test_typed_notes_are_not_called_a_file(settings, tmp_path, monkeypatch):
+    """Live, 24 December: every card ended in "(Photosynthesis.txt)", a file they never made."""
+    monkeypatch.setattr(sage, "out_dir", lambda: tmp_path / "Study")
+    deck = {**DECK, "cards": [{**c, "where": "Photosynthesis.txt"} for c in DECK["cards"]]}
+    brain, rec, _ = connected(settings, [], llm=Script(json.dumps(deck)))
+    notes = "Light reactions split water in the thylakoids. The Calvin cycle fixes carbon dioxide."
+    await specialists.handle(brain, "make_flashcards", {"text": notes, "title": "Photosynthesis"})
+    [ready] = await until(rec, "job_ready")
+    for file in ready["files"]:
+        assert "Photosynthesis.txt" not in words_in(Path(file))
+
+
+def test_a_request_is_told_from_notes():
+    assert sage.is_request("Make a 5-question quiz on World War 2 as a Word document.")
+    assert sage.is_request("please make me 10 flashcards about the French Revolution")
+    assert not sage.is_request("Mitosis: chromosomes condense, then sister chromatids separate.")
+    assert not sage.is_request("Make sure the control group gets a placebo. " * 8 + "Quiz on Friday.")
+    assert sage.topic_of("Make a 5-question quiz on World War 2 as a Word document.") == "World War 2"

@@ -414,6 +414,32 @@ def _squeezed(src: Path, quality: int, max_px: int) -> tuple[bytes, int]:
     return pixel_shrink.packed(writer), pictures
 
 
+# What the options of a form job may hold besides the answers themselves.
+_NOT_ANSWERS = {"values", "details", "placed", "labels", "out_dir", "name", "password", "format", "pages"}
+
+
+def form_values(options: dict[str, Any]) -> dict[str, Any]:
+    """What they told Pyxi to put in a form: options["values"], and any answer put straight in
+    the options. (Live, 24 December: a name, phone, address and birthday given in the request
+    came as {"Name": ..., "Phone": ...}; all were dropped and the card showed the saved ones.)"""
+    inside = options.get("values")
+    loose = {
+        k: v
+        for k, v in options.items()
+        if k not in _NOT_ANSWERS and isinstance(v, (str, int, float, bool)) and v != ""
+    }
+    return {**loose, **(inside if isinstance(inside, dict) else {})}
+
+
+def asked_size(n: int) -> str:
+    """A size as the person said it: 5000 KB is the "5 MB" they asked for, not 4.9 MB."""
+    kb = n / 1024
+    if kb >= 1000:
+        mb = kb / 1000 if kb % 1000 == 0 else kb / 1024
+        return f"{round(mb, 1):g} MB"
+    return f"{round(kb, 1):g} KB" if kb >= 1 else size_text(n)
+
+
 def compress_pdf(
     files: list[Path],
     quality: int = 60,
@@ -442,7 +468,7 @@ def compress_pdf(
     if target is not None and before <= target:
         return PixelResult(
             [],
-            f"{src.name} is already {size_text(before)}, under the {size_text(target)} you asked for.",
+            f"{src.name} is already {size_text(before)}, under the {asked_size(target)} you asked for.",
             {"before": before, "after": before, "target": target, "reached": True},
         )
     steps = [(quality, max_px), *SQUEEZE[1:]] if target is not None else [(quality, max_px)]
@@ -466,7 +492,7 @@ def compress_pdf(
             return PixelResult(
                 [],
                 f"{src.name} is already about as small as it gets ({size_text(before)}): I can't "
-                f"get it to {size_text(target)} without hurting how it looks. {why}",
+                f"get it to {asked_size(target)} without hurting how it looks. {why}",
                 {"before": before, "after": before, **aimed},
             )
         made = unique_path(out or out_dir_for(src), f"{src.stem} (smaller).pdf")
@@ -475,7 +501,7 @@ def compress_pdf(
             [made],
             f"Made {made.name}: {size_text(before)} down to {size_text(after)}. That is as "
             f"small as it goes without hurting how it looks, so it didn't reach the "
-            f"{size_text(target)} you asked for. {why}",
+            f"{asked_size(target)} you asked for. {why}",
             {"before": before, "after": after, **aimed},
         )
     # With no size asked for, a saving too small to notice is not worth a second file.
@@ -491,7 +517,7 @@ def compress_pdf(
     if target is None:
         tail = f", {saved}% smaller."
     else:
-        tail = f", under the {size_text(target)} you asked for." + (
+        tail = f", under the {asked_size(target)} you asked for." + (
             " The pictures in it are a little softer." if step >= _SOFTER_FROM else ""
         )
     return PixelResult(
@@ -891,16 +917,15 @@ def _run_one(
     if op == "unlock_pdf":
         return pixel_pdf.unlock_pdf(paths, str(o.get("password") or ""), out)
     if op == "fill_form":
-        values = o.get("values") if isinstance(o.get("values"), dict) else {}
         return pixel_pdf.fill_form(
-            paths, o.get("details") or {}, values, out, o.get("placed"), o.get("labels")
+            paths, o.get("details") or {}, form_values(o), out, o.get("placed"), o.get("labels")
         )
     if op == "extract_text":
         return pixel_pdf.extract_text(paths, out)
     if op == "make_searchable":
         return pixel_pdf.make_searchable(paths, num("dpi") or 200, out)
     if op == "compare_documents":
-        return pixel_pdf.compare_documents(paths, out)
+        return pixel_pdf.compare_documents(paths, out, o.get("matters"))
     if op == "pdf_to_images":
         return pdf_to_images(
             paths, str(o.get("format") or "png"), num("dpi") or 150, pages("pages", "ranges"), out

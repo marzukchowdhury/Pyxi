@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pyxi-buddy"
-version = "0.1.26"
+version = "0.1.29"
 description = "Pyxi: a playful desktop AI buddy that sees your screen, talks, points, sends agents to do real browser work, and explains things in 3D."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -46,6 +46,7 @@ dependencies = [
     # Windows' built-in OCR: reads text inside images so Pyxi can underline it
     "winrt-runtime>=3.0; sys_platform == 'win32'",
     "winrt-Windows.Media.Ocr>=3.0; sys_platform == 'win32'",
+    "winrt-Windows.Media.FaceAnalysis>=3.0; sys_platform == 'win32'",
     "winrt-Windows.Graphics.Imaging>=3.0; sys_platform == 'win32'",
     "winrt-Windows.Storage.Streams>=3.0; sys_platform == 'win32'",
     "winrt-Windows.Globalization>=3.0; sys_platform == 'win32'",

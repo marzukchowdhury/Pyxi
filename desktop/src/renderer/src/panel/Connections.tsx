@@ -8,6 +8,7 @@ import { brain } from "../shared/socket";
 import { useAccount } from "../shared/account";
 import { accessOf, mayStartAnother, oneOnlyLine, standingOf } from "../shared/features";
 import { PlanNote } from "./PlanNote";
+import { toMe } from "./toMe";
 import { usePanel } from "./store";
 
 /** Routines Pyxi runs on a schedule while it's open. Ask for one in plain words. */
@@ -83,7 +84,7 @@ export function Routines() {
               <div className="conn-row">
                 <span className="conn-glyph g-routine"><Clock /></span>
                 <div className="conn-text">
-                  <b>{r.task}</b>
+                  <b>{toMe(r.task)}</b>
                   <span>
                     {r.when}
                     {r.enabled

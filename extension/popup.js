@@ -15,6 +15,10 @@ const STATUS = {
 
 const ask = (message) => api.runtime.sendMessage({ to: "pyxi-bg", ...message });
 
+// Opened by itself in a tab, right after the extension was added (background.js).
+const PAGE = new URLSearchParams(location.search).get("page") === "1";
+if (PAGE) document.documentElement.classList.add("page");
+
 /** The site of the tab this popup was opened on, as a permission the browser understands. */
 async function thisSite() {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
@@ -39,6 +43,8 @@ async function draw() {
   $("detail").hidden = !now.detail;
   $("pair").hidden = now.paired;
   $("more").hidden = !now.paired;
+  $("done").hidden = !(PAGE && now.state === "on");
+  if (!now.paired && document.activeElement === document.body) $("code").focus();
   if (!$("port").value) $("port").value = now.port;
 
   const site = now.paired ? await thisSite() : null;
@@ -89,6 +95,12 @@ $("pair-form").addEventListener("submit", (event) => {
   ask({ type: "pair", code: $("code").value, port: Number($("port").value) || undefined });
   $("code").value = "";
 });
+// A whole code pasted in is all there is to say: it goes at once, with nothing left to press.
+$("code").addEventListener("paste", () =>
+  setTimeout(() => {
+    if ($("code").value.replace(/[^A-Za-z0-9]/g, "").length === 8) $("pair-form").requestSubmit();
+  }, 0),
+);
 $("all-sites").addEventListener("change", (event) => {
   (event.target.checked ? api.permissions.request(ALL_SITES) : api.permissions.remove(ALL_SITES)).then(draw, draw);
 });

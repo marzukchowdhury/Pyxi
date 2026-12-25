@@ -323,3 +323,39 @@ def test_a_pasted_table_of_given_up_figures_goes_back_too():
     assert note and note.startswith("paste_table: not") and "'Assists' has no figures" in note
     assert filework.guessed_table(SimpleNamespace(_calls=[]), [["Name", "Score"], ["Ana", "12"]]) is None
     assert filework.guessed_table(SimpleNamespace(_calls=[]), "not a table") is None
+
+
+# ------------------------------------------------------------------ columns they asked for
+
+ASKED = "Build an Excel sheet of the 5 biggest Canadian universities with city, year founded, number of students and website"
+
+
+def test_a_column_they_asked_for_is_not_dropped():
+    """Live, 24 December: the sheet came without the year founded and the website."""
+    brain: Any = SimpleNamespace(_calls=[], _user_text=ASKED)
+    task = "Columns: Rank, University. Leave the Year Founded and Website columns out entirely, because they were not in the source."
+    note = filework._dropped_columns(brain, task, "edit_document")
+    assert note and "Year Founded and Website" in note and "web_search" in note
+    assert filework._dropped_columns(brain, task, "edit_document") is None  # once a turn
+    for fine in ("Leave the Notes column out.", "Bold the header row.", "Do not add a total row."):
+        assert filework._dropped_columns(SimpleNamespace(_calls=[], _user_text=ASKED), fine, "edit_document") is None
+
+
+def test_years_and_addresses_are_not_guessed_figures():
+    rows = [("Toronto", 1827, "102,431"), ("Montreal", 1878, "69,176"), ("Ottawa", 1848, "49,000"),
+            ("Queen's", 1841, "28,142"), ("McGill", 1821, "39,513"), ("Laval", 1852, "43,000")]
+    task = "Add a table for Fall 2024/25: " + "; ".join(f"{n}, founded {y}, {s} students, https://example.com/{y}77" for n, y, s in rows)
+    read = " ".join(f"{n} {s}" for n, _, s in rows)
+    assert filework._guessed_figures(SimpleNamespace(_calls=[], _user_text=ASKED), task, read) is None
+
+
+def test_a_timetable_is_not_a_page_of_guesses():
+    """Live, 24 December: a study timetable came back as "guesses, not read: 28, 29, 30 ..."."""
+    task = (
+        "Create a study timetable for Mon 28 Dec 2026 to Fri 1 Jan 2027. Columns Time, Mon 28 Dec, Tue 29 Dec, "
+        "Wed 30 Dec, Thu 31 Dec. Rows: 9:00-10:30, 11:00-12:30, 14:00-15:30, 16:00-17:30, 7pm to 8:30pm. Three "
+        "45 minute blocks a day, chapters 10 to 14, the last on December 31."
+    )
+    assert filework._guessed_figures(SimpleNamespace(_calls=[]), task, "The Human Heart 122.5%") is None
+    task = "Create a table of goals: Kade 344, Orla 512, Finn 611, Mara 45, Jude 78, Rhea 93, Sol 71, Tam 88, Una 64."
+    assert filework._guessed_figures(SimpleNamespace(_calls=[]), task, "The Human Heart 122.5%")

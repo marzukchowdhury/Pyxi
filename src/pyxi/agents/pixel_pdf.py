@@ -728,7 +728,7 @@ def pdf_to_word(files: list[Path], out: Path | None = None) -> PixelResult:
         for text, size, bold, kind in _paragraphs(lines, body):
             made += 1
             if kind == "h":
-                level = 1 if size >= body * 1.5 else 2
+                level = 1 if size >= body * 1.25 else 2  # Word's own: 14 over 11, then 13
                 doc.add_heading(text, level=level)
             elif kind in ("bullet", "number"):
                 doc.add_paragraph(text, style="List Bullet" if kind == "bullet" else "List Number")
@@ -1084,12 +1084,8 @@ def _word_diff(a: str, b: str) -> str:
     return "; ".join(parts)
 
 
-def compare_documents(files: list[Path], out: Path | None = None) -> PixelResult:
-    """What changed from the first document to the second, as a short list and a Word report
-    (removed text struck through in red, new text in green)."""
-    from docx import Document
-    from docx.shared import RGBColor
-
+def changes_between(files: list[Path]) -> list[tuple[str, str, str]]:
+    """(changed, added or removed; the old words; the new ones), in the document's order."""
     files = need(files, COMPARABLE, "document", many=True)
     if len(files) != 2:
         raise PixelError(
@@ -1125,16 +1121,34 @@ def compare_documents(files: list[Path], out: Path | None = None) -> PixelResult
             changes += [("removed", o, "") for o in old]
         else:
             changes += [("added", "", n) for n in new]
+    return changes
+
+
+def compare_documents(files: list[Path], out: Path | None = None, matters: list[dict[str, str]] | None = None) -> PixelResult:
+    """What changed from the first document to the second, as a short list and a Word report
+    (removed text struck through in red, new text in green). ``matters``: what the changes
+    mean for the reader (jobs._weigh), which goes first."""
+    from docx.shared import RGBColor
+
+    from pyxi.agents.doc_looks import Doc
+    from pyxi.agents.palettes import PALETTES
+
+    changes = changes_between(files)
+    a, b = files
     counts = {k: sum(1 for c in changes if c[0] == k) for k in ("changed", "added", "removed")}
     if not changes:
         return PixelResult(
             [], f"No differences in the text of {a.name} and {b.name}.", {"changes": []}
         )
-    doc = Document()
-    doc.add_heading(f"What changed: {a.name} to {b.name}", 1)
-    doc.add_paragraph(
-        f"{counts['changed']} changed, {counts['added']} added, {counts['removed']} removed."
-    )
+    made = Doc(PALETTES["slate"])
+    doc = made.doc
+    made.title("What changed", f"{a.name} to {b.name}")
+    made.lead(f"{counts['changed']} changed, {counts['added']} added, {counts['removed']} removed.")
+    made.foot(f"{a.name} to {b.name}")
+    if matters:
+        doc.add_heading("What matters", level=1)
+        made.table([["", "Was", "Now", "What it means"], *([m["what"], m["was"], m["now"], m["why"]] for m in matters)])
+        doc.add_heading("Every change", level=1)
     red, green = RGBColor(0xC0, 0x1F, 0x1F), RGBColor(0x1A, 0x7F, 0x37)
     lines = []
     for kind, old, new in changes:

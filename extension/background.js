@@ -311,7 +311,13 @@ api.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "pyxi-link") connect();
 });
 api.runtime.onStartup.addListener(() => connect());
-api.runtime.onInstalled.addListener(() => connect());
+api.runtime.onInstalled.addListener(async (what) => {
+  connect();
+  // Just added: its own page opens with the box for the code, so nobody has to find the
+  // puzzle piece first. Never again after that (an update, a browser that is already paired).
+  const { id, key } = await api.storage.local.get(["id", "key"]);
+  if (what?.reason === "install" && !(id && key)) api.tabs.create({ url: api.runtime.getURL("popup.html?page=1") }).catch(() => {});
+});
 connect();
 
 // Pyxi asks the browser the user was in last.

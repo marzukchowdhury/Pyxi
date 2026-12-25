@@ -56,7 +56,7 @@ if (isPrimary)
 
 export function OfferCard() {
   const showing = useTastes((s) => s.showing);
-  const others = useOverlay((s) => [s.places ? "places" : null, s.answerCard ? "answer" : null, s.worked ? "worked" : null].filter(Boolean).join(","));
+  const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.dining ? "dining" : null, s.booking ? "booking" : null, s.answerCard ? "answer" : null, s.worked ? "worked" : null].filter(Boolean).join(","));
   const [leaving, setLeaving] = useState(false);
   const over = useRef(false);
 
@@ -152,8 +152,8 @@ function ModelOffer() {
     <>
       <p className="of-say">
         {model
-          ? `I built this for you: ${model.spec.title}${parts > 1 ? `, in ${parts} parts` : ""}. It is yours, and it stays on this PC. That was the one build on your plan.`
-          : refused || "You've built your free 3D model. That was the one build on your plan."}
+          ? `I built this for you: ${model.spec.title}${parts > 1 ? `, in ${parts} parts` : ""}. It is yours, and it stays on this PC. That was the last build on your plan.`
+          : refused || "You've built your two free 3D models."}
       </p>
       <div className="of-shelf">
         {model && (

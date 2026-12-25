@@ -17,7 +17,6 @@ def test_the_drawing_and_its_labels_stay_on_the_plate() -> None:
     canvas = re.search(r"\.explain-canvas \{[^}]*\}", css).group(0)
     assert "overflow: hidden" in canvas
     plate = re.search(r"\.plate \{.*?\}", css, re.S).group(0)
-    # Only the top edge dissolves: the plate is solid well before the middle, where the
-    # camera puts what each step is about.
-    stops = re.findall(r"mask-image: linear-gradient\(180deg, transparent 0%, #000 (\d+)%\)", plate)
-    assert stops and all(int(s) <= 20 for s in stops)
+    # Solid all the way up: whatever was open showed through a clear top and turned it grey.
+    assert "mask-image" not in plate and "backdrop-filter" not in plate
+    assert not re.search(r"linear-gradient\([^;]*rgba\(", plate)

@@ -1,5 +1,35 @@
 [
  {
+  "tag": "v0.1.29",
+  "name": "Pyxi 0.1.29 beta",
+  "published": "2026-12-25T08:11:01Z",
+  "notes": "IT support that looks first, asks, and checks its work. Pyxi can mend a few PC troubles itself (a stuck app or print job, muted sound, a vanished taskbar, websites that won't open), each on a card you allow, and looks again to see if it helped. It writes a trouble up for your IT help desk, explains error codes or says it doesn't know them, and puts first steps on screen at once for a spill, a swollen battery or a scam caller, in English or Bangla.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.28",
+  "name": "Pyxi 0.1.28 beta",
+  "published": "2026-12-25T05:57:07Z",
+  "notes": "Spreadsheets you'd want to keep open: weekly schedules, meal plans, budgets, checklists and habit trackers come designed for what they are. Slides show the figures you compare, large. Pyxi can check a keyboard typing the wrong letters and a hot, loud laptop. Meeting notes come back as an email ready to paste, timers count down at the top of your screen, and a new file is never mixed up with the one you have open.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.27",
+  "name": "Pyxi 0.1.27 beta",
+  "published": "2026-12-25T02:53:40Z",
+  "notes": "Ask it to book, and it books. Real research for shopping and dinner, on picture cards. Quizzes, invoices, clean spreadsheets and designed slides and documents. Pyxi looks your PC over when it is slow or silent, draws in Paint in front of you, and has new cards. What's new has the full list: https://www.heypyxi.com/changelog\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.26",
+  "name": "Pyxi 0.1.26 beta",
+  "published": "2026-12-03T13:34:18Z",
+  "notes": "Connect your browser in one click: Chrome, Edge, Brave and Vivaldi now add Pyxi from the Chrome Web Store, with no Developer mode. Then paste the code Pyxi copies for you.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
+  "tag": "v0.1.25",
+  "name": "Pyxi 0.1.25 beta",
+  "published": "2026-12-03T03:36:22Z",
+  "notes": "Smarter about what you mean: 'it' and 'this' are what is on your screen. Picks show their own price and link. Discord and LinkedIn work in your own browser tab. When a job can't finish, Pyxi tells you why and what to do. Many fixes from live testing.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
   "tag": "v0.1.23",
   "name": "Pyxi 0.1.23 beta",
   "published": "2026-11-30T23:52:02Z",

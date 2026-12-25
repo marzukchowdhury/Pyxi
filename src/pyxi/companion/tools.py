@@ -92,7 +92,8 @@ BUILD_BRIEF = _tool(
                     "description": "A real, ready-made 3D model of exactly this subject (photo-real, "
                     "far better than one built from shapes, and on screen in a second): give its id "
                     "whenever the subject is one of these, or close enough to explain on (any car, "
-                    "of any brand or model, BMW, Ferrari, Supra, a sedan: concept_car): "
+                    "of any brand or model, BMW, Ferrari, Supra, a sedan: concept_car). Leave it out for "
+                    "anything else: a bicycle, a motorbike or a gearbox is not concept_car. "
                     + model_library.menu(),
                 }
             }
@@ -428,7 +429,8 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "Draw a hand-made diagram that inks itself in while you talk: the fastest, clearest way to explain how "
         "a physical thing works, a mechanism, a force or a flow through a shape ('is this real?', 'how does it "
         "hover?', 'why does it float?', 'how does the signal get there?'). For an idea with a known shape (a "
-        "process, a decision, an order of events, a comparison, a hierarchy, a cycle) use draw_diagram instead. "
+        "process, a decision, an order of events, a comparison, a hierarchy, a cycle), and for anything whose stages "
+        "or messages you would only write in boxes (photosynthesis, digestion, logging in), use draw_diagram instead. "
         "Grid is 100 wide x 64 tall, y down. Draw the subject simply "
         "(a side view outline as one polygon or curve, its key parts as rects/ellipses), then what acts on it "
         "(arrows; flow=true when something moves: air, water, current, data), then short labels (text) next to "
@@ -446,11 +448,14 @@ COMPANION_TOOLS: list[ToolSpec] = [
     ),
     ToolSpec(
         "draw_diagram",
-        "Draw a tidy diagram of an idea that inks itself in while you talk. You choose the type and give only "
+        "Draw a tidy diagram of an idea that inks itself in while you talk. Not for something they'll keep and "
+        "use (a weekly schedule, timetable, planner, tracker, budget, checklist): that is a file, edit_document with "
+        "'new xlsx: <title>'. You choose the type and give only "
         "the content; Pyxi lays it out, so nothing overlaps. Types: steps (a process in order), flowchart (a "
         "decision with branches), timeline (events in order, each with `when`), comparison (two `columns` "
         "with a `side` on each item, or two `axes` with x and y on each item), tree (a hierarchy), loop (a "
-        "cycle that feeds itself). Fewer is clearer: 3-7 items, never more than 9, each label 1-4 words and "
+        "cycle whose last stage really brings about its first; one that only ends in a result is steps), bars (figures side by side), line (a real graph with number axes: measurements, lab "
+        "results, anything against time). A graph or chart of numbers is bars or line, never a comparison. Fewer is clearer: 3-7 items, never more than 9, each label 1-4 words and "
         "28 characters at most ('Valve drops pressure', not 'Expansion valve drops pressure': a longer one "
         "is sent back and the drawing is late), and "
         "`focus` on the one or two that matter most (the answer, the turning point). Each item has a `step`; "
@@ -608,7 +613,7 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "Search the web (the answer is a few seconds away). Use it for anything that changes or that you're not sure of: "
         "news, prices, scores, results, release dates, who runs what, whether a claim or quote is "
         "real, facts about a specific person, product or place. It is also how you answer 'find me / what's a "
-        "good / the cheapest / the best X' (a product, an app, a service): search, then say your pick with its "
+        "good / the cheapest / the best X' for an app or a service (a thing to buy is find_products, never this): search, then say your pick with its "
         "price and source and put it on a card with show_answer, in the same turn, instead of sending a teammate "
         "to click through a shop. Searches the web and the news together, and "
         "news comes with its outlet and age. In the reply where you search, say one short starting line, never "
@@ -731,10 +736,11 @@ COMPANION_TOOLS += [
         "their desktop, so try it before saying you can't see one, and never say you can't open or launch "
         "an app: Excel, Word and the rest open this way; also settings pages like 'sound settings', "
         "'microphone privacy'), copy (exact text to "
-        "the clipboard), or insert (type a drafted message into the text field they're in, e.g. 'write a reply "
+        "the clipboard, never for words they want in a box or an app: that is insert; a post or caption "
+        "you wrote shows on a card, so `say` that it's copied, not that you are writing it), or insert (type a drafted message into the text field they're in, e.g. 'write a reply "
         "to this'), media (the music or video that's playing, in any app: value playpause, next, "
         "previous; instant, no mouse), or volume (Windows' volume, instant: a number like 30, a change "
-        "like -15, or lower, a bit lower, higher, low, mute), or tabs (the tabs of the browser in "
+        "like -15, or lower, a bit lower, higher, low, mute, unmute), or tabs (the tabs of the browser in "
         "front, by its own keys, instant, no mouse: value close (the tab they're on), "
         "'close last 4' (that many tabs counted from the right end), new, reopen (the tab "
         "just closed), next, previous), or keys (an everyday shortcut pressed in the window in "
@@ -815,7 +821,7 @@ COMPANION_TOOLS += [
             },
             "where": {
                 "type": "string",
-                "description": "The place or site if they said one (e.g. 'Maple Grove Dental', 'Cineplex Marine Gateway').",
+                "description": "The business or site if they named one (e.g. 'Maple Grove Dental', 'Cineplex Marine Gateway'); or, with 'near' in front, the part of town they said ('near downtown').",
             },
             "url": {
                 "type": "string",
@@ -897,9 +903,9 @@ COMPANION_TOOLS += [
     ),
     _tool(
         "show_file",
-        "Open a bill, statement or letter on their screen only when they ask you to EXPLAIN it ('explain "
-        "my phone bill PDF', 'what is this tax letter about'), so you can tag it on the page with "
-        "explain_on_screen. A question about what a file says ('what's the total on invoice 1182?', 'when "
+        "Open a file of theirs on their screen, in its usual app: when they ask to open it ('open the "
+        "water cycle diagram', 'open my resume'), or to EXPLAIN a document or picture ('explain my phone "
+        "bill PDF', 'explain the diagram in my notes folder'), so you can tag it with explain_on_screen. A question about what a file says ('what's the total on invoice 1182?', 'when "
         "is it due?') is read_file, not this. Only inside the folders they allowed; path from search_files.",
         {"path": {"type": "string"}},
         ["path"],
@@ -948,7 +954,7 @@ COMPANION_TOOLS += [
     ),
     _tool(
         "tidy_folder",
-        "Organise a messy folder (their Desktop, Downloads, Documents, Pictures) into tidy subfolders. "
+        "Organise a messy folder (their Desktop, Downloads, Documents, Pictures, or any folder they name) into tidy subfolders. "
         "First call it with just `folder` to see what's there (the list comes back to you); then call it "
         "again with `groups`: 3-8 folders with plain names by what things are (Screenshots, Documents, "
         "Images, Videos, Installers, Archives, Shortcuts, or a project or topic when files clearly belong "
@@ -960,7 +966,8 @@ COMPANION_TOOLS += [
         {
             "folder": {
                 "type": "string",
-                "description": "desktop, downloads, documents or pictures (default desktop).",
+                "description": "desktop, downloads, documents or pictures (default desktop), or the "
+                "folder they named, as they said it or as a full path ('Invoices on my desktop').",
             },
             "groups": {
                 "type": "array",
@@ -1096,6 +1103,11 @@ COMPANION_TOOLS += [
                     ],
                 },
             },
+            "date": {
+                "type": "string",
+                "description": "YYYY-MM-DD, for something on one day only ('remind me on 14 January', 'tomorrow', "
+                "'two days before it is due'): it happens once, that day. Always give it for any one-off that isn't today.",
+            },
             "time": {"type": "string", "description": "Local time like '09:00' or '6pm'."},
             "every_minutes": {
                 "type": "integer",
@@ -1112,8 +1124,11 @@ COMPANION_TOOLS += [
     _tool("list_routines", "List the user's routines.", {}),
     _tool(
         "cancel_routine",
-        "Delete a routine by id or by a word from its task.",
-        {"routine": {"type": "string"}},
+        "Delete a routine, reminder or alarm by its id or by words from it.",
+        {
+            "routine": {"type": "string"},
+            "all": {"type": "boolean", "description": "True to delete every one that matches."},
+        },
         ["routine"],
     ),
     _tool(
@@ -1305,6 +1320,12 @@ COMPANION_TOOLS += [
         "screen: Ledger plans, writes and designs every slide there the same way. Either way "
         "the task is their request as they said it (subject, slide count, audience); never "
         "write the slides into the task yourself. "
+        "A NEW LOOK for a deck, Word document or spreadsheet they already have ('make this "
+        "PowerPoint more beautiful', 'edit these slides and make them look professional', 'my "
+        "budget looks boring') is Ledger's too: files [its path] (or app), new_look true, and "
+        "their own words as the task. Ledger draws every slide again with designed layouts, "
+        "photos and colours (or lays out the document or sheet the same way) and keeps every "
+        "word and figure, so don't list colours, fonts or rules of your own. "
         "If they haven't said what the deck is about and gave no file, ask that first. "
         "For fixing the grammar of a "
         "document, delegate to Quill instead. A second teammate on the result (Ledger builds "
@@ -1333,6 +1354,12 @@ COMPANION_TOOLS += [
                 "words from the file's name ('sales sheet'), 'this sheet' / 'this doc' / 'this "
                 "deck' for the one open on screen, or 'new sheet: <title>' / 'new doc: <title>' / "
                 "'new slides: <title>' to make a new one.",
+            },
+            "new_look": {
+                "type": "boolean",
+                "description": "True only for a deck, Word document or spreadsheet they already "
+                "have, when they want the whole of it to look better. Not for one slide, one "
+                "chart, one row or one colour, and not for APA, MLA or a course's own format.",
             },
             "app": {
                 "type": "string",
@@ -1373,7 +1400,8 @@ COMPANION_TOOLS += [
     _tool(
         "read_file",
         "Read a file on their PC (text, PDF, Word, Excel, PowerPoint; an image's size) to answer a "
-        "question about it. Only inside the folders they allowed.",
+        "question about it, or to TELL them something from it ('read my assignment and tell me what I have to do "
+        "and when it's due'): then you say the answer, and no file is made. Only inside the folders they allowed.",
         {"path": {"type": "string"}},
         ["path"],
     ),
@@ -1410,6 +1438,40 @@ COMPANION_TOOLS.append(CHECK_PRICES)
 from pyxi.companion.answers import TOOL as SHOW_ANSWER  # noqa: E402
 
 COMPANION_TOOLS.append(SHOW_ANSWER)
+
+# Something to buy, researched in the background and shown as picture cards (companion/shopper.py).
+from pyxi.companion.shopper import SPEC as FIND_PRODUCTS  # noqa: E402
+
+COMPANION_TOOLS.append(FIND_PRODUCTS)
+
+# One certain book, in the edition they need, for the least (companion/bookshop.py).
+from pyxi.companion.bookshop import SPEC as FIND_BOOK  # noqa: E402
+
+COMPANION_TOOLS.append(FIND_BOOK)
+
+# What is wrong with their PC, looked up at once and without asking (companion/pc_check.py).
+from pyxi.companion.pc_check import SPEC as CHECK_PC  # noqa: E402
+
+COMPANION_TOOLS.append(CHECK_PC)
+INFO_TOOLS.add(CHECK_PC.name)
+
+# The few repairs Pyxi may do itself, from a list, and the write-up for a person (pc_fix.py, pc_case.py).
+from pyxi.companion.pc_case import SPEC as IT_TICKET  # noqa: E402
+from pyxi.companion.pc_fix import SPEC as FIX_PC  # noqa: E402
+from pyxi.companion.pc_fix import UNDO as UNDO_PC_FIX  # noqa: E402
+
+COMPANION_TOOLS += [FIX_PC, UNDO_PC_FIX, IT_TICKET]
+INFO_TOOLS.update({FIX_PC.name, UNDO_PC_FIX.name, IT_TICKET.name})  # each answers with what really came of it
+
+# Somewhere to eat, found in the background and shown as dish cards (companion/dining.py).
+from pyxi.companion.dining import SPEC as FIND_FOOD  # noqa: E402
+
+COMPANION_TOOLS.append(FIND_FOOD)
+
+# A student's paper in the style its course wants (companion/coursework.py).
+from pyxi.companion.coursework import SPEC as FORMAT_ASSIGNMENT  # noqa: E402
+
+COMPANION_TOOLS.append(FORMAT_ASSIGNMENT)
 
 # Where to go and what to get there, on one card (companion/places.py).
 from pyxi.companion.places import READ_MENUS  # noqa: E402
@@ -1451,6 +1513,11 @@ from pyxi.companion.specialists import SPECS as SPECIALIST_TOOLS  # noqa: E402
 
 COMPANION_TOOLS += SPECIALIST_TOOLS
 INFO_TOOLS |= SPECIALIST_INFO
+
+# Any picture they ask for, drawn in Paint (companion/artist.py).
+from pyxi.companion.artist import SPEC as DRAW_PICTURE  # noqa: E402
+
+COMPANION_TOOLS.append(DRAW_PICTURE)
 
 # Listening to what the PC plays: live meeting notes (no bot) and live captions with
 # translation (companion/listening.py). Both start only when they ask, in that moment.

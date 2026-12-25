@@ -63,10 +63,20 @@ async def _emit_access(brain: Brain, access: files_access.FileAccess) -> None:
     await brain.hub.emit("file_access", **access.public())
 
 
-async def consent(brain: Brain) -> files_access.FileAccess | str:
+async def consent(brain: Brain, paths: list[Path] | None = None) -> files_access.FileAccess | str:
     """File access if they allow it, or a note for the model saying why not. The card is shown
-    once; after a "no", Pyxi asks for paths instead and points at Settings."""
+    once; after a "no", Pyxi asks for paths instead and points at Settings.
+
+    ``paths``: the files it is for. When Pyxi made every one of them there is nothing to ask:
+    the leave is for those files and no folder. Live, 24 December: "open the World War 2 quiz",
+    made a minute before, asked to search all their folders."""
     data_dir = brain.settings.data_dir
+    if paths:
+        from pyxi.companion.opendoc import made_by_pyxi
+
+        ours, wanted = set(made_by_pyxi(brain)), [Path(p).resolve() for p in paths]
+        if all(p in ours for p in wanted):
+            return files_access.FileAccess(True, [str(p) for p in wanted], True)
     access = files_access.load(data_dir)
     if access.enabled:
         return access
@@ -86,6 +96,8 @@ async def consent(brain: Brain) -> files_access.FileAccess | str:
         "nothing leaves this PC except what it reads for an answer. Change the folders or turn "
         "it off in Settings.",
     )
+    if ok is None:  # they moved on, or never saw it: not a "no", so it can be asked again
+        return "they didn't answer the card about searching their files. Leave it, or ask where the file is."
     access.asked = True
     access.enabled = bool(ok)
     files_access.save(data_dir, access)
@@ -137,6 +149,22 @@ async def google_for_next(brain: Brain, then: Any) -> Any:
     if link and _GOOGLE_LINK.search(link):
         then.params = {**then.params, "google": [link]}
     return then
+
+
+_NOT_WORDS = re.compile(r"(?i)\b(?:slides?|deck|presentation|powerpoint|pptx?|spreadsheet|excel|xlsx|workbook|sheets?)\b")
+
+
+def writer_alone(brain: Brain, task: str, then: Any) -> tuple[str, Any]:
+    """Quill's draft becomes a Word file by itself, so a second teammate to "make it a Word
+    document" has no file to open. Live, 24 December: "write a 400 word essay in Word with an
+    APA reference list" was written, then handed to Ledger, who asked "Which file?", and the
+    essay was never seen. What the second one was to do goes into Quill's own task."""
+    if then is None or then.params or getattr(brain, "registry", None) is None:
+        return task, then
+    agent = brain.registry.get(then.agent)
+    if agent is None or agent.role != "documents" or _NOT_WORDS.search(then.task):
+        return task, then
+    return f"{task}\n\nHow it should be laid out: {then.task}", None
 
 
 _WANTS_DOC = re.compile(r"(?i)\bgoogle docs?\b|docs\.new|\bin (?:a|the|this) (?:new )?doc\b")
@@ -443,6 +471,12 @@ _AFTER = (
 )
 
 
+# A second step filled in only to say there is none.
+_NO_TASK = re.compile(
+    r"(?i)\W*(?:none|n/?a|nothing|no(?:t)? (?:further|more|other|additional|second|next|needed|required|task|action|step|work)\w*)\b"
+)
+
+
 def promised_next(spoken: str, starting: str, names: list[str]) -> str:
     """The teammate a spoken line says will take the result next, or "".
 
@@ -477,6 +511,8 @@ def handoff(brain: Brain, tool: str, starting: str, args: dict[str, Any]) -> tup
     from pyxi.agents.jobs import Handoff
 
     who = str(args.get("then_agent") or "").strip()
+    if who.lower() in ("none", "null", "nobody", "no one", "n/a", "-"):
+        who = ""  # nobody: the field was filled in all the same
     if getattr(brain, "registry", None) is None:
         return None, None
     if who:
@@ -485,6 +521,10 @@ def handoff(brain: Brain, tool: str, starting: str, args: dict[str, Any]) -> tup
             names = ", ".join(a.name for a in brain.registry.all() if a.role != "companion")
             return None, f"{tool}: there's no teammate called {who!r} for then_agent. The team: {names}."
         what = str(args.get("then_task") or "").strip()
+        if _NO_TASK.match(what):
+            # Live, 24 December: then_agent Pixel, "Nothing further needed; the redesigned deck is
+            # ready", and what they saw last was "Pixel couldn't finish".
+            return None, None
         return Handoff(agent=who, task=what or "Use the result."), None
     calls = getattr(brain, "_calls", None)
     if calls is not None and getattr(brain, "_handoff_sent_back", None) is calls:
@@ -559,7 +599,143 @@ _NEW_FILE = re.compile(
     r"powerpoint(?: file| deck| presentation)?|deck|presentation|slides?|slide deck)"
     r"\s*[:\-]\s*(.+?)\s*$"
 )
+# "new docx: Garden Party": a letter, an invitation, a report to write. Words are Quill's.
+_NEW_DOC = re.compile(
+    r"(?i)^\s*new\s+(?:docx?|word(?: file| document| doc)?|document|letter|report)\s*[:\-]\s*(.+?)\s*$"
+)
+# Something to keep and use, not an idea to be shown. Live, 24 December: "make a weekly schedule for
+# me" was drawn as one weekday's timeline, gone with the next card.
+_KEEPSAKE = re.compile(
+    r"(?i)\b(?:make|create|build|write|prepare|set up|put together|give|plan|need|want|do)\b[^.?!\n]{0,60}?"
+    r"\b(schedule|time ?table|planner|rota|roster|tracker|budget|check ?list|shopping list|meal plan|calendar|log ?sheet)s?\b"
+)
+_AS_A_PICTURE = re.compile(r"(?i)\b(?:draw|diagram|sketch|picture|chart|graph|explain|show me (?:how|what|why)|how (?:do|does|to)|what is)\b")
+
+
+def a_file_not_a_drawing(words: str) -> str:
+    """What they want made and kept ("schedule"), when the words ask for that and not a picture."""
+    m = _KEEPSAKE.search(words)
+    return m[1].lower() if m and not _AS_A_PICTURE.search(words) else ""
+
+
 _DECK_WORD = re.compile(r"(?i)^(pptx?|powerpoint|deck|presentation|slide)")
+
+
+_NEW_GOOGLE = re.compile(r"(?i)^\s*new\s+(?:google\s+)?(sheet|spreadsheet|doc|document|slides?|deck|presentation)s?\s*[:\-]\s*(.+?)\s*$")
+
+
+def _new_on_this_pc(brain: Brain, args: dict[str, Any], given: list[Any]) -> tuple[dict[str, Any], list[Any]]:
+    """A new Google file for somebody with no Google connected, who never said Google, is made
+    on this PC instead. Live, 24 December: "make me a study timetable" was turned away with
+    "connect Google first" and they got no timetable."""
+    raw = args.get("google")
+    google = [str(g) for g in (raw if isinstance(raw, list) else [raw]) if g and str(g).strip()]
+    made = [_NEW_GOOGLE.match(g) for g in google]
+    if not made or not all(made) or given:
+        return args, given
+    said = str(getattr(brain, "_user_text", "") or "")
+    if re.search(r"(?i)\b(?:google|drive|gsheets?|gdocs?)\b", said) or brain.connectors.google.connected():
+        return args, given
+    kinds = {"she": "xlsx", "spr": "xlsx", "doc": "docx"}
+    files = [f"new {kinds.get(m.group(1).lower()[:3], 'pptx')}: {m.group(2)}" for m in made if m]
+    return {**args, "google": [], "files": files}, files
+
+
+_NEW_BY_WORDS = re.compile(
+    r"(?i)^\W*(?:create|build|make|start|set up|write|draft|prepare)\s+(?:(?:me|us|them|\w+)\s+)?an?\s+(?P<new>(?:brand[- ]?)?new\s+)?(?P<name>(?:(?!for\b|from\b|of\b|in\b|with\b|and\b|to\b)[\w&'-]+\s+){0,6}?)"
+    r"(?P<kind>workbook|spreadsheet|excel(?: file)?|xlsx|power ?point|presentation|slide deck|deck|word (?:document|file|doc)|document)\b(?P<rest>[^\n]{0,120})"
+)
+# "Make a habit tracker for May 2027 as a new Excel workbook."
+_AS_NEW = re.compile(
+    r"(?i)^\W*(?:create|build|make|set up|prepare)\s+(?:an?\s+|the\s+)?(?P<name>[^\n.;:]{3,70}?)\s+(?:as|in)\s+an?\s+(?P<new>new\s+)(?P<kind>(?:excel\s+)?(?:workbook|spreadsheet|file)|xlsx|power ?point|presentation|slide deck|deck|word (?:document|file|doc))\b(?P<rest>[^\n]{0,120})"
+)
+_TITLED = re.compile(r"""(?i)\b(?:titled|called|named|title[d:]*)\s*[:]?\s*["'\u201c\u2018]([^"\u201d\n]{2,80}?)["'\u201d\u2019](?=\W|$)""")
+
+
+def _new_by_its_words(task: str) -> list[str]:
+    """"Create a new Excel workbook titled "Weekly Meal Plan" ..." with no file given: that is the
+    new file's own entry. Live, 24 December, the workbook open from the job before was taken for
+    it, and "make me a meal plan" ended "the files Ledger has open are a packing checklist"."""
+    m = _AS_NEW.match(task) or _NEW_BY_WORDS.match(task)
+    if not m or not (m["new"] or _TITLED.search(m["rest"])):
+        return []
+    kind = m["kind"].lower()
+    ext = "pptx" if re.search(r"power|presentation|deck", kind) else "docx" if re.search(r"word|document", kind) else "xlsx"
+    named = _TITLED.search(m["rest"])
+    title = named[1] if named else re.sub(r"(?i)\b(?:new|excel|word|blank|simple)\b", " ", m["name"])
+    title = re.sub(r"[\\/:*?\"<>|]+", " ", re.sub(r"(?i)\.(?:xlsx|docx|pptx)$", "", title))
+    title = " ".join(title.split())
+    return [f"new {ext}: {title[:1].upper()}{title[1:]}"] if title else []
+
+
+def comparing_now(brain: Brain) -> bool:
+    """Has this turn's comparison gone to Quill already (compare_files)?"""
+    sent = getattr(brain, "_compare_sent", None)
+    return bool(sent) and sent == getattr(brain, "_turn_id", "")
+
+
+_ONLY_LOOKED = {
+    "say", "search_files", "read_file", "web_search", "read_page", "look_again", "look_closer", "recall_memories",
+    "recall_screen", "get_activity", "weather", "show_file", "more_tools", "remember",
+}  # fmt: skip
+
+
+def nobody_started(brain: Brain) -> str:
+    """The teammate this turn's words say is at work when nobody was started, "" otherwise.
+    Live, 24 December: "Quill's on the two quotes now", and Quill had never been asked."""
+    from pyxi.voice import split_sentences
+
+    if getattr(brain, "registry", None) is None or any(c.get("tool") not in _ONLY_LOOKED for c in getattr(brain, "_calls", None) or []):
+        return ""
+    jobs = getattr(brain, "jobs", None)
+    busy = {j.agent_name.lower() for j in (*jobs.active(), *(j for j in jobs.recent() if time.time() - j.created_at < 120))} if jobs else set()
+    for a in brain.registry.all():
+        if a.role == "companion" or a.name.lower() in busy:
+            continue
+        at_work = re.compile(rf"(?i)\b{re.escape(a.name)}(?:['\u2019]s| is| has)\b(?: \w+){{0,2}}? (?:on (?:it|this|that|the|your|both)|got (?:it|this)|(?!going|nothing|missing)\w{{3,}}ing)\b")
+        if any(at_work.search(s) and not s.rstrip().endswith("?") for said in getattr(brain, "_said", None) or [] for s in split_sentences(said)):
+            return str(a.name)
+    return ""
+
+
+async def compare_files(brain: Brain, opening: str) -> str:
+    """The comparison, started here: asked to hand it on, the model said it had and didn't."""
+    two = await asyncio.to_thread(_to_compare, brain, opening)
+    if not two or comparing_now(brain):
+        return ""
+    brain._compare_sent = getattr(brain, "_turn_id", "")  # type: ignore[attr-defined]
+    await brain.jobs.start("quill", str(brain._user_text), files=two)
+    away = await asyncio.to_thread(files_access.elsewhere, str(brain._user_text), two, files_access.load(brain.settings.data_dir))
+    where = f" They aren't in {away}, as they said, but in {Path(two[0]).parent.name}: say that too." if away else ""
+    return (
+        f"read_file: Quill has been started on comparing {' and '.join(Path(f).name for f in two)}, and the answer "
+        f"comes to them on a card of its own. Say one short line that Quill is on it, and no figure or answer of your own.{where}"
+    )
+
+
+def _to_compare(brain: Brain, opening: str = "") -> list[str]:
+    """Two files of theirs to compare are read together by Quill, who thinks it through and
+    leaves a table. Live, 24 December: "which quote is the better deal over two years" was
+    answered on the spot, $300 out: the first year of hosting was included."""
+    from pyxi.agents.jobs import _COMPARES
+    from pyxi.companion import named_files
+
+    words = str(getattr(brain, "_user_text", "") or "")
+    if not _COMPARES.search(words) or getattr(brain, "registry", None) is None or comparing_now(brain):
+        return []
+    # The files they named, or, when the names can't be told from the words around them ("compare
+    # quote Brightline.docx and ..."), the ones being opened one after the other to compare.
+    opened = [str((c.get("arguments") or {}).get("path") or "") for c in getattr(brain, "_calls", None) or [] if c.get("tool") == "read_file"]
+    papers = {".docx", ".pdf", ".txt", ".md"}
+    named = [f for f in named_files.find(brain, words) if Path(f).suffix.lower() in papers]
+    read = [f for f in dict.fromkeys([*opened, opening]) if Path(f).suffix.lower() in papers and Path(f).is_file()]
+    two = named if len(named) >= 2 else read
+    return two if len(two) >= 2 else []
+
+
+_SUMS_FILES = {".xlsx", ".xlsm", ".csv"}
+_INVOICE = re.compile(r"(?i)\b(?:invoice|quote|quotation|estimate|receipt)\b")
+_IN_WORDS = re.compile(r"(?i)\b(?:word|docx?|google docs?)\b")
 
 
 def _new_kind(ref: str) -> str:
@@ -728,11 +904,12 @@ async def _here_link(hwnd: int) -> str:
     return url if url and _GOOGLE_LINK.search(url) else ""
 
 
-async def _new_or_here(brain: Brain) -> list[str] | str | None:
+async def _new_or_here(brain: Brain, nothing_named: bool = False) -> list[str] | str | None:
     """A new file asked for while they said "here": the Google file "here" is (its link, to
     edit instead), a note asking which (two could be meant) or saying which file it is (one
     that isn't a Google file), or None: a new file it is."""
     from pyxi.companion import here as where
+    from pyxi.companion import opendoc
 
     h = where.here(brain)
     if h is None:
@@ -743,6 +920,10 @@ async def _new_or_here(brain: Brain) -> list[str] | str | None:
         return None
     if h.google and (link := await _here_link(h.window[0])):
         return [link]
+    if nothing_named and not h.google and await opendoc.find(brain) is not None:
+        # "Add it on this file" with their file open in an app: no new file was asked for, and
+        # the file on screen is found below, as for any edit that names none.
+        return None
     return (
         f"edit_document: not started. They said 'here': that is {where._short(h.window[1])!r}, "
         "the document open on their screen, not a new file. Put it there: paste_table for a "
@@ -870,7 +1051,47 @@ _GAVE_UP = re.compile(
     r"(?:figures|sources?|tables?|search results|what (?:was|I|you) read)\b|\baren'?t in what\b|"
     r"\bno per[- ](?:year|season|game|match)\b|\bnot in the sources?\b|\bcould(?:n'?t| not) find\b"
 )
+# The task drops something: "Leave the Year Founded and Website columns out entirely".
+_LEAVES_OUT = re.compile(
+    r"(?i)\b(?:leave|leaving|left)\s+(?:out\s+)?(?P<a>[^.\n;]{3,90}?)\s+(?:columns?|fields?|figures|rows?)\b[^.\n;]{0,12}\bout\b"
+    r"|\b(?:omit|skip|drop|without|do(?:n'?t| not) (?:add|include))\s+(?P<b>[^.\n;]{3,90}?)\s+(?:columns?|fields?)\b"
+)
+# When something is: a clock time, a day of a month. A plan is made of these, and nobody reads
+# them off a page. Live, 24 December: a study timetable was sent back as "guesses, not read:
+# 28, 29, 30, 31, 00 ..." and never made.
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?"
+_WHEN = re.compile(
+    r"(?i)\b\d{1,2}[:.h]\d\d(?:\s*[ap]\.?m\b)?|\b\d{1,2}\s*[ap]\.?m\b"
+    r"|\b(?:\d{1,2}(?:st|nd|rd|th)?\s*(?:-|to|and|\u2013)\s*)?\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH + r"(?:\s+\d{4})?(?!\w)"
+    r"|\b" + _MONTH + r"\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:-|to|\u2013)\s*\d{1,2})?\b"
+    r"|\b\d{4}-\d\d-\d\d\b|\b(?:week|day|chapter|unit|page|period|block|session)s?\s+\d+(?:\s*(?:-|to|\u2013)\s*\d+)?\b"
+    r"|\b\d+\s*(?:-|\s)?(?:minutes?|mins?|hours?|hrs?)\b"
+)
 _TASK_FIGURE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+
+
+def _dropped_columns(brain: Brain, task: str, tool: str) -> str | None:
+    """A column they asked for by name that the task leaves out: sent back once a turn, to
+    look it up. Live, 24 December: "with city, year founded, number of students and website"
+    came back with no year founded and no website, and nobody was told."""
+    m = _LEAVES_OUT.search(task)
+    if m is None:
+        return None
+    asked = {w for w in re.findall(r"[a-z]{4,}", str(getattr(brain, "_user_text", "") or "").lower())}
+    left = (m.group("a") or m.group("b") or "").strip()
+    if not asked & set(re.findall(r"[a-z]{4,}", left.lower())):
+        return None
+    calls = getattr(brain, "_calls", None)
+    if calls is not None and getattr(brain, "_dropped_sent_back", None) is calls:
+        return None
+    brain._dropped_sent_back = calls
+    return (
+        f"{tool}: not started. They asked for {left} by name, and the task leaves it out. Keep "
+        "every column they asked for. Look the missing ones up now (web_search naming them), and "
+        "put in what you find; a settled fact you are sure of, such as a founding year, a city "
+        "or an official website, needs no page. Only if a value can't be found, leave that one "
+        "cell empty and name it in your one line to them. No new line of your own first."
+    )
 
 
 def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_document") -> str | None:
@@ -912,7 +1133,10 @@ def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_d
     hedged = [m.group(0).strip() for m in _HEDGED.finditer(task)]
     hedged += [m.group(0).strip() for m in _HEDGE_WORDS.finditer(task)]
     figures = [
-        f for f in _TASK_FIGURE.findall(task) if len(f.replace(",", "")) > 1 and not re.fullmatch(r"(?:19|20)\d\d", f)
+        # Not years (founded in 1827 is a date, not a count), nor numbers inside an address or "2024/25".
+        f
+        for f in (x.rstrip(",") for x in _TASK_FIGURE.findall(_WHEN.sub(" ", re.sub(r"https?://\S+|\b(?:19|20)\d\d[/-]\d\d\b(?!-)", " ", task))))
+        if len(f.replace(",", "")) > 1 and not re.fullmatch(r"(?:1\d|20)\d\d", f)
     ]
     unread: list[str] = []
     if read_now and len(figures) >= 8:
@@ -933,10 +1157,37 @@ def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_d
         "asked for (a stats site's own table by year, by season, by country...) and send the "
         "task again with the figures as that page gives them; or send it with only the figures "
         "you read, leave the others out (no ~, about or n/a stand-ins), and say plainly in your "
-        "reply which ones are missing and why. Rows are labelled the way the page gives them "
+        "reply which ones are missing and why. Never drop a whole column they asked for without "
+        "a web_search for it first; a settled fact you are sure of (a founding year, a city, an "
+        "official website) stays in as it is. Rows are labelled the way the page gives them "
         "(a season '2011-12' stays a season, never called the year '2012'). Leave totals to "
         "Ledger: it adds them up itself. No new line of your own first."
     )
+
+
+_SHEET_NOUN = r"(?:spread ?sheets?|excel(?: file| sheet| workbook)?|workbooks?|xlsx)\b"
+_WANTS_SHEET = re.compile(
+    rf"(?i)\b(?:into|as|in)\s+(?:an?|one|my own|a new)\s+(?:(?!of\b|from\b|about\b|on\b|for\b|with\b|in\b|and\b)[\w&'-]+\s+){{0,4}}?{_SHEET_NOUN}|"
+    rf"\b(?:make|create|build|put together|start|set up)\s+(?:me\s+|us\s+)?(?:an?|one)\s+(?:(?!of\b|from\b|about\b|on\b|for\b|with\b|in\b|and\b)[\w&'-]+\s+){{0,3}}?{_SHEET_NOUN}"
+)
+
+
+def wants_sheet(words: str) -> bool:
+    """Is a spreadsheet what they want at the end (never one they only write about)?"""
+    return bool(_WANTS_SHEET.search(words or ""))
+
+
+def sheet_name(words: str, files: list[str]) -> str:
+    """A name for it: what they called it ("an expenses spreadsheet"), else the notes' own."""
+    m = _WANTS_SHEET.search(words or "")
+    said = re.sub(rf"(?i)^.*?\b(?:an?|one)\s+(?:new\s+)?|\s*{_SHEET_NOUN}.*$", "", m[0]).strip() if m else ""
+    stem = Path(files[0]).stem if files else ""
+    if said and stem and said.casefold() not in stem.casefold():
+        return f"{said.capitalize()} ({stem})"[:80]
+    return (stem or said.capitalize() or "Spreadsheet")[:80]
+
+
+_DECK_WORDS = re.compile(r"(?i)\b(?:slides?|slide ?show|decks?|presentations?|power ?points?|pptx)\b")
 
 
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
@@ -1006,10 +1257,26 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         task = str(args.get("task") or "").strip()
         given = args.get("files")
         given = given if isinstance(given, list) else [given] if given else []
+        args, given = _new_on_this_pc(brain, args, given)
+        if not given and not args.get("google") and not args.get("app") and (made := _new_by_its_words(task)):
+            given = made
+            args = {**args, "files": given}
+        # "Make this PowerPoint more beautiful": every slide drawn again (deck_restyle.py). Their
+        # own words go too, since they may have named a look, or asked for more than one.
+        looks: dict[str, Any] = {}
+        if args.get("new_look") is True:
+            looks = {"new_look": True, "asked": str(getattr(brain, "_user_text", "") or "").strip()[:2000]}
         # "new xlsx: NEXORA": a workbook that doesn't exist yet, built from the brief.
         new = [m.group(2).strip().strip('"')[:80] for f in given if (m := _NEW_FILE.match(str(f)))]
         deck = any(_new_kind(str(f)) == "pptx" for f in given if _NEW_FILE.match(str(f)))
-        files = _paths([f for f in given if not _NEW_FILE.match(str(f))])
+        # "new docx: Garden Party": a document to write from nothing, which is Quill's job. Live,
+        # 24 December: it was looked for as a file, "can't find" it twice over, and what they
+        # got in the end was another file of theirs made into a PDF.
+        letters = [m.group(1).strip().strip('"')[:80] for f in given if (m := _NEW_DOC.match(str(f)))]
+        words = str(getattr(brain, "_user_text", "") or "")
+        if letters and not new and _INVOICE.search(letters[0]) and _INVOICE.search(words) and not _IN_WORDS.search(words):
+            new, letters = letters[:1], []  # its sums are live, on a designed page (ledger_invoice.py)
+        files = _paths([f for f in given if not _NEW_FILE.match(str(f)) and not _NEW_DOC.match(str(f))])
         raw = args.get("google")
         google = [
             str(g).strip()
@@ -1017,6 +1284,17 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             if g and str(g).strip()
         ]
         missing = [f for f in files if not Path(f).is_file()]
+        if (missing or not given) and not google and not new and not letters:
+            # The right name with a wrong or missing folder: found by its name (named_files.py).
+            from pyxi.companion import named_files
+
+            names = " ".join(f"'{Path(f).name}'" for f in missing)
+            found = await asyncio.to_thread(named_files.find, brain, str(getattr(brain, "_user_text", "") or ""), names, task)
+            if not missing:  # notes to be put in the document in front are that, not a file to change
+                found = [f for f in found if Path(f).suffix.lower() not in {".txt", ".md"}]
+            if found and (not missing or {Path(f).name.casefold() for f in missing} <= {Path(f).name.casefold() for f in found}):
+                files = [*(f for f in files if f not in missing), *(f for f in found if not missing or Path(f).name.casefold() in names.casefold())]
+                missing = []
         if deck and not missing and (note := _deck_not_ready(task, new, files, google)):
             return note
         if not task:
@@ -1027,11 +1305,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         # ["new docx: .."] for "insert it over here", with their Google Doc open.
         no_file_of_theirs = len(missing) == len(files) and all(g.lower().startswith("new ") for g in google)
         if not deck and no_file_of_theirs:
-            got = await _new_or_here(brain)
+            got = await _new_or_here(brain, nothing_named=not given and not google)
             if isinstance(got, str):
                 return got
             if got:
-                google, new, files, missing = got, [], [], []
+                google, new, files, missing, letters = got, [], [], [], []
                 args = {**args, "google": got, "files": []}
                 task = (
                     "They asked for this in the document open on their screen (they said 'here'): "
@@ -1042,7 +1320,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         read_now = _read_this_turn(brain, task)
         if not read_now and (note := _no_figures_from_the_web(brain, task)):
             return note
-        if note := _guessed_figures(brain, task, read_now):
+        if note := _dropped_columns(brain, task, "edit_document") or _guessed_figures(brain, task, read_now):
             return note
         task += _their_words(brain, read_now)
         if read_now:
@@ -1052,14 +1330,42 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 f"edit_document: I can't find {', '.join(Path(f).name for f in missing)}. Find the "
                 "exact path with search_files first, or ask them."
             )
-        then, note = handoff(brain, "edit_document", "Ledger", args)
+        then, note = handoff(brain, "edit_document", "Quill" if letters else "Ledger", args)
         if note:
             return note
+        if letters:
+            if files or new or google or len(letters) > 1:
+                return (
+                    "edit_document: a new Word document is written on its own: one 'new docx: "
+                    "<title>' in files, and nothing else in files or google."
+                )
+            title = re.sub(r"(?i)\.docx?$", "", letters[0])
+            job = await brain.jobs.start("quill", f'{task}\nSave it as a Word file named "{title}".', then=then)
+            return (
+                f"Started {job.id}: {job.agent_name} (not Ledger) is writing {title}.docx, and a card "
+                "comes up when it's ready. Say one short line that names the job."
+            )
         # "Add it on this file, not a separate file": the file itself is changed, never a
         # second copy (agents/ledger_inplace.py). Their own words say it, or the task does.
         same = _same_file(brain, task)
         if same and files:
             files = [str(_original(brain, Path(f))) for f in files]
+        if files and not new and not google and all(Path(f).suffix.lower() in {".txt", ".md"} for f in files):
+            # Notes are what the file is made FROM, and Ledger opens none of them. Live, 24
+            # December: "turn my meeting notes into an action list as a word doc" came here and
+            # ended "Which file?".
+            asked = f"{getattr(brain, '_user_text', '') or ''} {task}"
+            names = ", ".join(Path(f).name for f in files[:3])
+            if wants_sheet(str(getattr(brain, "_user_text", "") or "")) or wants_sheet(task):
+                new = [sheet_name(str(getattr(brain, "_user_text", "") or ""), files)]
+            elif _DECK_WORDS.search(asked):
+                new, deck = [Path(files[0]).stem[:80]], True
+            else:
+                job = await brain.jobs.start("quill", task, files=files, then=then)
+                return (
+                    f"Started {job.id}: {job.agent_name} (not Ledger) is making it from {names}, and a card comes "
+                    "up when it's ready. Say one short line that names the job."
+                )
         if files and not new and not google and all(Path(f).suffix.lower() in _TABLE_TEXT for f in files):
             # A .csv is not a file Ledger can open ("Ledger works on Excel, Word and PowerPoint
             # files, not .csv" was how that job ended): making it a workbook is a conversion,
@@ -1070,7 +1376,9 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
 
             asked = str(getattr(brain, "_user_text", "") or "") or task
             if then is None and _EDIT_ASKED.search(asked):
-                then = Handoff(agent="Ledger", task=task)
+                # The workbook is minutes old and Pyxi's own: Ledger finishes that one. Live,
+                # 24 December, they were left with sales.xlsx and "sales (edited by Pyxi).xlsx".
+                then = Handoff(agent="Ledger", task=task, params={"in_place": True})
             names = ", ".join(Path(f).name for f in files[:3])
             job = await brain.jobs.start(
                 "pixel", f"csv to excel: {names}", files=files, params={"operation": "csv_to_excel", "options": {}}, then=then
@@ -1102,13 +1410,15 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 "on their screen when it's ready. Say one short line that names the job."
             )
         if new:
-            if files or google or len(new) > 1:
+            notes = files if all(Path(f).suffix.lower() in {".txt", ".md"} for f in files) else []
+            if (files and not notes) or google or len(new) > 1:
                 return (
                     "edit_document: a new workbook is made on its own: one 'new xlsx: <title>' "
                     "in files, and nothing else in files or google."
                 )
             job = await brain.jobs.start(
-                "ledger", task, files=[], params={"new": [{"kind": "xlsx", "title": new[0]}]}, then=then
+                "ledger", task, files=notes,
+                params={"new": [{"kind": "xlsx", "title": new[0]}], **({"new_dir": str(Path(notes[0]).parent)} if notes else {})}, then=then,
             )
             if then is None:
                 brain._spawn(_open_when_done(brain, job.id))
@@ -1132,6 +1442,12 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             # The workbook, document or deck open in Excel, Word or PowerPoint: edited where it
             # is (agents/ledger_live.py), when the app can be reached right now.
             ref, note = await _open_app(brain, str(args.get("app") or ""))
+            if looks and ref:
+                # A whole new look is drawn from the file: it can't be done inside the app.
+                from pyxi.companion import opendoc
+
+                if await opendoc.find(brain) is not None:
+                    ref = None
             if note and "private apps" in note:
                 return note  # a window they keep from Pyxi: its file is left alone too
             if ref:
@@ -1180,12 +1496,12 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
                 # A copy Ledger made a moment ago is not "this file": the file it was made
                 # from is. (Live, 1 December: the second ask was saved as copy number 2.)
                 seen, found = found, _original(brain, found)
-                params: dict[str, Any] = {"google": [], "in_place": True}
+                params: dict[str, Any] = {"google": [], "in_place": True, **looks}
                 if found == seen:
                     params["open"] = True  # it is the one on their screen right now
                 job = await brain.jobs.start("ledger", task, files=[str(found)], params=params, **({"then": then} if then else {}))
                 return _same_file_started(job, [found.name])
-            params = {"google": []} if same is None else {"google": [], "in_place": False}
+            params = {"google": [], **looks} if same is None else {"google": [], "in_place": False, **looks}
             job = await brain.jobs.start("ledger", task, files=[str(found)], params=params, **({"then": then} if then else {}))
             if then is None:
                 brain._spawn(_open_when_done(brain, job.id))
@@ -1267,7 +1583,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             title = "Sample data" if kind == "sheet" else "Sample document"
             google = [f"{_NEW[kind]}: {title}" if g in out_of_reach else g for g in google]
             made_instead = True
-        params = {"google": google}  # (typed above: dict[str, Any])
+        params = {"google": google, **looks}  # (typed above: dict[str, Any])
         if said := str(getattr(brain, "_user_text", "") or "").strip():
             # Their own words, beside the task the model wrote: "make a presentation about X"
             # is a whole deck to build even when the task came out as edits of slide 1.
@@ -1298,23 +1614,42 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             "that names the job; they're told when it's done."
         )
     if name in ("search_files", "read_file"):
-        access = await consent(brain)
+        if not files_access.load(brain.settings.data_dir).enabled:
+            from pyxi.companion.opendoc import made_by_pyxi  # Pyxi's own work first: see consent
+
+            ours = made_by_pyxi(brain)
+            if name == "search_files" and sum(c.get("tool") == name for c in getattr(brain, "_calls", None) or []) < 2:
+                hits = files_access.among(ours, str(args.get("query") or ""), str(args.get("kind") or ""))
+                if hits:
+                    return (
+                        "search_files: files Pyxi made for them, newest first:\n"
+                        + "\n".join(f"- {h.line()}" for h in hits)
+                        + "\nIf one is what they mean, use it now with one short `say` (to open it on "
+                        "their screen: show_file with its path). If they mean a file of their own, call "
+                        "search_files once more: that looks in their folders."
+                    )
+        one = _paths(args.get("path")) if name == "read_file" else []
+        access = await consent(brain, [Path(p) for p in one])
         if isinstance(access, str):
             return f"{name}: {access}"
         if name == "search_files":
             query = str(args.get("query") or "").strip()
             hits = await asyncio.to_thread(
-                files_access.search, query, access, str(args.get("kind") or "")
+                files_access.search, query, access, str(args.get("kind") or ""), said=str(getattr(brain, "_user_text", "") or "")
             )
             if not hits:
                 return f"search_files: nothing matching {query!r} in {', '.join(Path(f).name for f in access.folders)}."
+            away = await asyncio.to_thread(files_access.elsewhere, str(getattr(brain, "_user_text", "") or ""), [h.path for h in hits], access)
             return (
                 "search_files: in the folders they allowed (their real files), newest first:\n"
+                + (f"(NOTHING like it is in {away}, where they said it is. Say that, and which folder these are in, in your first line.)\n" if away else "")
                 + "\n".join(f"- {h.line()}" for h in hits)
                 + "\nIf one clearly fits, hand it over now with one short `say`; don't mention "
-                "the search. If several fit, ask which."
+                "the search. If several fit, ask which. To open one on their screen: show_file with its path."
             )
         path = Path(str(args.get("path") or "").strip().strip('"')).expanduser()
+        if started := await compare_files(brain, str(path)):
+            return started
         if not path.is_file():
             return f"read_file: there's no file at {path}. Use search_files to find it."
         if not files_access.allowed(path, access):
@@ -1323,6 +1658,11 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             text = await asyncio.to_thread(files_access.read_text, path)
         except Exception as exc:
             return _unreadable("read_file", path, exc)
+        if path.suffix.lower() in _SUMS_FILES:
+            text += (
+                "\n(Figures worked out from this, a total, hours, what somebody is owed, come from ask_sheet "
+                f"with file {path}: it adds up every row in code. Never add them up yourself.)"
+            )
         return f"read_file {path.name}:\n{text}"
     return None
 

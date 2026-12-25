@@ -413,13 +413,14 @@ def test_only_the_simplest_formulas_are_worked_out_without_libreoffice():
 
     assert comes_to("=Data!B2*Data!C2") == 3.0 and comes_to("=Data!$B$3-1.5") == 1.5
     assert comes_to("= 'Data'!B2 + 'Data'!C4") == 2  # an empty cell is 0
+    assert comes_to("=Data!B2/Data!C2") == pytest.approx(4 / 3)  # but nothing is divided by one
     assert comes_to("=SUM(Data!B2:B6)") == 14  # the text is passed over, as Excel does
     assert comes_to("=SUM(Data!B2:B3,Data!C2:C3,Data!B6)") == 13.5
     assert comes_to("=SUMIFS(Data!$C$2:$C$6,Data!$A$2:$A$6,A1)") == 4  # South and south
     assert comes_to("=SUMIFS('Data'!B2:B6,'Data'!A2:A6,A2)") == 5  # a number for a label
     assert comes_to('=SUMIFS(Data!B2:B6,Data!A2:A6,"north")') == 6
     for past_it in (
-        "=Data!B2*Data!C2*2", "=Data!B2/Data!C2", "=-Data!B2", "=Data!A2*2", "=SUM(Data!B:B)",
+        "=Data!B2*Data!C2*2", "=Data!B2/Data!C4", "=-Data!B2", "=Data!A2*2", "=SUM(Data!B:B)",
         "=AVERAGE(Data!B2:B6)", '=SUMIFS(Data!B2:B6,Data!A2:A6,"N*")', '=SUMIFS(Data!B2:B6,Data!B2:B6,">2")',
         "=SUMIFS(Data!B2:B6,Data!A2:A5,A1)", "=SUMIFS(Data!B2:B6,Data!A2:A6,A1,Data!C2:C6,2)",
         "=Nowhere!A1+1", "=B1+1", "=SUM(A1:B1)",

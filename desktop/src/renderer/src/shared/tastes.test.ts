@@ -25,7 +25,7 @@ const FRESH: Features = {
   integrations: { access: "taste", left: 48, of: 48, unit: "hours", bound: false, ends_at: null },
 };
 const gone = (message: string) => ({ access: "no" as const, why: "taste_used" as const, message });
-const MODEL_GONE = gone("You've built your free 3D model. More come with Pro and Max.");
+const MODEL_GONE = gone("You've built your two free 3D models. More come with Pro and Max.");
 // What a server and a brain from before said once 15 lines in Google's voices were heard.
 const OLD_VOICE_GONE = gone("You've heard your 15 lines in Google's voices. They come with Pro and Max. Pyxi is using the voice on this PC for now.");
 const DAY = 86_400_000;

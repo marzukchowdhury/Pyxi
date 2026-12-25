@@ -104,6 +104,8 @@ let muted = process.env.PYXI_MUTE === "1";
 // Screen sharing (Discord, OBS, Meet): visible by default so people watching see Pyxi.
 // Turn it off for privacy and the overlay is hidden from every capture, Pyxi's own included.
 const UI_PREFS = join(HOME, ".pyxi", "ui.json");
+// Where the brain keeps its lists: the same place it uses, wherever that was set to be.
+const BRAIN_DATA = resolve(HOME, process.env.PYXI_DATA_DIR || ".pyxi");
 function loadShareVisible(): boolean {
   if (process.env.PYXI_SHOW_OVERLAY_IN_CAPTURE === "1") return true;
   if (process.env.PYXI_SHOW_OVERLAY_IN_CAPTURE === "0") return false;
@@ -927,7 +929,7 @@ ipcMain.on("action", async (_e, kind: string, value: string) => {
 // on the Desktop or in Downloads). A page can't name any other file on the PC.
 function madeByPyxi(full: string): boolean {
   try {
-    const list = JSON.parse(readFileSync(join(HOME, ".pyxi", "made.json"), "utf-8"));
+    const list = JSON.parse(readFileSync(join(BRAIN_DATA, "made.json"), "utf-8"));
     return Array.isArray(list) && list.some((p) => typeof p === "string" && resolve(HOME, p).toLowerCase() === full.toLowerCase());
   } catch {
     return false;
@@ -939,7 +941,7 @@ function pyxiFile(path: unknown): string | null {
   // this process's own folder instead, Open file, Open file location, the card's size and the
   // drag all found nothing and did nothing (live, 18 December).
   const full = resolve(HOME, path);
-  const allowed = [join(app.getPath("documents"), "Pyxi"), join(HOME, ".pyxi", "outputs")].map((d) => resolve(d).toLowerCase());
+  const allowed = [join(app.getPath("documents"), "Pyxi"), join(BRAIN_DATA, "outputs")].map((d) => resolve(d).toLowerCase());
   const inside = allowed.some((d) => full.toLowerCase().startsWith(d + "\\") || full.toLowerCase().startsWith(d + "/"));
   return (inside || madeByPyxi(full)) && existsSync(full) ? full : null;
 }
@@ -1002,15 +1004,26 @@ function openSafe(file: string): void {
     } else shell.showItemInFolder(file);
   });
 }
-ipcMain.on("open-file", (_e, path: unknown) => {
+// Never a button that does nothing: a file that isn't there any more is said so (founder,
+// 24 December: "I'm clicking open file, it's not working").
+function gone(): false {
+  if (Notification.isSupported())
+    new Notification({ title: "I can't find that file", body: "It may have been moved, renamed or deleted.", silent: true }).show();
+  return false;
+}
+ipcMain.handle("open-file", (_e, path: unknown): boolean => {
   const file = pyxiFile(path);
-  if (file) openSafe(file);
+  if (!file) return gone();
+  openSafe(file);
+  return true;
 });
 // The panel's Files tab: every document Pyxi made that is still on the PC, newest first.
-ipcMain.handle("made-files", () => madeFiles(HOME, app.getPath("documents")));
-ipcMain.on("show-in-folder", (_e, path: unknown) => {
+ipcMain.handle("made-files", () => madeFiles(HOME, app.getPath("documents"), BRAIN_DATA));
+ipcMain.handle("show-in-folder", (_e, path: unknown): boolean => {
   const file = pyxiFile(path);
-  if (file) shell.showItemInFolder(file);
+  if (!file) return gone();
+  shell.showItemInFolder(file);
+  return true;
 });
 ipcMain.on("notify", (_e, title: string, body: string, path?: string) => {
   if (!Notification.isSupported()) return;

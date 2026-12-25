@@ -65,19 +65,40 @@ GROUPS: dict[str, Group] = {
         ),
         "code: run a command, fix code",
     ),
+    # check_pc looks and is always there; these words bring what mends the PC along with it, and so
+    # does a trouble that is still open (pc_case.open_now), whatever words or language it goes on in.
+    "support": Group(
+        frozenset({"fix_pc", "undo_pc_fix", "it_ticket"}),
+        re.compile(
+            r"\b(slow\w*|lag\w*|laptop|computer|my pc|this pc|frozen|freez\w*|not responding|hang(s|ing)|stuck|crash\w*|blue ?screens?|restart\w*|"
+            r"reboot\w*|disk|storage|(no|out of|low on|more|free( up)?) space|no sound|sound|audio|speakers?|headset|microphone|mic|camera|webcam|"
+            r"wi-?fi|internet|network|router|vpn|bluetooth|print(er|ers|ing)|driver\w*|windows updates?|virus\w*|malware|scam\w*|hacked|recycle bin|deleted|undelete|"
+            r"battery|startup|start up|troubleshoot\w*|not working|isn'?t working|won'?t (open|start|connect|turn on|print|work|respond)|force (close|quit)|task ?bar|start (menu|button)|mute\w*|outlook|teams|onedrive|websites?|it (help ?desk|support|department)|help ?desk|tickets?|0x[0-9a-f]+|cholche na|hocche na|kaj korche na|ashche na|khulche na)\b|ল্যাপটপ|কম্পিউটার|পিসি|স্লো|ধীর|হ্যাং|ওয়াইফাই|ওয়াই-ফাই|ইন্টারনেট|নেট|প্রিন্টার|প্রিন্ট|সাউন্ড|শব্দ|মাইক|ক্যামেরা|ব্লুটুথ|কিবোর্ড|মাউস|আপডেট|ভাইরাস|চলছে না|খুলছে না|কাজ করছে না|বন্ধ হয়ে",
+            _W,
+        ),
+        "support: mend the PC itself (close a stuck app, printing, sound, finding websites) and write a trouble up for IT",
+    ),
     "study": Group(
-        frozenset({"quiz", "make_flashcards"}),
-        re.compile(r"\b(quiz\w*|flash ?cards?|study\w*|revis\w*|exams?|test me|memori[sz]e)\b", _W),
-        "study: quizzes and flashcards",
+        frozenset({"quiz", "make_flashcards", "format_assignment"}),
+        re.compile(r"\b(quiz\w*|flash ?cards?|study\w*|revis\w*|exams?|midterms?|finals|test me|memori[sz]e|"
+                   r"assignments?|essays?|homework|coursework|thesis|dissertation|(lab|term|research) (report|paper)s?|"
+                   r"papers?|reports?|format(ting|ted)?|apa|mla|chicago style|turabian|organi[sz]e)\b", _W),
+        "study: quizzes, flashcards, laying out an essay or assignment (APA, MLA, tidy)",
+    ),
+    "books": Group(
+        frozenset({"find_book"}),
+        re.compile(r"\b(books?|textbooks?|novels?|paperback|hardcover|isbn|edition)\b", _W),
+        "books: the cheapest copy of a certain book, in the right edition",
     ),
     "routines": Group(
         frozenset({"schedule_routine", "cancel_routine", "list_routines"}),
         re.compile(
             r"\b(routines?|every (day|morning|evening|night|week|weekday|monday|tuesday|wednesday|"
-            r"thursday|friday|saturday|sunday)|each (day|morning|week)|daily|weekly|schedul\w*|recurring)\b",
+            r"thursday|friday|saturday|sunday)|each (day|morning|week)|daily|weekly|schedul\w*|recurring|"
+            r"remind\w*|alarms?|deadlines?|due|wake me)\b",
             _W,
         ),
-        "routines: something done on a schedule (every morning, each week)",
+        "routines: reminders and alarms, and anything done on a schedule (every morning, each week)",
     ),
     "teach": Group(
         frozenset({"watch_me", "causal_replay", "time_travel", "create_agent", "start_walkthrough"}),
@@ -108,6 +129,7 @@ _WINDOW_GROUPS: dict[str, re.Pattern[str]] = {
         _W,
     ),
     "money": re.compile(r"(bank|paypal|statement|invoice|receipt|budget|expenses?)", _W),
+    "study": re.compile(r"(assignment|essay|homework|coursework|thesis|term paper|lab report)", _W),
     "travel": re.compile(r"(flight|airline|airways|expedia|booking\.com|kayak|skyscanner|hotel)", _W),
     "listening": re.compile(r"(zoom|teams|meet|webex|lecture)", _W),
 }
@@ -143,3 +165,18 @@ def keep(tools: list, groups: set[str]) -> list:
     kept = [t for t in tools if t.name not in GATED or t.name in allowed]
     left_out = any(t.name in GATED and t.name not in allowed for t in tools)
     return [*kept, MORE_TOOLS] if left_out else kept
+
+
+def on_a_guess(name: str, args: dict, tools: list, offered: set[str] | frozenset[str]) -> str:
+    """The group of a tool the model called without having been sent it, when its arguments don't
+    fit ("" otherwise). It guesses the names: "cancel my reminder" came as {"label": ...}, and a
+    reminder's day as {"when": ...}, which nothing read. Better one more round than a guess."""
+    if name not in GATED or name in offered:
+        return ""
+    spec = next((t for t in tools if t.name == name), None)
+    if spec is None:
+        return ""
+    known = set(spec.parameters.get("properties") or {})
+    if set(args) <= known and set(spec.parameters.get("required") or []) <= set(args):
+        return ""
+    return next(g for g, group in GROUPS.items() if name in group.tools)

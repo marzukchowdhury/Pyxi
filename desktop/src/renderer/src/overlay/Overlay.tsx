@@ -20,6 +20,7 @@ import { SketchBoard } from "./SketchBoard";
 import { Presence } from "./Presence";
 import { PriceTag } from "./PriceTag";
 import { Requests } from "./Requests";
+import { Safe } from "./Safe";
 import { ScenePanel } from "./ScenePanel";
 import { isPrimary, useOverlay, voice } from "./store";
 import { Team } from "./Team";
@@ -27,6 +28,10 @@ import { Walkthrough } from "./Walkthrough";
 import { ClearChip } from "./ClearChip";
 import { PairCodeCard } from "./PairCodeCard";
 import { PlacesCard } from "./PlacesCard";
+import { BookingCard } from "./BookingCard";
+import { DiningCard } from "./DiningCard";
+import { ProductsCard } from "./ProductsCard";
+import { QuizCard } from "./QuizCard";
 import { ResultSheet } from "./ResultSheet";
 import { useMood } from "../shared/mood";
 // Last, so the cards' own look wins over the older rules it replaces (overlay.css, notesCard.css).
@@ -356,28 +361,38 @@ export function Overlay() {
     bridge.releaseFocus(); // the click took the keyboard: back to the app they were in
   }, []);
 
+  // What a failed surface waits for before it tries again (Safe.tsx).
+  const line = useOverlay((s) => s.chat.at(-1)?.id);
+  const scene = useOverlay((s) => s.scene?.spec);
+  const object = useOverlay((s) => s.object?.spec);
+  const sketch = useOverlay((s) => s.sketch);
+
   return (
     <div className={`overlay ${backdrop ? "with-backdrop" : ""}`} data-cards={mood}>
       {backdrop && <FakeDesktop />}
-      <Annotations />
-      <NotesCard />
-      <AnswerCard />
-      <PlacesCard />
-      <ResultSheet />
-      <OfferCard />
-      <ClearChip />
-      <PairCodeCard />
-      <ScenePanel />
-      <ObjectPanel />
-      <SketchBoard />
-      <Walkthrough />
-      <PriceTag />
-      <Team />
-      <Requests />
-      <Hearing />
+      <Safe name="Annotations" again={line}><Annotations /></Safe>
+      <Safe name="NotesCard" again={line}><NotesCard /></Safe>
+      <Safe name="AnswerCard" again={line}><AnswerCard /></Safe>
+      <Safe name="PlacesCard" again={line}><PlacesCard /></Safe>
+      <Safe name="ProductsCard" again={line}><ProductsCard /></Safe>
+      <Safe name="QuizCard" again={line}><QuizCard /></Safe>
+      <Safe name="DiningCard" again={line}><DiningCard /></Safe>
+      <Safe name="BookingCard" again={line}><BookingCard /></Safe>
+      <Safe name="ResultSheet" again={line}><ResultSheet /></Safe>
+      <Safe name="OfferCard" again={line}><OfferCard /></Safe>
+      <Safe name="ClearChip" again={line}><ClearChip /></Safe>
+      <Safe name="PairCodeCard" again={line}><PairCodeCard /></Safe>
+      <Safe name="ScenePanel" again={scene} onError={() => useOverlay.setState({ scene: null })}><ScenePanel /></Safe>
+      <Safe name="ObjectPanel" again={object} onError={() => useOverlay.setState({ object: null })}><ObjectPanel /></Safe>
+      <Safe name="SketchBoard" again={sketch} onError={() => useOverlay.setState({ sketch: null })}><SketchBoard /></Safe>
+      <Safe name="Walkthrough" again={line}><Walkthrough /></Safe>
+      <Safe name="PriceTag" again={line}><PriceTag /></Safe>
+      <Safe name="Team" again={line}><Team /></Safe>
+      <Safe name="Requests" again={line}><Requests /></Safe>
+      <Safe name="Hearing" again={line}><Hearing /></Safe>
       <Onboarding />
-      <Presence micLevel={micLevel} />
-      {isPrimary && <Notch micLevel={micLevel} />}
+      <Safe name="Presence" again={line}><Presence micLevel={micLevel} /></Safe>
+      {isPrimary && <Safe name="Notch" again={line}><Notch micLevel={micLevel} /></Safe>}
       {isPrimary && <DictationSign level={dictationLevel} onCancel={stopDictation} />}
       {/* The main screen shows connection and privacy state in the notch. */}
       {!isPrimary && !connected && <div className="notice">{import.meta.env.DEV ? <>Waiting for Pyxi's brain <code>pyxi serve</code></> : "Pyxi is waking up"}</div>}

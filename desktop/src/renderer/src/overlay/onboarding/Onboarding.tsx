@@ -22,6 +22,7 @@ import { Component, type FormEvent, type ReactNode, useEffect, useLayoutEffect, 
 import { bridge, cursorToLocal, keysOf, onThisDisplay, toLocal } from "../../shared/bridge";
 import type { ConnectorStatus, OnboardingEnding } from "../../shared/protocol";
 import { useAccount } from "../../shared/account";
+import { trusted } from "../../shared/trusted";
 import { STUCK_MS, STUCK_WORDS } from "../../shared/connectWait";
 import { brain } from "../../shared/socket";
 import { Interactive } from "../Interactive";
@@ -50,6 +51,9 @@ const AUTO = bridge.electron || query.get("tour") === "1";
 type Have = Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>>;
 /** What the step before the tour offers (the server's /api/config, through the brain). */
 type Way = { signIn: boolean; inviteCodes: boolean; offline: boolean; only: boolean };
+/** What is left of their day, and the browsers Pyxi can be added to (null: not heard yet). */
+type Today = { title: string; time: string }[] | null;
+type Browsers = { key: string; name: string }[] | null;
 
 /**
  * Things the tour can use when the app gives them, and does without when it does not (the
@@ -116,7 +120,7 @@ function useReducedMotion(): boolean {
 }
 
 export function Onboarding() {
-  const [run, setRun] = useState<{ id: number; have: Have; code: boolean; way: Way; front: string } | null>(null);
+  const [run, setRun] = useState<{ id: number; have: Have; look: boolean; code: boolean; way: Way; front: string } | null>(null);
   const runs = useRef(0);
   const asked = useRef(false);
   const askedSignIn = useRef(false);
@@ -148,7 +152,7 @@ export function Onboarding() {
         const mine = pointer.heard ? pointer.at !== null : isPrimary;
         if (!mine) return;
         const way: Way = { signIn: !!e.sign_in, inviteCodes: e.invite_codes ?? true, offline: !!e.offline, only: !!e.only };
-        const start = { have: e.have ?? {}, code: !!e.code && !e.replay, way };
+        const start = { have: e.have ?? {}, look: !!e.look, code: !!e.code && !e.replay, way };
         // What is in front, for its first line (asked on this PC; a moment at most).
         void frontApp().then((front) => setRun((now) => now ?? { id: ++runs.current, ...start, front }));
       }),
@@ -167,7 +171,7 @@ export function Onboarding() {
   };
   return (
     <Guard key={run.id} onError={() => over("failed", true)}>
-      <Play have={run.have} code={run.code} way={run.way} front={run.front} onOver={over} />
+      <Play have={run.have} look={run.look} code={run.code} way={run.way} front={run.front} onOver={over} />
     </Guard>
   );
 }
@@ -275,10 +279,16 @@ function usePlain(): boolean {
 const NO_SEEN: Seen = { view: { w: innerWidth, h: innerHeight }, fly: null, cursor: null, lamps: {}, jar: null, jarLights: 0, name: null, card: null, notch: [innerWidth / 2, 16] };
 const sameRect = (a: Rect | null, b: Rect | null) => a === b || (!!a && !!b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1);
 
-function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; way: Way; front: string; onOver: (how: OnboardingEnding, tell: boolean) => void }) {
-  const [tour, setTour] = useState<Tour>(() => begin({ code, demo: useOverlay.getState().demo, front, ...way }));
+function Play({ have: had, look, code, way, front, onOver }: { have: Have; look: boolean; code: boolean; way: Way; front: string; onOver: (how: OnboardingEnding, tell: boolean) => void }) {
+  const [tour, setTour] = useState<Tour>(() => begin({ code, demo: useOverlay.getState().demo, front, look, ...way }));
   const send = (e: TourEvent) => setTour((t) => reduce(t, e));
-  const [about, setAbout] = useState<About>(() => ({ ...EMPTY_ABOUT, email: have.email ?? "", birthday: birthdayFromIso(have.date_of_birth), postal: have.postal_code ?? "" }));
+  const [have, setHave] = useState(had);
+  const [about, setAbout] = useState<About>(() => filled(EMPTY_ABOUT, had));
+  /** What the look around picked up, and which of it they leave ticked. */
+  const [facts, setFacts] = useState<{ all: string[]; on: string[] }>({ all: [], on: [] });
+  const [today, setToday] = useState<Today>(null);
+  const [browsers, setBrowsers] = useState<Browsers>(null);
+  const [adding, setAdding] = useState<{ key: string; name: string; code: string }>({ key: "", name: "", code: "" });
   const [google, setGoogle] = useState<{ status: ConnectorStatus | null; note: string }>({ status: null, note: "" });
   const [leaving, setLeaving] = useState(false);
   const [hold, setHold] = useState<string[]>(["Ctrl", "Alt"]);
@@ -354,18 +364,33 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
           // The brain is back from its restart: ask for the tour again. Joined now, it starts
           // with no code step, and the tour here carries on from "You're in." to its hello.
           else if (e.type === "hello") brain.send({ type: "onboarding", action: "start", code: needsCode(e.beta, import.meta.env.DEV) });
-          else if (e.type === "onboarding" && e.event === "start" && !e.replay && (!e.code || tourRef.current.phase === "joined")) send({ type: "ready", demo: useOverlay.getState().demo });
+          else if (e.type === "onboarding" && e.event === "start" && !e.replay && (!e.code || tourRef.current.phase === "joined")) {
+            // Signed in now: what Google said their name and email are is already filled in.
+            setHave(e.have ?? {});
+            setAbout((a) => filled(a, e.have ?? {}));
+            send({ type: "ready", demo: useOverlay.getState().demo, look: !!e.look });
+          }
         }
         if (e.type === "user") send({ type: "asked", text: e.text });
         else if (e.type === "turn_done" || e.type === "error") send({ type: "answered" });
-        else if (e.type === "connectors") {
+        else if (e.type === "browser") {
+          if (e.code) setAdding((a) => ({ ...a, code: e.code ?? "" }));
+          if (e.connected) send({ type: "paired" });
+        } else if (e.type === "connectors") {
           const g = e.connectors.find((c) => c.id === "google") ?? null;
           setGoogle({ status: g, note: e.message?.startsWith("Couldn't") ? "That didn't connect. You can try again, or do it later from Settings." : "" });
           if (g?.connected && !g.needs && tourRef.current.phase === "connecting") send({ type: "connected" });
           else if (e.message?.startsWith("Couldn't")) setTour((t) => (t.step === "google" && t.phase === "connecting" ? { ...t, phase: "offer", elapsed: 0 } : t));
         } else if (e.type === "onboarding") {
-          if (e.event === "heard") send({ type: "heard", text: e.text });
-          else if (e.event === "saved") send(e.underage ? { type: "underage" } : { type: "saved" });
+          if (e.event === "heard") send({ type: "heard", text: e.text, typed: e.typed });
+          else if (e.event === "found") {
+            setFacts({ all: e.facts, on: e.facts });
+            send({ type: "found", n: e.facts.length });
+          } else if (e.event === "glimpse") setToday(e.today);
+          else if (e.event === "browser") {
+            setBrowsers(e.browsers);
+            if (e.connected) send({ type: "paired" });
+          } else if (e.event === "saved") send(e.underage ? { type: "underage" } : { type: "saved" });
           else if (e.event === "ended" && e.how === "failed") {
             toldBrain.current = true;
             send({ type: "fail" });
@@ -385,13 +410,24 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
   useEffect(() => {
     brain.send({ type: "onboarding", action: "step", step: told });
     if (told === "google") brain.send({ type: "connectors" });
+    if (told === "browser") brain.send({ type: "onboarding", action: "browser" });
   }, [told]);
   // Give the keyboard to the steps that are typed into.
   useEffect(() => {
-    const typed = tour.step === "code" || tour.step === "about" || tour.step === "google" || tour.step === "demos";
+    const typed = tour.step === "code" || tour.step === "about" || tour.step === "google" || tour.step === "browser" || tour.step === "demos";
     if (typed) bridge.focusOverlay();
     else if (tour.step !== "arrival") bridge.releaseFocus();
   }, [tour.step]);
+
+  // The store's page is theirs to type in; and once Google is connected, their day comes in.
+  useEffect(() => {
+    if (tour.step === "browser" && tour.phase === "adding") bridge.releaseFocus();
+    if (tour.step === "browser" && tour.phase === "paired") bridge.focusOverlay();
+  }, [tour.step, tour.phase]);
+  const googleOn = !!google.status?.connected && !google.status.needs;
+  useEffect(() => {
+    if (tour.step === "google" && googleOn) brain.send({ type: "onboarding", action: "glimpse" });
+  }, [tour.step, googleOn]);
 
   // Say the line that is on screen (shown either way; the voice arrives as an event).
   const line = showing(tour, hold);
@@ -496,7 +532,7 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
 
   // Measure what the lights need: once things have landed, and whenever they move.
   const lamps = lampRow(tour);
-  const jarLights = lights(tour.name, about);
+  const jarLights = Math.min(JAR_FULL, lights(tour.name, about) + (facts.on.length ? 1 : 0));
   const lampSig = lamps.map((l) => l.state[0]).join("");
   const measure = () => {
     const el = root.current;
@@ -616,12 +652,13 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
     if (tooYoung(about.birthday)) {
       // A child: nothing they typed leaves this card, and the tour ends.
       setAbout(EMPTY_ABOUT);
+      setFacts({ all: [], on: [] });
       setTour((t) => reduce({ ...t, name: "" }, { type: "underage" }));
       return;
     }
-    brain.send({ type: "onboarding", action: "save", details: details(tour.name, about) });
+    brain.send({ type: "onboarding", action: "save", details: { ...details(tour.name, about), ...(facts.all.length ? { facts: facts.on } : {}) } });
     // Only their name (or nothing): the card was passed by, so its lamp stays unlit.
-    send({ type: "submit", told: lights(tour.name, about) > (tour.name ? 1 : 0) });
+    send({ type: "submit", told: facts.on.length > 0 || lights(tour.name, about) > (tour.name ? 1 : 0) });
   };
   /** "Not now": only what they asked to be called is kept. */
   const skipAbout = () => {
@@ -638,7 +675,7 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
   const landing = tour.step === "landing";
   const dawn = landing && (tour.phase === "glow" || tour.elapsed >= DAWN);
   // The tour has the keyboard (so Esc reaches it) in the steps that are typed into.
-  const hasKeys = tour.step === "code" || tour.step === "about" || tour.step === "google" || tour.step === "demos" || (tour.step === "arrival" && tour.phase === "ask");
+  const hasKeys = tour.step === "code" || tour.step === "about" || tour.step === "google" || (tour.step === "browser" && tour.phase !== "adding") || tour.step === "demos" || (tour.step === "arrival" && tour.phase === "ask");
   const listening = (tour.step === "talk" || tour.step === "screen") && tour.phase === "wait" && tour.keys;
   const backed = dim.backing && !leaving;
   // The landing's words stay while the firefly rises (the room is up, so they stand on a
@@ -715,7 +752,7 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
           </Interactive>
         )}
 
-        {tour.step === "arrival" && tour.phase === "ask" && <NameBox onName={(name) => send({ type: "name", name })} />}
+        {tour.step === "arrival" && tour.phase === "ask" && <NameBox was={have.first_name ?? ""} onName={(name) => send({ type: "name", name })} />}
 
         {(tour.step === "talk" || tour.step === "screen") && tour.phase === "wait" && !scribing && (
           <div className={`ob-keys ${tour.keys ? "held" : ""}`}>
@@ -729,8 +766,18 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
           </div>
         )}
 
-        {tour.step === "about" && tour.phase !== "underage" && (
-          <AboutCard name={tour.name} about={about} busy={tour.phase !== "form"} onChange={setAbout} onSave={saveAbout} onSkip={skipAbout} />
+        {tour.step === "about" && (tour.phase === "look" || tour.phase === "looking") && (
+          <LookCard
+            busy={tour.phase === "looking"}
+            onLook={() => {
+              brain.send({ type: "onboarding", action: "look" });
+              send({ type: "look" });
+            }}
+            onMyself={() => send({ type: "next" })}
+          />
+        )}
+        {tour.step === "about" && (tour.phase === "form" || tour.phase === "saving" || tour.phase === "thanks") && (
+          <AboutCard name={tour.name} n={jarLights} facts={facts} onFacts={(on) => setFacts((f) => ({ ...f, on }))} about={about} busy={tour.phase !== "form"} onChange={setAbout} onSave={saveAbout} onSkip={skipAbout} />
         )}
         {tour.phase === "underage" && (
           <Interactive className="ob-own ob-row">
@@ -742,6 +789,7 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
           <GoogleCard
             status={google.status}
             note={google.note}
+            today={today}
             phase={tour.phase}
             onConnect={() => {
               setGoogle((g) => ({ ...g, note: "" }));
@@ -749,6 +797,20 @@ function Play({ have, code, way, front, onOver }: { have: Have; code: boolean; w
               send({ type: "connect" });
             }}
             onLater={(done) => send({ type: "next", done })}
+          />
+        )}
+
+        {tour.step === "browser" && (
+          <BrowserCard
+            phase={tour.phase}
+            browsers={browsers}
+            adding={adding}
+            onAdd={(b) => {
+              setAdding({ ...b, code: "" });
+              brain.send({ type: "onboarding", action: "browser_add", browser: b.key });
+              send({ type: "add_browser" });
+            }}
+            onNext={() => send({ type: "next" })}
           />
         )}
 
@@ -832,12 +894,22 @@ function NameLight({ name, reveal, lift, view, onSized }: { name: string; reveal
   );
 }
 
-function NameBox({ onName }: { onName: (name: string) => void }) {
-  const [name, setName] = useState("");
+/** The form with what is already known in it; anything they typed stays. */
+function filled(a: About, have: Have): About {
+  const b = a.birthday;
+  return { ...a, email: a.email || (have.email ?? ""), birthday: b.day || b.month || b.year ? b : birthdayFromIso(have.date_of_birth), postal: a.postal || (have.postal_code ?? "") };
+}
+
+/** `was`: the name their Google sign-in gave (or one saved before): Enter keeps it. */
+function NameBox({ was, onName }: { was: string; onName: (name: string) => void }) {
+  const [name, setName] = useState(was);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     bridge.focusOverlay(); // the overlay can't take typing on its own
-    const id = window.setTimeout(() => input.current?.focus(), 80);
+    const id = window.setTimeout(() => {
+      input.current?.focus();
+      input.current?.select();
+    }, 80);
     return () => window.clearTimeout(id);
   }, []);
   return (
@@ -935,69 +1007,60 @@ function SignInBox({ phase, note, codes, onSignIn, onCancel, onRetry, onCode, on
   );
 }
 
-function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: string; about: About; busy: boolean; onChange: (a: About) => void; onSave: (e?: FormEvent) => void; onSkip: () => void }) {
+const PEEKS: [title: string, what: string][] = [
+  ["Your apps", "the ones you use most, and what opens your files"],
+  ["Your languages", "the ones Windows is set up with"],
+  ["Recent file names", "to guess what you're busy with. The names go to the AI model"],
+];
+
+/** "Have a look": what Pyxi would look at, said before they say yes, and lit as it looks. */
+function LookCard({ busy, onLook, onMyself }: { busy: boolean; onLook: () => void; onMyself: () => void }) {
+  const yes = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const id = window.setTimeout(() => yes.current?.focus(), 200);
+    return () => window.clearTimeout(id);
+  }, []);
+  return (
+    <Interactive className={`ob-own ob-card ob-look ${busy ? "looking" : ""}`}>
+      <ul className="ob-peeks">
+        {PEEKS.map(([title, what], i) => <li key={title} style={{ ["--i" as string]: i }}><i aria-hidden="true" /><b>{title}</b><span>{what}</span></li>)}
+      </ul>
+      <p className="ob-promise">I won't open a file, or look at your browsing or mail. Names that look private, like a bank statement, are left out.</p>
+      <div className="ob-actions">
+        <span className="ob-fine" role="status">{busy ? "This takes a few seconds." : "You see everything first. Nothing is kept until you say so."}</span>
+        <button className="ob-btn quiet" disabled={busy} onClick={onMyself}>I'll tell you myself</button>
+        <button ref={yes} className="ob-btn lamp" disabled={busy} onClick={trusted(onLook)}>{busy ? "Looking" : "Have a look"}</button>
+      </div>
+    </Interactive>
+  );
+}
+
+function AboutCard({ name, n, facts, onFacts, about, busy, onChange, onSave, onSkip }: { name: string; n: number; facts: { all: string[]; on: string[] }; onFacts: (on: string[]) => void; about: About; busy: boolean; onChange: (a: About) => void; onSave: (e?: FormEvent) => void; onSkip: () => void }) {
   const [checked, setChecked] = useState(false); // problems show once they try to go on
   const [leftPostal, setLeftPostal] = useState(false); // the postal code's line shows once they leave the box
   const wrong = problems(about);
   const oddPostal = postalNote(about.postal);
-  const n = lights(name, about);
+  const [open, setOpen] = useState(false); // the details for forms, folded until wanted (or until one looks wrong)
   const set = (patch: Partial<About>) => onChange({ ...about, ...patch });
   const toggle = (like: string) => set({ likes: about.likes.includes(like) ? about.likes.filter((l) => l !== like) : [...about.likes, like] });
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const id = window.setTimeout(() => first.current?.focus(), 120);
-    return () => window.clearTimeout(id);
-  }, []);
+  const saved = [about.email && !wrong.email ? about.email : "", postalCode(about.postal) ?? ""].filter(Boolean).join(", ");
   return (
     <Interactive className="ob-own ob-card ob-about">
-      <form onSubmit={(e) => { setChecked(true); onSave(e); }} onMouseDown={() => bridge.focusOverlay()}>
+      <form onSubmit={(e) => { setChecked(true); if (Object.keys(wrong).length) setOpen(true); onSave(e); }} onMouseDown={() => bridge.focusOverlay()}>
         <div className="ob-fields">
           <div className="ob-col">
-            <label className="ob-f">
-              <span className="ob-label">Email <em>optional</em></span>
-              <span className="ob-why">to fill forms for you and send you your files</span>
-              <input ref={first} type="text" inputMode="email" autoComplete="off" spellCheck={false} placeholder="you@example.com" value={about.email} onChange={(e) => set({ email: e.target.value })} />
-              {checked && wrong.email && <span className="ob-wrong" role="alert">{wrong.email}</span>}
-            </label>
-            <div className="ob-f">
-              <span className="ob-label">Date of birth <em>optional</em></span>
-              <span className="ob-why">forms and bookings often ask</span>
-              <div className="ob-date">
-                <input aria-label="Day" inputMode="numeric" placeholder="Day" maxLength={2} value={about.birthday.day} onChange={(e) => set({ birthday: { ...about.birthday, day: e.target.value.replace(/\D/g, "") } })} />
-                <select aria-label="Month" value={about.birthday.month} onChange={(e) => set({ birthday: { ...about.birthday, month: e.target.value } })}>
-                  <option value="">Month</option>
-                  {MONTHS.map((m, i) => <option key={m} value={String(i + 1)}>{m}</option>)}
-                </select>
-                <input aria-label="Year" inputMode="numeric" placeholder="Year" maxLength={4} value={about.birthday.year} onChange={(e) => set({ birthday: { ...about.birthday, year: e.target.value.replace(/\D/g, "") } })} />
+            {facts.all.length > 0 && (
+              <div className="ob-facts" role="group" aria-label="What I picked up">
+                {facts.all.map((f, i) => (
+                  <label key={f} style={{ ["--i" as string]: i }}>
+                    <input type="checkbox" checked={facts.on.includes(f)} onChange={() => onFacts(facts.on.includes(f) ? facts.on.filter((x) => x !== f) : facts.all.filter((x) => x === f || facts.on.includes(x)))} />
+                    <span>{f}</span>
+                  </label>
+                ))}
               </div>
-              {checked && wrong.birthday && <span className="ob-wrong" role="alert">{wrong.birthday}</span>}
-            </div>
-            <label className="ob-f">
-              <span className="ob-label">Postal code <em>optional</em></span>
-              <span className="ob-why">so what I find is near you: places, shops, weather</span>
-              <input
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="A1A 1A1"
-                maxLength={12}
-                value={about.postal}
-                onChange={(e) => set({ postal: e.target.value })}
-                onBlur={() => {
-                  // Written as it should be once they leave it; an odd one stays as typed, with its line.
-                  setLeftPostal(true);
-                  const tidy = postalCode(about.postal);
-                  if (tidy && tidy !== about.postal) set({ postal: tidy });
-                }}
-              />
-              {/* Never in the way of Continue: an odd value is just not saved. */}
-              {(leftPostal || checked) && oddPostal && <span className="ob-wrong" role="status">{oddPostal}</span>}
-            </label>
-          </div>
-          <div className="ob-col">
+            )}
             <div className="ob-f">
-              <span className="ob-label">What do you mostly use your computer for? <em>optional</em></span>
-              <span className="ob-why">so my suggestions fit what you do</span>
+              <span className="ob-label">What do you mostly use this PC for?</span>
               <div className="ob-chips">
                 {USES.map(([id, label]) => (
                   <button type="button" key={id} aria-pressed={about.use === id} onClick={() => set({ use: about.use === id ? "" : id })}>{label}</button>
@@ -1005,14 +1068,60 @@ function AboutCard({ name, about, busy, onChange, onSave, onSkip }: { name: stri
               </div>
             </div>
             <div className="ob-f">
-              <span className="ob-label">A few things you like <em>optional</em></span>
-              <span className="ob-why">so my examples are about things you care about</span>
+              <span className="ob-label">What are you into?</span>
               <div className="ob-chips">
                 {LIKES.map((like) => (
                   <button type="button" key={like} aria-pressed={about.likes.includes(like)} onClick={() => toggle(like)}>{like}</button>
                 ))}
               </div>
               <input type="text" autoComplete="off" placeholder="or your own: chess, baking" aria-label="Other things you like" maxLength={120} value={about.own} onChange={(e) => set({ own: e.target.value })} />
+            </div>
+            <div className={`ob-more ${open ? "open" : ""}`}>
+              <button type="button" className="ob-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+                <span>So I can fill in forms for you <em>optional</em></span>
+                {!open && saved && <small>{saved}</small>}
+              </button>
+              {open && (
+                <div className="ob-details">
+                  <label className="ob-f">
+                    <span className="ob-label">Email</span>
+                    <input type="text" inputMode="email" autoComplete="off" spellCheck={false} placeholder="you@example.com" value={about.email} onChange={(e) => set({ email: e.target.value })} />
+                    {checked && wrong.email && <span className="ob-wrong" role="alert">{wrong.email}</span>}
+                  </label>
+                  <label className="ob-f">
+                    <span className="ob-label">Postal code</span>
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="A1A 1A1"
+                      maxLength={12}
+                      value={about.postal}
+                      onChange={(e) => set({ postal: e.target.value })}
+                      onBlur={() => {
+                        // Written as it should be once they leave it; an odd one stays as typed, with its line.
+                        setLeftPostal(true);
+                        const tidy = postalCode(about.postal);
+                        if (tidy && tidy !== about.postal) set({ postal: tidy });
+                      }}
+                    />
+                    {/* Never in the way of Continue: an odd value is just not saved. */}
+                    {(leftPostal || checked) && oddPostal && <span className="ob-wrong" role="status">{oddPostal}</span>}
+                  </label>
+                  <div className="ob-f">
+                    <span className="ob-label">Date of birth</span>
+                    <div className="ob-date">
+                      <input aria-label="Day" inputMode="numeric" placeholder="Day" maxLength={2} value={about.birthday.day} onChange={(e) => set({ birthday: { ...about.birthday, day: e.target.value.replace(/\D/g, "") } })} />
+                      <select aria-label="Month" value={about.birthday.month} onChange={(e) => set({ birthday: { ...about.birthday, month: e.target.value } })}>
+                        <option value="">Month</option>
+                        {MONTHS.map((m, i) => <option key={m} value={String(i + 1)}>{m}</option>)}
+                      </select>
+                      <input aria-label="Year" inputMode="numeric" placeholder="Year" maxLength={4} value={about.birthday.year} onChange={(e) => set({ birthday: { ...about.birthday, year: e.target.value.replace(/\D/g, "") } })} />
+                    </div>
+                    {checked && wrong.birthday && <span className="ob-wrong" role="alert">{wrong.birthday}</span>}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
           <Jar n={n} />
@@ -1058,13 +1167,20 @@ function Jar({ n }: { n: number }) {
 }
 
 const ROOMS: [title: string, what: string][] = [
-  ["Your calendar", "what's on today, and new events when you ask"],
-  ["Your email", "find a message, draft a reply for you to read first"],
-  ["Sheets and Docs", "make them, fill them in, tidy them up"],
+  ["Your calendar", "what's coming up, and new events when you ask"],
+  ["Docs and Sheets", "make them, fill them in, tidy them up"],
+  ["Slides", "turn your notes into a deck, or fix the one you have"],
 ];
+/** What Google's own page will ask, so nothing on it is a surprise. */
+const ON_GOOGLE = ["Pick your account.", "Leave the boxes ticked for what you want help with.", "Press Continue, and come back here."];
+
+function dayLine(today: { title: string; time: string }[]): string {
+  if (!today.length) return "Nothing else on your calendar today.";
+  return today.length === 1 ? "One thing left today:" : `${today.length} things left today:`;
+}
 
 /** Three rooms that stay dark until they connect; then each one is lit. */
-function GoogleCard({ status, note, phase, onConnect, onLater }: { status: ConnectorStatus | null; note: string; phase: string; onConnect: () => void; onLater: (done: boolean) => void }) {
+function GoogleCard({ status, note, today, phase, onConnect, onLater }: { status: ConnectorStatus | null; note: string; today: Today; phase: string; onConnect: () => void; onLater: (done: boolean) => void }) {
   const connected = !!status?.connected && !status.needs;
   const ready = !!status && !status.connected && status.detail.startsWith("Ready");
   const waiting = phase === "connecting";
@@ -1082,6 +1198,14 @@ function GoogleCard({ status, note, phase, onConnect, onLater }: { status: Conne
       <ul className={`ob-rooms ${lit ? "lit" : ""}`}>
         {ROOMS.map(([title, what]) => <li key={title}><b>{title}</b><span>{what}</span></li>)}
       </ul>
+      {waiting && <ol className="ob-steps">{ON_GOOGLE.map((s) => <li key={s}><span>{s}</span></li>)}</ol>}
+      {lit && today && (
+        <div className="ob-today" role="status">
+          <b>{dayLine(today)}</b>
+          {today.slice(0, 3).map((e, i) => <span key={i}>{e.time && <i>{e.time}</i>}{e.title}</span>)}
+          {today.length > 3 && <small>and {today.length - 3} more</small>}
+        </div>
+      )}
       <p className="ob-promise">{lit ? "Lit." : "Three dark rooms, until you connect."} And it never sends, deletes or pays without your <span className="ob-hl">Allow</span>.</p>
       {note && <p className="ob-wrong" role="alert">{note}</p>}
       <div className="ob-actions">
@@ -1104,8 +1228,82 @@ function GoogleCard({ status, note, phase, onConnect, onLater }: { status: Conne
   );
 }
 
+/**
+ * Adding Pyxi to their browser. One press opens its page there; the code that pairs the two is
+ * already copied, so what is left is two presses and a paste, shown here as they go. Pyxi sees
+ * the browser connect by itself.
+ */
+function BrowserCard({ phase, browsers, adding, onAdd, onNext }: { phase: string; browsers: Browsers; adding: { key: string; name: string; code: string }; onAdd: (b: { key: string; name: string }) => void; onNext: () => void }) {
+  const first = browsers?.[0];
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [adding.code]);
+  if (phase === "paired")
+    return (
+      <Interactive className="ob-own ob-card ob-browser ob-lit-card">
+        <BrowserArt on />
+        <div className="ob-actions"><span className="ob-fine">I ask before I act on a site, and never type passwords or card numbers.</span><button className="ob-btn lamp" autoFocus onClick={onNext}>Continue</button></div>
+      </Interactive>
+    );
+  if (phase === "adding" && browsers?.length !== 0) {
+    const firefox = adding.key === "firefox";
+    return (
+      <Interactive className="ob-own ob-card ob-browser">
+        <ol className="ob-steps big">
+          <li><span>{firefox ? <>Firefox asks about Pyxi. Press <b>Add</b>.</> : <>Press <b>{adding.key === "edge" ? "Get" : "Add to Chrome"}</b>, then <b>Add extension</b>.</>}{adding.key === "edge" && <small>Edge may first ask to allow extensions from other stores. Press Allow.</small>}</span></li>
+          <li><span>Press the <Puzzle /> at the top right, then <b>Pyxi in your browser</b>.</span></li>
+          <li><span>Paste with <kbd>Ctrl</kbd> <kbd>V</kbd>, and press <b>Connect</b>.{adding.code && <small className="ob-code-line">Your code: <b>{adding.code}</b> <button type="button" className="ob-link" onClick={() => { bridge.runAction("copy", adding.code); setCopied(true); }}>{copied ? "Copied" : "Copy again"}</button></small>}</span></li>
+        </ol>
+        <div className="ob-actions">
+          <span className="ob-fine" role="status">I'll see it the moment it connects.</span>
+          <button className="ob-btn quiet" onClick={onNext}>Later</button>
+          <button className="ob-btn quiet" onClick={() => onAdd(adding)}>Open again</button>
+        </div>
+      </Interactive>
+    );
+  }
+  return (
+    <Interactive className="ob-own ob-card ob-browser">
+      <BrowserArt />
+      <p className="ob-promise">I ask before I act on a site, and never type passwords or card numbers.</p>
+      <div className="ob-actions">
+        <span className="ob-fine">
+          {browsers === null ? "Looking for your browser."
+            : !first ? "I couldn't find Chrome, Edge, Brave or Firefox here. When you have one, it's in Settings, Connect your browser."
+            : browsers.length > 1 ? <>Not {first.name}? {browsers.slice(1, 4).map((b) => <button key={b.key} type="button" className="ob-link ob-other" onClick={() => onAdd(b)}>{b.name}</button>)}</>
+            : "It's free, and takes about half a minute."}
+        </span>
+        <button className="ob-btn quiet" onClick={onNext}>{browsers && !first ? "Carry on" : "Maybe later"}</button>
+        {first && <button className="ob-btn lamp" autoFocus onClick={() => onAdd(first)}>Add to {first.name}</button>}
+      </div>
+    </Interactive>
+  );
+}
+
+function Puzzle() {
+  return (
+    <svg className="ob-puzzle" viewBox="0 0 24 24" role="img" aria-label="puzzle piece">
+      <path d="M20.5 11H19V7a2 2 0 0 0-2-2h-4V3.500a2.500 2.500 0 0 0-5 0V5H4a2 2 0 0 0-2 2v3.800h1.500a2.700 2.700 0 0 1 0 5.400H2V20a2 2 0 0 0 2 2h3.800v-1.500a2.700 2.700 0 0 1 5.400 0V22H17a2 2 0 0 0 2-2v-4h1.500a2.500 2.500 0 0 0 0-5z" />
+    </svg>
+  );
+}
+
+/** A little browser with the firefly at work in it: a form that fills itself in. */
+function BrowserArt({ on = false }: { on?: boolean }) {
+  return (
+    <div className={`ob-window ${on ? "on" : ""}`} aria-hidden="true">
+      <span className="bar"><i /><i /><i /><u /><Puzzle /></span>
+      <span className="page">
+        <span className="left"><i style={{ width: "72%" }} /><i style={{ width: "94%" }} /><i style={{ width: "86%" }} /><i style={{ width: "58%" }} /></span>
+        <span className="form"><b><em>Sam Rivera</em></b><b><em>sam@example.com</em></b><b><em>Two seats, Friday</em></b></span>
+        <span className="glow" />
+      </span>
+    </div>
+  );
+}
+
 const DEMO_TITLES: Record<Demo, [title: string, ask: string, mode: string]> = {
-  explain: ["Explain something", "\"What's this about?\"", "Tells"],
+  explain: ["Explain it", "\"What's this about?\"", "Tells"],
+  draw: ["Draw it", "\"Draw a 3D chess board.\"", "Draws"],
   build: ["Build it in 3D", "\"Show me how a wind turbine works.\"", "Shows"],
   tidy: ["Do it for me", "\"Tidy my desktop.\"", "Does"],
 };
@@ -1116,7 +1314,7 @@ const TIDY: [folder: string, files: string[]][] = [
   ["Papers", ["Invoice 118.pdf", "Notes.txt", "Receipt.pdf"]],
 ];
 
-/** Three tiny demos, drawn here with made-up content; a tap plays one. "Tidy my desktop" asks
+/** Four tiny demos, drawn here with made-up content; a tap plays one. "Tidy my desktop" asks
  * first, as Pyxi always does before it changes anything: the card lists exactly what it would
  * touch (lighting real desktop icons would mean guessing where they are). */
 function Demos({ phase, playing, played, onPlay, onAllow, onNext }: { phase: string; playing: Demo | null; played: Demo[]; onPlay: (d: Demo) => void; onAllow: (yes: boolean) => void; onNext: () => void }) {
@@ -1146,6 +1344,7 @@ function Demos({ phase, playing, played, onPlay, onAllow, onNext }: { phase: str
           <button key={d} className={`ob-tile demo-${d} ${playing === d ? "playing" : ""} ${played.includes(d) ? "played" : ""}`} onClick={() => onPlay(d)}>
             <span className="ob-screen">
               {d === "explain" && <ExplainDemo />}
+              {d === "draw" && <DrawDemo />}
               {d === "build" && <BuildDemo />}
               {d === "tidy" && <TidyDemo />}
             </span>
@@ -1169,6 +1368,32 @@ function ExplainDemo() {
       <span className="d-thread" />
       <span className="d-note"><u>The gist</u><i style={{ width: "86%" }} /><i style={{ width: "64%" }} /><i style={{ width: "74%" }} /></span>
     </>
+  );
+}
+
+/** A chess board in 3D, square by square, then its pieces: what "draw me a chess board" does. */
+const BOARD = Array.from({ length: 16 }, (_, i) => [i % 4, Math.floor(i / 4)] as const);
+const PIECES: [x: number, y: number, tall: number, dark: boolean][] = [[0, 0, 15, true], [2, 1, 10, true], [1, 2, 10, false], [3, 3, 17, false]];
+const onBoard = (x: number, y: number): [number, number] => [80 + (x - y) * 15, 30 + (x + y) * 7.5];
+function DrawDemo() {
+  return (
+    <svg className="d-draw" viewBox="0 0 160 104" aria-hidden="true">
+      <path className="d-edge" d="M20 60 L80 90 L140 60 L140 66 L80 97 L20 66 Z" />
+      {BOARD.map(([x, y], i) => {
+        const at = [onBoard(x, y), onBoard(x + 1, y), onBoard(x + 1, y + 1), onBoard(x, y + 1)];
+        return <polygon key={i} className={(x + y) % 2 ? "dark" : ""} points={at.map((p) => p.join(",")).join(" ")} style={{ ["--i" as string]: i }} />;
+      })}
+      {PIECES.map(([x, y, tall, dark], i) => {
+        const [cx, cy] = onBoard(x + 0.5, y + 0.5);
+        return (
+          <g key={i} className={`d-piece ${dark ? "dark" : ""}`} style={{ ["--i" as string]: i }}>
+            <ellipse cx={cx} cy={cy} rx="6" ry="3" />
+            <path d={`M${cx - 4.4} ${cy} L${cx - 1.8} ${cy - tall} L${cx + 1.8} ${cy - tall} L${cx + 4.4} ${cy} Z`} />
+            <circle cx={cx} cy={cy - tall - 2.4} r="3.4" />
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 

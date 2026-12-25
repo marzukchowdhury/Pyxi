@@ -38,8 +38,9 @@ FULL = ROOT / "desktop" / "build" / "python-full" / "python.exe"
 TOOLS = ROOT / ".venv-audit"
 PIP_MIN = "pip>=26.2"  # pip runs at build time; older ones have known advisories
 LOCAL = ("pyxi-buddy", "otto-browser-buddy")
-# Not held at the built version: the build's was yanked on PyPI (5.15.0; 5.15.1 has a fix).
-REFRESH = ("pypdfium2",)
+# Not held at the built version: pypdfium2 5.15.0 was yanked on PyPI (5.15.1 has a fix); pypdf
+# before 7.2.0 and filelock before 4.3.0 have known holes (scripts/security_check.py).
+REFRESH = ("pypdfium2", "pypdf", "filelock")
 
 
 def deps(pyproject: Path) -> list[str]:

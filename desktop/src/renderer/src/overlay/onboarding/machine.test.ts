@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { begin, lineFor, needsCode, reduce, screenClear, showing, SIGN_IN_SLOW, spoken, STEPS, T, type Tour, type TourEvent, writing } from "./machine";
+import { begin, firstAsk, lineFor, needsCode, reduce, screenClear, showing, SIGN_IN_SLOW, spoken, STEPS, T, type Tour, type TourEvent, writing } from "./machine";
 
 const run = (t: Tour, ...events: TourEvent[]) => events.reduce(reduce, t);
 const wait = (ms: number, speaking = false): TourEvent => ({ type: "tick", ms, speaking });
@@ -38,6 +38,12 @@ describe("the tour's order", () => {
     t = run(t, { type: "connect" }, { type: "connected" });
     expect(t.phase).toBe("connected");
     t = run(t, wait(T.connected));
+    expect([t.step, t.phase]).toEqual(["browser", "add"]);
+    t = run(t, { type: "add_browser" }, wait(290_000)); // the store's page takes as long as it takes
+    expect([t.phase, screenClear(t)]).toEqual(["adding", true]);
+    t = run(t, { type: "paired" });
+    expect(t.phase).toBe("paired");
+    t = run(t, wait(T.paired));
     expect([t.step, t.phase]).toEqual(["demos", "pick"]);
     t = run(t, { type: "demo", demo: "build" });
     expect([t.phase, t.demo, t.played]).toEqual(["play", "build", ["build"]]);
@@ -52,8 +58,8 @@ describe("the tour's order", () => {
     expect(t.ended).toBe("finished");
   });
 
-  it("has the seven steps the brain knows", () => {
-    expect(STEPS).toEqual(["arrival", "talk", "screen", "about", "google", "demos", "landing"]);
+  it("has the eight steps the brain knows", () => {
+    expect(STEPS).toEqual(["arrival", "talk", "screen", "about", "google", "browser", "demos", "landing"]);
   });
 });
 
@@ -155,7 +161,41 @@ describe("waiting, and not waiting forever", () => {
     let t = run(at("google"), { type: "connect" }, wait(120_000));
     expect([t.step, t.phase]).toEqual(["google", "connecting"]);
     t = reduce(t, { type: "next" });
-    expect(t.step).toBe("demos");
+    expect(t.step).toBe("browser");
+  });
+});
+
+describe("getting to know them", () => {
+  const offered = () => run(begin({ look: true }), { type: "next" }, { type: "name", name: "Sam" }, { type: "skip_step" }, { type: "skip_step" });
+
+  it("offers a look around first, and the card says what it found", () => {
+    let t = offered();
+    expect([t.step, t.phase]).toEqual(["about", "look"]);
+    expect(run(t, wait(600_000)).phase).toBe("look"); // nothing is looked at until they say so
+    t = run(t, { type: "look" });
+    expect([t.phase, run(t, { type: "next" }).phase]).toEqual(["looking", "looking"]);
+    t = run(t, { type: "found", n: 3 });
+    expect([t.phase, lineFor(t)?.text]).toEqual(["form", "Did I get it right?"]);
+    t = run(t, { type: "submit" }, { type: "saved" }, wait(T.thanks));
+    expect([t.step, t.lit.includes("about")]).toEqual(["google", true]);
+  });
+
+  it("goes to the plain card when they say no, when nothing was found, and when the look never ends", () => {
+    for (const t of [run(offered(), { type: "next" }), run(offered(), { type: "look" }, { type: "found", n: 0 }), run(offered(), { type: "look" }, wait(T.looking))])
+      expect([t.step, t.phase, lineFor(t)?.text]).toEqual(["about", "form", "A few things about you,"]);
+    expect(run(offered(), { type: "skip_step" }).step).toBe("google");
+  });
+
+  it("is not offered when the brain can't, and is once signing in made it possible", () => {
+    expect(at("about").phase).toBe("form");
+    const t = run(begin({ code: true, signIn: true }), { type: "next" }, { type: "sign_in" }, { type: "signed_in", welcome: "" }, { type: "ready", demo: false, look: true });
+    expect(t.canLook).toBe(true);
+  });
+
+  it("ends on something to try that will work with what they set up", () => {
+    expect(firstAsk(at("landing"))).toContain("chess board");
+    expect(firstAsk(run(at("google"), { type: "connected" }, wait(T.connected)))).toContain("calendar");
+    expect(firstAsk(run(at("browser"), { type: "paired" }, wait(T.paired)))).toContain("this page");
   });
 });
 
@@ -181,7 +221,7 @@ describe("the lines", () => {
   const walk: TourEvent[] = [
     wait(T.fly), wait(T.hello), { type: "name", name: "Sam" }, { type: "heard", text: "" }, { type: "heard", text: "hi" }, wait(T.talkAnswered),
     { type: "asked" }, { type: "answered" }, wait(T.screenAnswered), { type: "submit" }, { type: "saved" }, wait(T.thanks),
-    { type: "connect" }, { type: "connected" }, wait(T.connected), { type: "demo", demo: "explain" }, { type: "next" }, { type: "next" }, wait(T.rise),
+    { type: "connect" }, { type: "connected" }, wait(T.connected), { type: "add_browser" }, { type: "paired" }, wait(T.paired), { type: "demo", demo: "explain" }, { type: "next" }, { type: "next" }, wait(T.rise),
   ];
   for (const e of walk) {
     every.push(t);
@@ -196,8 +236,8 @@ describe("the lines", () => {
     expect(said).toContain("Hold Ctrl and Alt, and say hello.");
     expect(said).toContain("Hello, Sam. I can hear you. That's all it takes.");
     expect(said).toContain("Now point me at something. Hover anything on your screen, hold Ctrl and Alt, and ask what it is.");
-    expect(said).toContain("Want me to help with your calendar, email, Sheets and Docs?");
-    expect(said).toContain("I'll be right here. Hold Ctrl and Alt whenever you need me.");
+    expect(said).toContain("Shall I keep an eye on your day? Connect Google, and I know what's coming up and can work in your Docs, Sheets and Slides.");
+    expect(said).toContain("I'll be right here. Hold Ctrl and Alt whenever you need me. Try: \u201cWhat's on my calendar this week?\u201d");
   });
 
   it("has a line at every moment after the firefly lands", () => {
@@ -520,11 +560,11 @@ describe("lights off: Google, later", () => {
   it("Maybe later says the rooms stay dark, then moves on", () => {
     let t = run(at("google"), { type: "next" });
     expect([t.step, t.phase, lineFor(t)?.text]).toEqual(["google", "later", "They stay dark until you say."]);
-    expect(run(t, wait(T.later)).step).toBe("demos");
-    expect(run(t, { type: "next" }).step).toBe("demos");
-    expect(run(t, { type: "skip_step" }).step).toBe("demos");
+    expect(run(t, wait(T.later)).step).toBe("browser");
+    expect(run(t, { type: "next" }).step).toBe("browser");
+    expect(run(t, { type: "skip_step" }).step).toBe("browser");
     t = run(at("google"), { type: "next", done: true }); // connected before the tour: nothing to say
-    expect(t.step).toBe("demos");
+    expect(t.step).toBe("browser");
   });
 });
 
@@ -533,7 +573,7 @@ describe("lights off: the new lines", () => {
     const moments = [
       run(begin(), wait(T.land)), run(begin({ front: "Excel" }), wait(T.land)), run(at("google"), { type: "next" }),
       run(at("demos"), { type: "demo", demo: "tidy" }), run(at("demos"), { type: "demo", demo: "tidy" }, { type: "allow", yes: true }), run(at("demos"), { type: "demo", demo: "tidy" }, { type: "allow", yes: false }),
-      run(at("demos"), { type: "demo", demo: "explain" }), run(at("demos"), { type: "demo", demo: "build" }), run(begin({ code: true, signIn: true }), { type: "next" }, { type: "sign_in" }),
+      run(at("demos"), { type: "demo", demo: "explain" }), run(at("demos"), { type: "demo", demo: "build" }), run(at("demos"), { type: "demo", demo: "draw" }), at("browser"), run(at("browser"), { type: "add_browser" }), run(at("browser"), { type: "paired" }), run(begin({ code: true, signIn: true }), { type: "next" }, { type: "sign_in" }),
     ];
     for (const t of moments) {
       const l = lineFor(t)!;

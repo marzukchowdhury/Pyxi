@@ -53,3 +53,30 @@ async def test_the_top_video_and_its_title_come_from_the_results_page(monkeypatc
         "Zi_XLOBDo_Y",
         "Michael Jackson - Billie Jean (Official Video)",
     )
+
+
+def test_mute_keeps_the_level_and_unmute_brings_it_back(monkeypatch):
+    """Live, 25 December: "mute it" put the volume to 0, and the 56% it had been was gone."""
+    at = {"muted": 0, "level": 0.56}
+
+    class Speakers:
+        def GetMute(self):
+            return at["muted"]
+
+        def SetMute(self, on, _):
+            at["muted"] = on
+
+        def GetMasterVolumeLevelScalar(self):
+            return at["level"]
+
+        def SetMasterVolumeLevelScalar(self, level, _):
+            at["level"] = level
+
+    monkeypatch.setattr(media, "_speakers", lambda: Speakers())
+    assert media.set_volume("mute").startswith("Volume") and at == {"muted": 1, "level": 0.56}
+    assert media.set_volume("unmute") == "Volume back on at 56%." and at == {"muted": 0, "level": 0.56}
+    at["muted"] = 1  # the same number as before, while muted: that is a change they can hear
+    assert media.set_volume("56%").startswith("Volume back on") and at["muted"] == 0
+    at.update(muted=1, level=0.0)
+    media.set_volume("unmute")
+    assert at == {"muted": 0, "level": 0.3}  # nothing to come back to: loud enough to hear

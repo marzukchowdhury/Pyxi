@@ -354,6 +354,19 @@ def figure_of(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _sure_quote(raw: dict[str, Any]) -> dict[str, Any]:
+    """The point without a quote that can't be about it. Live, 24 December: "Totals sheet
+    added", about a file that was not on screen, quoted "out" and framed the word on a folder's
+    tab. A scrap of one to three letters counts only when the point itself says it."""
+    quote = str(raw.get("quote") or "").strip()
+    if not quote.isalpha() or len(quote) > 3 or not quote.isascii():
+        return raw
+    about = f"{raw.get('text') or ''} {raw.get('say') or ''}"
+    if re.search(rf"(?i)\b{re.escape(quote)}\b", about):
+        return raw
+    return {k: v for k, v in raw.items() if k != "quote"}
+
+
 def build_card(
     ctx: ScreenContext | None,
     args: dict[str, Any],
@@ -373,7 +386,7 @@ def build_card(
         for i, raw in enumerate(_raw_items(args)[:7], start=1)
         if isinstance(raw, dict) and str(raw.get("text", "")).strip()
     ]
-    rects = _item_rects(ctx, [raw for _, raw in numbered])
+    rects = _item_rects(ctx, [_sure_quote(raw) for _, raw in numbered])
     for (i, raw), rect in zip(numbered, rects, strict=True):
         kind = (
             raw.get("kind") if raw.get("kind") in ("point", "step", "formula", "aside") else "point"
@@ -1322,7 +1335,7 @@ def build_answer(args: dict[str, Any], button: CardLink | None = None) -> Answer
         return None
     given = args.get("facts")  # a list; one fact written as a plain string is still one fact
     given = [given] if isinstance(given, str) else given if isinstance(given, list) else []
-    facts = [f for f in (_line(x, 90) for x in given if isinstance(x, str)) if f]
+    facts = [f for f in (_line(x, 170) for x in given if isinstance(x, str)) if f]
     return AnswerCard(
         title=title,
         figure=_line(args.get("figure"), 28) or None,

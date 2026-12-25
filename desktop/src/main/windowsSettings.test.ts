@@ -11,8 +11,21 @@ describe("the Windows settings pages Pyxi may open", () => {
     expect(windowsPageUrl("microphone", "win32")).toBe("ms-settings:privacy-microphone");
   });
 
-  it("is a list of exactly one page", () => {
-    expect(Object.entries(WINDOWS_PAGES)).toEqual([["microphone", "ms-settings:privacy-microphone"]]);
+  it("is a list of Windows settings pages and nothing else", () => {
+    for (const [name, url] of Object.entries(WINDOWS_PAGES)) {
+      expect(name).toMatch(/^[a-z]+$/);
+      expect(url).toMatch(/^ms-settings:[a-z-]+$/);
+    }
+    expect(windowsPageUrl("camera", "win32")).toBe("ms-settings:privacy-webcam");
+  });
+
+  it("has every page the PC check can name", () => {
+    const python = readFileSync(join(here, "../../../src/pyxi/companion/pc_check.py"), "utf8");
+    const probes = python.slice(python.indexOf("# ------------------------------------------------------------------------------ the judging"), python.indexOf("AREAS: dict"));
+    for (const name of ["storage", "startup", "update", "wifi", "network", "battery", "power", "sound", "mixer", "microphone", "camera", "vpn", "proxy", "printers", "display", "bluetooth", "security", "apps", "cleanup", "about"]) {
+      expect(probes).toContain(`"${name}"`);
+      expect(windowsPageUrl(name, "win32")).not.toBeNull();
+    }
   });
 
   it("opens nothing else, whatever a window sends", () => {
@@ -25,7 +38,7 @@ describe("the Windows settings pages Pyxi may open", () => {
       "calculator:",
       "Microphone",
       "microphone ",
-      "camera",
+      "regedit",
       "constructor",
       "__proto__",
       "toString",

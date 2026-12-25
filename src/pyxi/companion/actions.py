@@ -53,13 +53,40 @@ APPS: dict[str, str] = {
     "discord": "discord:",
     "settings": "ms-settings:",
     "sound settings": "ms-settings:sound",
+    "volume mixer": "ms-settings:apps-volume",
     "display settings": "ms-settings:display",
     "bluetooth settings": "ms-settings:bluetooth",
     "wifi settings": "ms-settings:network-wifi",
     "microphone privacy": "ms-settings:privacy-microphone",
     "camera privacy": "ms-settings:privacy-webcam",
     "windows update": "ms-settings:windowsupdate",
+    "optional updates": "ms-settings:windowsupdate-optionalupdates",
+    "windows security": "ms-settings:windowsdefender",
+    "troubleshoot settings": "ms-settings:troubleshoot",
+    "temporary files": "ms-settings:storagerecommendations",
+    "device manager": "devmgmt.msc",
     "apps": "ms-settings:appsfeatures",
+    "default apps": "ms-settings:defaultapps",
+    "default apps settings": "ms-settings:defaultapps",
+    "startup apps": "ms-settings:startupapps",
+    "notification settings": "ms-settings:notifications",
+    "power settings": "ms-settings:powersleep",
+    "battery settings": "ms-settings:batterysaver",
+    "storage settings": "ms-settings:storagesense",
+    "mouse settings": "ms-settings:mousetouchpad",
+    "keyboard settings": "ms-settings:keyboard",
+    "printer settings": "ms-settings:printers",
+    "network settings": "ms-settings:network",
+    "vpn settings": "ms-settings:network-vpn",
+    "proxy settings": "ms-settings:network-proxy",
+    "date and time settings": "ms-settings:dateandtime",
+    "language settings": "ms-settings:regionlanguage",
+    "background settings": "ms-settings:personalization-background",
+    "colour settings": "ms-settings:colors",
+    "color settings": "ms-settings:colors",
+    "taskbar settings": "ms-settings:taskbar",
+    "accessibility settings": "ms-settings:easeofaccess",
+    "about this pc": "ms-settings:about",
     "control panel": "control.exe",
     "clock": "ms-clock:",
     "camera": "microsoft.windows.camera:",
@@ -210,6 +237,12 @@ def app_target(name: str) -> str | None:
     key = key.removeprefix("my ").removeprefix("the ").removesuffix(" folder").removesuffix(" app")
     if key in APPS:
         return APPS[key]
+    # A page of Windows Settings by its own address: it only opens the page, changes nothing.
+    if re.fullmatch(r"ms-settings:[a-z0-9-]{0,60}", key):
+        return key
+    page = APPS.get(f"{key} settings") or APPS.get(key.removesuffix(" settings"))
+    if page and page.startswith("ms-settings:"):
+        return page
     # Without the maker, only for a program: "Apple Music" is not their Music folder.
     bare = APPS.get(_MAKER.sub("", key))
     return bare if bare and bare.endswith(".exe") else None

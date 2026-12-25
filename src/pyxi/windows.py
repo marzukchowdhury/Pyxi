@@ -183,14 +183,6 @@ def exe_of(hwnd: int) -> str:
 
 
 # The default browser, as Windows names its choice for https links -> the program.
-_DEFAULT_BROWSERS = {
-    "firefox": "firefox.exe",
-    "chrome": "chrome.exe",
-    "msedge": "msedge.exe",
-    "brave": "brave.exe",
-}
-
-
 def _program_path(name: str) -> str:
     """Where a program is installed ("chrome.exe" -> its full path), as Windows records it."""
     try:
@@ -211,21 +203,28 @@ def _program_path(name: str) -> str:
     return ""
 
 
+def link_opener() -> str:
+    """The program Windows opens a web link with, as Windows itself answers it ('' when it
+    can't be told). Not read from the registry's UserChoice: Windows 11 now keeps the choice
+    in UserChoiceLatest and leaves the old value behind. Live, a PC that opens links in
+    Firefox still said Edge there, so Pyxi offered to set up Edge."""
+    if sys.platform != "win32":
+        return ""
+    size = ctypes.c_ulong(1024)
+    buf = ctypes.create_unicode_buffer(1024)
+    executable = 2  # ASSOCSTR_EXECUTABLE
+    try:
+        failed = ctypes.windll.shlwapi.AssocQueryStringW(0, executable, "https", None, buf, ctypes.byref(size))
+    except (OSError, AttributeError):
+        return ""
+    return "" if failed else buf.value.strip()
+
+
 def default_browser() -> str:
     """The full path of the browser Windows opens links with, if it is one Pyxi can open a
     new window in ('' otherwise)."""
-    try:
-        import winreg
-
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
-        ) as key:
-            choice = str(winreg.QueryValueEx(key, "ProgId")[0]).lower()
-    except (OSError, ImportError):
-        return ""
-    name = next((exe for word, exe in _DEFAULT_BROWSERS.items() if word in choice), "")
-    return _program_path(name) if name else ""
+    exe = link_opener()
+    return exe if Path(exe).name.lower() in BROWSER_FLAGS else ""
 
 
 _NAMED_BROWSER = re.compile(r"(?i)\b(chrome|firefox|edge|brave)\b")

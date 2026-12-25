@@ -98,6 +98,22 @@ async def test_the_brain_logs_what_it_sends_and_moves(settings, tmp_path):
     assert brain.audit.recent()[1]["detail"] == "Hi"
 
 
+def test_a_tidy_undone_by_voice_is_not_offered_again(tmp_path):
+    from pyxi import tidy
+    from pyxi.audit import AuditLog
+
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "a.pdf").write_text("x")
+    plan = tidy.make_plan(folder, [{"folder": "PDFs", "files": ["a.pdf"]}])
+    _, _, record = tidy.apply(plan, tmp_path / "tidy")
+    log = AuditLog(tmp_path / "audit.jsonl")
+    log.add("moved", "Moved 1 file", agent="Pyxi", undo={"type": "tidy", "log": str(record)})
+    assert log.recent()[0]["can_undo"]
+    tidy.undo_last(tmp_path / "tidy")
+    assert log.recent()[0]["undone"] and not log.recent()[0]["can_undo"]
+
+
 def test_the_panel_reads_and_undoes_over_the_socket(settings, tmp_path):
     from conftest import FakeScreen
     from pyxi.companion.brain import Brain

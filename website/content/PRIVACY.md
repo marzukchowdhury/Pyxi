@@ -1,6 +1,6 @@
 # Pyxi privacy policy
 
-*Last updated 18 December 2026. It describes how the software works today.*
+*Last updated 24 December 2026. It describes how the software works today.*
 
 Pyxi is a desktop assistant that can see your screen, read the files you point it at and work in the accounts you connect, so privacy is the core of the product, not a footnote. This page says plainly what Pyxi looks at, what leaves your computer, what is kept, and how to delete it.
 
@@ -27,7 +27,21 @@ Pyxi is a desktop assistant that can see your screen, read the files you point i
 
 **Ditto (only while you show it a task).** When you ask Ditto to watch you do something once, it records the windows you switch to, the buttons and fields that take focus, what ended up in each field when you left it (never a password field), a small screenshot at each window change, and the list of files in the folder you name. The recording stays on your computer, in Pyxi's data folder, until you delete it.
 
+**When you ask it to find something to buy**, Pyxi searches the web, a shop in your country and review sites in the background for the thing you named. Those sites see the search and your internet address, as they would from a browser, but not your name, your account or your screen. Nothing is opened, signed in to or bought.
+
+**When you ask it for somewhere to eat**, Pyxi looks up places near you on OpenStreetMap (its Nominatim and Overpass services), searches the web for what food writers recommend, and reads the restaurants' own websites and menus in the background, in a browser with none of your sign-ins or cookies. The map services are sent only an area and the kind of food: the area you name, or else your city or the first part of your postal code if you saved one, or else the city of your computer's time zone. Never your address, your name or your screen. A menu published as a picture, and pictures of food from the restaurant's site, are sent to the AI model to be read. Nothing is booked unless you ask, and Pyxi asks you before it confirms a booking.
+
+**The first tour.** If you signed in with Google, your first name and email address from that sign-in are kept on your computer to fill in the tour's form for you, and are removed when you sign out. If you press "Have a look", Pyxi reads the names of the apps you use most, your Windows languages and the names of recent files, leaves out names that look private, and sends those names to the AI model once to guess what you do. It opens no file. You see what it found first, and only what you leave ticked is remembered. If you connect Google Calendar there, it shows what is left of today.
+
 **Price checks while you shop (off by default).** With "Check prices while I shop" on, Pyxi reads a store's product page when one comes up in your browser, to look for the same item elsewhere.
+
+**When something is wrong with your PC.** Ask why it is slow, silent, full, offline or crashing and Pyxi looks at the part you named, on your PC: how busy it is and by which app, how warm the graphics card is, free space and what fills it, sound, camera, printer, screen and network devices, the keyboard layout that is on, Windows Update, the crash reports Windows keeps, startup apps, virus protection, remote-control apps that are running, the clock, how your browsers and Microsoft 365 apps are set up (their versions, add-ins, and how many sites may send you notifications, never which pages you visited), whether OneDrive and the like are running, whether a work or school manages the PC, and which apps and updates were added lately. Looking changes nothing. For a network question it also times a few short pings to your router and to a public address (1.1.1.1), looks up one website name, and asks Microsoft's own connection-test page whether the internet answers; for a Microsoft 365 question it checks that Microsoft's mail server can be reached. None of these carry anything about you.
+
+Pyxi can mend a few of these itself: close a stuck app, clear stuck printing, turn a muted speaker or microphone back on, restart the taskbar, and have Windows look websites up afresh. Each one waits for your **Allow** on a card that says what it does, what it can cost and how to take it back, and Pyxi looks again afterwards to see if it helped. It has no other repairs, and never changes a security setting.
+
+Ask for a write-up for your IT help desk and Pyxi saves one as a text file in Documents, Pyxi, on your PC. Your Windows name, the PC's name, email addresses, phone numbers, passwords and network addresses are taken out automatically. That can miss something, and other people's names stay in, so read it over. Nothing is sent to anyone: you send it yourself.
+
+What it found goes to the AI model, to explain it to you: sizes and names of apps and devices, never the contents or names of your files. If you ask about a file you deleted, the names in your Recycle Bin show on your own screen; the AI model gets how many there are and the ones whose name matches what you asked for.
 
 **Never captured:**
 
@@ -126,7 +140,7 @@ If you add "Pyxi in your browser" to Chrome, Edge or Firefox and pair it with Py
 
 | What | Where it goes | Why |
 |---|---|---|
-| Your request, the masked screenshot and on-screen text, recent conversation, what Pyxi remembers about you (what to call you and what you like, and other memories that fit the request), and the parts of files or emails a job needs | The AI model, through Pyxi's server and OpenRouter, or the provider of your own key if you added one | To understand your screen and answer |
+| Your request, the masked screenshot and on-screen text, recent conversation, what Pyxi remembers about you (what to call you, what you like, what you let it pick up about you, and other memories that fit the request), and the parts of files or emails a job needs | The AI model, through Pyxi's server and OpenRouter, or the provider of your own key if you added one | To understand your screen and answer |
 | What you say to Pyxi (the sound of each request) | Google's Gemini model, through Pyxi's server and OpenRouter | To turn your speech into text. With "Turn my speech into text on this PC only" switched on in the Voice panel, nothing you say is sent: your computer listens (Bengali then needs the offline Bengali model, which Pyxi offers to download) |
 | Dictation (your words typed where your cursor is) | Nowhere, as it comes: your voice is written down on this PC. Two switches in Settings, Dictation change that. "Tidy long dictations with a quick model" (on at first) sends the words of a dictation of 30 words or more, never the sound, to the AI model. "Write dictation down with the cloud listener" (off at first) sends the sound where your requests go. Bengali and Automatic are heard the way your requests are | To type what you said, with its punctuation. With "Turn my speech into text on this PC only" switched on, neither the sound nor the words of a dictation are sent. A password box is never typed into |
 | The text of a meeting you asked Pyxi to take notes on (never its sound), and, with captions translated into a language other than English, the text of each sentence | The AI model, as above | To write the notes, and to translate the captions |
@@ -177,6 +191,7 @@ Everything lives in `%APPDATA%\Pyxi\.pyxi`:
   - your name, email and date of birth go into the booking details above (`profile.json`), so forms and bookings you ask for can use them;
   - your postal code, if you give one, is kept with them on this PC. It is the one booking detail that goes along with your requests to the AI model, and only so its answers fit where you are: "near me" then means your own area, for places, shops, weather and delivery. Pyxi does not use it to follow where you go, and it is not sent to us to be stored. You can change or clear it in Settings, Booking details, and "Delete what I told the tour" removes it;
   - what to call you, a few things you like and what you mostly use the PC for are kept as three memories ("Call them Sam."), with the other things Pyxi remembers. Like every memory, they go along with your requests to the AI model, so its answers fit you;
+  - **Getting to know you, only if you say yes.** After the tour, or when you ask, Pyxi offers to have a look around. If you press Allow, it reads, on this PC, which apps you use most (Windows' own count), what opens your documents, your languages, and the names of recent files and folders on your Desktop and in Documents and Downloads. It doesn't open any file, and doesn't look at your browsing, mail or passwords. Names that look private (bank, medical, tax, passport and the like) are left out on your PC. The other names go to the AI model once, to guess what you are busy with. You then see everything it picked up, and only what you leave ticked is kept, as memories you can delete one by one;
   - a small marker, `onboarding.json`, records that the tour was shown, how it ended, and which booking details it filled in (their names, never their values);
 - your settings, including which folders Pyxi may search, and how you like captions shown (text size, top or bottom, original shown too), in `listen.json`. No words from captions and no sound are kept;
 - encrypted sign-in tokens for accounts you connected, and your Pyxi sign-in.
@@ -205,11 +220,11 @@ Pyxi controls your mouse and keyboard only after you press **Allow** on its requ
 
 ## This website
 
-The Pyxi website uses no cookies, no analytics and no trackers. It's hosted on Vercel, which keeps standard request logs, and the installer downloads from GitHub.
+The Pyxi website sets no cookies of its own and has no advertising or cross-site trackers. To know how many people visit and which pages they read, the public pages use Vercel Web Analytics, which counts page views, presses of a Download button, the page you came from, and your country, browser and device type. It sets no cookies and stores nothing in your browser: visits on the same day are told apart by a hash of the request that changes every day and can't be turned back into who you are. It doesn't follow you to other sites, and the account, sign-in and welcome pages don't use it. It's hosted on Vercel, which keeps standard request logs, and the installer downloads from GitHub.
 
 **The plan you press on the pricing page.** If you press a plan there, the website remembers which one (and monthly or yearly) in your own browser's storage for up to 30 days. It isn't sent to us. The first time you sign in to Pyxi and your trial starts, your browser stops briefly at a page on this website, which hands that choice to the Pyxi app on your own computer so the app can have it ready when your trial ends. That page is told only how to reach the app on your computer: it doesn't learn who you are, and it sends nothing to a server. The app keeps the choice in a small file on your computer until you have a plan.
 
-**Your account page.** If you sign in on the website's account page, the page loads Google's sign-in button from Google, and Google tells us your Google account's ID and email address, the same as when you sign in inside Pyxi. That sign-in lasts an hour, is kept only while the page is open, and can only show your plan and open Stripe's pages. It can't start a trial or use Pyxi's AI.
+**Your account page.** If you sign in on the website's account page, the page loads Google's sign-in button from Google, which may set a cookie to remember how you left it, and Google tells us your Google account's ID and email address, the same as when you sign in inside Pyxi. That sign-in lasts an hour, is kept only while the page is open, and can only show your plan and open Stripe's pages. It can't start a trial or use Pyxi's AI.
 
 ## Children
 

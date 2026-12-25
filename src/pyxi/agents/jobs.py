@@ -16,6 +16,7 @@ agent's job. That's how "Scout, research Lumen, then Quill, draft a note to thei
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -34,10 +35,22 @@ from otto.types import AgentEvent
 from pydantic import BaseModel, Field, model_serializer
 
 from pyxi import plainwords
+from pyxi.agents import deck_restyle, file_looks
+from pyxi.agents.draft_copy import the_piece
 from pyxi.agents.registry import AgentProfile, AgentRegistry
 from pyxi.booking import CHECKIN_PATTERNS, CHECKIN_SAFE, CONFIRM_PATTERNS, HANDOVER
 from pyxi.config import PyxiSettings
-from pyxi.docs import SUMMARY_EXTS, SUPPORTED, document_mode, fix_document, summarize_document
+from pyxi.docs import (
+    SUMMARY_EXTS,
+    SUPPORTED,
+    add_asked,
+    asks_to_add,
+    document_mode,
+    fix_document,
+    makes_new,
+    summarize_document,
+    whole_text,
+)
 from pyxi.hub import Hub
 from pyxi.llm import otto_settings
 from pyxi.plainwords import own_tab_hint, plain_failure
@@ -59,6 +72,15 @@ def _answers_at_once(llm: Any) -> Any:
     if isinstance(llm, StreamingChat) and not llm.reasoning:
         return StreamingChat(llm.model, reasoning={"enabled": False})
     return None
+
+
+def as_details(data: Any) -> dict[str, Any]:
+    """A browser run's data as a job's details. The model gives it in any shape: live, 24
+    December, a list of three cookbooks made ``dict()`` raise, and the finished answer was
+    thrown away for "Something went wrong on my side"."""
+    if isinstance(data, dict):
+        return dict(data)
+    return {} if data in (None, "", [], ()) else {"items": data}
 
 
 class Handoff(BaseModel):
@@ -337,9 +359,28 @@ def plain_markdown(text: str) -> str:
     return re.sub(r"(?m)^([ \t]*)[*+][ \t]+", r"\1- ", text).strip()
 
 
+def title_first(text: str) -> str:
+    """The one # title at the top, where a sentence or two came before it. Live, 24 December: the
+    answer stood above the title, and the file was named after half of that sentence."""
+    lines = text.splitlines()
+    at = [i for i, line in enumerate(lines) if re.match(r"# +\S", line)]
+    if len(at) != 1 or not at[0]:
+        return text
+    before = [line for line in lines[: at[0]] if line.strip()]
+    if not 0 < len(before) <= 3 or any(re.match(r"\s*(?:#|\||```|---|[-*] |\d+[.)] )", line) for line in before):
+        return text
+    rest = lines[at[0] + 1 :]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    # The small line in italics that says what it is stays with the title.
+    sub = [rest.pop(0), ""] if rest and re.fullmatch(r"\s*([*_])[^*_].*\1\s*", rest[0]) else []
+    return "\n".join([lines[at[0]], "", *sub, "\n\n".join(before), "", *rest]).strip() + "\n"
+
+
 def draft_title(text: str, task: str = "") -> str:
     """A file name for a draft: its first heading or line, else the first words of the task."""
-    for line in [*text.splitlines(), task]:
+    head = [line for line in text.splitlines()[:12] if re.match(r"# +\S", line)][:1]
+    for line in [*head, *text.splitlines(), task]:
         name = re.sub(r"[^\w\s'&,()-]", " ", line.strip().lstrip("#").strip())
         name = " ".join(name.split())[:60].strip(" .-,")
         if len(name) >= 3:
@@ -352,7 +393,7 @@ def named_draft(job: Any) -> Path | None:
     files. The draft itself is saved as "<job id>-quill.md" in Pyxi's own folder: turned
     into a PDF as it stands, the PDF would carry that name and sit where nobody looks."""
     made = [Path(o) for o in job.outputs if Path(o).is_file()]
-    if job.role != "writer" or job.files or len(made) != 1 or made[0].suffix.lower() != ".md":
+    if job.role != "writer" or (job.files and not (job.data or {}).get("beside")) or len(made) != 1 or made[0].suffix.lower() != ".md":
         return None
     try:
         text = made[0].read_text(encoding="utf-8")
@@ -460,6 +501,110 @@ def plain_card(
     return what, re.sub(r"\s*\(matched .*\)\.?$", ".", reason)
 
 
+_AN_OFFER = re.compile(
+    r"(?i)\b(?:(?:project|business|price|website|design|sales|client|one[- ]page) proposals?|proposals? (?:for|to)|quotations?|contracts?|agreements?|statement of work|"
+    r"engagement letter|invoices?|(?:quotes?|estimates?|proposals?|offers?)\b(?=[^.\n]{0,200}(?:[$€£]\s?\d|\bprices?\b|\bclients?\b|\bcustomers?\b)))"
+)
+_SHARE = re.compile(r"(?i)(\d{1,3}(?:\.\d+)?) ?%([^\n\[%]{0,80})\[[^\]\n]*\bamount\b[^\]\n]*\]")
+
+
+def shares_worked_out(text: str, task: str) -> str:
+    """"50% due on signing: [amount]" with one price given is a sum, not something missing.
+    Live, 24 December: a $2,400 proposal said "[amount]" twice."""
+    prices = {p.rstrip(".,") for p in re.findall(r"[$€£] ?\d[\d,]*(?:\.\d\d)?", task)}
+    if len(prices) != 1:
+        return text
+    price = prices.pop()
+    whole = float(re.sub(r"[^\d.]", "", price))
+
+    def one(m: re.Match[str]) -> str:
+        part = whole * float(m.group(1)) / 100
+        return f"{m.group(1)}%{m.group(2)}{price[0]}" + (f"{part:,.0f}" if abs(part - round(part)) < 0.005 else f"{part:,.2f}")
+
+    return _SHARE.sub(one, text)
+
+
+_COMPARES = re.compile(r"(?i)\bcompar(?:e|es|ing|ison)\b|\bdifferen(?:ce|ces|t)\b|\bwhat(?:'s| has| have| is)? changed\b|\bside by side\b|\bwhich (?:one |quote |offer |of \w+ )?(?:is|has|gives|comes out)\b")
+
+
+def _two_versions(a: Path, b: Path) -> bool:
+    """Is one of these the other, changed (two drafts of a contract), rather than two documents
+    of the same kind (two suppliers' quotes)? A list of changed lines helps only with the first."""
+    import difflib
+
+    from pyxi.agents import pixel_pdf
+
+    if not {a.suffix.lower(), b.suffix.lower()} <= pixel_pdf.COMPARABLE:
+        return False
+    try:
+        one, two = (" ".join(pixel_pdf.document_lines(d)).split()[:4000] for d in (a, b))
+    except Exception:
+        return False
+    return bool(one and two) and difflib.SequenceMatcher(a=one, b=two, autojunk=False).ratio() >= 0.55
+
+
+def _oldest_first(docs: list[Path], task: str) -> list[Path]:
+    """The old version, then the new: by what their names say, else by the order the job names
+    them in, else by when each was last saved."""
+
+    def said(d: Path) -> int:
+        n = d.stem.casefold()
+        if m := re.search(r"\bv(?:er(?:sion)?)?[ ._-]?(\d+)\b", n):
+            return int(m[1])
+        return -1 if re.search(r"\b(?:old|original|before|first|draft|previous)\b", n) else 1000 if re.search(r"\b(?:new|revised|final|updated|after|latest|signed)\b", n) else 0
+
+    if len({said(d) for d in docs}) == len(docs):
+        return sorted(docs, key=said)
+    at = [task.casefold().find(d.name.casefold()) for d in docs]
+    if min(at) >= 0:
+        return [d for _, d in sorted(zip(at, docs, strict=True), key=lambda x: x[0])]
+    return sorted(docs, key=lambda d: d.stat().st_mtime)
+
+
+# A message to be written out of a file of theirs: notes into an email is writing, not a summary.
+# Live, 24 December: "turn the meeting notes into an email" went to the summariser, for its
+# "summarising the meeting", and began with "I can't save files or write to your computer".
+_A_MESSAGE = re.compile(
+    r"(?i)\b(?:(?:write|draft|compose|prepare|make|create)\s+(?:(?:me|us|them)\s+)?|(?:turn|make|put|rewrite)\b[^.?!\n]{1,80}?\binto\s+)"
+    r"(?:an?|the|one|my|our)\s+(?:(?!summar|(?:of|from|to|for|about|on|with|by)\b|and\s+e-?mail|recap|overview)[\w-]+,?\s+){0,5}?(?:e-?mail|message|letter|announcement|post|memo|newsletter|invitation|reply)\b"
+)
+
+
+# The email itself is the piece asked for, not a file about one.
+_IS_EMAIL = re.compile(
+    r"(?i)\b(?:(?:write|draft|compose|prepare|make|create)\s+(?:(?:me|us|them)\s+)?|(?:turn|make|put|rewrite)\b[^.?!\n]{1,80}?\binto\s+)"
+    r"(?:an?|the|one|my|our)\s+(?:(?!summar|(?:of|from|to|for|about|on|with|by)\b|and\s+e-?mail|recap|overview|template|list)[\w-]+,?\s+){0,6}?e-?mail\b(?!\s+(?:template|list|policy|campaign|sequence|series|address))"
+)
+
+
+def an_email(text: str) -> str:
+    """The piece as an email to paste, its subject line first, without Markdown's marks; "" when
+    it isn't one."""
+    plain = plain_markdown(text)
+    return plain if re.match(r"(?i)subject(?: line)?:\s*\S", plain) and len(plain) <= 4000 else ""
+
+
+# Asked to choose, not only to lay two things side by side.
+_CHOOSE = re.compile(r"(?i)\b(?:which|what)\b[^.?!\n]{0,40}\b(?:(?:should|would|do) (?:i|we|you)|(?:i|we) (?:should|ought to|can|could))\b|\b(?:better|best|cheaper|recommend|worth it)\b|\bwhich (?:one )?to (?:take|pick|choose|go)\b")
+
+_REFUSAL = re.compile(
+    r"(?i)\A\W*(?:(?:i['’]m |i am )?sorry[,.:]? (?:but )?|unfortunately,? )?"
+    r"i(?:['’]m| am)? ?(?:can['’]?t|cannot|unable to|not able to|don['’]t have|don['’]t see)\b"
+    r"(?: (?:yet|actually|currently|directly|just))*(?: (?:do|see|compare|open|read|access|write|complete|"
+    r"finish|find|make|create|produce|summari[sz]e|review|view|provide|any|the|your|both)\b)"
+    r"[^\n]{0,260}?\b(?:files?|documents?|text|pasted?|attach\w*|upload\w*|contents?)\b"
+)
+
+
+def refusal(text: str) -> str:
+    """The first sentence of an answer that is only "I can't do this without the file": said as
+    what went wrong, never saved as the piece they asked for. "" for anything else."""
+    text = (text or "").strip()
+    if len(text) > 1500 or not _REFUSAL.search(text):
+        return ""
+    return re.split(r"(?<=[.!?])\s|\n", text, maxsplit=1)[0][:240]
+
+
 class JobManager:
     def __init__(
         self,
@@ -483,6 +628,7 @@ class JobManager:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._controls: dict[str, RunControls] = {}
         self.memory = MemoryStore(settings.db_path)
+        self.their_words: Callable[[], str] = str  # what they said this turn (brain.py)
         # Teammates work out of sight so nothing pops up over what you're doing; the task tray shows
         # their live view on request. Bookings stay visible: you may need to pay in that window.
         self.headed = False
@@ -523,12 +669,14 @@ class JobManager:
             kind=kind,
             params=dict(params or {}),
         )
+        if agent.role == "writer" and parent is None and not job.params:
+            job.params["said"] = self.their_words()[:3000]
         self.jobs[job.id] = job
         await self._update(job)
         self._tasks[job.id] = asyncio.create_task(self._run(job, agent))
         return job
 
-    async def track(self, agent_name: str, task: str, role: str = "errand") -> Job:
+    async def track(self, agent_name: str, task: str, role: str = "errand", data: Any = None) -> Job:
         """A job record for work the brain runs itself (errands), so it shows up like any other."""
         job = Job(
             agent_id=agent_name.lower(),
@@ -537,6 +685,7 @@ class JobManager:
             task=task,
             title=job_title(task),
             status="running",
+            data=data,
         )
         self.jobs[job.id] = job
         await self._update(job)
@@ -555,7 +704,9 @@ class JobManager:
         await self._update(job)
 
     def active(self) -> list[Job]:
-        return [j for j in self.jobs.values() if j.status in {"queued", "running"}]
+        """Work under way. A timer counting down isn't: with one running, "are you done?" got
+        "Pyxi is still working on it"."""
+        return [j for j in self.jobs.values() if j.status in {"queued", "running"} and j.role != "reminder"]
 
     def recent(self, n: int = 8) -> list[Job]:
         return sorted(self.jobs.values(), key=lambda j: j.created_at)[-n:]
@@ -930,7 +1081,7 @@ class JobManager:
             if booking or checkin
             else honest_result(result.summary, result.success)
         )
-        data = dict(result.data or {})
+        data = as_details(result.data)
         if not found and after["approved"] and result.status.value != "stopped":
             from pyxi.agents.sent_check import went_in
 
@@ -961,6 +1112,9 @@ class JobManager:
 
     async def _run_writer(self, job: Job, agent: AgentProfile) -> None:
         llm = self.llm_factory(agent)
+        if isinstance(job.params.get("paper"), dict) and job.files:
+            await self._lay_out(job, Path(job.files[0]), llm)
+            return
         mode = document_mode(job.task)  # fix, translate, rewrite or summarize
         exts = SUMMARY_EXTS if mode == "summarize" else SUPPORTED
         docs = [Path(f) for f in job.files if Path(f).suffix.lower() in exts]
@@ -975,10 +1129,24 @@ class JobManager:
             )
         if gone := [d.name for d in docs if not d.is_file()]:
             raise ValueError(f"I can't find {', '.join(gone[:3])}. Where is it?")
-        if docs and mode == "summarize":
+        side_by_side = len(docs) >= 2 and mode != "translate" and bool(_COMPARES.search(job.task[:400]))
+        if side_by_side and len(docs) == 2 and await asyncio.to_thread(_two_versions, *docs):
+            # Live, 24 December: "compare contract v1 and v2" came here with both files, each
+            # was read on its own, and what was saved was "I can't do this comparison yet".
+            job.files = [str(d) for d in _oldest_first(docs, job.task)]
+            job.params = {**job.params, "operation": "compare_documents"}
+            await self._run_files(job, agent)
+            return
+        message = bool(docs) and mode == "summarize" and not side_by_side and bool(_A_MESSAGE.search(job.task[:300]))
+        if docs and mode == "summarize" and not side_by_side and not message:
             await self._summarize_documents(job, docs, llm)
             return
-        if docs:
+        made_from = ""
+        if docs and (side_by_side or message or (mode in ("fix", "rewrite") and makes_new(job.task))):
+            parts = [f"{d.name}:\n{await asyncio.to_thread(whole_text, d)}" for d in docs[:6]]
+            if any(len(p) > len(d.name) + 40 for p, d in zip(parts, docs, strict=False)):
+                made_from = "\n\n".join(p[:40_000] for p in parts)
+        if docs and not made_from:
             await self._fix_documents(job, docs, llm, mode)
             return
         memories = "\n".join(
@@ -987,25 +1155,79 @@ class JobManager:
         prompt = f"Task: {job.task}"
         if job.context:
             prompt += f"\n\nContext:\n{job.context}"
+        if made_from:
+            prompt += (
+                "\n\nWhat to make it from (their file: use everything in it that belongs in the piece, change no name, "
+                "date or figure, leave out nothing that was decided or is owed, and where it doesn't say who or when, "
+                f"write \"to be decided\"):\n{made_from}"
+            )
+        if made_from and side_by_side:
+            prompt += (
+                "\n\nThis is a comparison: a # title of at most six words with both names in it (\"Acme or Birch\"), then the answer in one or two plain sentences (which one, and why, "
+                "or what matters most), then one table with a row for each point that differs and a column for each "
+                "document, the figures exactly as written there. Head each column with whose it is (the supplier, the version), never "
+                "the file's name. A total they want is worked out in one line for each document, and nothing beyond it: no "
+                "what-ifs or break-even sums. Say \"not stated\" where one of them is silent, "
+                "and end with what to ask or check before deciding."
+            )
+            if _CHOOSE.search(f"{job.task[:400]} {job.params.get('said') or ''}"):
+                prompt += (
+                    " They asked you to choose, so choose: the first sentence is \"Go with X\" and its strongest reason in "
+                    "figures, the second says in what case the other is the better one. Something not stated is for the "
+                    "checks at the end, not a reason to leave the choice open."
+                )
+        from pyxi.agents.doc_looks import ONE_PAGE
+
+        if (said := str(job.params.get("said") or "")) and not side_by_side and _AN_OFFER.search(f"{said} {job.task[:300]}"):
+            prompt += (
+                f"\n\nTheir own words were: \"{said}\"\nThis paper binds them. Everything they would owe because of it "
+                "(rounds of changes, support afterwards, training, a guarantee, extras, how payment is split, a deposit, a "
+                "discount, a deadline) is in it only when their own words, or a file of theirs, give it. The task above may "
+                "add some of its own: leave those out. Two or three such points that a paper like this can't do without "
+                "are left open for them in square brackets, like \"[number] rounds of changes\" or \"Payment: [when]\", and "
+                "nothing says that something is free, unlimited or included unless they said so."
+            )
+        if _IS_EMAIL.search(job.task[:300]):
+            prompt += (
+                "\n\nIt is an email, to be pasted into one: the first line is \"Subject: ...\", then a greeting, the message and a "
+                "sign-off with their name if you know it. No title, no table, no bold, no line about what it is; a short "
+                "list with \"- \" where there are several things or people."
+            )
+        if ONE_PAGE.search(job.task):
+            prompt += "\n\nIt has to fit on ONE page with its title: at most 260 words, five parts and one small table in all."
         if memories:
             prompt += f"\n\nThings you remember:\n{memories}"
         response = await llm.complete(
             system=f"You are {agent.name}, a writer on the user's team. {agent.persona} "
-            "Write the deliverable itself, ready to use, with no preamble. Never invent facts that are not in the context."
+            "Write the deliverable itself, ready to use, with no preamble. Never invent facts that are not in the context. "
+            "You write the words; Pyxi makes the Word file (or whatever file was asked for) out of exactly "
+            "what you answer, gives it its name and saves it in the right folder. So never say that you can't "
+            "make or save a file, never tell them to copy or paste it, and put nothing before or after the "
+            "piece itself. When they give a length, keep the piece within a tenth of it, not counting the title and the "
+            "references, and don't mention the count. A plan, guide, report, handout or set of notes is written to be "
+            "taken in at a glance, in Markdown, which Pyxi lays out: a # title, one short line in *italics* under it that says what it "
+            "is, a sentence or two to open, ## parts, a table where things have times, prices or sides to compare, "
+            "- [ ] for things to tick off, and > Tip: or > Important: for the one or two things not to miss. A letter, "
+            "an email, an essay, a speech or a story gets none of that beyond what its own kind has. A detail you weren't given goes in square brackets where it belongs, once. What follows from the figures you do have is worked out, never "
+            "bracketed (half of a $900 price is $450)."
             + UNTRUSTED_RULE,
             messages=[Message.user(prompt)],
             max_tokens=4000,
         )
         # No em dashes in what they send, even when the model slips one in (a spaced en dash
         # is the same thing; "9-5" style ranges are left alone).
-        text = re.sub(r"\s*—\s*|\s+–\s+", ", ", response.text).strip()
+        text = title_first(shares_worked_out(the_piece(re.sub(r"\s*—\s*|\s+–\s+", ", ", response.text)), job.task))
         if not text:
             raise RuntimeError("The writer returned nothing.")
+        if why := refusal(text):
+            raise RuntimeError(why)
         out_dir = self.settings.data_dir / "outputs"
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / f"{job.id}-{agent.id}.md"
         path.write_text(text, encoding="utf-8")
         job.summary, job.data, job.outputs = text, {"draft": text}, [str(path)]
+        if made_from:  # the new piece belongs beside what it was made from
+            job.data["beside"] = str(docs[0].parent)
         job.cost_usd, job.status = response.usage.cost_usd, "done"
 
     async def _summarize_documents(self, job: Job, docs: list[Path], llm: LLMProvider) -> None:
@@ -1015,12 +1237,72 @@ class JobManager:
             await self._status(job, f"Reading {doc.name}")
             result = await summarize_document(doc, job.task, llm)
             cost += result.cost_usd
+            if why := refusal(result.text):  # not a summary, and not a file to leave beside theirs
+                with contextlib.suppress(OSError):
+                    result.path.unlink()  # made a moment ago by this very job
+                raise RuntimeError(why)
             outputs.append(str(result.path))
             text = plain_markdown(result.text)  # the notification is plain text: no **bold**
             parts.append(text if len(docs) == 1 else f"{doc.name}: {text}")
         job.summary = "\n\n".join(parts)
         job.data = {"draft": job.summary, "outputs": outputs}
         job.outputs, job.cost_usd, job.status = outputs, cost, "done"
+
+    async def _lay_out(self, job: Job, path: Path, llm: LLMProvider) -> None:
+        """A paper in the style its course wants (papers.py), its writing corrected first when
+        they asked for that as well: one copy with both."""
+        import shutil
+        import tempfile
+
+        from pyxi.agents import papers
+
+        paper = job.params["paper"]
+        asked = str(paper.get("asked") or "")
+        quick = _answers_at_once(llm) or llm
+
+        async def ask(system: str, prompt: str) -> tuple[str, float]:
+            response = await quick.complete(
+                system=system + UNTRUSTED_RULE, messages=[Message.user(prompt)], max_tokens=6000
+            )
+            return response.text, float(response.usage.cost_usd or 0.0)
+
+        if not path.is_file():
+            raise ValueError(f"I can't find {path.name}. Where is it?")
+        tmp = Path(tempfile.mkdtemp(prefix="pyxi_paper_"))
+        source, cost, fixes = path, 0.0, []
+        notes: list[str] = []
+        try:
+            if paper.get("fix"):
+                await self._status(job, f"Correcting {path.name}")
+                source = Path(shutil.copy2(path, tmp / path.name))
+                fixed = await fix_document(source, f"Fix the spelling and grammar. {asked}", llm, mode="fix")
+                source, cost, fixes, notes = fixed.path, fixed.cost_usd, list(fixed.changes), list(fixed.notes)
+                if asks_to_add(asked):
+                    wrote, spent = await add_asked(source, asked, llm)
+                    cost += spent
+                    fixes[:0] = [f"Added: {w}" for w in wrote]
+            await self._status(job, f"Laying out {path.name}")
+            laid = await papers.lay_out(
+                source, str(paper["style"]), dict(paper.get("details") or {}), ask,
+                organise=bool(paper.get("organise")), task=asked, beside=path,
+            )
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        style = str(paper["style"])
+        job.data = {
+            "fixed": [str(laid.path)],
+            "changes": [*laid.changes, *fixes][:12],
+            "notes": [*laid.notes, *notes][:5],
+            "title": {"clean": "Your assignment, tidied up"}.get(style, f"Your paper, in {papers.STYLES[style]}"),
+            "body": f"{laid.path.name}, ready to open. The original is untouched.",
+        }
+        job.summary = (
+            f"Laid out {path.name} in {papers.STYLES[style]}, saved as {laid.path}. "
+            + "; ".join(laid.changes) + "."
+            + (f" Corrected: {'; '.join(fixes[:6])}." if fixes else "")
+            + (f" Still theirs to do: {' '.join(laid.notes)}" if laid.notes else "")
+        )
+        job.outputs, job.cost_usd, job.status = [str(laid.path)], cost + laid.cost_usd, "done"
 
     async def _fix_documents(
         self, job: Job, docs: list[Path], llm: LLMProvider, mode: str = "fix"
@@ -1048,6 +1330,35 @@ class JobManager:
                 last = exc
                 continue
             cost += result.cost_usd
+            wrote: list[str] = []
+            if mode != "translate" and asks_to_add(job.task):
+                await self._status(job, f"Writing what you asked for in {doc.name}")
+                try:
+                    wrote, spent = await add_asked(result.path, job.task, llm)
+                    cost += spent
+                except Exception as exc:
+                    log.warning("job %s: couldn't add to %s: %s", job.id, doc.name, describe_failure(exc))
+                if not wrote:
+                    failed.append(f"I couldn't write the part you asked me to add to {doc.name}")
+                result.changes[:0] = [f"Added: {w}" for w in wrote]
+                result.changed += len(wrote)
+            if mode != "translate" and result.path.suffix.lower() == ".docx" and deck_restyle.wanted(job.task) and not file_looks.about_a_part(job.task):
+                # "Make it look professional and fix the writing" is two things, and the look
+                # was not done (live, 24 December: seven fixes in a page as plain as before).
+                await self._status(job, f"Giving {doc.name} a new look")
+                try:
+                    quick = _answers_at_once(llm) or llm
+
+                    async def ask(system: str, prompt: str, by: LLMProvider = quick) -> tuple[str, float]:
+                        said = await by.complete(system=system + UNTRUSTED_RULE, messages=[Message.user(prompt)], max_tokens=6000)
+                        return said.text, float(said.usage.cost_usd or 0.0)
+
+                    look = await file_looks.document(result.path, result.path, ask)
+                    cost += look.cost_usd
+                    result.changes[:0] = ["A new look: headings, colours and spacing"]
+                    result.changed += 1
+                except Exception as exc:
+                    log.warning("job %s: no new look for %s: %s", job.id, doc.name, describe_failure(exc))
             count += result.changed
             converted = bool(getattr(result, "converted", False))
             from_pdf = from_pdf or converted
@@ -1162,10 +1473,13 @@ class JobManager:
                 # No Windows OCR here, and the voice pack (which brings RapidOCR's engine) is
                 # still on its way: the scan waits for it, so say why.
                 await self._status(job, "Getting the text reader first (about 75 MB, once)")
+        weighed = ""
+        if op == "compare_documents":
+            options["matters"], weighed = await self._weigh(job, agent)
         result = await asyncio.to_thread(pixel.run, op, job.files, options)
         options.pop("password", None)
         job.outputs = [str(p) for p in result.outputs]
-        job.summary = result.summary
+        job.summary = f"{weighed} {result.summary}".strip()
         if note:
             job.summary = job.summary.replace(pixel.BUILT_IN_NOTE, "") + note
         if job.outputs:
@@ -1173,6 +1487,48 @@ class JobManager:
             job.summary += f" It's in {where}." if len(job.outputs) == 1 else f" They're in {where}."
         job.data = {"operation": op, "outputs": job.outputs, **result.details}
         job.status = "done"
+
+    async def _weigh(self, job: Job, agent: AgentProfile) -> tuple[list[dict[str, str]], str]:
+        """What the changes between two documents mean for them: a line for each that matters,
+        and the short of it. Nothing on doubt; the list of changes itself never comes from here.
+
+        Live, 24 December: "compare the two contracts and tell me what to worry about". A list
+        of changed words doesn't say that liability became unlimited on one side only."""
+        from pyxi.agents import pixel_pdf
+
+        try:
+            changes = await asyncio.to_thread(pixel_pdf.changes_between, [Path(f) for f in job.files])
+            if not changes:
+                return [], ""
+            await self._status(job, "Working out what matters")
+            llm = self.llm_factory(agent)
+            listing = "\n".join(f"[{i}] {kind}: WAS {old!r} NOW {new!r}"[:1500] for i, (kind, old, new) in enumerate(changes[:80]))
+            response = await llm.complete(  # thinks first: who a clause protects is easy to say backwards
+                system=(
+                    "Two versions of a document, and every change from the old to the new. Tell a busy person which changes "
+                    "matter to them and why, most serious first: money, dates and deadlines, how it ends or renews, who is "
+                    "liable, rights given up, things taken out, and changes that only cut one way. Leave out wording that "
+                    "changes nothing. Work out who gains from each before you say it: a limit on a party's liability protects "
+                    "that party, and unlimited liability is a burden on the party who carries it and protects the other; a "
+                    "shorter time to pay is harder on the one who pays; longer notice holds both in for longer. The short and "
+                    "each why must agree on who gains. Plain words, no legal terms unexplained, nothing that isn't in the changes, no em "
+                    "dashes. When it isn't said which side they are on, say who each change favours, by the name the "
+                    'document uses. Reply with JSON only: {"short": "<two sentences: the overall drift, and the one to '
+                    'raise first>", "matters": [{"what": "<the subject, 1-4 words>", "was": "<short>", "now": "<short>", '
+                    '"why": "<one sentence: what it means for them>"}]}. At most 8.' + UNTRUSTED_RULE
+                ),
+                messages=[Message.user(f"They asked: {job.task}\n\nThe changes:\n{listing}")],
+                max_tokens=6000,
+            )
+            job.cost_usd += float(response.usage.cost_usd or 0.0)
+            text = response.text
+            data = json.loads(text[text.index("{") : text.rindex("}") + 1])
+            plain = lambda v: re.sub(r"\s*\u2014\s*", ", ", " ".join(str(v or "").split()))  # noqa: E731
+            matters = [{k: plain(m.get(k))[:300] for k in ("what", "was", "now", "why")} for m in data.get("matters") or [] if isinstance(m, dict) and m.get("why")]
+            return matters[:8], plain(data.get("short"))[:500]
+        except Exception as exc:
+            log.warning("job %s: the changes weren't weighed: %s", job.id, type(exc).__name__)
+            return [], ""
 
     async def _ask_form(self, job: Job, agent: AgentProfile, options: dict[str, Any]) -> bool:
         """Before a PDF form is filled: read what it asks (once per form; the reading is kept on
@@ -1183,7 +1539,7 @@ class JobManager:
         The model sees the form's printed words to make the list of questions, and nothing
         else: not what is typed in the form, not their saved details, not their answers."""
         from pyxi import booking
-        from pyxi.agents import pixel_ask, pixel_forms, pixel_pdf
+        from pyxi.agents import pixel, pixel_ask, pixel_forms, pixel_pdf
 
         files = [Path(f) for f in job.files if Path(f).suffix.lower() == ".pdf"]
         if len(files) != 1 or len(job.files) != 1:
@@ -1228,7 +1584,7 @@ class JobManager:
                 questions = pixel_ask.plain_map(form)
         details = {**booking.load(data_dir), **pixel_ask.remembered(data_dir)}
         details.pop("preferences", None)
-        said = options.get("values") if isinstance(options.get("values"), dict) else {}
+        said = pixel.form_values(options)
         told: dict[str, Any] = {}
         if said and questions:
             try:  # what they said in chat is typed onto the card for them to check
@@ -1426,9 +1782,11 @@ class JobManager:
                 progress=progress,
                 new=[n for n in job.params.get("new") or [] if isinstance(n, dict)],
                 ask_quick=ask_quick if quick is not None else None,
+                new_dir=Path(job.params["new_dir"]) if job.params.get("new_dir") else None,
                 in_place=bool(same_file),
                 backups=ledger_inplace.backup_dir(self.settings.data_dir),
                 asked=str(job.params.get("asked") or ""),
+                restyle=job.params.get("new_look"),
             )
         except ledger_live.Unreachable as exc:
             # The app went away or got busy between the look and the job. Nothing was changed,
@@ -1466,10 +1824,12 @@ class JobManager:
             n = len(result.problems)
             first += f", but {n} edit{'s' if n != 1 else ''} didn't work"
         parts = [first.rstrip(".") + "."]
-        if result.headline and result.kind == "deck":
+        if result.headline and result.kind in ("deck", "look"):
             # A deck built from a plan: what it is, and anything that was left out of it.
             parts = [result.headline]
-            job.data["slides"] = result.built.get("done", [])
+            if result.built.get("done"):
+                job.data["slides"] = result.built["done"]
+            job.data["new_look"] = result.kind == "look"
             if result.problems:
                 n = len(result.problems)
                 parts.append(
@@ -1486,6 +1846,13 @@ class JobManager:
                 parts.append(f"{n} edit{'s' if n != 1 else ''} in it didn't work.")
         if result.made:  # a new file, not a copy of one: where it is, so it can be opened
             made = Path(result.made[0])
+            if made.suffix.lower() == ".xlsx" and not result.headline and not result.problems:
+                from pyxi.agents.sheet_designs import about
+
+                # What is in it, not the list of edits that made it.
+                if says := await asyncio.to_thread(about, made):
+                    parts = [says]
+                    job.data["changes"] = []
             parts.append(f"It's a new file, {made.name}, in {made.parent}.")
         elif result.kept:
             # Asked for in the file itself: say which it was, the file or a copy, and never

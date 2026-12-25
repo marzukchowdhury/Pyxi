@@ -704,6 +704,16 @@ async def test_a_row_that_is_not_there_is_said_plainly_and_the_rest_of_the_act_w
     assert box[0].did == [] and "no row or option called “Nobody”" in out.steps[0].note
 
 
+async def test_an_option_that_is_never_there_is_what_they_are_told_about():
+    """Live, 24 December: Windows did not offer the app for that file type, and they heard
+    "the screen stopped responding" instead."""
+    box, control = [], Pretend(select=Done(why="no such row", name="Nobody"))
+    look_for = act({"do": "select", "text": "Nobody"})
+    out = await operator(Scripted(*[look_for] * 9), box, control).run("choose Nobody")
+    assert not out.ok and out.summary.startswith("I couldn't find “Nobody” among the choices")
+    assert "isn't offered here" in out.steps[1].note and "isn't offered" not in out.steps[0].note
+
+
 async def test_anything_that_sends_or_deletes_is_asked_about_before_it_is_done_that_way_too():
     for action, card in (
         ({"do": "select", "text": "Delete all rows"}, "Choose “Delete all rows”"),

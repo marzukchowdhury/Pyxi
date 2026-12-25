@@ -16,6 +16,11 @@ The overlay plays it (desktop/src/renderer/src/overlay/onboarding); this is the 
   model ("Call them Sam.") and always in its prompt (:func:`memories_for`). The postal code is
   in its prompt too (:func:`basics`), so "near me" is their own neighbourhood. All of it stays
   on this PC; nothing here talks to any server.
+* **a look around, if they say so**: before they are asked to tick anything, the tour offers
+  to look at this PC instead (:mod:`pyxi.knowthem`: the same look, the same rules). What it
+  picked up is on the "about you" card, each with a tick, and only what is left ticked is kept.
+* **Google and the browser**: connecting Google shows at once what is left of their day, on
+  this PC only. Pyxi's browser extension is one press and one paste (browsersetup.quick).
 * **one voice**: the tour's lines are spoken only once this PC has what it needs to think
   (an account, an invite code or a key of its own). Before that they are shown, not spoken:
   the voice on this PC would say the first lines and another voice the rest
@@ -31,6 +36,7 @@ The messages (``{"type": "onboarding", "action": ...}`` in, ``{"type": "onboardi
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -51,7 +57,7 @@ VERSION = 1
 MAX_RETRIES = 2  # a tour that broke off is offered again on the next two starts
 MIN_AGE = 13  # docs/PRIVACY.md, "Children"
 CODE_STEP = "code"  # before the tour, for someone who needs an invite code: not yet a try
-STEPS = (CODE_STEP, "arrival", "talk", "screen", "about", "google", "demos", "landing")
+STEPS = (CODE_STEP, "arrival", "talk", "screen", "about", "google", "browser", "demos", "landing")
 ENDED = ("finished", "skipped", "underage")  # never shown again by itself
 TALK_STEP_S = 120.0  # how long the "say hello" step may take their words for itself
 SCREEN_STEP_S = 180.0  # how long the "point me at something" step waits for their question
@@ -72,6 +78,9 @@ CALL_KEY = "what to call them"
 LIKES_KEY = "things they like"
 USE_KEY = "main use of this PC"
 KEYS = (CALL_KEY, LIKES_KEY, USE_KEY)
+# What Pyxi picked up by itself, with their OK (pyxi/knowthem.py): these keys, or numbered ones.
+PICKED_UP = ("busy with", "apps they use most", "what opens their files", "languages they use")
+MOST_PICKED_UP = 8
 USES = {
     "study": "Mostly uses this PC for study.",
     "work": "Mostly uses this PC for work.",
@@ -154,6 +163,9 @@ def memories_for(store: Any, query: str, k: int = 6) -> list[Any]:
     didn't happen to share a word with it."""
     basics = [m for m in store.all(SCOPE, 200) if m.key in KEYS]
     basics.sort(key=lambda m: KEYS.index(m.key))
+    picked = [m for m in store.all(SCOPE, 200) if m.key.startswith(PICKED_UP)]
+    picked.sort(key=lambda m: (next(i for i, k in enumerate(PICKED_UP) if m.key.startswith(k)), m.key))
+    basics += picked[:MOST_PICKED_UP]
     have = {m.key for m in basics}
     return basics + [m for m in store.search(SCOPE, query, k) if m.key not in have]
 
@@ -281,6 +293,7 @@ class Tour:
         self.step: str | None = None
         self.step_at = 0.0  # when the overlay last said which step it is on
         self.asked = False  # the "point me at something" step has had its question
+        self.found: list[Any] = []  # what the look around picked up, until they decide
 
     # -------------------------------------------------------------- when it runs
     def due(self) -> bool:
@@ -372,6 +385,7 @@ class Tour:
         anything else is a tour that broke off: it stays due for the next start."""
         was_active, replay = self.active, self.replay
         self.active, self.replay, self.step = False, False, None
+        self.found = []
         if not was_active:
             return
         state = load(self.data_dir)
@@ -502,12 +516,13 @@ async def _voice(brain: Any, hub: Any, line: str, text: str, *, speak: bool = Tr
     await hub.emit("onboarding", event="voice", line=line, text=text, audio=audio)
 
 
-async def heard(tour: Tour, hub: Any, text: str) -> bool:
+async def heard(tour: Tour, hub: Any, text: str, *, typed: bool = False) -> bool:
     """Their first words to Pyxi, in the tour's "say hello" step: the tour answers them (by
-    name, at once), so they never become a question for the model. True when taken."""
+    name, at once), so they never become a question for the model. True when taken. ``typed``:
+    they wrote it, so the tour does not say it can hear them."""
     if not tour.listening_for_hello():
         return False
-    await hub.emit("onboarding", event="heard", text=clean_text(text, 200))
+    await hub.emit("onboarding", event="heard", text=clean_text(text, 200), **({"typed": True} if typed else {}))
     return True
 
 
@@ -564,8 +579,70 @@ async def first_step(brain: Any) -> dict[str, bool]:
     }
 
 
+def signed_in_as(brain: Any) -> dict[str, str]:
+    """Their first name and email, when they signed in to Pyxi with Google."""
+    who = getattr(getattr(brain, "account", None), "who", None)
+    try:
+        return dict(who()) if callable(who) else {}
+    except Exception:
+        return {}
+
+
+async def _look_around(tour: Tour, brain: Any, hub: Any) -> None:
+    """They pressed "Have a look" in the tour: look, and show what was picked up on its card.
+    Whatever happens the card gets an answer, so the tour never waits on it."""
+    from pyxi import knowthem
+
+    knowthem.mark_offered(tour.data_dir)  # asked now: not offered again by itself after the tour
+    try:
+        found = await knowthem.look(brain)
+    except Exception:
+        log.info("the tour's look around failed", exc_info=True)
+        found = []
+    if tour.active:
+        tour.found = found
+        await hub.emit("onboarding", event="found", facts=[f.text for f in found])
+
+
+async def _glimpse(brain: Any, hub: Any) -> None:
+    """Google has just been connected: what is left of today, for the tour's card. It goes
+    from Google to this PC and no further (no model, no voice)."""
+    try:
+        today = await brain.connectors.google.today()
+    except Exception:
+        log.info("the tour could not look at today's calendar", exc_info=True)
+        return
+    await hub.emit("onboarding", event="glimpse", today=today)
+
+
+async def _browser(brain: Any, hub: Any, add: bool, key: str = "") -> None:
+    from pyxi.companion import browsersetup
+
+    if add and not await browsersetup.quick(brain, key):
+        await hub.emit("onboarding", event="browser", connected=False, browsers=[])
+    elif not add:
+        await hub.emit("onboarding", event="browser", **await browsersetup.ways(brain))
+
+
+def _leave_browser(brain: Any) -> None:
+    from pyxi.companion import browsersetup
+
+    browsersetup.end_quick(brain)
+
+
+async def _know_them(brain: Any, after: float = 4.0) -> None:
+    """Once the tour is over and the notch has settled, the offer to get to know them, once."""
+    from pyxi import knowthem
+
+    await asyncio.sleep(after)
+    if line := await knowthem.get_to_know(brain, first=True):
+        brain._speak(line)
+
+
 async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
     """Everything the overlay (and Settings) sends about the tour."""
+    from pyxi import knowthem
+
     action = msg.get("action")
     if action in ("start", "replay", "signin"):
         replay = action == "replay"
@@ -585,12 +662,24 @@ async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
                 **(await first_step(brain) if tour.step == CODE_STEP else {}),
                 # What is already saved, so someone updating isn't asked for it twice.
                 have={
-                    k: profile[k]
-                    for k in ("first_name", "email", "date_of_birth", "postal_code")
-                    if k in profile
+                    **signed_in_as(brain),
+                    **{
+                        k: profile[k]
+                        for k in ("first_name", "email", "date_of_birth", "postal_code")
+                        if k in profile
+                    },
                 },
+                # May the tour offer to look around this PC? Not before there is a model to
+                # guess with, and not once they have been asked (a replay may ask again).
+                look=tour.speaks() and (replay or not knowthem.offered(tour.data_dir)),
             )
     elif action == "step" and msg.get("step") in STEPS and tour.active:
+        if tour.step == "browser" and msg["step"] != "browser":
+            _leave_browser(brain)
+        if tour.step == "about" and msg["step"] != "about" and tour.speaks():
+            # They had the offer there and answered it, or passed it by. Live, the same
+            # question came back on a card four seconds after the tour.
+            await asyncio.to_thread(knowthem.mark_offered, tour.data_dir)
         tour.enter(str(msg["step"]))
         # To every screen: the tour plays on one, the notch and the firefly live on another.
         await hub.emit("onboarding", event="step", step=tour.step)
@@ -607,15 +696,31 @@ async def handle(tour: Tour, brain: Any, hub: Any, msg: dict[str, Any]) -> None:
             )
         )
     elif action == "save" and tour.active and isinstance(msg.get("details"), dict):
+        found, tour.found = tour.found, []
         result = tour.save(msg["details"])
+        ticked = msg["details"].get("facts")
+        if found and isinstance(ticked, list) and not result["underage"]:
+            texts = [str(t) for t in ticked]
+            if await asyncio.to_thread(knowthem.keep, brain.memory, found, texts):
+                await hub.emit("memories", memories=brain.memories_public())
         await hub.emit("onboarding", event="saved", **result)
         if result["underage"]:
             await hub.emit("onboarding", event="ended", how="underage")
+    elif action == "look" and tour.active:
+        brain._spawn(_look_around(tour, brain, hub))
+    elif action == "glimpse" and tour.active:
+        brain._spawn(_glimpse(brain, hub))
+    elif action in ("browser", "browser_add") and tour.active:
+        brain._spawn(_browser(brain, hub, action == "browser_add", str(msg.get("browser") or "")))
     elif action == "finish" and tour.active:
+        _leave_browser(brain)
         how = str(msg.get("how") or "failed")
         how = how if how in (*ENDED, "failed") else "failed"
+        replay = tour.replay
         tour.finish(how)
         await hub.emit("onboarding", event="ended", how=how)
+        if how == "finished" and not replay and tour.speaks():
+            brain._spawn(_know_them(brain))
     elif action == "forget":
         gone = tour.forget()
         await hub.emit(

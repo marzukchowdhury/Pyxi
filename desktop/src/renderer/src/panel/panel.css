@@ -434,3 +434,13 @@ button.ghost:hover { color: var(--ink); border-color: var(--hair-hi); }
 .file-row-actions button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
 .file-row-actions button:not(.primary) { border: 1px solid var(--hair-hi); background: var(--surface); color: var(--ink-2); }
 .file-row-actions button:not(.primary):hover { color: var(--ink); }
+
+/* ---------------------------------------------------------------- cards and files to open again (Recent.tsx) */
+.recent-row { flex: none; display: flex; align-items: center; gap: 11px; padding: 8px 9px; border-radius: 13px; border: 1px solid var(--hair); background: var(--surface); }
+.recent-row .file-row-badge.card { height: 30px; width: 40px; background: #ffd84d; color: #111; transform: rotate(-4deg); }
+.recent-bar { flex: none; margin: 4px 14px 0; }
+.recent-toggle { display: flex; align-items: center; gap: 7px; width: 100%; height: 34px; padding: 0 12px; border: 1px solid var(--hair); border-radius: 11px; background: var(--surface); color: var(--ink-2); font-size: 12.5px; text-align: left; cursor: pointer; }
+.recent-toggle b { color: var(--ink); } .recent-toggle span { flex: 1; } .recent-toggle i { font-style: normal; }
+.recent-bar.open { display: flex; flex-direction: column-reverse; gap: 7px; }
+.recent-list { display: flex; flex-direction: column; gap: 7px; max-height: min(320px, 42vh); overflow-y: auto; padding: 2px 5px 5px 2px; scrollbar-width: thin; }
+.recent-all { align-self: center; border: 0; background: none; padding: 5px 9px; font-size: 12.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; color: var(--ink-2); cursor: pointer; }

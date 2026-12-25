@@ -4,7 +4,7 @@ import { type PlanStep, planSteps } from "./jobPlan";
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
 import { bridge, currentDisplay, onThisDisplay, toLocal } from "../shared/bridge";
-import type { Annotation, AnswerCard, BrainEvent, BrainState, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
+import type { Annotation, AnswerCard, BookingCard, BrainEvent, BrainState, DiningCard, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, QuizCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough, RepairPlan } from "../shared/protocol";
 import { detailOf, isWorked } from "./resultText";
 import { startChime } from "../shared/chime";
 import { brain } from "../shared/socket";
@@ -57,6 +57,10 @@ function answerClosed(card: AnswerCard | null): void {
 }
 // The same for the places card: its pictures can arrive after it, as the card sent again.
 const closedPlaces = new Set<string>();
+const closedProducts = new Set<string>();
+const closedQuizzes = new Set<string>();
+const closedDining = new Set<string>();
+const closedBooking = new Set<string>();
 
 /** A spoken sentence has started: the places it belongs to light up (PlacesCard.tsx). */
 function saidSentence(index: number): void {
@@ -102,8 +106,12 @@ interface Request {
   question?: string;
   /** A third button, e.g. "Always allow" (answers "always"). */
   always?: string;
+  /** A repair on their PC, laid out: how it stands, what it does, what it can cost, the way back. */
+  plan?: RepairPlan;
   /** A PDF form's questions: answered together on one card (FormAsk). */
   fields?: FormField[];
+  /** "facts": what Pyxi picked up about them, to tick or leave out. */
+  style?: "facts";
 }
 
 interface OverlayState {
@@ -150,12 +158,18 @@ interface OverlayState {
   /** A hands-free session: the microphone stays open between turns, with no key. */
   handsFree: boolean;
   /** The note card on screen; `revealed` holds the point numbers written so far. */
-  notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number } | null;
+  notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number; past?: boolean } | null;
   /** The answer card (a pick, or a teammate's result). Not tied to a window: it stays when the page changes. */
   answerCard: AnswerCard | null;
   /** The places card (where to go and what to get). `said` holds the spoken sentences started so
    * far, which light its places; `tied` is false once the page it pointed at has gone. */
   places: { card: PlacesCard; said: number[]; tied: boolean; at: number } | null;
+  /** Things to buy that Pyxi found in the background, on small picture cards at the side. */
+  products: ProductsCard | null;
+  quiz: QuizCard | null;
+  dining: DiningCard | null;
+  /** Where to book what they asked for: the places to choose from (BookingCard.tsx). */
+  booking: BookingCard | null;
   /** A worked answer (a sheet's breakdown, a split bill): shown whole on the result sheet
    * instead of as a one-line notice in the notch. */
   worked: OverlayState["toasts"][number] | null;
@@ -183,6 +197,10 @@ interface OverlayState {
   closeNotes(): void;
   closeAnswer(): void;
   closePlaces(): void;
+  closeProducts(): void;
+  closeQuiz(): void;
+  closeDining(): void;
+  closeBooking: () => void;
   closeWorked(): void;
   setStep(step: number): void;
   setPlaying(p: boolean): void;
@@ -231,6 +249,10 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   notes: null,
   answerCard: null,
   places: null,
+  products: null,
+  quiz: null,
+  dining: null,
+  booking: null,
   worked: null,
   guide: null,
   pairCode: null,
@@ -248,6 +270,28 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   closeAnswer: () => {
     answerClosed(get().answerCard);
     set({ answerCard: null });
+  },
+  closeDining: () => {
+    const d = get().dining;
+    if (d) closedDining.add(d.id);
+    set({ dining: null });
+  },
+  closeBooking: () => {
+    const b = get().booking;
+    if (b) closedBooking.add(b.id);
+    set({ booking: null });
+  },
+  closeProducts: () => {
+    const p = get().products;
+    if (p) closedProducts.add(p.id);
+    set({ products: null });
+  },
+  closeQuiz: () => {
+    const q = get().quiz;
+    if (!q) return;
+    closedQuizzes.add(q.id);
+    brain.send({ type: "quiz", id: q.id, action: "close" });
+    set({ quiz: null });
   },
   closePlaces: () => {
     const p = get().places;
@@ -300,6 +344,10 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     answerClosed(get().answerCard);
     const p = get().places;
     if (p) closedPlaces.add(p.card.id);
+    get().closeProducts();
+    get().closeQuiz();
+    get().closeDining();
+    get().closeBooking();
     set({ annotations: [], scene: null, palace: null, object: null, sketch: null, notes: null, answerCard: null, places: null, worked: null, guide: null, walkthrough: null, caption: null, flyTo: null, pins: [] });
   },
 }));
@@ -446,9 +494,13 @@ brain.on((e: BrainEvent) => {
       earlyNotes = [];
       pendingSays.clear();
       pushLine({ who: "user", text: e.text });
+      // The card on screen now belongs to an earlier question. It stays for this one ("what does
+      // point 2 mean?") and goes when this one is answered.
+      useOverlay.setState((s) => (s.notes ? { notes: { ...s.notes, past: true } } : {}));
       break;
     case "turn_done":
       replyOpen = false;
+      if (useOverlay.getState().notes?.past) useOverlay.setState({ notes: null });
       break;
     case "notice": // a heads-up (a private window, the voice is ready): shown, the reply goes on
       useOverlay.setState({ notice: { text: e.message, at: performance.now() } });
@@ -604,7 +656,7 @@ brain.on((e: BrainEvent) => {
       const cur = useOverlay.getState().notes;
       if (cur && cur.card.id === e.card.id) {
         // The same card, filling in point by point: keep what's already been revealed.
-        if (mine) useOverlay.setState({ notes: { ...cur, card: e.card } });
+        if (mine) useOverlay.setState({ notes: { ...cur, card: e.card, past: false } });
         break;
       }
       const early = earlyNotes.filter((x) => e.card.items.some((i: { n: number }) => i.n === x));
@@ -613,6 +665,7 @@ brain.on((e: BrainEvent) => {
       break;
     }
     case "answer":
+      if (e.again) closedAnswers.delete(e.card.id); // asked for again (Chat's Recent): closed or not
       // On the main screen, and it survives "clear": opening the shop is what its button is for.
       if (isPrimary && !closedAnswers.has(e.card.id)) useOverlay.setState({ answerCard: e.card });
       break;
@@ -622,9 +675,31 @@ brain.on((e: BrainEvent) => {
       if (useOverlay.getState().answerCard?.id === e.id) useOverlay.setState({ answerCard: null });
       break;
     }
+    case "products":
+      if (e.again) closedProducts.delete(e.card.id);
+      // On the main screen, whatever they are doing there; it stays through "clear" of marks.
+      if (isPrimary && !closedProducts.has(e.card.id)) useOverlay.setState({ products: e.card });
+      break;
+    case "quiz":
+      if (e.again) closedQuizzes.delete(e.card.id);
+      if (isPrimary && !closedQuizzes.has(e.card.id)) useOverlay.setState({ quiz: e.card });
+      break;
+    case "quiz_gone":
+      closedQuizzes.add(e.id);
+      if (useOverlay.getState().quiz?.id === e.id) useOverlay.setState({ quiz: null });
+      break;
+    case "booking":
+      if (e.again) closedBooking.delete(e.card.id);
+      if (isPrimary && !closedBooking.has(e.card.id)) useOverlay.setState({ booking: e.card });
+      break;
+    case "dining":
+      if (e.again) closedDining.delete(e.card.id);
+      if (isPrimary && !closedDining.has(e.card.id)) useOverlay.setState({ dining: e.card });
+      break;
     case "places": {
       // On the main screen, like the answer card: it is a card to act on, and it survives
       // "clear". The same card sent again (a picture arrived) keeps what has been said.
+      if (e.again) closedPlaces.delete(e.card.id);
       if (!isPrimary || closedPlaces.has(e.card.id)) break;
       const cur = useOverlay.getState().places;
       const same = cur && cur.card.id === e.card.id;

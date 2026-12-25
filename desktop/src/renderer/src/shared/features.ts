@@ -138,7 +138,7 @@ export function tasteLine(feature: FeatureId, a: FeatureAccess, now: number = Da
 
 /** What to say once a taste is gone, when the server sent no sentence of its own. */
 const SPENT: Record<FeatureId, string> = {
-  models_3d: "You've built your free 3D model.",
+  models_3d: "You've built your two free 3D models.",
   routines: "Your routine has had its three free runs.",
   integrations: "Your 48 hours with this connection are up.",
 };

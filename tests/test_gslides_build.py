@@ -16,7 +16,7 @@ from pyxi.agents.ledger_google import GoogleSlides, LedgerError
 
 def _deck(tmp_path: Path) -> tuple[Path, design.Theme]:
     theme = design.for_google(design.THEMES["slate"])
-    w = design.DeckWriter(theme, "How AI Helps Corporate Teams")
+    w = design.DeckWriter(theme, "How AI Helps Corporate Teams", google=True)
     w.add({"layout": "title", "title": "How AI Helps Corporate Teams", "subtitle": "Where it saves time", "notes": "Open."})
     w.add({"layout": "bullets", "title": "Work gets faster", "bullets": ["Drafts in minutes", "Fewer handoffs", "Answers on demand"], "notes": "Say it."})
     w.add({"layout": "bullets", "title": "Five places it helps", "bullets": ["Support", "Sales", "Finance", "Legal", "Hiring"]})
@@ -43,8 +43,8 @@ def test_designed_deck_reads_back_whole(tmp_path: Path) -> None:
     assert specs[0].title.text.font == "Trebuchet MS" and specs[0].title.text.bold
     assert specs[0].background == theme.bg
     assert specs[0].notes == "Open."
-    listed = next(e for e in specs[2].elements if e.text and e.text.bullets)
-    assert listed.text.paras == ["Support", "Sales", "Finance", "Legal", "Hiring"]
+    said = [p for e in specs[2].elements if e.text for p in e.text.paras]
+    assert [p for p in said if p in ("Support", "Sales", "Finance", "Legal", "Hiring")] == ["Support", "Sales", "Finance", "Legal", "Hiring"]
     chart = next(e for e in specs[3].elements if e.kind == "chart")
     assert chart.chart["categories"] == ["Q1", "Q2", "Q3"]
 
@@ -68,11 +68,11 @@ def test_requests_are_scaled_to_googles_page_and_keep_real_titles(tmp_path: Path
             w = props["size"]["width"]["magnitude"] / 72
             assert x > -2 and x + w < 12
     sizes = [r["updateTextStyle"]["style"]["fontSize"]["magnitude"] for r in reqs if "updateTextStyle" in r]
-    assert max(sizes) <= 50 * 0.75 + 0.1
+    assert max(sizes) <= 60 * 0.75 + 0.1  # the cover's title, on a page three quarters the size
     # The chart is drawn as bars, one per figure.
     assert plan.skipped == []
-    bullets = [r for r in reqs if "createParagraphBullets" in r]
-    assert bullets
+    shown = " ".join(r["insertText"]["text"] for r in reqs if "insertText" in r)
+    assert all(word in shown for word in ("Drafts in minutes", "Hiring", "Start small", "Pick one team."))
 
 
 def test_second_pass_places_titles_and_notes() -> None:

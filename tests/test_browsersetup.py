@@ -1539,6 +1539,7 @@ async def test_chrome_and_edge_add_it_from_the_chrome_web_store(settings, bundle
         point(1, "Code box", action="type", text="Ctrl+V"),
     )
     browser, exe = front
+    button = "Get" if browser.key == "edge" else "Add to Chrome"  # what the page's button says there
     brain = _brain(settings, model)
     started: list[tuple[str, ...]] = []
     monkeypatch.setattr(browsersetup, "front", lambda key="", open_windows=None: front)
@@ -1549,7 +1550,7 @@ async def test_chrome_and_edge_add_it_from_the_chrome_web_store(settings, bundle
     await _until(lambda: brain._guide is not None and brain._guide.label == "Add to Chrome")
     assert started == [(exe, browsersetup.STORE_URL)]  # in their browser, whatever the default is
     assert browsersetup.STORE_URL.endswith("/hifoenpjnakmjhbgihbbhgekanekffec")
-    assert brain.said[0] == "I've opened Pyxi on the Chrome Web Store. Press Add to Chrome."
+    assert brain.said[0] == f"I've opened Pyxi on the Chrome Web Store. Press {button}."
     assert not browsersetup.folder("chromium").exists()  # nothing to load by hand
     (told,) = _codes(cards)
     code = told["code"]
@@ -1568,7 +1569,7 @@ async def test_chrome_and_edge_add_it_from_the_chrome_web_store(settings, bundle
     # Settings: one click, and the by-hand way is the store too.
     setup_info = browsersetup.public(brain)["setup"]
     assert setup_info["store"] is True and setup_info["notice"] == ""
-    assert browsersetup.STORE_URL in setup_info["steps"][0] and "Add to Chrome" in setup_info["steps"][1]
+    assert browsersetup.STORE_URL in setup_info["steps"][0] and f"Press {button}," in setup_info["steps"][1]
 
 
 def test_opera_keeps_the_load_unpacked_way():

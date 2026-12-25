@@ -131,8 +131,12 @@ export function drawShape(shape: SketchShape, scale: number, seed: number): Draw
 /** Where a label goes and how big, kept inside the board (models misjudge text width). */
 export function placeText(shape: SketchShape, scale: number): { x: number; y: number; size: number; width: number } | null {
   if (!shape.at || !shape.text) return null;
-  const grid = shape.kind === "equation" ? EQ_GRID : TEXT_GRID;
-  const width = shape.text.length * grid * (shape.kind === "equation" ? 0.5 : 0.56); // Inter / Fraunces italic
+  const full = shape.kind === "equation" ? EQ_GRID : TEXT_GRID;
+  // Capitals, figures and signs are wider than small letters: a formula is mostly those.
+  const wide = (shape.text.match(/[A-Z0-9+=→]/g) ?? []).length;
+  const ems = shape.text.length * (shape.kind === "equation" ? 0.5 : 0.56) + wide * 0.14;
+  const grid = Math.min(full, (GRID.w - 4) / ems); // a long one is set smaller, never cut off
+  const width = ems * grid;
   const x = Math.max(1.5, Math.min(shape.at[0], GRID.w - 1.5 - width));
   const y = Math.max(grid + 0.5, Math.min(shape.at[1], GRID.h - 1));
   return { x: x * scale, y: y * scale, size: grid * scale, width: width * scale };

@@ -101,10 +101,10 @@ export function settleCard(card: Box, marks: Box[], view: View): { x: number; y:
 }
 
 /** The cards that are tied to nothing on screen stand side by side at the right, never on each
- * other: the places card, then the answer card, then the result sheet, then an offer. */
-export const SIDE_WIDTHS = { places: (view: View) => Math.min(view.w >= 1500 ? 560 : 500, view.w - 32), answer: (view: View) => Math.min(400, view.w - 48), worked: (view: View) => Math.min(460, view.w - 48), offer: (view: View) => Math.min(420, view.w - 48) };
+ * other: the places card, then the products, then dinner, then the answer card, then the result sheet, then an offer. */
+export const SIDE_WIDTHS = { places: (view: View) => Math.min(view.w >= 1500 ? 560 : 500, view.w - 32), products: (view: View) => Math.min(392, view.w - 48), dining: (view: View) => Math.min(392, view.w - 48), booking: (view: View) => Math.min(400, view.w - 48), answer: (view: View) => Math.min(400, view.w - 48), worked: (view: View) => Math.min(460, view.w - 48), offer: (view: View) => Math.min(420, view.w - 48) };
 export type SideCard = keyof typeof SIDE_WIDTHS;
-const SIDE_ORDER: SideCard[] = ["places", "answer", "worked", "offer"];
+const SIDE_ORDER: SideCard[] = ["places", "products", "dining", "booking", "answer", "worked", "offer"];
 
 /** The left edge of `card` when the cards in `up` are on screen: the first stands 24 px from the
  * right edge, each next one to its left with a gap; one that would leave the screen stays on it. */

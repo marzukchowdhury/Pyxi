@@ -59,6 +59,7 @@ export const H_MAX = 92;
 export const H_EASY = 66; // a board this tall or less is tried first: wide, like the freehand board
 export const MAX_ITEMS = 9;
 export const MAX_BARS = 12; // a year of months
+export const MAX_POINTS = 24; // on a line graph
 export const SIZES = [3.1, 2.85, 2.6]; // label sizes tried first, in frame units
 export const SMALL = [2.4, 2.2]; // only when the longest labels allowed leave no other way
 const H_MIN = 26; // a two-box diagram still gets a board, not a ribbon
@@ -207,7 +208,7 @@ export function layoutDiagram(raw: DiagramSpec): DiagramLayout {
   const items = (raw.items ?? [])
     .map((it, i) => ({ ...it, id: String(it?.id ?? i + 1), label: String(it?.label ?? "").trim(), step: Math.max(0, Math.floor(Number(it?.step) || 0)) }))
     .filter((it) => it.label && !seen.has(it.id) && seen.add(it.id));
-  const limit = raw.type === "bars" ? MAX_BARS : MAX_ITEMS;
+  const limit = raw.type === "line" ? MAX_POINTS : raw.type === "bars" ? MAX_BARS : MAX_ITEMS;
   if (items.length > limit) notes.push(`showing ${limit} of ${items.length} items`);
   let focal = 0;
   const kept = items.slice(0, limit).map((it) => ({ ...it, focus: !!it.focus && ++focal <= 2 }));
@@ -343,7 +344,7 @@ function barsAttempts(spec: DiagramSpec): Attempt[] {
     const items = spec.items;
     const n = items.length;
     const span = FRAME_W - 2 * M;
-    const slot = Math.min(16, span / n);
+    const slot = Math.min(20, span / n);
     const left = M + (span - slot * n) / 2;
     const bw = Math.min(8, slot * 0.62);
     const lines = fitLabels(items.map((i) => i.label), slot - 0.8, 2, size, clip);
@@ -372,6 +373,80 @@ function barsAttempts(spec: DiagramSpec): Attempt[] {
       if (!it.focus && (x0 < taken + 0.8 || items.some((o, k) => k > i && o.focus && figure(k) && Math.abs(left + slot * (k + 0.5) - cx) < (w + textWidth(figure(k), SMALL_TEXT)) / 2 + 0.8))) return;
       out.texts.push(block([text], SMALL_TEXT, x0 + w / 2, base - h - linesH(1, SMALL_TEXT) - 0.5, "middle", "when", it.step, !!it.focus, i));
       taken = x0 + w;
+    });
+    return out;
+  }];
+}
+
+// ---------------------------------------------------------------- line
+
+/** Round numbers along an axis that take in every reading: 0, 10, 20... An axis starts at zero
+ * unless the readings sit far above it. */
+export function ticks(low: number, high: number, about = 5): number[] {
+  if (!(high > low)) [low, high] = [low - 1, high + 1];
+  if (low > 0 && low <= (high - low) * 0.6) low = 0;
+  if (high < 0 && -high <= (high - low) * 0.6) high = 0;
+  const rough = (high - low) / about;
+  const ten = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * ten).find((s) => s >= rough * 0.999) ?? 10 * ten;
+  const [first, last] = [Math.floor(low / step + 1e-9), Math.ceil(high / step - 1e-9)];
+  return Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toPrecision(10)));
+}
+
+const tickText = (v: number) => (Math.abs(v) >= 1e6 ? `${Number((v / 1e6).toPrecision(4))}m` : v.toLocaleString("en-US", { maximumFractionDigits: 6, useGrouping: Math.abs(v) >= 10000 }));
+
+/** Readings against two number axes, each a dot where it really falls, joined in order. */
+function lineAttempts(spec: DiagramSpec): Attempt[] {
+  return [(size, clip, maxH) => {
+    const at = spec.items
+      .map((it, i) => ({ it, i, x: Number(it.x), y: Number(it.value) }))
+      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+      .sort((a, b) => a.x - b.x);
+    if (!at.length) return stepsAttempts(spec)[0](size, clip, maxH);
+    const small = linesH(1, SMALL_TEXT);
+    const xs = ticks(at[0].x, at[at.length - 1].x, 6);
+    const ys = ticks(Math.min(...at.map((p) => p.y)), Math.max(...at.map((p) => p.y)));
+    const left = M + Math.max(...ys.map((v) => textWidth(tickText(v), SMALL_TEXT))) + 1.4;
+    const right = FRAME_W - M - textWidth(tickText(xs[xs.length - 1]), SMALL_TEXT) / 2 - 1;
+    const top = M + small + 1.8 + small + 0.6; // the side's name, then room for a figure over the top reading
+    const tall = Math.min(40, maxH - top - 2 * small - 3.2 - M);
+    if (tall < 18 && !clip) return null;
+    const base = top + Math.max(tall, 18);
+    const px = (v: number) => left + ((v - xs[0]) / (xs[xs.length - 1] - xs[0])) * (right - left);
+    const py = (v: number) => base - ((v - ys[0]) / (ys[ys.length - 1] - ys[0])) * (base - top);
+    const out = empty(size, base + 1.7 + small + 0.8 + small + M);
+    const say = (text: string, x: number, y: number, anchor: DText["anchor"]) => out.texts.push(block([text], SMALL_TEXT, x, y, anchor, "axis", 0, false, null));
+    out.wires.push(rule([[left, top - 1], [left, base], [right, base]]));
+    for (const v of ys) {
+      say(tickText(v), left - 1.2, py(v) - small / 2, "end");
+      out.wires.push(rule([[left - 0.7, py(v)], [left, py(v)]]));
+    }
+    let edge = -Infinity;
+    for (const v of xs) {
+      const w = textWidth(tickText(v), SMALL_TEXT);
+      out.wires.push(rule([[px(v), base], [px(v), base + 0.7]]));
+      if (px(v) - w / 2 < edge + 1) continue;
+      say(tickText(v), px(v), base + 1.7, "middle");
+      edge = px(v) + w / 2;
+    }
+    if (spec.y_name) say(clipLine(spec.y_name, 60, SMALL_TEXT), M, M, "start");
+    if (spec.x_name) say(clipLine(spec.x_name, 60, SMALL_TEXT), (left + right) / 2, base + 1.7 + small + 0.8, "middle");
+    const r = at.length > 14 ? 0.75 : 1.05;
+    at.forEach((p, k) => {
+      const [x, y] = [px(p.x), py(p.y)];
+      if (k) {
+        const b = at[k - 1];
+        out.wires.push(wire([[px(b.x), py(b.y)], [x, y]], Math.max(b.it.step, p.it.step), p.i, { arrow: false }));
+      }
+      out.nodes.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r, item: p.i, shape: "dot", step: p.it.step, focus: !!p.it.focus });
+      if (!p.it.focus) return;
+      // The reading that matters keeps its figure, over the dot, or under it at the foot of a dip.
+      const text = (p.it.when ?? "").trim() || tickText(p.y);
+      const w = textWidth(text, SMALL_TEXT);
+      const cx = Math.max(left + 0.6 + w / 2, Math.min(FRAME_W - M - w / 2, x));
+      const dip = k > 0 && k < at.length - 1 && at[k - 1].y > p.y && at[k + 1].y > p.y && y + r + 0.5 + small < base;
+      const place = block([text], SMALL_TEXT, cx, dip ? y + r + 0.5 : y - r - 0.5 - small, "middle", "when", p.it.step, true, p.i);
+      if (!out.texts.some((t) => place.x < t.x + t.w && t.x < place.x + place.w && place.y < t.y + t.h && t.y < place.y + place.h)) out.texts.push(place);
     });
     return out;
   }];
@@ -947,6 +1022,7 @@ const ATTEMPTS: Record<string, (spec: DiagramSpec) => Attempt[]> = {
   tree: treeAttempts,
   loop: loopAttempts,
   bars: barsAttempts,
+  line: lineAttempts,
 };
 
 // ---------------------------------------------------------------- inking order
@@ -976,4 +1052,28 @@ export function diagramTimeline(l: DiagramLayout, step: number): { delays: Map<s
     t += Math.min(m.dur * 0.6, 0.4);
   }
   return { delays, total: end + 0.25 };
+}
+
+// ---- the little picture a box wears
+
+export const BADGE = 2.35; // the round tab it sits in: its radius, in frame units
+
+/** Where a box wears its picture: on its top left corner, or the first other corner where the tab
+ * touches no word, no line and no other box. Null when none is free, and then it wears none. */
+export function badgeAt(l: DiagramLayout, n: DNode): Pt | null {
+  if (n.shape !== "box" && n.shape !== "pill" && n.shape !== "decision") return null;
+  const [dx, up] = [n.shape === "box" ? 0.5 : 2.4, 0.6];
+  const clear = (x: number, y: number) => {
+    const off = (r: Rect, by: number) => Math.hypot(x - Math.min(Math.max(x, r.x), r.x + r.w), y - Math.min(Math.max(y, r.y), r.y + r.h)) >= BADGE + by;
+    if (x < BADGE || y < BADGE || x > l.w - BADGE || y > l.h - BADGE) return false;
+    if (l.nodes.some((o) => o !== n && !off(o, 0.2)) || l.texts.some((t) => !off(t, -0.25))) return false;
+    return l.wires.every((w) => w.points.slice(1).every((q, i) => {
+      const p = w.points[i];
+      const len = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
+      const t = len ? Math.min(1, Math.max(0, ((x - p[0]) * (q[0] - p[0]) + (y - p[1]) * (q[1] - p[1])) / len)) : 0;
+      return Math.hypot(x - p[0] - t * (q[0] - p[0]), y - p[1] - t * (q[1] - p[1])) >= BADGE + 0.2;
+    }));
+  };
+  const corners: Pt[] = [[n.x + dx, n.y - up], [n.x + n.w - dx, n.y - up], [n.x + dx, n.y + n.h + up], [n.x + n.w - dx, n.y + n.h + up]];
+  return corners.find(([x, y]) => clear(x, y)) ?? null;
 }

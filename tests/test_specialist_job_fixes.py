@@ -111,7 +111,7 @@ async def test_one_reply_answers_one_question(settings):
     # The turn where they reply: the first answer is marked...
     brain._calls = [{"round": 1, "tool": "quiz", "arguments": {"action": "answer"}}]
     out = await specialists.handle(brain, "quiz", {"action": "answer", "right": False})
-    assert out.startswith("quiz: Not quite") and quiz.at == 1
+    assert out.startswith("quiz: marked wrong") and quiz.at == 1
     # ...and a second one in the same turn is refused: that question was only just asked.
     brain._calls.append({"round": 2, "tool": "quiz", "arguments": {"action": "answer"}})
     out = await specialists.handle(brain, "quiz", {"action": "answer", "right": False})
@@ -119,7 +119,7 @@ async def test_one_reply_answers_one_question(settings):
     # Next turn, their next reply counts again.
     brain._calls = [{"round": 1, "tool": "quiz", "arguments": {"action": "answer"}}]
     out = await specialists.handle(brain, "quiz", {"action": "answer", "right": True})
-    assert out.startswith("quiz: They got it") and quiz.at == 2
+    assert out.startswith("quiz: marked right") and quiz.at == 2
 
 
 # ---------------------------------------------------------------- Penny
@@ -244,7 +244,6 @@ def test_the_found_file_is_named_not_spelled_out_as_a_path(tmp_path):
 async def test_quiz_on_a_topic_without_notes_makes_a_deck(settings):
     """Night run: 'Quiz me on the heart' answered 'no flashcards yet, point me at your slides'."""
     from conftest import FakeScreen
-
     from pyxi.companion import specialists
     from pyxi.companion.brain import Brain
     from pyxi.demo import DemoLLM
@@ -279,3 +278,48 @@ def test_job_alerts_are_never_spending():
     names = {r.merchant for r in rs}
     assert "Indeed" not in names and any(abs(r.amount - 100) < 0.01 for r in rs)
     assert not any(r.amount > 5000 for r in rs)  # a big number nobody says was paid
+
+
+async def test_the_answer_waits_for_their_reply(settings):
+    """Given with the question, the next answer was said before they had tried (live, 24 December)."""
+    brain, _ = make_brain(settings)
+    cards = [sage.Card(f"Q{i}?", f"Secret{i}.") for i in range(3)]
+    sage.save_deck(settings.data_dir, sage.Deck("Heart", "heart.pptx", cards))
+    out = await specialists.handle(brain, "quiz", {"action": "start"})
+    quiz = brain.study_quiz
+    assert "Secret" not in out and quiz.current().a in quiz.waiting()
+    asked = quiz.current().a
+    brain._calls = [{"round": 1, "tool": "quiz", "arguments": {"action": "answer"}}]
+    out = await specialists.handle(brain, "quiz", {"action": "answer", "right": False})
+    assert asked in out and out.count("Secret") == 1
+    # The quiz is still theirs to answer when nothing they say has the word quiz in it.
+    brain._user_text = "the left one"
+    assert any(t.name == "quiz" for t in brain._round_tools())
+
+
+async def test_quiz_me_on_a_file_with_cards_is_asked_out_loud(settings, tmp_path):
+    """ "Quiz me on my sleep essay" made another quiz on paper (live, 24 December)."""
+    brain, _ = make_brain(settings)
+    essay = tmp_path / "sleep essay.txt"
+    essay.write_text("Phones and sleep. " * 40)
+    sage.save_deck(settings.data_dir, sage.Deck("Teens and Sleep", str(essay), [sage.Card("Q?", "A.")]))
+    brain._user_text = "quiz me on my sleep essay"
+    out = await specialists.handle(brain, "make_flashcards", {"files": [str(essay)], "questions": 10})
+    assert out.startswith("quiz: on Teens and Sleep") and brain.study_quiz
+
+
+def test_a_new_file_needs_no_google():
+    """ "Make me a study timetable" was turned away with "connect Google first"."""
+    from types import SimpleNamespace
+
+    from pyxi.companion import filework
+
+    def ask(said, connected=False, google=("new sheet: Study timetable",)):
+        google_side = SimpleNamespace(connected=lambda: connected)
+        brain = SimpleNamespace(_user_text=said, connectors=SimpleNamespace(google=google_side))
+        return filework._new_on_this_pc(brain, {"google": list(google), "task": "x"}, [])[1]
+
+    assert ask("make me a study timetable") == ["new xlsx: Study timetable"]
+    assert ask("write my essay", google=["new doc: Essay"]) == ["new docx: Essay"]
+    assert ask("make a google sheet timetable") == [] and ask("make a timetable", connected=True) == []
+    assert ask("fix this", google=["this sheet"]) == []

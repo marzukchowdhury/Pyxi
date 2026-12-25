@@ -36,7 +36,7 @@ function Tile({ path, info, index, total, color }: { path: string; info: FileInf
   );
 }
 
-export function FileReady({ result, color }: { result: Ready; color?: string }) {
+export function FileReady({ result, color, onOpened }: { result: Ready; color?: string; onOpened?: () => void }) {
   const files = result.files.slice(0, 12);
   const [infos, setInfos] = useState<(FileInfo | null)[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -48,6 +48,12 @@ export function FileReady({ result, color }: { result: Ready; color?: string }) 
     };
   }, [result.job_id]);
   const first = files[0];
+  const [lost, setLost] = useState(false);
+  const open = () =>
+    void bridge.openFile(first).then((ok) => {
+      setLost(!ok);
+      if (ok) onOpened?.();
+    });
   const info = infos[0] ?? null;
   const glint = color ?? AGENT_COLOR[result.agent] ?? "#9ecbff";
   const body = cleanBody(result.body);
@@ -64,7 +70,7 @@ export function FileReady({ result, color }: { result: Ready; color?: string }) 
           bridge.dragFile(first);
           window.setTimeout(() => setDragging(false), 600);
         }}
-        onDoubleClick={() => bridge.openFile(first)}
+        onDoubleClick={open}
       >
         {files.slice(0, 3).map((f, i) => (
           <Tile key={f} path={f} info={infos[i] ?? null} index={i} total={files.length} color={glint} />
@@ -83,16 +89,16 @@ export function FileReady({ result, color }: { result: Ready; color?: string }) 
         </div>
         {body && <p className="file-note">{body}</p>}
         <div className="file-actions">
-          <button className="primary" onClick={() => bridge.openFile(first)}>
+          <button className="primary" onClick={open}>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 4h5v5M16 4l-7 7M14 12v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3" /></svg>
             Open file
           </button>
-          <button onClick={() => bridge.showInFolder(first)}>
+          <button onClick={() => void bridge.showInFolder(first).then((ok) => setLost(!ok))}>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h3l1.6 1.8h6.4A1.5 1.5 0 0 1 17 8.3v6.2a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z" /></svg>
             Open file location
           </button>
         </div>
-        <div className="file-hint">or drag it anywhere</div>
+        <div className="file-hint">{lost ? "I can't find that file. It may have been moved, renamed or deleted." : "or drag it anywhere"}</div>
       </div>
     </div>
   );

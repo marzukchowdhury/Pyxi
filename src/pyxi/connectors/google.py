@@ -1283,6 +1283,28 @@ class GoogleConnector(Connector):
             )
         return "Upcoming:\n" + "\n".join(lines)
 
+    async def today(self) -> list[dict[str, str]]:
+        """What is left on their calendar today: [{"title", "time"}], the time as this PC
+        writes it ("" for something that lasts all day)."""
+        tz = zone(await self.time_zone())
+        now = datetime.now(tz)
+        midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        params = {
+            "timeMin": now.isoformat(),
+            "timeMax": midnight.isoformat(),
+            "singleEvents": "true",
+            "orderBy": "startTime",
+            "maxResults": 20,
+        }
+        out: list[dict[str, str]] = []
+        for e in (await self._api("GET", f"{CAL}/events", params=params)).get("items", []):
+            when = ""
+            if at := e.get("start", {}).get("dateTime"):
+                local = datetime.fromisoformat(str(at).replace("Z", "+00:00")).astimezone(tz)
+                when = f"{local.hour % 12 or 12}:{local.minute:02d} {'am' if local.hour < 12 else 'pm'}"
+            out.append({"title": " ".join(str(e.get("summary") or "Something untitled").split())[:80], "time": when})
+        return out
+
     async def time_zone(self) -> str | None:
         """The calendar's own time zone (what "3pm" means to the user)."""
         if self._tz is None:

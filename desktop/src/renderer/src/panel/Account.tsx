@@ -30,11 +30,11 @@ export function AccountCard() {
   );
 
   // The sign-in ran out (or was ended from another device): one button brings it back.
-  if (account.gate === "signed_out")
+  if (account.gate === "signed_out" || account.left)
     return (
       <div className="beta-card account-card">
         <b>Account</b>
-        <p>You've been signed out of Pyxi. Sign in to carry on.</p>
+        <p>You're signed out of Pyxi. Sign in to carry on: everything you set up is still here.</p>
         <div className="beta-row"><SignInButton busy={busy === "sign_in"} label="Sign in" /></div>
         {message}
       </div>

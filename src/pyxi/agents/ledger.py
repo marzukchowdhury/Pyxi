@@ -43,7 +43,10 @@ from pyxi.agents.ledger_google import DocExtras, GoogleSlides, SheetExtras, tabl
 from pyxi.agents.ledger_live import Unreachable
 from pyxi.agents.ledger_live import menus as _live_menus
 from pyxi.agents.ledger_office import DeckExtras, WordExtras, WorkbookExtras
+from pyxi.agents.palettes import suits
 from pyxi.agents.pixel import out_dir_for, unique_path
+from pyxi.agents.sheet_clean import sound_edit
+from pyxi.agents.sheet_looks import dress_chart, dress_sheet
 
 _EDITED = re.compile(r"(?: \(edited by Pyxi\))+(?: \(\d+\))?$")
 
@@ -95,11 +98,47 @@ def _header_row(ws) -> int:
     return 1
 
 
+def _headings(ws) -> int:
+    """The header row of a sheet Pyxi made: a figure worked out over the table ("Packing progress",
+    "0 of 21 packed") is not its headings."""
+    first = _header_row(ws)
+    for r in range(first, min(ws.max_row, first + 10) + 1):
+        said = [v for c in range(1, ws.max_column + 1) if (v := ws.cell(r, c).value) not in (None, "")]
+        if len(said) >= 2 and all(isinstance(v, str) and not v.startswith("=") for v in said):
+            return r
+        if len(said) >= 2 and not any(isinstance(v, str) and v.startswith("=") for v in said):
+            return first
+    return first
+
+
 def _last_row(ws) -> int:
     for r in range(ws.max_row, 0, -1):
         if any(ws.cell(r, c).value not in (None, "") for c in range(1, ws.max_column + 1)):
             return r
     return 0
+
+
+def _table_end(ws, head: int, last: int) -> int:
+    """The last row of the table that starts at ``head``, when another table follows it under a
+    blank row. A blank row in the middle of data ends nothing: what follows must have headings of
+    its own. Live, 24 December: a chart of the first table was drawn over both, headings, totals
+    and all."""
+
+    def filled(r: int) -> list[Any]:
+        return [v for c in range(1, ws.max_column + 1) if (v := ws.cell(r, c).value) not in (None, "")]
+
+    def words(vs: list[Any]) -> bool:
+        return all(isinstance(v, str) and not v.startswith("=") for v in vs)
+
+    if not any(not words(filled(r)) for r in range(head + 1, min(last, head + 5) + 1)):
+        return last  # a table of words only: its headings can't be told from its rows
+    for r in range(head + 1, last):
+        if filled(r):
+            continue
+        nxt = next((x for x in range(r + 1, last + 1) if filled(x)), 0)
+        if nxt and nxt < last and words(filled(nxt)) and (len(filled(nxt)) == 1 or not words(filled(nxt + 1))):
+            return r - 1
+    return last
 
 
 def _is_number(v: Any) -> bool:
@@ -213,6 +252,25 @@ def _convert(soffice: str, src: Path, out: Path, to: str = "xlsx") -> None:
         )
 
 
+_MONEY_NAME = re.compile(r"(?i)\b(?:amount|owed|owing|pay|cost|earn\w*|earnings|revenue|sales|invoice|due|fee|charge|billed?|billable|income|spend)\b(?!.*\b(?:hours?|qty|count|units?|days?)\b)")
+
+
+def _undressed(wb: Any) -> bool:
+    """Is this workbook as plain as an export: no colour or lines under its headings, no table
+    styles, charts, pictures, merged cells or colour rules on any sheet?"""
+    for ws in wb.worksheets:
+        if ws.tables or ws._charts or ws._images or ws.merged_cells.ranges or ws.conditional_formatting:
+            return False
+        head = _header_row(ws)
+        for (r, _), cell in list(ws._cells.items())[:20_000]:
+            if cell.has_style and (
+                (r > head and (cell.fill.fill_type or cell.font.b or cell.font.i or (cell.font.color is not None and cell.font.color.type == "rgb" and str(cell.font.color.rgb)[-6:] != "000000")))
+                or any(getattr(cell.border, side) is not None and getattr(cell.border, side).style for side in ("left", "right", "top", "bottom"))
+            ):
+                return False
+    return True
+
+
 class Workbook(WorkbookExtras):
     """An .xlsx opened twice: once for formulas (what we edit) and once for the values Excel last
     calculated (what the outline and summaries quote)."""
@@ -249,6 +307,10 @@ class Workbook(WorkbookExtras):
         self._edits = 0  # how many edits have run: a LibreOffice calculation is good for one
         self._solved: Any = None
         self._solved_at = -1
+        self.cleaned = False  # clean_table ran
+        self.grown = False  # a column was added to a table of theirs
+        self.sign = ""  # the money in what they asked ("at $65 an hour")
+        self.undressed = _undressed(self.wb)  # nobody has given it a look: Pyxi may
 
     def sheet(self, name: str | None):
         if not name:
@@ -363,6 +425,7 @@ class Workbook(WorkbookExtras):
         fn = getattr(self, f"op_{name}", None)
         if fn is None:
             raise LedgerError(f"Excel files don't have an edit called {name!r}.")
+        op = sound_edit(op)  # a SUMIFS over a sum of ranges, which Excel refuses, put right
         try:
             return fn(op)
         finally:
@@ -371,6 +434,76 @@ class Workbook(WorkbookExtras):
                 self._note_for_tidy(op)
             except Exception:
                 pass  # only the layout afterwards depends on it
+
+    def broken(self, most: int = 6) -> list[tuple[str, str, str, str]]:
+        """(sheet, cell, formula, what it shows) for formulas this job wrote that come to an
+        error. Only what can be worked out here (sheet_calc.py); the rest is not guessed at."""
+        from pyxi.agents import sheet_calc
+
+        calc, out = sheet_calc.Calc(self.wb), []
+        for ws in self.wb.worksheets:
+            was = self._was.get(self._origin.get(id(ws), ""), {})
+            old = set(was.values())
+            for (r, c), cell in list(ws._cells.items())[:20_000]:
+                v = cell.value
+                if not (isinstance(v, str) and v.startswith("=")) or v in old:
+                    continue
+                try:
+                    calc.value(ws, r, c)
+                except sheet_calc.CellError as exc:
+                    out.append((ws.title, cell.coordinate, v, str(exc)))
+                    if len(out) >= most:
+                        return out
+                except Exception:  # a function it doesn't know, say: not told
+                    continue
+        return out
+
+    def unfinished(self) -> list[tuple[str, list[str]]]:
+        """(sheet, cells) for tables on sheets this job added whose figures were never written:
+        a Total with nothing beside it, or a column begun and left. Live, 24 December: "Paid
+        sales by region" came back with its headings, its regions, one 0 and nothing else."""
+        out = []
+        for ws in self.wb.worksheets:
+            if id(ws) in self._origin or ws.title in getattr(self, "own_look", ()):
+                continue
+            empty: list[str] = []
+            rows = [[ws.cell(r, c).value for c in range(1, min(ws.max_column, 20) + 1)] for r in range(1, min(ws.max_row, 400) + 1)]
+            begin = 0
+            for i in range(len(rows) + 1):
+                if i < len(rows) and any(v not in (None, "") for v in rows[i]):
+                    continue
+                block, first = rows[begin:i], begin + 1
+                begin = i + 1
+                at = next((n for n, row in enumerate(block) if sum(isinstance(v, str) and not v.startswith("=") for v in row) >= 2), None)
+                if at is None or len(block) - at < 3:
+                    continue
+                body = [(n, row) for n, row in enumerate(block) if n > at and row[0] not in (None, "")]
+                for c in range(1, len(block[at])):
+                    if block[at][c] in (None, ""):
+                        continue
+                    gaps = [n for n, row in body if row[c] in (None, "")]
+                    total = any(_is_total_label(row[0]) and row[c] in (None, "") for _, row in body)
+                    figures = any(isinstance(row[c], (int, float)) or str(row[c] or "").startswith("=") for _, row in body)
+                    if gaps and ((total and len(gaps) >= len(body) / 2) or (figures and len(gaps) > len(body) / 2)):
+                        empty += [ws.cell(first + n, c + 1).coordinate for n in gaps]
+            if empty:
+                out.append((ws.title, empty))
+        return out
+
+    def dress(self) -> bool:
+        """A sheet nobody had given a look gets the one a new file has, once a job has put a
+        table in it or cleaned it. Live, 24 December: a timesheet came back with its totals
+        right and its columns cutting the clients' names in half."""
+        from pyxi.agents import file_looks
+
+        if not self.undressed:
+            return False
+        try:
+            file_looks.workbook(self)
+        except Exception as exc:
+            log.info("ledger: left the look alone: %s", type(exc).__name__)
+            return False
+        return True
 
     def _note_for_tidy(self, op: dict[str, Any]) -> None:
         """As GoogleSheet._note_for_tidy: the tabs this job filled, and what it styled itself."""
@@ -507,13 +640,24 @@ class Workbook(WorkbookExtras):
         if "{r}" not in formula:
             raise LedgerError("add_column needs a formula with {r} for the row, like '=B{r}*C{r}'.")
         c = ws.max_column + 1
+        from openpyxl.utils import column_index_from_string
+
         ws.cell(head, c, str(op.get("header") or "New")).font = Font(bold=True)
         n = 0
+        # 8.666666667 hours is 8.67 to a person, and quantity times a price in $ is in $.
+        used = [ws.cell(head + 1, column_index_from_string(x)).number_format for x in re.findall(r"\b([A-Z]{1,2})\{r\}", formula)]
+        shape = "General"
+        if re.search(r"[*/]", formula) and not re.search(r"(?i)DATE|TEXT|&|\bIF", formula) and not re.search(r"(?i)%|share|percent|ratio|rate|margin", str(op.get("header") or "")):
+            shape = next((f for f in used if re.search(r"[$€£¥]", f)), "#,##0.00" if "/" in formula or "#,##0.00" in used else "General")
+            if self.sign and not re.search(r"[$€£¥]", shape) and _MONEY_NAME.search(str(op.get("header") or "")):
+                shape = f"{self.sign}#,##0.00"  # hours at $65 come to dollars
         for r in range(head + 1, last + 1):
             if _is_total_label(ws.cell(r, 1).value):
                 continue
-            ws.cell(r, c, formula.replace("{r}", str(r)))
+            cell = ws.cell(r, c, formula.replace("{r}", str(r)))
+            cell.number_format = shape
             n += 1
+        self.grown = True
         return f"Added column {op.get('header') or 'New'} with a formula on {n} rows"
 
     def op_pivot(self, op: dict[str, Any]) -> str:
@@ -523,7 +667,7 @@ class Workbook(WorkbookExtras):
 
         src = self.sheet(op.get("sheet"))
         head = _header_row(src)
-        last = _last_row(src)
+        last = _table_end(src, head, _last_row(src))
         while last > head and _is_total_label(src.cell(last, 1).value):
             last -= 1
         g = _col_index(src, op.get("group_by") or op.get("rows"), head)
@@ -680,6 +824,7 @@ class Workbook(WorkbookExtras):
 
         ws = self.sheet(op.get("sheet"))
         head, last = _header_row(ws), _last_row(ws)
+        last = _table_end(ws, head, last)
         while last > head and _is_total_label(ws.cell(last, 1).value):
             last -= 1
         lc = _col_index(ws, op.get("labels") or "A", head) or 1
@@ -714,11 +859,12 @@ class Workbook(WorkbookExtras):
         labels = [self.value(ws, r, lc) for r in range(head + 1, last + 1)] if lc != vc else []
         folded = [x.casefold() if isinstance(x, str) else x for x in labels if x not in (None, "")]
         if len(set(folded)) == len(folded):
-            chart.title = str(op.get("title") or ws.cell(head, vc).value or "Chart")
             chart.add_data(
                 Reference(ws, min_col=vc, min_row=head, max_row=last), titles_from_data=True
             )
             chart.set_categories(Reference(ws, min_col=lc, min_row=head + 1, max_row=last))
+            title = str(op.get("title") or ws.cell(head, vc).value or "Chart")
+            dress_chart(chart, title, self._head_of(ws, head, lc), self._head_of(ws, head, vc), labels=last - head <= 16, look=self._palette())
             dest.add_chart(chart, at)
             return f"Added a {kind} chart of {value} on {ws.title}{moved}"
         label = ws.cell(head, lc).value or get_column_letter(lc)
@@ -732,18 +878,24 @@ class Workbook(WorkbookExtras):
             label_col, value_col, top, bottom = 1, 2, 2, len(keys) + 1
             where = f"a small table of totals written for it on the new sheet {sums.title}"
         named = top > 1 and sums.cell(top - 1, value_col).value not in (None, "")
-        chart.title = str(op.get("title") or f"{value} by {label}")
         chart.add_data(
             Reference(sums, min_col=value_col, min_row=top - 1 if named else top, max_row=bottom),
             titles_from_data=named,
         )
         chart.set_categories(Reference(sums, min_col=label_col, min_row=top, max_row=bottom))
+        dress_chart(chart, str(op.get("title") or f"{value} by {label}"), str(label), str(value), labels=bottom - top < 16, look=self._palette())
         dest.add_chart(chart, at)
         return (
             f"Added a {kind} chart of {value} by {label} on {ws.title}{moved}. {label} repeats down "
             f"the rows, so the chart shows one total for each of the {bottom - top + 1}, drawn "
             f"from {where}"
         )
+
+    @staticmethod
+    def _head_of(ws, head: int, c: int) -> str:
+        """A column's heading, for a chart's axis: nothing when it has none in words."""
+        v = ws.cell(head, c).value
+        return v.strip() if isinstance(v, str) and not v.startswith("=") else ""
 
     def _totals_of(self, src, head: int, last: int, lc: int, vc: int, labels: set[Any]):
         """A summary that is already in the workbook of exactly these labels and this column
@@ -785,6 +937,80 @@ class Workbook(WorkbookExtras):
                     return ws, k, c, rows[0], rows[-1]
         return None
 
+    def op_summary(self, op: dict[str, Any]) -> str:
+        """Totals of a table by one column or several, on a sheet of their own (ledger_summary.py)."""
+        from openpyxl.utils import quote_sheetname
+
+        from pyxi.agents import ledger_summary as made
+
+        src = self.sheet(op.get("sheet"))
+        head, last, width = self._block(src)
+        last = _table_end(src, head, last)
+        if last <= head:
+            raise LedgerError(f"{src.title} has no rows under its header to add up.")
+
+        def known(r: int, c: int) -> Any:
+            try:
+                return self.result(src, r, c, work_out=False)
+            except Unsolved:
+                return None
+
+        data = made.Data(
+            quote_sheetname(src.title), head, last, [str(src.cell(head, c).value or "") for c in range(1, width + 1)],
+            [[known(r, c) for c in range(1, width + 1)] for r in range(head + 1, last + 1)],
+            [src.cell(head + 1, c).number_format for c in range(1, width + 1)],
+        )  # fmt: skip
+        try:
+            plan = made.read(data, op)
+        except made.NoSummary as exc:
+            raise LedgerError(str(exc)) from None
+        want = re.sub(r"[\[\]:*?/\\]", " ", str(op.get("name") or "Summary")).strip()[:28] or "Summary"
+        for title, _ in self.unfinished():  # its own first try at this sheet, left without figures
+            if title.casefold() == want.casefold():
+                self.wb.remove(self.wb[title])
+        have = {n.casefold() for n in self.wb.sheetnames}
+        name, n = want, 2
+        while name.casefold() in have:
+            name, n = f"{want} {n}", n + 1
+        ws = self.wb.create_sheet(name)
+        try:
+            top = made.write(ws, plan, title=str(op.get("title") or plan.called)[:80], look=self._palette(), chart=op.get("chart", True))
+        except Exception:
+            self.wb.remove(ws)
+            raise
+        self.own_look = {*getattr(self, "own_look", ()), ws.title}  # designed already
+        said = f"Added sheet {ws.title}: {plan.called} by {' and by '.join(b.every or b.name for b in plan.by)}, with totals"
+        if op.get("chart", True) is not False:
+            said += f" and {'a chart' if len(plan.by) == 1 else 'charts'}"
+        if any(v for _, v in top):
+            said += f" (top: {', '.join(f'{k} {_shown(v)}' for k, v in sorted(top, key=lambda t: -t[1])[:3])})"
+        return said
+
+    def op_invoice(self, op: dict[str, Any]) -> str:
+        """An invoice, quote or receipt on one designed page (ledger_invoice.py)."""
+        from pyxi.agents import ledger_invoice as made
+
+        kind = str(op.get("kind") or "Invoice").strip().capitalize()[:20] or "Invoice"
+        ws = self.wb.active
+        blank = ws is not None and not any(c.value not in (None, "") for c in ws._cells.values())
+        if not blank:
+            have = {n.casefold() for n in self.wb.sheetnames}
+            name, n = kind, 2
+            while name.casefold() in have:
+                name, n = f"{kind} {n}", n + 1
+            ws = self.wb.create_sheet(name)
+        try:
+            made.items_of(op)
+            came = made.write(ws, op, self._palette())
+        except made.NoInvoice as exc:
+            if not blank:
+                self.wb.remove(ws)
+            raise LedgerError(str(exc)) from None
+        if blank:
+            ws.title = kind
+        self.own_look = {*getattr(self, "own_look", ()), ws.title}
+        return f"Made the {kind.lower()}: {came} in all"
+
     def op_add_sheet(self, op: dict[str, Any]) -> str:
         name = str(op.get("name") or "Sheet")[:31]
         if cell_like(name) and not op.get("cell_like_name"):
@@ -813,12 +1039,40 @@ class Workbook(WorkbookExtras):
         if self.wb.calculation is None:
             self.wb.calculation = CalcProperties()
         self.wb.calculation.fullCalcOnLoad = True
+        if getattr(self, "fresh", False):
+            self._dress()
         self.wb.save(out)
         try:
             self._keep_results(out)
         except Exception:  # the file is saved; results in it are an extra, never a failure
             log.info("ledger: formula results not kept in %s", out.name, exc_info=True)
         return out
+
+    def _palette(self):
+        """Colours that suit what the workbook is about, going by its name and its headings."""
+        # Never past the sheet's own edge: openpyxl makes the cells it is asked for.
+        heads = " ".join(
+            v for ws in self.wb.worksheets
+            for row in ws.iter_rows(max_row=min(3, ws.max_row), max_col=min(12, ws.max_column), values_only=True) for v in row if isinstance(v, str)
+        )  # fmt: skip
+        return suits(self.path.stem, heads)
+
+    def _dress(self) -> None:
+        """A workbook Pyxi made gets Pyxi's look. Someone's own workbook never does."""
+        from pyxi.agents import sheet_designs
+
+        sheet_designs.tidy_away(self.wb)
+        sheet_designs.in_the_order_named(self.wb, self.path.stem)
+        for ws in self.wb.worksheets:
+            if ws not in self.wb.worksheets:
+                continue  # it only said again what another one counts, and went with its drawing
+            try:
+                look, head, last = self._palette(), _headings(ws), _last_row(ws)
+                name = self.path.stem if len(self.wb.worksheets) - len(sheet_designs.repeats(ws)) == 1 else ws.title
+                if not sheet_designs.design(ws, head, last, name, look):
+                    dress_sheet(ws, head, last, look)
+            except Exception:  # only the look: the file is saved either way
+                log.warning("ledger: %s is saved without its look", ws.title, exc_info=True)
 
     def _untouched(self) -> bool:
         """Is every cell the file came with still what it was (same sheets, same formulas,
@@ -1458,7 +1712,7 @@ _OUTLINE_ROWS = 2000
 # Edits that work from what's in the cells: their tab is read whole first, and read again
 # only if an earlier edit in the job changed it.
 _READS = frozenset(
-    {"totals_row", "pivot", "chart", "add_sheet", "sort", "filter", "banding", "remove_duplicates"}
+    {"totals_row", "pivot", "chart", "add_sheet", "sort", "filter", "banding", "remove_duplicates", "clean_table"}
 )
 # Edits that work from the list of tabs and charts.
 _NEEDS_TABS = frozenset({"move_chart", "delete_chart", "edit_chart", "delete_sheet", "add_sheet"})
@@ -1921,6 +2175,7 @@ class GoogleSheet(SheetExtras):
         after every edit: 17 of one job's 22 round trips. And a read that failed just after
         an edit had landed made that edit look failed, so it was done a second time."""
         name = str(op.get("op") or "")
+        op = sound_edit(op)
         if self.reread or (self.tabs_stale and name in _NEEDS_TABS):
             await self._tabs()
         try:
@@ -3004,7 +3259,7 @@ class GoogleDoc(DocExtras):
 
 
 # ============================================================================ the job
-_SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a tab and can be left out for the first one; a "range" can name its tab too ('Summary'!A1:B4). Columns are a header name or a letter. Every row, column and chart number in your edits is its number in the outline above, even after edits earlier in your list add or delete some: to delete several, give each its outline number, and to name something below a place you added to, still give its outline number. Things added after the same number go in the order you list them (a heading after 5, then its words after 5 too), and a new thing's content goes in the edit that adds it. Prefer the high-level edits (totals_row, pivot) over hand-written cells, and write formulas, not hard-coded results, so the file stays live (a difference, total or share column is a formula). A column of figures holds numbers only, so it sorts, sums and charts: never words like "not found" or "not confirmed", a range, or a source's name in one of its cells. A figure the task gives is written as the number; one it doesn't give is left empty with a short note edit saying so, never written as 0 or any other stand-in, and a row whose figures the task gives none of is left out, not added blank; where sources differ, write the figure the task gives first and put the other source in a note edit on that cell. Sources go in note edits or one short "Sources:" line under the table, never in a wide notes column that stretches every row:
+_SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a tab and can be left out for the first one; a "range" can name its tab too ('Summary'!A1:B4). Columns are a header name or a letter. Every row, column and chart number in your edits is its number in the outline above, even after edits earlier in your list add or delete some: to delete several, give each its outline number, and to name something below a place you added to, still give its outline number. Things added after the same number go in the order you list them (a heading after 5, then its words after 5 too), and a new thing's content goes in the edit that adds it. A second table beside another (totals per client, a key) has an empty column between them. SUMIFS, COUNTIFS and AVERAGEIFS take plain ranges only: quantity times price for one region is SUMPRODUCT((D2:D50="West")*F2:F50*G2:G50), or a line total column added first. A heading keeps the name it has unless they ask. Prefer the high-level edits (totals_row, pivot) over hand-written cells, and write formulas, not hard-coded results, so the file stays live (a difference, total or share column is a formula). A column of figures holds numbers only, so it sorts, sums and charts: never words like "not found" or "not confirmed", a range, or a source's name in one of its cells. A figure the task gives is written as the number; one it doesn't give is left empty with a short note edit saying so, never written as 0 or any other stand-in, and a row whose figures the task gives none of is left out, not added blank; where sources differ, write the figure the task gives first and put the other source in a note edit on that cell. Sources go in note edits or one short "Sources:" line under the table, never in a wide notes column that stretches every row:
 - {"op": "set_cells", "sheet"?: name, "cells": {"B5": 120, "C5": "=B5*1.13"}}
 - {"op": "append_row", "sheet"?: name, "values": [..]}
 - {"op": "totals_row", "sheet"?: name, "columns"?: ["B", "Amount"], "function"?: "SUM"|"AVERAGE"|"COUNT"|"MAX"|"MIN", "label"?: "Total"}  (finds the number columns and the last row itself)
@@ -3029,11 +3284,14 @@ _SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a 
 - {"op": "find_replace", "find": "..", "replace": "..", "sheet"?: name, "match_case"?: true, "whole_cell"?: true}
 - {"op": "copy", "from": "A1:C5", "to": "E1", "cut"?: true, "values_only"?: true, "format_only"?: true}  ("cut" moves it; "format_only" copies how the cells look and nothing in them, repeated over the whole "to" range: "give B2:D2 the same background, font and colour as A2" is {"op": "copy", "from": "A2", "to": "B2:D2", "format_only": true}. You never need to know a cell's colour to match it)
 - {"op": "note", "cell": "B2", "text": ".."}
+- {"op": "clean_table", "sheet"?: name, "dates"?: "day first"|"month first", "keep_repeats"?: true}  (THE edit for "clean this up", "fix the dates", "make the names consistent", "remove blanks and repeats": on every row, seen here or not, it turns dates and amounts typed as text into real ones, spells a name one way, takes out stray spaces, and removes only blank rows and exact repeats. Put it FIRST and never do any of that by hand with set_cells, delete_rows or find_replace: you see only some of the rows. It says what it couldn't settle)
 - {"op": "remove_duplicates", "columns"?: [..]}  and  {"op": "trim"}  (strips stray spaces)
 - {"op": "add_sheet", "name": "Summary", "rows"?: [[..], [..]]}  (only when they ask for a new tab; sample or new data for an empty sheet is set_cells on it from A1. A name is never a cell: for a tab they asked to be called something that reads as one, like Q1 or H2, add "cell_like_name": true)
 - {"op": "rename_sheet", "sheet": name, "name": ".."}, {"op": "delete_sheet", "sheet": name}, {"op": "duplicate_sheet", "sheet": name, "name"?: ".."}, {"op": "hide_sheet", "sheet": name, "show"?: true}"""
 
 _EXCEL_ONLY = """Excel only:
+- {"op": "summary", "sheet"?: the data's tab, "name"?: "Summary", "title": "Paid sales, autumn 2026", "called": "Paid sales", "by": ["Region", "Product", {"column": "Date", "every": "week"|"month"|"quarter"|"year"}], "value"?: "Amount" or "Qty * Unit price" or "Hours * $65" or ["Hours", "Amount"], "agg"?: "sum"|"count"|"average", "where"?: {"Status": "Paid", "Date": ">=2026-10-01"}, "chart"?: true|"bar"|"line"|"pie"|false}  (THE edit for a summary, a report or totals BY something: hours by week and what they come to at a rate, hours per client, spend by category, sales by month. It makes a designed sheet: the key figures, one table for each "by" with live formulas and a total, and a chart beside each. One edit does all of it: never write such a sheet by hand with add_sheet and set_cells, and add no chart, totals_row or format for it. "value" can be two columns multiplied, or a column times a rate they gave; hours that aren't a column yet are add_column first; no "value" counts the rows)
+- {"op": "invoice", "kind"?: "Invoice"|"Quote"|"Estimate"|"Receipt", "from"?: ["their name or business", "address, email"], "to": ["Maple & Finch"], "number"?: "2041", "date": "24 December 2026", "due"?: "7 January 2027", "items": [{"what": "Design", "qty": 6, "unit": "hours", "rate": 65}, {"what": "Newsletter setup", "qty": 1, "rate": 210}], "money"?: "$" (as they wrote it), "tax"?: {"name": "HST", "rate": 13}, "paid"?: 100, "notes"?: "..", "pay"?: ".."}  (THE edit for an invoice, a quote or a receipt: the whole designed page with live totals. One edit and nothing else beside it: no set_cells, no format. Only what they gave: no tax, number, address or bank details they didn't say, and name what is still missing in "summary")
 - {"op": "add_column", "sheet"?: name, "header": "Total", "formula": "=B{r}*C{r}"}  ({r} is each data row)
 - {"op": "make_table", "sheet"?: name}"""
 
@@ -3197,7 +3455,7 @@ class LedgerResult:
     headline: str = ""
     built: dict[str, list[str]] = field(default_factory=dict)
     made: list[str] = field(default_factory=list)  # outputs that are new files, not copies
-    kind: str = ""  # "deck" for a new deck (deck_build.py): its problems are notes, not failed edits
+    kind: str = ""  # "deck" for a new deck (deck_build.py), "look" for a deck given a new look: problems are notes
     # Files they asked to have changed themselves, not as a copy (ledger_inplace.Saved): which
     # were, and for one that couldn't be, the copy the change is in and why.
     kept: list[Any] = field(default_factory=list)
@@ -3382,6 +3640,88 @@ async def _new_deck(
     )
 
 
+async def _new_look(
+    path: Path,
+    task: str,
+    asked: str,
+    *,
+    ask: Ask,
+    ask_quick: Ask | None,
+    progress: Callable[[str], Awaitable[None]] | None,
+    in_place: bool,
+    backups: Path | None,
+    **kw: Any,
+) -> LedgerResult:
+    """"Make this PowerPoint more beautiful": every slide drawn again in a designed look, with
+    their words, pictures, tables, charts and notes as they were (deck_restyle.py), or a Word
+    document or spreadsheet given the look a new one has (file_looks.py). Anything else they
+    asked for in the same breath is done first, the usual way."""
+    import shutil
+    import tempfile
+
+    from pyxi.agents import deck_restyle, file_looks, ledger_inplace
+
+    result = LedgerResult(kind="look")
+    ext = {".pptm": ".pptx"}.get(path.suffix.lower(), path.suffix.lower())
+    with tempfile.TemporaryDirectory(prefix="pyxi-look-") as tmp:
+        source = path
+        if deck_restyle.more_than_looks(asked or task):
+            first = Path(shutil.copy2(path, Path(tmp) / path.name))
+            words = (
+                f"{task}\n\nThe new look, layouts and colours are done by someone else after you: leave "
+                "them alone and make only the other changes asked for. None others: no edits."
+            )
+            edited = await _run_ledger(
+                words, files=[str(first)], live=[], ask=ask, ask_quick=ask_quick, progress=progress, restyle=False, **kw
+            )
+            result.cost_usd += edited.cost_usd
+            result.changes += edited.changes
+            result.problems += edited.problems
+            if edited.outputs:
+                source = Path(edited.outputs[0])
+        done = Path(tmp) / f"new look{ext}"
+        if ext == ".pptx":
+            look = await deck_restyle.restyle(source, asked or task, ask=ask_quick or ask, target=done, progress=progress)
+            photos = f" and {look.photos} new photo{'s' if look.photos != 1 else ''}" if look.photos else ""
+            said = f"{look.slides} slides drawn again with new layouts{photos}. All your words, pictures, tables, charts and notes are still there."
+            result.built = {"done": [c.split(": ", 1)[-1] for c in look.changes], "not_done": []}
+        else:
+            if progress:
+                await progress("choosing a look for it")
+            if ext == ".docx":
+                look = await file_looks.document(source, done, ask_quick or ask)
+                said = f"{look.what + ' redesigned, with ' if look.what else ''}new fonts, colours and spacing. Not a word has changed."
+            else:
+                book = await asyncio.to_thread(Workbook, source)
+                look = await asyncio.to_thread(file_looks.workbook, book)
+                await asyncio.to_thread(book.save, done)
+                said = f"{look.what} redesigned. Every number, word and formula is as it was."
+        result.cost_usd += look.cost_usd
+
+        class Dressed:
+            """The finished file, saved the ways any other edited file is."""
+
+            def __init__(self) -> None:
+                self.path = path
+
+            def save(self, to: Path | None = None) -> Path:
+                out = to or unique_path(out_dir_for(path), edited_name(path, ext))
+                shutil.copyfile(done, out)
+                return out
+
+        if in_place and backups is not None and path.suffix.lower() == ext:
+            saved = await asyncio.to_thread(ledger_inplace.save, Dressed(), path, backups)
+            result.kept.append(saved)
+            result.outputs.append(str(saved.path))
+        else:
+            result.outputs.append(str(await asyncio.to_thread(Dressed().save)))
+    other = f" Also done: {'; '.join(result.changes[:4])}." if result.changes else ""
+    result.headline = f"Gave {path.name} a new look: {said}{other}"
+    result.changes += look.changes
+    result.problems = list(dict.fromkeys([*result.problems, *look.problems]))
+    return result
+
+
 async def _google_deck(
     target: Any,
     task: str,
@@ -3444,6 +3784,7 @@ async def _run_ledger(
     in_place: bool = False,
     backups: Path | None = None,
     asked: str = "",
+    restyle: bool | None = None,
 ) -> LedgerResult:
     began = time.perf_counter()
     deck = next((n for n in new or [] if str(n.get("kind") or "") == "pptx"), None)
@@ -3454,6 +3795,21 @@ async def _run_ledger(
             task, str(deck.get("title") or "Presentation"), files, ask_quick or ask,
             name=name, context=context, progress=progress, new_dir=new_dir,
         )  # fmt: skip
+    if len(files) == 1 and not (new or google_refs or live) and Path(files[0]).suffix.lower() in (".pptx", ".pptm", ".docx", ".xlsx"):
+        from pyxi.agents import deck_restyle, file_looks
+
+        deck_file = Path(files[0]).suffix.lower().startswith(".ppt")
+        part = deck_restyle.one_slide(asked) if deck_file else file_looks.about_a_part(asked)
+        # ``restyle``: what the brain heard (True: a new look for the deck); None: go by the words.
+        if not part and (restyle or (restyle is None and deck_restyle.wanted(asked or task) and (deck_file or not file_looks.about_a_part(task)))):
+            try:
+                return await _new_look(
+                    Path(files[0]), task, asked, ask=ask, ask_quick=ask_quick, progress=progress,
+                    in_place=in_place, backups=backups, name=name, persona=persona, context=context,
+                )  # fmt: skip
+            except Exception:
+                # Never worse than before: the ordinary edits (fonts, colours, backgrounds).
+                log.warning("ledger: the new look failed; making ordinary edits instead", exc_info=True)
     targets: list[Any] = []
     # Local files by their place in ``targets``: the path, or for a workbook that is being
     # built from nothing, how to make an empty one again.
@@ -3497,9 +3853,12 @@ async def _run_ledger(
         raise LedgerError(
             "Which file? Give me the path of the Excel, Word or PowerPoint file, or the Google Sheet or Doc."
         )
+    signs = set(re.findall(r"([$€£¥])\s?\d", task))
     for t in targets:
         if hasattr(t, "load"):
             await t.load()
+        if isinstance(t, Workbook) and len(signs) == 1:
+            t.sign = next(iter(signs))
     log.info("ledger: opened and read %d file(s) in %.1fs", len(targets), time.perf_counter() - began)
     if len(targets) == 1 and getattr(targets[0], "kind", "") == "gslides":
         from pyxi.agents import gslides_build
@@ -3567,6 +3926,8 @@ async def _run_ledger(
             targets[index] = await _reopened(
                 sources[index], [e for i, e, _ in done if i == index]
             )
+            if isinstance(targets[index], Workbook) and len(signs) == 1:
+                targets[index].sign = next(iter(signs))
             half_done.discard(index)
 
     async def put(e: dict[str, Any]) -> str:
@@ -3726,6 +4087,7 @@ async def _run_ledger(
                 why, wrote = str(exc), _may_have_written(target, e, exc)
                 gone = gone or isinstance(exc, Unreachable)
             except Exception as exc:  # a bad cell address, a style the file lacks...
+                log.info("ledger: %s broke", e.get("op"), exc_info=True)
                 failed.append(f"{json.dumps(e)[:200]}: {type(exc).__name__}: {str(exc)[:160]}")
                 what = str(e.get("op") or "edit").replace("_", " ")
                 why, wrote = _didnt_work(what, exc), True
@@ -3760,6 +4122,20 @@ async def _run_ledger(
                 if scored and (_alike(scored[0][1], e) > 0 or len(on_file) == 1):
                     left.remove(scored[0])
             result.problems = list(dict.fromkeys([*(why for _, _, why in left), *reasons]))
+        if attempt == 0 and not gone:
+            # A total that shows #VALUE! went in without a word: found here, and put right in
+            # the second pass like an edit that failed.
+            for i, t in enumerate(targets):
+                if hasattr(t, "broken") and i not in half_done:
+                    failed += [f"'{s}'!{at} ({f}) shows {err}: write it so that it works" for s, at, f, err in await asyncio.to_thread(t.broken)]
+                if hasattr(t, "unfinished") and i not in half_done and not _EMPTY_WANTED.search(task):
+                    failed += [
+                        f"the sheet '{s}' was left without its figures ({', '.join(cells[:12])} are empty): write every one now, or, when they are totals "
+                        f"by something, send one summary edit with \"name\": \"{s}\", which takes this sheet's place, chart included"
+                        for s, cells in t.unfinished()
+                    ]
+            if fails or done:
+                failed += no_chart_yet(task, targets, [e for _, e, _ in done])
         if not failed or gone:
             break
         if attempt == 0:
@@ -3796,6 +4172,12 @@ async def _run_ledger(
         changed.clear()  # no sheet was written: a file of empty tabs is not worth saving
     saving = time.perf_counter()
     for i in sorted(changed):
+        if hasattr(targets[i], "broken") and i not in half_done:
+            for s, at, _, err in await asyncio.to_thread(targets[i].broken):
+                result.problems.append(f"{at} on {s} shows {err}: check that one.")
+            if not _EMPTY_WANTED.search(task):
+                result.problems += [f"{s} is missing figures ({', '.join(cells[:6])}). Ask me to fill it in." for s, cells in targets[i].unfinished()]
+    for i in sorted(changed):
         if i in sources:
             await clean(i)
         t = targets[i]
@@ -3803,7 +4185,16 @@ async def _run_ledger(
             # A table that went into a sheet is laid out before it is saved (ledger_tidy.py).
             if progress:
                 await progress("laying out the sheet")
+            filled = sum(t.filled.values())
             await (t.tidy() if asyncio.iscoroutinefunction(t.tidy) else asyncio.to_thread(t.tidy))
+        else:
+            filled = 0
+        if (filled >= 4 or getattr(t, "cleaned", False) or getattr(t, "grown", False)) and hasattr(t, "dress") and i in sources and i not in fresh:
+            # Their own file changed in place keeps its look; a copy, or a workbook Pyxi has
+            # just made out of a .csv, may have a better one.
+            was_csv = isinstance(sources[i], Path) and sources[i].with_suffix(".csv").is_file()
+            if not in_place or was_csv:
+                await asyncio.to_thread(t.dress)
         if getattr(t, "live", False):
             result.live.append(t.title)  # changed where it's open; saving is theirs to do
         elif in_place and backups is not None and i in sources and i not in fresh:
@@ -3846,9 +4237,25 @@ async def _run_ledger(
     return result
 
 
+# "a blank tracker with a totals row", "a template I can fill in": empty is what they want.
+_EMPTY_WANTED = re.compile(r"(?i)\b(?:blank|empty|template|fill (?:it |them |this |that )?(?:in|out)|placeholders?|tracker|log sheet)\b")
 _CHART_ASKED = re.compile(r"(?i)\b(?:bar|line|pie|column)?\s*(?:chart|graph|plot)s?\b")
 NO_CHART_IN_DOCS = "The chart didn't go into the document, so there is no chart yet."
 _CHART_AFTER = " Ask me again for the chart, or use Insert > Chart in the document."
+
+
+_NO_CHART = re.compile(r"(?i)\b(?:no|without(?: any| a)?|don['’]?t (?:add|make|need|want|include)(?: any| a)?|not? a|remove|delete|move|resize|recolou?r|change|fix|update|from the|in the|on the) (?:\w+ )?(?:chart|graph|plot)s?\b")
+
+
+def no_chart_yet(task: str, targets: list[Any], done: list[dict[str, Any]]) -> list[str]:
+    """Asked for a chart in a workbook, and this pass drew none. Live, 24 December: "and a chart"
+    was the last thing of a longer request, and it was simply not there."""
+    if not _CHART_ASKED.search(task or "") or _NO_CHART.search(task or ""):
+        return []
+    books = [t for t in targets if isinstance(t, Workbook)]
+    if not books or any(e.get("op") in ("chart", "summary") for e in done) or any(ws._charts for t in books for ws in t.wb.worksheets):
+        return []
+    return ["they asked for a chart and there is none yet: add it, drawn from the figures it is about"]
 
 
 def chart_not_drawn(task: str, targets: list[Any], changes: list[str]) -> str:

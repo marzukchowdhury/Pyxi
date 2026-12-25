@@ -508,9 +508,14 @@ class Hands:
         flags = (KEYEVENTF_KEYUP if up else 0) | (0x0001 if vk in EXTENDED else 0)
         return _Input(INPUT_KEYBOARD, _Union(ki=_KeybdInput(vk, 0, flags, 0, None)))
 
-    def press(self, combo: str) -> None:
-        """A key or chord: 'enter', 'ctrl+s', 'alt+tab', 'ctrl+shift+esc'."""
-        self.check()
+    def press(self, combo: str, *, mouse_is_theirs: bool = False) -> None:
+        """A key or chord: 'enter', 'ctrl+s', 'alt+tab', 'ctrl+shift+esc'. ``mouse_is_theirs``:
+        a job that never uses the pointer (painting in Paint), so moving it stops nothing."""
+        if mouse_is_theirs:
+            if self._esc():
+                raise Interrupted
+        else:
+            self.check()
         self.guard_keys()
         keys = parse_keys(combo)
         self._send(

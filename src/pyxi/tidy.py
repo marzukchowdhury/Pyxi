@@ -46,6 +46,79 @@ def known_folder(name: str) -> Path | None:
     return fallback if key in KNOWN and fallback.is_dir() else None
 
 
+_FOLDER_WORDS = re.compile(r"(?i)^(?:my|the|a)\s+|\s+(?:folder|directory)$")
+_INSIDE = re.compile(r"(?i)^(.+?)\s+(?:on|in|inside|under)\s+(?:my\s+|the\s+)?(.+)$")
+
+
+def _bare(name: str) -> str:
+    name = name.strip().strip("\"'")
+    while (cut := _FOLDER_WORDS.sub("", name).strip()) != name and cut:
+        name = cut
+    return name
+
+
+def find_folder(name: str, roots: list[Path] | None = None) -> Path | None:
+    """The folder they mean: one of the known ones, a full path, or one inside them, by name
+    ("Pyxi test folder on my desktop", "Desktop/Invoices"). Live, 24 December: a folder on
+    the Desktop could not be tidied at all; only the Desktop itself was offered."""
+    said = name.strip().strip("\"'")
+    if not said:
+        return None
+    if found := known_folder(_bare(said)):
+        return found
+    try:
+        if Path(said).is_absolute():
+            return Path(said) if Path(said).is_dir() else None
+    except (OSError, ValueError):
+        return None
+    places = [p for p in (roots or [known_folder(k) for k in KNOWN]) if p and p.is_dir()]
+    if (m := _INSIDE.match(said)) and (inside := find_folder(m[2], roots)):
+        said, places = m[1], [inside]
+    parts = [p for p in re.split(r"[\\/]+", said) if p.strip()]
+    if len(parts) > 1 and (top := find_folder(parts[0], roots)):
+        parts, places = parts[1:], [top]
+    for place in places:
+        here: Path | None = place
+        for part in parts:
+            here = _child(here, part) if here else None
+        if here:
+            return here
+    return None
+
+
+def the_one_inside(folder: Path, said: str) -> Path:
+    """"Tidy the messy folder in work6" is the one called "messy folder", not work6. Live, 24
+    December: the plan was for all of work6."""
+    try:
+        inside = [p for p in folder.iterdir() if p.is_dir() and not _hidden(p)]
+    except OSError:
+        return folder
+    for p in sorted(inside, key=lambda p: -len(p.name)):
+        if re.search(rf"(?i)\b{re.escape(p.name)}\b\W+(?:(?:sub)?folder\W+)?(?:in|inside|on|under|from|of)\W+(?:\w+\W+){{0,3}}{re.escape(folder.name)}\b", said):
+            return p
+    return folder
+
+
+def _child(folder: Path, name: str) -> Path | None:
+    """A folder directly inside, or one level further down, by its name."""
+    wants = {name.strip().lower(), _bare(name).lower()}
+    try:
+        inside = [p for p in folder.iterdir() if p.is_dir() and not _hidden(p)]
+    except OSError:
+        return None
+    for p in inside:
+        if p.name.lower() in wants or _bare(p.name).lower() in wants:
+            return p
+    for p in inside:
+        try:
+            for q in p.iterdir():
+                if q.name.lower() in wants and q.is_dir() and not _hidden(q):
+                    return q
+        except OSError:
+            continue
+    return None
+
+
 def _hidden(p: Path) -> bool:
     if p.name.lower() in SKIP or p.name.startswith("~$"):
         return True

@@ -12,7 +12,7 @@ A query (all but ``op`` optional):
      "value": "Revenue"            a column's heading or letter, or arithmetic on headings in
                                    square brackets: "[Units]*[Unit price]*(1-[Discount %]/100)"
      "by": "Region"                group the answer by this column
-     "period": "month"             when ``by`` is a date column: month, quarter, year or weekday
+     "period": "month"             when ``by`` is a date column: week, month, quarter, year or weekday
      "where": [{"column": "Paid", "is": "No"}, {"column": "Revenue", "over": 1000}]
      "columns": ["Order ID"]       for duplicates: what makes two rows the same (default: all)
      "top": 5                      only the biggest groups (or, for rows, the first so many)
@@ -31,7 +31,7 @@ import csv
 import math
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +173,26 @@ def _columns_said(table: Table) -> str:
 
 
 _BRACKET = re.compile(r"\[([^\]]+)\]")
+_CLOCK = re.compile(r"(?i)^\s*(\d{1,3}):(\d{2})(?::(\d{2}))?\s*([ap])?\.?\s?m?\.?\s*$")
+
+
+def hours(v: Any) -> float | None:
+    """A time of day or a length of time as hours: 08:30 is 8.5, "5:15 pm" 17.25. None for
+    anything else. A timesheet is mostly these, and [End]-[Start] is what is asked of it."""
+    if isinstance(v, datetime):
+        return v.hour + v.minute / 60 + v.second / 3600 if v.year < 1901 else None
+    if isinstance(v, time):
+        return v.hour + v.minute / 60 + v.second / 3600
+    if isinstance(v, timedelta):
+        return v.total_seconds() / 3600
+    if isinstance(v, str) and (m := _CLOCK.match(v)):
+        h, half = int(m.group(1)), (m.group(4) or "").lower()
+        if int(m.group(2)) > 59 or (half and not 1 <= h <= 12):
+            return None
+        if half:
+            h = h % 12 + (12 if half == "p" else 0)
+        return h + int(m.group(2)) / 60 + int(m.group(3) or 0) / 3600
+    return None
 
 
 def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]:
@@ -182,7 +202,7 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
     if not _BRACKET.search(said or ""):
         i = column(table, said)
         out: list[float | None] = []
-        as_text = blank = words = 0
+        as_text = blank = words = clock = 0
         for row in table.rows:
             v = row[i]
             if v is None or v == "":
@@ -196,6 +216,9 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
             elif isinstance(v, str) and number(v) is not None:
                 out.append(number(v))
                 as_text += 1
+            elif (h := hours(v)) is not None:
+                out.append(h)
+                clock += 1
             else:
                 out.append(None)
                 words += 1
@@ -206,6 +229,8 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
             blank -= lost
         if as_text:
             notes.append(f"{as_text} number{'s' if as_text != 1 else ''} in {name} {'are' if as_text != 1 else 'is'} typed as text; I counted {'them' if as_text != 1 else 'it'}, but a SUM in the sheet would skip {'them' if as_text != 1 else 'it'}.")
+        if clock:
+            notes.append(f"{name} holds times; they are counted in hours (7:30 is 7.5).")
         if blank > 0:
             notes.append(f"{blank} row{'s have' if blank != 1 else ' has'} nothing in {name}.")
         if words:
@@ -213,6 +238,9 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
         return out, notes, name
     # Arithmetic: each [Heading] becomes that row's value; the rest is plain arithmetic.
     cols = {m.group(1): column(table, m.group(1)) for m in _BRACKET.finditer(said)}
+    timed = any(hours(row[i]) is not None and number(row[i]) is None for i in cols.values() for row in table.rows[:20])
+    if timed:  # the sheet-formula habit of days times 24: here they are hours already
+        said = re.sub(r"\*\s*24(?:\.0*)?(?![\d.])", "", said)
     rest = _BRACKET.sub("0", said)
     # No powers: "9^9^9^9" is plain arithmetic that never finishes, and nothing asked of a
     # sheet's rows needs one. Nor a number long enough to be one in disguise.
@@ -227,6 +255,9 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
             nonlocal missing
             v = row[cols[m.group(1)]]
             n = 0.0 if v in (None, "") else number(v) if not isinstance(v, datetime | date) else None
+            if n is None and (n := hours(v)) is not None:
+                odd["time:"] = odd.get("time:", 0) + 1
+                return f"({n!r})"
             if v in (None, ""):
                 odd[f"empty:{m.group(1)}"] = odd.get(f"empty:{m.group(1)}", 0) + 1
             elif isinstance(v, str) and n is not None:
@@ -250,14 +281,18 @@ def values(table: Table, said: str) -> tuple[list[float | None], list[str], str]
             raise AskError("I couldn't work that arithmetic out. Use column names in [square brackets] with + - * / between them.") from None
     for k, n in odd.items():
         kind, name = k.split(":", 1)
-        if kind == "empty":
+        if kind == "time":
+            below = sum(1 for v in out if v is not None and v < 0)
+            if below:
+                notes.append(f"{below} row{'s come' if below != 1 else ' comes'} out below zero: check the times there (a shift past midnight?).")
+        elif kind == "empty":
             notes.append(f"{n} row{'s have' if n != 1 else ' has'} nothing in {name}: counted as 0.")
         else:
             notes.append(f"{n} number{'s' if n != 1 else ''} in {name} {'are' if n != 1 else 'is'} typed as text; I counted {'them' if n != 1 else 'it'}.")
     lost = sum(1 for v in out if v is None)
     if lost:
         notes.append(f"{lost} row{'s' if lost != 1 else ''} couldn't be worked out and {'are' if lost != 1 else 'is'} left out.")
-    return out, notes, said.strip()
+    return out, notes, "hours" if timed else " ".join(re.sub(r"[\[\]]", "", said).split())
 
 
 # ------------------------------------------------------------------------------ rows
@@ -384,6 +419,9 @@ def _group_key(v: Any, period: str) -> tuple[Any, str] | None:
         if period == "quarter":
             q = (d.month - 1) // 3 + 1
             return (d.year, q), f"Q{q} {d.year}"
+        if period == "week":
+            first = d.date() - timedelta(days=d.weekday()) if isinstance(d, datetime) else d - timedelta(days=d.weekday())
+            return (first.year, first.month, first.day), f"Week of {first.day} {MONTHS[first.month - 1][:3]}"
         if period == "weekday":
             return (d.weekday(),), DAYS[d.weekday()]
         return (d.year, d.month), f"{MONTHS[d.month - 1]} {d.year}"
@@ -402,10 +440,13 @@ class Answer:
     lines: list[str] = field(default_factory=list)  # the breakdown, when there is one
     notes: list[str] = field(default_factory=list)  # what in the data changes the figure
     read: str = ""  # "242 rows of Orders in sales.xlsx"
+    big: str = ""  # the number to show large, when it isn't the headline's last one
 
     @property
     def figure(self) -> str:
         """The headline's own number ("2,130"), for a card that shows it large ('' if none)."""
+        if self.big:
+            return self.big
         found = re.findall(r"-?\d[\d,]*(?:\.\d+)?", self.headline.split(":")[-1])
         return found[-1] if found else ""
 
@@ -447,6 +488,9 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
     computed: dict[str, list[float | None]] = {}
     if value_said:
         vals, vnotes, name = values(table, value_said)
+        called = " ".join(str(query.get("called") or "").split())[:40]
+        if called and _BRACKET.search(value_said):
+            name = called
         notes += vnotes
         computed[value_said] = vals
         computed[name] = vals
@@ -479,8 +523,16 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
         raise AskError("Which column should I add up? Give `value`. " + _columns_said(table))
     by_said = str(query.get("by") or "").strip()
     period = str(query.get("period") or "").strip().lower()
-    if period and period not in ("month", "quarter", "year", "weekday"):
-        raise AskError("period is month, quarter, year or weekday.")
+    if period and period not in ("week", "month", "quarter", "year", "weekday"):
+        raise AskError("period is week, month, quarter, year or weekday.")
+    rate_said = str(query.get("rate") or "").strip()
+    sign = m.group(0) if (m := re.search(r"[A-Z]{0,2}[$€£]", rate_said)) else ""
+    try:
+        rate = float(re.sub(r"[^\d.]", "", rate_said) or 0)
+    except ValueError:
+        raise AskError("rate is a plain number, such as 65.") from None
+    if rate and op != "sum":
+        raise AskError("rate goes with op 'sum': the total times that rate.")
 
     def figure(rows: list[int]) -> float | None:
         if op == "count":
@@ -491,6 +543,11 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
         if not ns:
             return None
         return {"sum": math.fsum(ns), "average": math.fsum(ns) / len(ns), "min": min(ns), "max": max(ns)}[op]
+
+    def comes_to(v: float) -> str:
+        """What an amount comes to at the rate they gave, in the money they gave it in."""
+        worth = round(round(v, 9) * rate, 2)
+        return f"{sign}{worth:,.2f}" if sign else fmt(worth)
 
     word = {"sum": "Total", "average": "Average", "min": "Lowest", "max": "Highest", "count": "Count"}[op]
     what = f"{word} {name}" if name else "Rows"
@@ -505,7 +562,9 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
         if dup_in and not skip_dups:
             alt = figure([i for i in picked if i not in exact])
             without = fmt(alt) if alt is not None else None
-        return Answer(head, [], notes + _dup_note(dup_in, without), f"I read {where_sheet}.")
+        if rate:
+            head = head.removesuffix(".") + f", which is {comes_to(got)} at {sign}{fmt(rate)} each."
+        return Answer(head, [], notes + _dup_note(dup_in, without), f"I read {where_sheet}.", comes_to(got) if rate else "")
     b = column(table, by_said)
     if period and not any(_when(table.rows[i][b]) for i in picked[:50]):
         raise AskError(f"{table.headings[b]} doesn't hold dates, so I can't group it by {period}.")
@@ -530,7 +589,7 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
     def label(k: tuple) -> str:
         names = labels[k]
         # The commonest spelling stands for the group; on a tie, the tidier one (a capital first).
-        best = max(dict.fromkeys(names), key=lambda s: (names.count(s), s[:1].isupper(), s == s.strip()))
+        best = max(dict.fromkeys(names), key=lambda s: (not (len(s) > 4 and s.isupper()), names.count(s), s[:1].isupper(), s == s.strip()))
         return best
 
     scored = [(k, figure(rows), len(rows)) for k, rows in groups.items()]
@@ -566,7 +625,7 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
         shown = [*shown[: MAX_LINES - 1], best]
     several = len(scored) > 1
     lines = [
-        f"{said(k)}: {fmt(v)}"
+        f"{said(k)}: {fmt(v)}" + (f", {comes_to(v)}" if rate else "")
         + (f" ({n:,} row{'s' if n != 1 else ''})" if op != "count" else "")
         + (f", {extreme.lower()}" if several and k == best[0] else "")
         for k, v, n in shown
@@ -575,10 +634,15 @@ def ask(path: Path, query: dict[str, Any]) -> Answer:
         lines.append(f"and {len(order) - len(shown)} more")
     by_name = period if period else table.headings[b]
     head = f"{what} by {by_name}{cond_said}: {extreme} is {said(best[0])} with {fmt(best[1])}."
+    big = ""
+    if op == "sum" and (rate or period == "week"):  # hours for each week, and what they are owed
+        whole = math.fsum(v for _, v, _ in scored)
+        head = f"{what} by {by_name}{cond_said}: {fmt(whole)} in all" + (f", which is {comes_to(whole)} at {sign}{fmt(rate)} each." if rate else ".")
+        big = comes_to(whole) if rate else fmt(whole)
     without = None
     if dup_in and not skip_dups:
         without = "the figures differ"
-    return Answer(head, lines, notes + _dup_note(dup_in, without), f"I read {where_sheet}.")
+    return Answer(head, lines, notes + _dup_note(dup_in, without), f"I read {where_sheet}.", big)
 
 
 def _show(v: Any) -> str:

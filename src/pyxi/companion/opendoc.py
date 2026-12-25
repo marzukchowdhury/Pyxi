@@ -267,6 +267,11 @@ def _made(brain: Any) -> list[Path]:
     return [Path(p) for p in reversed(made.load(data_dir))]
 
 
+def made_by_pyxi(brain: Any) -> list[Path]:
+    """The files Pyxi's teammates made that are still there, newest first."""
+    return [p for p in _made(brain) if p.is_file()]
+
+
 def _same(paths: list[Path]) -> list[Path]:
     """The same file once, however its path was written."""
     out: dict[str, Path] = {}

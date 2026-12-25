@@ -3,6 +3,8 @@ and few-shot examples of what a great scene looks like."""
 
 from __future__ import annotations
 
+import re
+
 from pyxi.scenes.spec import SceneEdge, SceneNode, SceneSpec, SceneStep
 
 
@@ -11,65 +13,102 @@ def _e(a: str, b: str, label: str | None = None, kind: str = "flow", **kw) -> Sc
 
 
 def https() -> SceneSpec:
+    """One message, sent twice: first so anyone on the way can read it, then so nobody can."""
     return SceneSpec(
         title="How HTTPS keeps you safe",
-        subtitle="What happens in the half-second before a padlock appears",
-        layout="flow",
+        subtitle="The same password, sent twice",
+        layout="free",
         theme="aurora",
         nodes=[
-            SceneNode(id="you", label="Your browser", shape="user", detail="wants example.com"),
-            SceneNode(id="dns", label="DNS resolver", shape="database", detail="name to address"),
             SceneNode(
-                id="server", label="example.com", shape="server", detail="holds a certificate"
+                id="you", label="Your browser", shape="laptop", position=[-4.4, 0, 0], size=1.25
+            ),
+            SceneNode(
+                id="site",
+                label="example.com",
+                shape="server",
+                position=[4.4, 0, 0],
+                color="#c6b8ff",
+                size=1.2,
+            ),
+            SceneNode(
+                id="snoop",
+                label="Someone on the same Wi-Fi",
+                shape="eye",
+                position=[0, -2.0, 0.4],
+                color="#ff8f9f",
+                size=0.95,
             ),
             SceneNode(
                 id="ca",
-                label="Certificate Authority",
-                shape="cloud",
-                detail="vouches for the server",
+                label="Certificate authority",
+                shape="shield",
+                detail="your browser trusts it",
+                position=[1.7, 2.9, -0.4],
+                color="#8fe3d0",
+                size=0.9,
             ),
             SceneNode(
-                id="key", label="Session key", shape="chip", glow=True, detail="shared secret"
+                id="key_you",
+                label="Secret key",
+                shape="key",
+                position=[-4.4, 2.7, 0],
+                color="#ffd38a",
+                size=0.85,
+            ),
+            SceneNode(
+                id="key_site",
+                label="Same secret key",
+                shape="key",
+                position=[4.4, 2.7, 0],
+                color="#ffd38a",
+                size=0.85,
             ),
         ],
         edges=[
-            _e("you", "dns", "1. where is it?"),
-            _e("you", "server", "2. hello + ciphers", kind="arrow"),
-            _e("server", "you", "3. certificate"),
-            _e("ca", "server", "signed it", kind="dashed"),
-            _e("you", "key", "4. agree a key", kind="arrow"),
-            _e("key", "server", "encrypted traffic", bidirectional=True),
+            _e("you", "site", says="password: tulip42"),
+            _e("site", "you", carries="document", says="I'm example.com"),
+            _e("ca", "site", "signed it", kind="dashed"),
+            _e("site", "key_site", kind="link"),
+            _e("you", "key_you", kind="link"),
+            _e(
+                "you",
+                "site",
+                carries="lock",
+                says="password: tulip42",
+                sealed=True,
+                color="#ffd38a",
+            ),
         ],
         steps=[
             SceneStep(
-                title="Finding the server",
-                narration="First your browser asks DNS where example dot com actually lives.",
-                focus=["you", "dns"],
-                edges=["you->dns"],
+                title="An open postcard",
+                narration="Without HTTPS, what you type crosses the internet like a postcard. Anyone on the way can read it.",
+                focus=["you", "site", "snoop"],
+                edges=["you->site#1"],
+                camera="overview",
             ),
             SceneStep(
-                title="Saying hello",
-                narration="Then it says hello to the server and lists the encryption it speaks.",
-                focus=["you", "server"],
-                edges=["you->server"],
+                title="Prove who you are",
+                narration="So first, the site shows a certificate, signed by an authority your browser already trusts.",
+                focus=["you", "site", "ca"],
+                reveal=["ca"],
+                edges=["ca->site", "site->you"],
+                camera="overview",
             ),
             SceneStep(
-                title="Proving identity",
-                narration="The server answers with a certificate, signed by an authority your browser already trusts.",
-                focus=["server", "ca"],
-                edges=["server->you", "ca->server"],
+                title="One key, two copies",
+                narration="Then both sides work out the same secret key. The key itself is never sent, so there is nothing to steal.",
+                focus=["you", "site", "key_you", "key_site"],
+                reveal=["key_you", "key_site"],
+                edges=["you->key_you", "site->key_site"],
+                camera="overview",
             ),
             SceneStep(
-                title="A shared secret",
-                narration="Both sides agree on a fresh session key that nobody watching can work out.",
-                focus=["key"],
-                edges=["you->key"],
-            ),
-            SceneStep(
-                title="Private from here on",
-                narration="From then on, everything you send is encrypted with that key. That's your padlock.",
-                focus=["key", "server", "you"],
-                edges=["key->server"],
+                title="Nothing left to read",
+                narration="Now send that password again. It is locked before it leaves, and whoever is watching sees only noise.",
+                focus=["you", "site", "snoop", "key_you", "key_site"],
+                edges=["you->site#2"],
                 camera="overview",
             ),
         ],
@@ -89,19 +128,19 @@ def pyxi_itself() -> SceneSpec:
                 shape="sphere",
                 size=1.6,
                 glow=True,
-                detail="LangGraph + Claude or local model",
+                detail="works out what you mean",
             ),
-            SceneNode(id="ears", label="Ears", shape="capsule", detail="faster-whisper"),
-            SceneNode(id="eyes", label="Eyes", shape="screen", detail="screenshot + UI Automation"),
-            SceneNode(id="voice", label="Voice", shape="capsule", detail="Kokoro or Chatterbox"),
+            SceneNode(id="ears", label="Ears", shape="capsule", detail="hears what you ask"),
+            SceneNode(id="eyes", label="Eyes", shape="eye", detail="sees your screen"),
+            SceneNode(id="voice", label="Voice", shape="capsule", detail="answers out loud"),
             SceneNode(
-                id="hands", label="Agents", shape="server", detail="Otto drives a real browser"
-            ),
-            SceneNode(
-                id="memory", label="Spatial memory", shape="database", detail="what was where"
+                id="hands", label="Teammates", shape="laptop", detail="get the job done"
             ),
             SceneNode(
-                id="overlay", label="3D overlay", shape="torus", detail="points, draws, explains"
+                id="memory", label="Memory", shape="database", detail="what was where"
+            ),
+            SceneNode(
+                id="overlay", label="Drawing", shape="bulb", detail="points and explains"
             ),
         ],
         edges=[
@@ -116,13 +155,13 @@ def pyxi_itself() -> SceneSpec:
         steps=[
             SceneStep(
                 title="Listening",
-                narration="When you hold the hotkey, my ears turn your voice into text, right here on your machine.",
+                narration="When you hold the keys and speak, my ears turn your voice into words.",
                 focus=["ears", "brain"],
                 edges=["ears->brain"],
             ),
             SceneStep(
                 title="Looking",
-                narration="At the same moment I take a look: a screenshot, plus the accessibility tree that says what every button is.",
+                narration="At the same moment I take a look at your screen, and at what every button on it is called.",
                 focus=["eyes", "brain"],
                 edges=["eyes->brain"],
             ),
@@ -263,6 +302,40 @@ def git_branches() -> SceneSpec:
 
 GALLERY = {"https": https, "pyxi": pyxi_itself, "neural_net": neural_net, "git": git_branches}
 TITLES = {name: fn().title for name, fn in GALLERY.items()}
+
+
+# What each ready-made scene answers, when that is the whole question ("How does HTTPS work?").
+_LEAD = (
+    r"^\W*(?:(?:hey|hi|ok|okay|so)\W+)?(?:pyxi\W+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
+    r"(?:(?:explain|show me|tell me|teach me|walk me through|help me understand|i want to know)\s+)?(?:to me\s+)?"
+)
+_TAIL = r"(?:\s+(?:to me|for me|please|in (?:simple|plain|easy) (?:terms|words|english)|in 3d|with a picture|quickly))*[\s.!?]*$"
+_WORKS = r"\s+(?:(?:actually|really)\s+)?works?"
+_ASKED = {
+    "https": (
+        r"(?:how (?:does|do)\s+)?(?:how\s+)?https(?: encryption)?(?:" + _WORKS + r"| keeps? (?:you|me|us|my \w+) safe)",
+        r"(?:what is|what's|what does)\s+https(?: (?:do|for|mean))?",
+    ),
+    "pyxi": (r"(?:how do\s+|how\s+)(?:you|pyxi)" + _WORKS, r"how does\s+pyxi" + _WORKS),
+    "neural_net": (
+        r"(?:how (?:does|do)\s+|how\s+)(?:a |an |the )?neural net(?:work)?s?(?:" + _WORKS + r"|\s+learns?)",
+        r"(?:what is|what's|what are)\s+(?:a )?neural net(?:work)?s?",
+    ),
+    "git": (
+        r"(?:how (?:does|do)\s+|how\s+)(?:git branch(?:es|ing)?|branch(?:es|ing) in git|git merg(?:es|ing)|merging in git)" + _WORKS,
+        r"what (?:is|are)\s+(?:a )?git branch(?:es|ing)?",
+    ),
+}
+_QUESTIONS = {
+    name: [re.compile(_LEAD + ask + _TAIL, re.I) for ask in asks] for name, asks in _ASKED.items()
+}
+
+
+def asked_for(text: str) -> str | None:
+    """The ready-made scene that answers this, when it is all they asked. Live, 24 December: the
+    question on Pyxi's own list, "How does HTTPS work?", got two boxes and an arrow drawn on
+    the spot, with the scene made for it sitting in the gallery."""
+    return next((n for n, asks in _QUESTIONS.items() if any(a.match(text or "") for a in asks)), None)
 
 
 def get_scene(name: str) -> SceneSpec:

@@ -4,8 +4,9 @@
  * as its step is spoken: thin lines, one accent on the one or two items that matter.
  */
 import type { DNode, DText, DWire, DiagramLayout, Pt } from "../scene/diagramLayout";
-import { POINT } from "../scene/diagramLayout";
+import { BADGE, POINT, badgeAt } from "../scene/diagramLayout";
 import { smooth } from "../scene/sketchPaths";
+import { ICONS } from "./diagramIcons";
 
 /** Labels are handwritten (the whiteboard): Caveat is narrow, so it is set larger to take about
  * the room Inter would, and every label still fits the place laid out for it. */
@@ -56,9 +57,10 @@ interface Props {
   step: number;
   delays: Map<string, number> | undefined; // start times of what the current step draws
   onAsk: (item: number) => void;
+  icons?: (string | null | undefined)[]; // each item's small picture, in the items' own order
 }
 
-export function DiagramArt({ layout, scale, step, delays, onAsk }: Props) {
+export function DiagramArt({ layout, scale, step, delays, onAsk, icons = [] }: Props) {
   const thin = 1.3 * Math.max(0.8, scale / 5.6);
   // delay < 0: it was drawn in an earlier step, so it is shown finished.
   const when = (key: string, at: number) => (at === step ? delays?.get(key) ?? 0 : -1);
@@ -96,6 +98,21 @@ export function DiagramArt({ layout, scale, step, delays, onAsk }: Props) {
           <g key={`n${i}`} className="sk-shape">
             {focus && <path className="sk-fill dg-fill" d={d} style={t(delay, 0.3)} />}
             <path className={`sk-line dg-box${focus}`} d={d} pathLength={1} style={{ ...t(delay), strokeWidth: focus ? thin * 1.25 : thin }} />
+          </g>
+        );
+      })}
+      {layout.nodes.map((n, i) => {
+        const icon = ICONS[icons[n.item] ?? ""];
+        const at = icon && n.step > step === ghost ? badgeAt(layout, n) : null;
+        if (!at) return null;
+        const [x, y] = at;
+        const s = (BADGE * 1.36 * scale) / 24;
+        return (
+          <g key={`b${i}`} className={`dg-badge tone-${icon[0]}`} transform={`translate(${f(x * scale)} ${f(y * scale)})`}>
+            <g className="dg-badge-in" style={t(when(`node${i}`, n.step), 0.25)}>
+              <circle r={BADGE * scale} style={{ strokeWidth: thin }} />
+              <path d={icon[1]} transform={`scale(${s.toFixed(3)}) translate(-12 -12)`} style={{ strokeWidth: (thin * 1.15) / s }} />
+            </g>
           </g>
         );
       })}

@@ -346,6 +346,10 @@ def card(
             item["value"], item["from"] = f.value, "form" if f.value else ""
             if not f.value and q.id in said:
                 item["value"], item["from"] = str(said[q.id]), "said"
+                # "Sam", known from the first hello, where the form wants the whole name they
+                # have saved: the whole one. Another person's name stays as it was said.
+                if q.detail == "full_name" and set(item["value"].lower().split()) < set(full.lower().split()):
+                    item["value"], item["from"] = full, "saved"
             elif not f.value and takes.get(q.detail) == q.id:
                 item["value"], item["from"] = have[q.detail], "saved"
         else:

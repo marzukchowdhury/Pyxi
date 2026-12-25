@@ -17,7 +17,7 @@ Each body starts with comment lines:
     <!-- head --> .. <!-- /head -->   extra lines for <head>, before the site's script
 
 Shorthand in a body: {{said: ..}}, {{said-small: ..}}, {{said-plain: ..}}, {{clip: name | what it shows}},
-{{mic: line|line}}, {{scene: name}}, {{stage}}, {{anatomy}}, {{try}}, {{receipt}}, {{wave}}, {{icon}}.
+{{mic: line|line}}, {{scene: name}}, {{spark}}, {{stage}}, {{anatomy}}, {{try}}, {{receipt}}, {{wave}}, {{icon}}.
 
 Values that change between releases are NOT written into the pages. {{dl}}, {{file}}, {{version}},
 {{size}} and {{email}} become the {{downloadUrl}}, {{downloadFile}}, {{version}}, {{downloadSize}} and
@@ -104,6 +104,37 @@ STAGE = """
 """.replace("WAVE", WAVE)
 
 
+# The engine scene the scroll bar drives (website/src/spark.js). Every line is in the page, so without
+# the live scene it reads as one still picture with its words.
+SPARK = """
+  <section class="spark" id="spark" aria-labelledby="h-spark">
+    <div class="spark-pin">
+      <img class="spark-still" src="/img/spark/still.webp" width="1600" height="900" alt="An engine stands up off the page of an open manual, its four cylinders firing, with a firefly beside it" loading="lazy" />
+      <canvas aria-hidden="true"></canvas>
+      <div class="spark-shade"></div>
+      <div class="spark-flash"></div>
+      <div class="spark-words">
+        <div class="on" data-at="ask">
+          SAID
+          <h2 id="h-spark"><span class="spark-live">Scroll, and <span class="say">be the spark.</span></span><span class="spark-flat">How an engine <span class="say">works.</span></span></h2>
+        </div>
+        <p class="spark-line" data-at="say0">Let me show you.</p>
+        <p class="spark-line" data-at="say1">Air and fuel go in.</p>
+        <p class="spark-line" data-at="say2">Squeezed tight.</p>
+        <p class="spark-line" data-at="say3">Now all it needs is a spark.</p>
+        <div class="spark-end" data-at="end">
+          <p class="spark-line">And that's what turns your wheels.</p>
+          <p class="lede">You ask how something works. Pyxi builds it in 3D and talks you through it.</p>
+          <p class="fine">A designed scene, around an engine model Pyxi built. In the app you get the model and a spoken walkthrough, like the ones below.</p>
+        </div>
+      </div>
+      <p class="spark-hint" aria-hidden="true"><i></i><span class="spark-more">Keep scrolling</span><span class="spark-turn">Drag to turn it</span></p>
+      <a class="spark-skip" href="#in3d">Skip this</a>
+    </div>
+  </section>
+""".strip("\n")
+
+
 # Pyxi's firefly: the brand mark, on a dark badge so its pale wings and glowing tail read on a light page.
 FLY = (
     '<span class="fly" aria-hidden="true"><svg viewBox="-9.5 -13.2 17 18.6"><g transform="rotate(-30)">'
@@ -158,7 +189,8 @@ def expand(body):
     body = body.replace("{{anatomy}}", ANATOMY).replace("{{try}}", TRY).replace("{{receipt}}", RECEIPT).replace("{{asks}}", ASKS_BAND).replace("{{race}}", RACE)
     body = re.sub(r"\{\{mic: (.*?)\}\}", lambda m: mic(m[1]), body)
     return (
-        body.replace("{{stage}}", STAGE)
+        body.replace("{{spark}}", SPARK.replace("SAID", said("Show me in 3D how an engine works.")))
+        .replace("{{stage}}", STAGE)
         .replace('<i class="dot" aria-hidden="true"></i>', FLY)
         .replace("{{wave}}", WAVE)
         .replace("{{icon}}", ICON)
@@ -296,6 +328,11 @@ def page(name, p):
         head.append(p["head"])
     # say.js brings the stylesheet and the font with it, so Vite bundles all three
     head.append('<script type="module" src="/src/say.js"></script>')
+    if not hidden:
+        # Vercel Web Analytics: counts visits, pages and where visitors came from, with no
+        # cookies and nothing that identifies a person (privacy policy, "This website"). Only
+        # on the public pages: the account, sign-in and welcome pages send nothing anywhere.
+        head.append('<script defer src="/_vercel/insights/script.js"></script>')
     body_attrs = f'data-page="{name}"' + (f" {p['body_attrs']}" if p.get("body_attrs") else "")
     end = keys(end_block(p["end"])) if p["end"] != "none" else ""
     return f"""<!doctype html>

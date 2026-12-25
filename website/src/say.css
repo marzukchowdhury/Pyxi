@@ -1388,6 +1388,41 @@ html[data-lights="off"] .cl-latest { --shade: #c9a52e; }
 .hero.live .ty-reply { margin: 0; min-height: 66px; }
 .ty-req .yes.press { background: #9ecbff; color: #10131a; transform: scale(0.96); }
 
+/* the launch film. Its poster is two frames from the same spot, the film's first shot in grey and its
+   last in colour: the colour one shows only where the firefly is (--x, --y, --r, moved by say.js) */
+@property --x { syntax: "<percentage>"; inherits: true; initial-value: 52%; }
+@property --y { syntax: "<percentage>"; inherits: true; initial-value: 60%; }
+@property --r { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.launch-wide { width: min(1400px, 100vw - 2 * var(--pad)); margin-left: 50%; transform: translateX(-50%); }
+.launch-stage { position: relative; container-type: inline-size; aspect-ratio: 16 / 9; border: 2px solid var(--edge); border-radius: 26px; overflow: hidden; isolation: isolate; background: #efebe4; box-shadow: 8px 8px 0 var(--shade); cursor: pointer; }
+.launch-stage video, .launch-still, .launch-still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.launch-still { z-index: 1; transition: opacity 0.35s; }
+.launch-colour { --r: 0px; -webkit-mask: radial-gradient(circle var(--r) at var(--x) var(--y), #000 62%, transparent); mask: radial-gradient(circle var(--r) at var(--x) var(--y), #000 62%, transparent); transition: --r 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), --x 0.22s ease-out, --y 0.22s ease-out; }
+.launch-stage.seen .launch-colour { --r: 24cqw; }
+.launch-stage.near .launch-colour { --r: 25cqw; }
+.launch-stage:is(.starting, .playing) .launch-colour { --r: 0px; }
+.launch-stage.ended .launch-colour { --r: 130cqw; transition-duration: 1.8s; }
+.launch-stage.playing { cursor: auto; }
+.launch-stage.playing .launch-still { opacity: 0; pointer-events: none; }
+.launch-go { position: absolute; z-index: 2; right: 3cqw; bottom: 3cqw; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.launch-go[hidden], .launch-stage:is(.starting, .playing) .launch-go { display: none; }
+@media (max-width: 760px) {
+  .launch-stage { border-radius: 18px; aspect-ratio: auto; container-type: normal; overflow: visible; border: 0; background: none; box-shadow: none; }
+  .launch-stage video, .launch-still { position: relative; display: block; height: auto; aspect-ratio: 16 / 9; border: 2px solid var(--edge); border-radius: 18px; overflow: hidden; box-shadow: 5px 5px 0 var(--shade); background: #efebe4; }
+  .launch-still { position: absolute; inset: 0 0 auto; box-shadow: none; }
+  .launch-stage.seen .launch-colour { --r: 27vw; }
+  .launch-stage:is(.starting, .playing) .launch-colour { --r: 0px; }
+  .launch-stage.ended .launch-colour { --r: 130vw; }
+  .launch-go { position: static; justify-content: center; margin-top: 22px; }
+}
+/* it comes forward as you reach it */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .launch-stage { animation: launch-in linear both; animation-timeline: view(); animation-range: entry 0% cover 42%; }
+  }
+}
+@keyframes launch-in { from { scale: 0.9; } }
+
 /* three things, each with its own film */
 .acts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
 .acts .tile { display: flex; flex-direction: column; align-items: flex-start; overflow: hidden; }

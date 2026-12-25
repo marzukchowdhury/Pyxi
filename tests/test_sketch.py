@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from pyxi.scenes.sketch import Sketchboard
+from pyxi.scenes.sketch import Sketchboard, only_boxes
 from test_brain_and_server import make_brain
 from test_connectors_and_docs import Script
 
@@ -128,3 +128,30 @@ async def test_a_rejected_board_is_retried_without_repeating_the_reply(settings)
     await asyncio.sleep(0.1)
     assert rec.of("sketch")  # the second try drew it
     assert " ".join(s["text"] for s in rec.of("say")) == "Real. Watch this."  # said once
+
+
+BOXES = {
+    "title": "Logging in",
+    "steps": [{"narration": "You type it."}, {"narration": "The site checks it."}],
+    "shapes": [
+        {"kind": "rect", "at": [4, 20], "size": [22, 16], "step": 0},
+        {"kind": "text", "text": "You", "at": [8, 30], "step": 0},
+        {"kind": "rect", "at": [38, 20], "size": [22, 16], "step": 1},
+        {"kind": "text", "text": "Website", "at": [41, 30], "step": 1},
+        {"kind": "arrow", "points": [[27, 25], [37, 25]], "step": 1},
+        {"kind": "arrow", "points": [[37, 32], [27, 32]], "step": 1},
+        {"kind": "text", "text": "password", "at": [27, 18], "step": 1},
+    ],
+}
+
+
+async def test_words_in_boxes_are_laid_out_as_a_diagram_instead(settings):
+    items = [{"id": "a", "label": "You", "step": 0, "icon": "person"}, {"id": "b", "label": "Website", "step": 1}]
+    tidy = {"type": "steps", "title": "Logging in", "items": items, "steps": BOXES["steps"]}
+    llm = Script([("sketch_diagram", BOXES)], [("draw_diagram", tidy)])
+    brain, rec = make_brain(settings, llm=llm)
+    await brain.turn("what happens when I log in?")
+    await asyncio.sleep(0.1)
+    [ev] = rec.of("sketch")
+    assert ev["board"]["diagram"]["items"][0]["icon"] == "person"
+    assert not only_boxes(Sketchboard.model_validate(HOVER))

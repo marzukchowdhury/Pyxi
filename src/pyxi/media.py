@@ -112,9 +112,24 @@ def parse_volume(value: str, now: float) -> float | None:
 def set_volume(value: str) -> str:
     """Set the master volume from words or a number; says what it did."""
     now = volume()
+    word = value.strip().lower()
+    if word in ("mute", "silent", "off"):
+        # Windows' own mute, so the level is still there afterwards. Live, 25 December: "mute it" put
+        # the level to 0, and what it had been was gone.
+        _speakers().SetMute(1, None)
+        return f"Volume muted. It comes back at {round(now * 100)}%."
+    if word in ("unmute", "on"):
+        spk, back = _speakers(), now if now > 0.05 else 0.3
+        spk.SetMute(0, None)
+        if back != now:
+            spk.SetMasterVolumeLevelScalar(back, None)
+        return f"Volume back on at {round(back * 100)}%."
     level = parse_volume(value, now)
     if level is None:
-        return f"volume: I can set a number (30%), or lower, higher, low, mute; not {value!r}."
+        return f"volume: I can set a number (30%), or lower, higher, low, mute, unmute; not {value!r}."
+    if level > 0 and round(level * 100) == round(now * 100) and _speakers().GetMute():
+        _speakers().SetMute(0, None)
+        return f"Volume back on at {round(now * 100)}%."
     if round(level * 100) == round(now * 100):
         # Live: "increase the volume", three times, with Windows already near the top and
         # the video's own slider low. "Nothing happened", and Pyxi said it had forgotten to.
@@ -159,26 +174,6 @@ async def is_sounding(exe: str, seconds: float = 0.6) -> bool:
 
 
 # ---------------------------------------------------------------- which browser
-def _default_browser() -> str | None:
-    if sys.platform != "win32":
-        return None
-    import winreg
-
-    try:
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
-        )
-        prog = winreg.QueryValueEx(key, "ProgId")[0]
-        cmd = winreg.QueryValueEx(
-            winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog}\shell\open\command"), ""
-        )[0]
-    except OSError:
-        return None
-    m = re.match(r'"([^"]+)"|(\S+)', cmd)
-    return (m.group(1) or m.group(2)) if m else None
-
-
 def browser_for(hwnd: int | None) -> str | None:
     """The browser they use: the one they're in, else the topmost browser window, else the
     default browser."""
@@ -188,7 +183,7 @@ def browser_for(hwnd: int | None) -> str | None:
         exe = windows.exe_of(h) if h else ""
         if Path(exe).name.lower() in BROWSERS:
             return exe
-    return _default_browser()
+    return windows.link_opener() or None
 
 
 # ---------------------------------------------------------------- play

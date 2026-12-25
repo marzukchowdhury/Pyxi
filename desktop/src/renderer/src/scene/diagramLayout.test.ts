@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DiagramItem, DiagramLink, DiagramSpec, DiagramType } from "../shared/protocol";
-import { FRAME_W, H_MAX, SIZES, SMALL, diagramTimeline, layoutDiagram, textWidth, wrap, type DiagramLayout, type Pt, type Rect } from "./diagramLayout";
+import { BADGE, FRAME_W, H_MAX, SIZES, SMALL, badgeAt, diagramTimeline, layoutDiagram, textWidth, ticks, wrap, type DiagramLayout, type Pt, type Rect } from "./diagramLayout";
 import { rng } from "./sketchPaths";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ICONS } from "../overlay/diagramIcons";
 
 // Labels as the model is asked to write them (1 to 4 words), and labels at the very limit the
 // brain lets through (28 characters, a word of up to 14): src/pyxi/scenes/diagram.py.
@@ -38,6 +41,8 @@ function crosses(p: Pt, q: Pt, r: Rect): boolean {
   }
   return true;
 }
+
+const worn = { yes: 0, no: 0 }; // boxes with room for their picture, and without
 
 /** Everything the layout promises. Returns what is wrong, in words. */
 function problems(l: DiagramLayout, s: DiagramSpec, o: { whole?: boolean; minSize?: number } = {}): string[] {
@@ -79,6 +84,14 @@ function problems(l: DiagramLayout, s: DiagramSpec, o: { whole?: boolean; minSiz
         if (hi - lo > 0.3) bad.push("two links lie along each other");
       }
     }));
+  }
+  for (const n of l.nodes) {
+    const at = badgeAt(l, n);
+    if (at) worn.yes++;
+    else worn.no++;
+    // The tab is a circle: its inner square is what must never touch a word.
+    const tab = at && { x: at[0] - BADGE * 0.7, y: at[1] - BADGE * 0.7, w: BADGE * 1.4, h: BADGE * 1.4 };
+    if (tab && l.texts.some((t) => overlap(tab, inset(t, 0.3)))) bad.push(`the picture on "${name(n.item)}" covers a word`);
   }
   const shown = Math.min(s.items.length, 9);
   if (l.nodes.length !== shown || new Set(l.nodes.map((n) => n.item)).size !== shown) bad.push(`${l.nodes.length} boxes for ${shown} items`);
@@ -310,6 +323,42 @@ describe("typed diagrams: tidy by construction", () => {
     expect(l.nodes[0].y).toBeLessThan(l.nodes[1].y); // top to bottom
   });
 
+  it("line: every reading where it really falls, on round-numbered axes, nothing touching", () => {
+    expect(ticks(10, 50, 6)).toEqual([0, 10, 20, 30, 40, 50]);
+    expect(ticks(2015, 2024, 6)[0]).toBeGreaterThan(2000); // years do not start at zero
+    const sets: [number, number][][] = [
+      [[10, 2.1], [20, 4.3], [30, 8.8], [40, 12.5], [50, 6.2]],
+      [[0, 0], [1, -4], [2, 9]],
+      [[2015, 12000], [2018, 15500], [2024, 41000]],
+      Array.from({ length: 24 }, (_, i) => [i * 0.25, Math.sin(i / 3) * 100] as [number, number]),
+      [[1, 5], [2, 5], [3, 5]],
+    ];
+    for (const set of sets) {
+      const items = [...set].reverse().map(([x, value], i) => ({ id: `p${i}`, label: String(x), step: 0, x, value, focus: i === 1 }));
+      const l = layoutDiagram(spec("line", items, { x_name: "Temperature (°C)", y_name: "Rate of reaction (cm³ per minute)" }));
+      expect(l.nodes.length).toBe(set.length);
+      const c = (n: Rect) => [n.x + n.w / 2, n.y + n.h / 2];
+      const [a, b] = [l.nodes[0], l.nodes[l.nodes.length - 1]]; // drawn left to right
+      expect(items[a.item].x).toBeLessThan(items[b.item].x);
+      const scale = (c(b)[0] - c(a)[0]) / (items[b.item].x - items[a.item].x);
+      for (const n of l.nodes) expect(c(n)[0]).toBeCloseTo(c(a)[0] + (items[n.item].x - items[a.item].x) * scale, 5);
+      const high = l.nodes.reduce((p, n) => (items[n.item].value > items[p.item].value ? n : p));
+      expect(Math.min(...l.nodes.map((n) => n.y))).toBeCloseTo(high.y, 6);
+      for (const t of l.texts) expect(within(t, { x: 0, y: 0, w: l.w, h: l.h })).toBe(true);
+      l.texts.forEach((p, i) => l.texts.forEach((q, j) => j > i && expect(overlap(inset(p, 0.05), inset(q, 0.05)), `${p.lines} / ${q.lines}`).toBe(false)));
+      expect(l.texts.filter((t) => t.role === "when").length).toBeLessThanOrEqual(1);
+    }
+  });
+  it("bars: six or fewer have room for the longest names the brain lets through", () => {
+    const names = ["Hotel (3 nights)", "Transit and sights", "Food, drink, snacks", "Office chairs, two", "Insurance, a year", "Emergency buffer"];
+    for (let n = 2; n <= 6; n++) {
+      const l = layoutDiagram(spec("bars", names.slice(0, n).map((label, i) => ({ id: `b${i}`, label, step: 0, value: i + 1, when: `${i + 1}00` }))));
+      const labels = l.texts.filter((t) => t.role === "label");
+      expect(labels.map((t) => t.lines.join(" "))).toEqual(names.slice(0, n)); // whole, nothing cut
+      labels.forEach((a, i) => labels.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)));
+    }
+  });
+
   it("bars: every bar on the line, scaled to the tallest, names and figures clear of each other", () => {
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const sums = [5908, 4505, 13633, 8941, 10351, 11154, 2348, 6788, 42764, 8482, 12111, 13065];
@@ -378,5 +427,25 @@ describe("typed diagrams: tidy by construction", () => {
     expect(at("node1")).toBeLessThan(at("text1"));
     expect(at("text1")).toBeLessThan(at("node2"));
     expect(second.total).toBeGreaterThan(at("text2"));
+  });
+});
+
+describe("the little pictures", () => {
+  it("has room for one on nearly every box, whatever the words", () => {
+    const [yes, no] = [worn.yes, worn.no]; // from every case above
+    if (yes + no) expect(yes / (yes + no)).toBeGreaterThan(0.5);
+    const tally = (s: DiagramSpec) => {
+      const l = layoutDiagram(s);
+      return l.nodes.filter((n) => badgeAt(l, n)).length;
+    };
+    for (let n = 3; n <= 8; n++) {
+      expect(tally(spec("steps", items(n, USUAL)))).toBe(n);
+      expect(tally(spec("loop", items(n, SHORT)))).toBe(n);
+    }
+  });
+  it("draws every name the brain lets the model pick", () => {
+    const py = readFileSync(resolve(__dirname, "../../../../../src/pyxi/scenes/diagram.py"), "utf8");
+    const names = [...py.match(/_ICON_NAMES = \(([\s\S]*?)\n\)/)![1].matchAll(/[a-z]+/g)].map((m) => m[0]);
+    expect(names).toEqual(Object.keys(ICONS));
   });
 });

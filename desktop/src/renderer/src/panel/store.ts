@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { brainUrl } from "../shared/bridge";
-import type { Agent, BrainEvent, BrainState, ConnectorStatus, Hello, Job, RoutineInfo, VoiceInfo, VoicePack, VoicePublic } from "../shared/protocol";
+import type { Agent, BrainEvent, BrainState, ConnectorStatus, Hello, Job, RecentItem, RoutineInfo, VoiceInfo, VoicePack, VoicePublic } from "../shared/protocol";
 import { brain } from "../shared/socket";
 
 export interface ChatLine {
   id: string;
-  who: "user" | "agent" | "system";
+  who: "user" | "agent" | "system" | "card";
+  /** For "card": something Pyxi put up, to open again. */
+  item?: RecentItem;
   agent?: string;
   text: string;
   ts: number;
@@ -45,6 +47,8 @@ interface PanelState {
   connectors: ConnectorStatus[] | null;
   connectorMessage: string | null;
   routines: RoutineInfo[] | null;
+  /** Cards and files Pyxi gave lately, newest first. */
+  recent: RecentItem[];
 }
 
 export const usePanel = create<PanelState>(() => ({
@@ -69,6 +73,7 @@ export const usePanel = create<PanelState>(() => ({
   connectors: null,
   connectorMessage: null,
   routines: null,
+  recent: [],
 }));
 
 let seq = 0;
@@ -83,6 +88,17 @@ function push(line: Omit<ChatLine, "id" | "ts">): void {
   });
 }
 
+/** The list as it is now: each new card or file also takes its place in the conversation. */
+function recents(items: RecentItem[]): void {
+  usePanel.setState((s) => {
+    const now = new Map(items.map((i) => [i.id, i]));
+    const chat = s.chat.map((l) => (l.item && now.has(l.item.id) ? { ...l, item: now.get(l.item.id) } : l));
+    const there = new Set(chat.map((l) => l.item?.id));
+    const added = [...items].reverse().filter((i) => !there.has(i.id)).map((i): ChatLine => ({ id: `r${i.id}`, who: "card", text: i.title, item: i, ts: i.at * 1000 }));
+    return { recent: items, chat: [...chat, ...added].slice(-200) };
+  });
+}
+
 brain.onStatus((up) => usePanel.setState({ connected: up }));
 brain.on((e: BrainEvent) => {
   switch (e.type) {
@@ -92,6 +108,7 @@ brain.on((e: BrainEvent) => {
       // the beta card and the gallery would vanish the first time a setting changes.
       usePanel.setState({ hello: { ...(usePanel.getState().hello ?? {}), ...e } as Hello, state: e.state, agents: e.agents, spentToday: e.spent_today, voice: e.voice,
         jobs: { ...usePanel.getState().jobs, ...Object.fromEntries(e.jobs.map((j) => [j.id, j])) } });
+      if (e.type === "hello" && e.recent) recents(e.recent);
       break;
     case "state":
       usePanel.setState({ state: e.state });
@@ -132,6 +149,9 @@ brain.on((e: BrainEvent) => {
       break;
     case "request_closed":
       usePanel.setState((s) => ({ requests: s.requests.filter((r) => r.request_id !== e.request_id) }));
+      break;
+    case "recent":
+      recents(e.items);
       break;
     case "routines":
       usePanel.setState({ routines: e.routines });

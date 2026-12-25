@@ -24,7 +24,7 @@ export type Tasted = (typeof TASTED)[number];
 /** How big each taste is. */
 export const TASTE = {
   /** 3D models built. */
-  modelBuilds: 1,
+  modelBuilds: 2,
   /** Runs of the one routine. */
   routineRuns: 3,
   /** Hours the one integration beyond Google stays connected, from its first use. */
@@ -69,7 +69,7 @@ export const NOTHING_USED: TastesUsed = { models: 0, runs: 0, routine: false, in
 
 /** The sentences a person reads when a taste is gone, exactly as the app shows them. */
 export const LOCKED: Record<Tasted, string> = {
-  models_3d: "You've built your free 3D model. More come with Pro and Max.",
+  models_3d: "You've built your two free 3D models. More come with Pro and Max.",
   routines: "Your routine has had its three free runs. Routines come with Pro and Max.",
   integrations: "Your 48 hours with this connection are up. Connections beyond Google come with Pro and Max.",
 };

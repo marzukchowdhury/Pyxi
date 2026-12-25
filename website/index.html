@@ -28,6 +28,7 @@
 <script>try{if(localStorage.getItem("pyxi-lights")==="off")document.documentElement.dataset.lights="off"}catch(e){}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Pyxi", "applicationCategory": "ProductivityApplication", "operatingSystem": "Windows 10, Windows 11", "url": "{{siteUrl}}/", "downloadUrl": "{{siteUrl}}/download", "image": "{{siteUrl}}/og.png", "description": "Pyxi is an AI assistant that lives beside your cursor on Windows. Hold Ctrl + Alt, ask about anything on your screen, and it shows you, tells you, or does it. Free for 7 days.", "offers": [{"@type": "Offer", "name": "Starter plan", "price": "9", "priceCurrency": "USD", "category": "subscription", "url": "{{siteUrl}}/pricing"}, {"@type": "Offer", "name": "Pro plan", "price": "19", "priceCurrency": "USD", "category": "subscription", "url": "{{siteUrl}}/pricing"}, {"@type": "Offer", "name": "Max plan", "price": "49", "priceCurrency": "USD", "category": "subscription", "url": "{{siteUrl}}/pricing"}], "publisher": {"@type": "Organization", "name": "Pyxi", "url": "{{siteUrl}}/", "email": "{{contactEmail}}"}}</script>
 <script type="module" src="/src/say.js"></script>
+<script defer src="/_vercel/insights/script.js"></script>
 </head>
 <body data-page="index">
 <a class="skip" href="#main">Skip to content</a>
@@ -111,6 +112,30 @@
     </div>
 
     <p class="fine hero-note">A scripted demo: it knows a handful of asks for these three screens, and nothing you type leaves this page. The real Pyxi works on whatever is on your own screen.</p>
+  </section>
+
+  <section class="turn" id="launch" aria-labelledby="h-launch">
+    <div class="turn-head center">
+      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Is there a film?”</span></p>
+      <h2 id="h-launch">Your cursor has worked <span class="say">alone</span> since 1968.</h2>
+      <p class="lede">Then a firefly found it. A very short nature documentary.</p>
+    </div>
+    <div class="turn-body launch-wide">
+      <div class="launch-stage">
+        <video preload="none" playsinline aria-label="The Pyxi launch film: a nature documentary about a lonely mouse cursor, until a firefly finds it" tabindex="-1">
+          <source src="/clips/pyxi-launch-720.mp4" type="video/mp4" media="(max-width: 760px)" />
+          <source src="/clips/pyxi-launch.mp4" type="video/mp4" />
+          <track kind="captions" srclang="en" label="English" src="/clips/pyxi-launch.vtt" />
+        </video>
+        <div class="launch-still" aria-hidden="true">
+          <img src="/img/launch-grey.webp" width="1600" height="900" alt="" loading="lazy" />
+          <img class="launch-colour" src="/img/launch-colour.webp" width="1600" height="900" alt="" loading="lazy" />
+        </div>
+        <div class="launch-go"><button class="btn big launch-play" type="button">Watch the film<span class="clip-len">1 min 44, with sound</span></button></div>
+        <div class="launch-go launch-end" hidden><a class="btn big" href="{{downloadUrl}}"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 9 10 13.5 14.5 9M4 17h12"/></svg>Download for Windows</a><button class="btn light launch-play" type="button">Watch again</button></div>
+      </div>
+    </div>
+    <p class="fine caption" style="text-align:center">Everything in the film is drawn, not recorded. Names and content are made up.</p>
   </section>
 
   <section class="turn" aria-labelledby="h-three">
@@ -205,9 +230,35 @@
     <p style="margin-top:34px"><a class="more" href="/team">Meet all twelve</a></p>
   </section>
 
+  <section class="spark" id="spark" aria-labelledby="h-spark">
+    <div class="spark-pin">
+      <img class="spark-still" src="/img/spark/still.webp" width="1600" height="900" alt="An engine stands up off the page of an open manual, its four cylinders firing, with a firefly beside it" loading="lazy" />
+      <canvas aria-hidden="true"></canvas>
+      <div class="spark-shade"></div>
+      <div class="spark-flash"></div>
+      <div class="spark-words">
+        <div class="on" data-at="ask">
+          <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Show me in 3D how an engine works.”</span></p>
+          <h2 id="h-spark"><span class="spark-live">Scroll, and <span class="say">be the spark.</span></span><span class="spark-flat">How an engine <span class="say">works.</span></span></h2>
+        </div>
+        <p class="spark-line" data-at="say0">Let me show you.</p>
+        <p class="spark-line" data-at="say1">Air and fuel go in.</p>
+        <p class="spark-line" data-at="say2">Squeezed tight.</p>
+        <p class="spark-line" data-at="say3">Now all it needs is a spark.</p>
+        <div class="spark-end" data-at="end">
+          <p class="spark-line">And that's what turns your wheels.</p>
+          <p class="lede">You ask how something works. Pyxi builds it in 3D and talks you through it.</p>
+          <p class="fine">A designed scene, around an engine model Pyxi built. In the app you get the model and a spoken walkthrough, like the ones below.</p>
+        </div>
+      </div>
+      <p class="spark-hint" aria-hidden="true"><i></i><span class="spark-more">Keep scrolling</span><span class="spark-turn">Drag to turn it</span></p>
+      <a class="spark-skip" href="#in3d">Skip this</a>
+    </div>
+  </section>
+
   <section class="turn night" id="in3d" aria-labelledby="h-3d">
     <div class="turn-head">
-      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“How does it work? Show me in 3D.”</span></p>
+      <p class="said" data-say><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="q">“Can I ask about something else?”</span></p>
       <h2 id="h-3d">It <span class="say">builds</span> the answer, live.</h2>
       <p class="lede">Not a picture, not a video. A model put together from parts, with a walkthrough. These are running in your browser now: pick one, then drag it.</p>
     </div>
@@ -251,7 +302,7 @@
     </div>
 
     </div>
-    <p style="margin-top:34px" class="row"><a class="more" href="/features#in3d">How Pyxi builds in 3D</a><span class="fine">3D models come with Pro and Max. The trial and Starter include one build to try.</span></p>
+    <p style="margin-top:34px" class="row"><a class="more" href="/features#in3d">How Pyxi builds in 3D</a><span class="fine">3D models come with Pro and Max. The trial and Starter include two builds to try.</span></p>
   </section>
 
   <section class="turn" aria-labelledby="h-race">

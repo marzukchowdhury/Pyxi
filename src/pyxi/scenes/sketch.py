@@ -208,6 +208,27 @@ def steps_from_speech(sentences: list[str], shapes: list[Any], title: str) -> li
     ]
 
 
+def only_boxes(board: Sketchboard) -> bool:
+    """Words in boxes joined by arrows, with nothing drawn: an idea, which ``draw_diagram`` lays
+    out far better than a model placing each box by hand."""
+    boxes = [s for s in board.shapes if s.kind == "rect"]
+    names = [s for s in board.shapes if s.kind == "text" and s.at]
+    if any(s.kind not in ("rect", "arrow", "text", "equation") for s in board.shapes):
+        return False
+    named = [
+        b
+        for b in boxes
+        if b.at and b.size
+        and any(
+            b.at[0] <= t.at[0] <= b.at[0] + b.size[0] and b.at[1] <= t.at[1] <= b.at[1] + b.size[1]
+            for t in names
+            if t.at
+        )
+    ]
+    arrows = sum(1 for s in board.shapes if s.kind == "arrow")
+    return bool(named) and len(named) == len(boxes) and len(names) >= 3 and arrows >= 2
+
+
 _POINT = {"type": "array", "items": {"type": "number"}, "description": "[x, y]"}
 
 SKETCH_TOOL_SCHEMA: dict[str, Any] = {

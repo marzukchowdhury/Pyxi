@@ -26,8 +26,8 @@ from pydantic import BaseModel, Field
 
 from pyxi.scenes.sketch import MAX_STEPS, NARRATION, SketchAnchor, Step
 
-DiagramType = Literal["steps", "flowchart", "timeline", "comparison", "tree", "loop", "bars"]
-TYPES: tuple[str, ...] = ("steps", "flowchart", "timeline", "comparison", "tree", "loop", "bars")
+DiagramType = Literal["steps", "flowchart", "timeline", "comparison", "tree", "loop", "bars", "line"]
+TYPES: tuple[str, ...] = ("steps", "flowchart", "timeline", "comparison", "tree", "loop", "bars", "line")
 # What the model sometimes calls them.
 ALIASES = {
     "process": "steps",
@@ -44,6 +44,11 @@ ALIASES = {
     "barchart": "bars",
     "bar chart": "bars",
     "graph": "bars",
+    "line graph": "line",
+    "line chart": "line",
+    "scatter": "line",
+    "scatter plot": "line",
+    "plot": "line",
 }
 
 # The layout is tested against exactly these (diagramLayout.test.ts): change them together.
@@ -61,13 +66,37 @@ MAX_CENTER = 20
 MAX_LOOP_ITEMS = 8  # a ninth station leaves no room for the arcs between them
 MAX_BARS = 12  # a year of months
 MAX_BAR_LABEL = 14  # under a bar: "Jan", "Ontario", "Office chair"
+FEW_BARS = 6  # up to this many stand far enough apart for a longer name, on two lines
+MAX_FEW_BAR_LABEL = 20  # "Hotel (3 nights)": live, refused at 16 and drawn worse instead
 MAX_BAR_VALUE = 10  # over a bar: "$42,764"
+MAX_POINTS = 24  # on a line graph
+MAX_AXIS_NAME = 40  # "Rate of reaction (cm3 per minute)"
 FLOW_LEVELS = 5
 FLOW_ABREAST = 3
 FLOW_EXITS = 3
 TREE_LEVELS = 4
 PER_COLUMN = 5
 PER_QUARTER = 4
+
+
+# The small pictures an item can have (desktop overlay/diagramIcons.ts draws them).
+_ICON_NAMES = (
+    "sun bolt bulb star coin drop cloud rain wave vapour snow leaf "
+    "tree mountain food check recycle fire heart blood warning cross germ sword "
+    "brain atom dna cell flask robot chat person people crown eye ear "
+    "lungs house bank factory shop gear battery car plane ship rocket globe "
+    "clock calendar mail phone laptop server database lock key shield book pencil file "
+    "search scales flag chart decline mic speaker music question "
+)
+ICONS = tuple(_ICON_NAMES.split())
+# Names a model gives for a picture that is there under another one.
+_ICON_ALSO = {
+    "water": "drop", "co2": "cloud", "gas": "cloud", "air": "cloud", "steam": "vapour", "evaporation": "vapour",
+    "sugar": "food", "energy": "bolt", "light": "sun", "plant": "leaf", "money": "coin", "law": "scales",
+    "ocean": "wave", "river": "wave", "sea": "wave", "user": "person", "computer": "laptop", "ai": "robot",
+    "virus": "germ", "bacteria": "germ", "king": "crown", "war": "sword", "earth": "globe", "world": "globe",
+    "stop": "cross", "yes": "check", "growth": "chart", "idea": "bulb", "document": "file", "home": "house",
+}  # fmt: skip
 
 
 class DiagramError(ValueError):
@@ -88,6 +117,7 @@ class Item(BaseModel):
     x: float | None = None
     y: float | None = None
     value: float | None = None  # bars: how tall
+    icon: str | None = None  # a small picture of the thing, one of ICONS
 
 
 class Link(BaseModel):
@@ -112,6 +142,8 @@ class Diagram(BaseModel):
     columns: tuple[str, str] | None = None
     axes: Axes | None = None
     center: str | None = None
+    x_name: str | None = None  # a line graph's axes, with their units
+    y_name: str | None = None
     steps: list[Step]
     anchor: SketchAnchor | None = None
     notes: list[str] = Field(default_factory=list)
@@ -121,7 +153,7 @@ class Diagram(BaseModel):
         content = self.model_dump(
             mode="json",
             by_alias=True,
-            include={"type", "items", "links", "columns", "axes", "center"},
+            include={"type", "items", "links", "columns", "axes", "center", "x_name", "y_name"},
         )
         return {
             "id": self.id,
@@ -141,6 +173,15 @@ def _text(v: Any) -> str:
 
 def _label(v: Any) -> str:
     return _text(v).rstrip(".;:,").strip()
+
+
+def _icon(v: Any) -> str | None:
+    name = _text(v).lower().replace("-", " ").split(" ")[0]
+    name = _ICON_ALSO.get(name, name)
+    return name if name in ICONS else None
+
+
+icon_named = _icon  # for the decks, which draw the same pictures (agents/vector.py)
 
 
 def _number(v: Any) -> float | None:
@@ -195,7 +236,11 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
     items: list[Item] = []
     seen: set[str] = set()
     raw_items = args.get("items") if isinstance(args.get("items"), list) else []
+    if kind == "bars" and sum(1 for r in raw_items if isinstance(r, dict) and _figure(r.get("x")) is not None and _figure(r.get("value")) is not None) >= 2:
+        kind = "line"  # an x and a value for each: readings, whatever it was called
     for i, raw in enumerate(raw_items):
+        if isinstance(raw, dict) and kind == "line" and not _label(raw.get("label")) and _figure(raw.get("x")) is not None:
+            raw = {**raw, "label": f"{_figure(raw.get('x')):g}"}
         if not isinstance(raw, dict) or not _label(raw.get("label")):
             continue
         ident = _text(raw.get("id")) or str(i + 1)
@@ -216,14 +261,18 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
                 focus=raw.get("focus") is True,
                 side=side if side in ("left", "right") else None,  # type: ignore[arg-type]
                 when=_label(raw.get("when")) or None,
-                x=_number(raw.get("x")),
+                x=_figure(raw.get("x")) if kind == "line" else _number(raw.get("x")),
                 y=_number(raw.get("y")),
-                value=_figure(raw.get("value")) if kind == "bars" else None,
+                value=_figure(raw.get("value")) if kind in ("bars", "line") else None,
+                icon=_icon(raw.get("icon")) if kind not in ("bars", "line") else None,
             )
         )
     if kind == "bars":
         problems += _check_bars(items)
-    limit = MAX_BARS if kind == "bars" else MAX_LOOP_ITEMS if kind == "loop" else MAX_ITEMS
+    if kind == "line":
+        problems += _check_line(items)
+        items.sort(key=lambda it: it.x or 0)
+    limit = MAX_POINTS if kind == "line" else MAX_BARS if kind == "bars" else MAX_LOOP_ITEMS if kind == "loop" else MAX_ITEMS
     if len(items) < 2:
         problems.append("a diagram needs at least 2 items, each with a label")
     if len(items) > limit:
@@ -233,11 +282,12 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
         )
     # A column of a comparison is nearly half the board wide: its lines may be short phrases.
     in_columns = kind == "comparison" and not isinstance(args.get("axes"), dict)
-    most = MAX_COLUMN_LABEL if in_columns else MAX_BAR_LABEL if kind == "bars" else MAX_LABEL
+    under_bar = MAX_FEW_BAR_LABEL if len(items) <= FEW_BARS else MAX_BAR_LABEL
+    most = MAX_COLUMN_LABEL if in_columns else under_bar if kind == "bars" else MAX_LABEL
     long = [
         it.label
         for it in items
-        if len(it.label) > most or max(map(len, it.label.split())) > MAX_WORD
+        if kind != "line" and (len(it.label) > most or max(map(len, it.label.split())) > MAX_WORD)
     ]
     if long:
         problems.append(
@@ -352,6 +402,8 @@ def parse_diagram(args: dict[str, Any]) -> Diagram:
         columns=columns if not axes else None,
         axes=axes,
         center=center,
+        x_name=_text(args.get("x_name"))[:MAX_AXIS_NAME] or None if kind == "line" else None,
+        y_name=_text(args.get("y_name"))[:MAX_AXIS_NAME] or None if kind == "line" else None,
         steps=steps,
         anchor=SketchAnchor.model_validate(anchor) if anchor else None,
         notes=notes,
@@ -426,6 +478,15 @@ def _check_bars(items: list[Item]) -> list[str]:
     return []
 
 
+def _check_line(items: list[Item]) -> list[str]:
+    without = [it.label for it in items if it.x is None or it.value is None]
+    if without:
+        return [f"line: every item needs its reading as numbers, `x` and `value` ({without[0]!r} has not)"]
+    if len({it.x for it in items}) < 2:
+        return ["line: every point has the same `x`, so there is no line to draw; use bars"]
+    return []
+
+
 def _check_axes(items: list[Item]) -> list[str]:
     unplaced = [it.label for it in items if it.x is None or it.y is None]
     if unplaced:
@@ -448,7 +509,9 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
             "description": "steps: a process in order. flowchart: a decision with branches. "
             "timeline: events in order. comparison: two things side by side, or items on two "
             "axes. tree: a hierarchy. loop: a cycle that feeds itself. bars: figures side by "
-            "side as a bar chart (revenue by month, votes by party).",
+            "side as a bar chart (revenue by month, votes by party). line: a graph with number axes, for a "
+            "measurement against another (temperature and rate, distance over time, price by year): "
+            "each item one reading, `x` and `value`, with `x_name` and `y_name`.",
         },
         "title": {"type": "string", "description": "The idea in 2-5 words."},
         "takeaway": {
@@ -457,8 +520,9 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
         },
         "items": {
             "type": "array",
-            "description": "2-9 items in the order you tell them (a loop: at most 8; "
-            "bars: at most 12).",
+            "description": "2-9 items in the order you tell them, with every thing that goes in, happens and "
+            "comes out (photosynthesis: water, carbon dioxide, light, sugar, oxygen). (A loop: at most 8; "
+            "bars: at most 12; line: one for every reading, at most 24).",
             "items": {
                 "type": "object",
                 "properties": {
@@ -473,6 +537,11 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
                         "type": "boolean",
                         "description": "True on the one or two items that matter most.",
                     },
+                    "icon": {
+                        "type": "string",
+                        "description": "A small picture of the thing itself, on every item that has a fitting one "
+                        "(not in bars or comparison columns), no two the same: " + ", ".join(ICONS) + ".",
+                    },
                     "side": {
                         "type": "string",
                         "enum": ["left", "right"],
@@ -486,12 +555,12 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
                     },
                     "value": {
                         "type": "number",
-                        "description": "bars: the figure itself (0 or more), which sets the "
-                        "bar's height. Labels are short: 'Jan', 'Ontario' (at most 14 characters).",
+                        "description": "line: the reading, up the side. bars: the figure itself (0 or more), which sets the "
+                        "bar's height. Labels are short: 'Jan', 'Ontario' (at most 14 characters; 20 with six bars or fewer).",
                     },
                     "x": {
                         "type": "number",
-                        "description": "comparison on axes: 0 (left) to 100 (right).",
+                        "description": "line: the number along the bottom, as it is (20 for 20 C). comparison on axes: 0 (left) to 100 (right).",
                     },
                     "y": {
                         "type": "number",
@@ -530,13 +599,16 @@ DIAGRAM_TOOL_SCHEMA: dict[str, Any] = {
                 "y": {"type": "array", "items": {"type": "string"}, "description": "[bottom, top]"},
             },
         },
+        "x_name": {"type": "string", "description": "line: what runs along the bottom, with its unit: 'Temperature (°C)'."},
+        "y_name": {"type": "string", "description": "line: what goes up the side, with its unit if they gave one: 'Rate'."},
         "center": {
             "type": "string",
             "description": "loop: what the cycle builds up, shown in the middle. Optional.",
         },
         "steps": {
             "type": "array",
-            "description": "2-5 steps. Each draws its items while Pyxi says the narration.",
+            "description": "2-5 steps. Each draws its items while Pyxi says the narration, so a narration "
+            "is about the very items that have its number, starting with step 0, and whatever it names is an item.",
             "items": {
                 "type": "object",
                 "properties": {"narration": {"type": "string", "description": NARRATION}},

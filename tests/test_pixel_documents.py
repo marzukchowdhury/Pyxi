@@ -313,7 +313,7 @@ def test_compare_two_versions(tmp_path):
     assert "'manager,' -> 'team,'" in r.details["changes"]
     assert "'$70,000.' -> '$78,000.'" in r.details["changes"]
     report = Document(str(r.outputs[0]))
-    assert report.paragraphs[0].text == "What changed: Resume v1.docx to Resume v2.docx"
+    assert [p.text for p in report.paragraphs[:2]] == ["What changed", "Resume v1.docx to Resume v2.docx"]
     struck = [run.text.strip() for p in report.paragraphs for run in p.runs if run.font.strike]
     assert "$70,000." in struck
     same = pixel.run("compare_documents", [old, old])

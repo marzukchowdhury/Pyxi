@@ -14,18 +14,24 @@
     <p id="detail" class="muted" hidden></p>
 
     <section id="pair" hidden>
-      <p>
-        Open Pyxi on this PC, go to Settings, and under <b>Connect your browser</b> press
-        <b>Connect a browser</b>. Type the code it shows here.
-      </p>
+      <p>Paste the code Pyxi copied for you. That's all.</p>
       <form id="pair-form">
         <input id="code" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false" maxlength="12" required />
         <button type="submit">Connect</button>
       </form>
       <details>
-        <summary>Advanced</summary>
+        <summary>No code?</summary>
+        <p>
+          Open Pyxi on this PC, go to Settings, and under <b>Connect your browser</b> press
+          <b>Connect a browser</b>. It shows you one.
+        </p>
         <label class="inline">Port Pyxi listens on <input id="port" type="number" min="1" max="65535" /></label>
       </details>
+    </section>
+
+    <section id="done" hidden>
+      <h2>You're connected</h2>
+      <p>Go back to Pyxi, or just ask it about any page. You can close this tab.</p>
     </section>
 
     <section id="site" hidden>

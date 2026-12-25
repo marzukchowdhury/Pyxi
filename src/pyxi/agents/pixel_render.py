@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import io
+import itertools
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -30,6 +31,7 @@ class Block:
     number: int | None = None  # numbered list item
     rows: list[list[str]] = field(default_factory=list)
     image: bytes | None = None
+    look: dict[str, Any] | None = None  # how it looks in the Word file it came from (word_looks.py)
 
 
 # ---------------------------------------------------------------------------- fonts
@@ -75,6 +77,7 @@ FALLBACK_FONTS = (
     ("PyxiMalgun", "malgun.ttf"),
     ("PyxiYuGothic", "YuGothR.ttc"),
     ("PyxiNirmala", "Nirmala.ttc"),
+    ("PyxiSymbol", "seguisym.ttf"),  # tick boxes, arrows, stars
 )
 _FALLBACKS: list[tuple[str, Any]] | None = None
 
@@ -182,13 +185,20 @@ def safe_markup(text: str) -> str:
 
 # ---------------------------------------------------------------------------- rendering
 def render(
-    blocks: list[Block], target: Path, *, title: str = "", landscape: bool = False, a4: bool = False
+    blocks: list[Block],
+    target: Path,
+    *,
+    title: str = "",
+    landscape: bool = False,
+    a4: bool = False,
+    page: dict[str, Any] | None = None,
 ) -> int:
     """Lay the blocks out as a PDF. Returns the page count."""
     from reportlab.lib import colors
     from reportlab.lib import pagesizes as ps
     from reportlab.lib.units import inch
     from reportlab.platypus import (
+        Flowable,
         Image,
         KeepTogether,
         PageBreak,
@@ -206,17 +216,130 @@ def render(
     size = ps.A4 if a4 else ps.letter
     if landscape:
         size = ps.landscape(size)
-    margin = 0.75 * inch
-    width = size[0] - 2 * margin
+    left = right = margin = low = 0.75 * inch
+    if page:  # a Word file's own paper and margins
+        size, (left, right, margin, low) = page["size"], page["margins"]
+    width = size[0] - left - right
     st = _styles()
     regular, bold, _, _ = fonts()
+
+    class Dressed(Paragraph):
+        """A paragraph with the lines and the wash Word gives it (a rule under a title, a bar
+        beside a question)."""
+
+        def draw(self) -> None:
+            look, c, st_ = getattr(self, "look", {}), self.canv, self.style
+            x0, x1 = min(st_.leftIndent, st_.leftIndent + st_.firstLineIndent), self.width - st_.rightIndent
+            edges = look.get("edges") or {}
+            if look.get("panel"):  # a colour with lines round it: one box, out to its lines
+                over, under = look["panel"]
+                room = {k: v[0] + v[2] for k, v in edges.items()}
+                x0, x1 = x0 - room.get("left", 0), x1 + room.get("right", 0)
+                # Clear of the tails of the letters above, when it carries on their box.
+                low_, high = -under, self.height + (-4 if look["joined"][0] else over)
+                c.saveState()
+                c.setFillColor(colors.HexColor(look["fill"]))
+                c.rect(x0, low_, x1 - x0, high - low_, stroke=0, fill=1)
+                for side, (thick, colour, _) in edges.items():
+                    if (side == "top" and look["joined"][0]) or (side == "bottom" and look["joined"][1]):
+                        continue
+                    c.setFillColor(colors.HexColor(colour))
+                    box = {"left": (x0, low_, thick, high - low_), "right": (x1 - thick, low_, thick, high - low_),
+                           "top": (x0, high - thick, x1 - x0, thick), "bottom": (x0, low_, x1 - x0, thick)}.get(side)  # fmt: skip
+                    if box:
+                        c.rect(*box, stroke=0, fill=1)
+                c.restoreState()
+                super().draw()
+                return
+            if look.get("fill"):
+                c.saveState()
+                c.setFillColor(colors.HexColor(look["fill"]))
+                c.rect(x0 - 4, -3, x1 - x0 + 4, self.height + 5, stroke=0, fill=1)
+                c.restoreState()
+            for side, (thick, colour, gap) in edges.items():
+                c.saveState()
+                c.setStrokeColor(colors.HexColor(colour))
+                c.setLineWidth(thick)
+                if side == "left":
+                    c.line(x0 - gap, -3, x0 - gap, self.height + 2)
+                elif side == "bottom":
+                    c.line(x0, -gap, x1, -gap)
+                elif side == "top":
+                    c.line(x0, self.height + gap, x1, self.height + gap)
+                c.restoreState()
+            super().draw()
+
+        def split(self, *room: float) -> list[Any]:
+            parts = super().split(*room)
+            for part in parts:  # over two pages, both halves keep the colour behind the words
+                part.look = getattr(self, "look", {})
+            return parts
+
+    class Gap(Flowable):
+        """Space Word leaves at the top of a page (a title page's), which reportlab would drop."""
+
+        def __init__(self, high: float) -> None:
+            super().__init__()
+            self.high = high
+
+        def wrap(self, *_: Any) -> tuple[float, float]:
+            return 1, self.high
+
+        def draw(self) -> None:
+            pass
+
+    def dressed(b: Block, story: list[Any]) -> None:
+        look = b.look or {}
+        if look["fill"] and look["edges"]:
+            # The room between the words and the lines is on the page too. Two paragraphs with
+            # the same box are one box, as Word draws them.
+            joined = look.get("joined") or (False, False)
+            over, under = (0.0 if j else sum(look["edges"].get(side, (0, "", 0))[::2]) for j, side in zip(joined, ("top", "bottom"), strict=True))
+            look = {**look, "joined": joined, "before": look["before"] + over, "after": look["after"] + under}
+            look["panel"] = (over, look["after"] + 6 if joined[1] else under)
+        if look["new_page"] and story:
+            story.append(PageBreak())
+        top = not story or isinstance(story[-1], PageBreak)
+        if top and look["before"] > 1:
+            story.append(Gap(look["before"]))
+        bullet, text = None, b.text
+        if big := [float(v) for v in re.findall(r'<font[^>]* size="([\d.]+)"', text)]:
+            whole = text.startswith("<") and len(re.findall(r"<font", text)) == 1
+            tall = max(big) if whole else max(*big, look["size"])  # a title set in a bigger size than its style
+            look = {**look, "leading": look["leading"] * tall / look["size"]}
+        if b.kind == "li":
+            bullet = f"{b.number}." if b.number is not None else BULLET
+            if look["first"] >= 0:  # the list's own indent isn't on the paragraph
+                look = {**look, "left": look["left"] or 18.0 * (b.level + 1), "first": -18.0}
+        elif look["first"] < 0 and (m := re.match(r"((?:<[^>]+>)*)(\S{1,4})\t", text)):
+            bullet, text = m.group(2), m.group(1) + text[m.end() :]
+        style = st["p"].clone(
+            "word", fontName=look["font"], fontSize=look["size"], leading=max(look["leading"], look["size"]),
+            alignment=look["align"], spaceBefore=look["before"], spaceAfter=look["after"], leftIndent=look["left"],
+            rightIndent=look["right"], firstLineIndent=0 if bullet else look["first"], keepWithNext=int(look["keep"]),
+            bulletIndent=look["left"] + look["first"], bulletFontName=look["font"], bulletFontSize=look["size"],
+            textColor=colors.HexColor(look["colour"] or "#000000"),
+        )  # fmt: skip
+        if bullet:
+            style.bulletFontName = font_for(bullet, look["font"])
+            if colour := look.get("marker") or (re.search(r'color="(#\w{6})"', m.group(1)) or [None, ""])[1] if b.kind != "li" else look.get("marker"):
+                style.bulletColor = colors.HexColor(colour)
+        par = Dressed(with_fallback(text), style, bulletText=bullet)
+        par.look = look
+        story.append(par)
 
     def lay_out(stacked: bool) -> list[Any]:
         """The blocks as reportlab flowables. ``stacked``: a table's cells one under the other
         as plain paragraphs, for a table that can't be made to fit a page."""
         story: list[Any] = []
+        for one, two in itertools.pairwise(blocks):
+            if one.look and two.look and one.look.get("edges") and all(one.look.get(k) == two.look.get(k) for k in ("fill", "edges", "left", "right")):
+                one.look["joined"] = ((one.look.get("joined") or (False,))[0], True)
+                two.look["joined"] = (True, False)
         for b in blocks:
-            if b.kind == "h":
+            if b.look and b.kind in ("h", "p", "li"):
+                dressed(b, story)
+            elif b.kind == "h":
                 story.append(
                     Paragraph(
                         with_fallback(b.text),
@@ -247,16 +370,27 @@ def render(
                 story.append(Spacer(1, 8))
             elif b.kind == "table" and b.rows:
                 cols = max(len(r) for r in b.rows)
+                cell = st["cell"]
+                if own := (b.look or {}).get("cell"):
+                    cell = cell.clone("own", fontName=own[0], fontSize=own[1], leading=own[1] * 1.3)
+                said = (b.look or {}).get("cells") or {}
+
+                def styled(x: int, y: int, base: Any = cell, said: dict[Any, Any] = said) -> Any:
+                    if (x, y) not in said:
+                        return base
+                    align, colour = said[x, y]
+                    return base.clone("said", alignment=align, textColor=colors.HexColor(colour or "#000000"))
+
                 rows = [
-                    [Paragraph(with_fallback(c), st["cell"]) for c in r] + [""] * (cols - len(r))
-                    for r in b.rows
+                    [Paragraph(with_fallback(c), styled(x, y)) for x, c in enumerate(r)] + [""] * (cols - len(r))
+                    for y, r in enumerate(b.rows)
                 ]
                 # A row taller than a page (a resume laid out as one two-column table) is split
                 # across pages; a one-row table has no heading row to repeat.
                 t = Table(
                     rows,
                     repeatRows=1 if len(rows) > 1 else 0,
-                    colWidths=[width / cols] * cols,
+                    colWidths=(b.look or {}).get("widths") or [width / cols] * cols,
                     hAlign="LEFT",
                     splitInRow=1,
                 )
@@ -268,6 +402,13 @@ def render(
                             ("FONTNAME", (0, 0), (-1, 0), bold),
                             ("VALIGN", (0, 0), (-1, -1), "TOP"),
                         ]
+                        if not (b.look or {}).get("lines")
+                        else [
+                            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                            *((k, a, z, w, colors.HexColor(c)) for k, a, z, w, c in b.look["lines"]),
+                            *(("BACKGROUND", at, at, colors.HexColor(c)) for at, c in b.look["fills"]),
+                            *((f"{side}PADDING", (0, 0), (-1, -1), v) for side, v in b.look.get("room", {}).items()),
+                        ]
                     )
                 )
                 story += [t, Spacer(1, 8)]
@@ -277,12 +418,12 @@ def render(
 
                     with PILImage.open(io.BytesIO(b.image)) as im:
                         w, h = im.size
-                    scale = min(1.0, width / w, (size[1] - 2 * margin) * 0.6 / h)
-                    story.append(
-                        KeepTogether(
-                            [Image(io.BytesIO(b.image), w * scale, h * scale), Spacer(1, 6)]
-                        )
-                    )
+                    wide = (b.look or {}).get("width") or w  # as wide as it is in the Word file
+                    scale = min(wide / w, width / w, (size[1] - margin - low) * 0.6 / h)
+                    pic = Image(io.BytesIO(b.image), w * scale, h * scale)
+                    if b.look:
+                        pic.hAlign = ("LEFT", "CENTER", "RIGHT")[b.look["align"] % 3] if b.look["align"] < 3 else "LEFT"
+                    story.append(KeepTogether([pic, Spacer(1, 6)]))
                 except Exception:
                     continue  # an image format reportlab can't place (EMF, WMF) is skipped
             elif b.kind == "br":
@@ -293,16 +434,43 @@ def render(
 
     def count(canvas, doc) -> None:
         pages["n"] = doc.page
+        if not page:
+            return
+        first = page["first_differs"] and doc.page == 1
+        for kind, down in (("header", True), ("footer", False)):
+            lines = page[f"first_{kind}" if first else kind]
+            y = size[1] - page["head_at"] if down else page["foot_at"] + sum(k["leading"] for _, k in lines)
+            for text, look in lines:
+                y -= look["leading"] if down else 0
+                words = text.replace("{PAGE}", str(doc.page)).replace("{NUMPAGES}", str(pages.get("all") or doc.page))
+                canvas.saveState()
+                canvas.setFont(font_for(words.replace("\t", ""), look["font"]), look["size"])
+                canvas.setFillColor(colors.HexColor(look["colour"] or "#000000"))
+                parts, stops = words.split("\t"), look.get("stops") or []
+                if len(parts) - 1 > len(stops) or look["align"]:  # no stop to put them at
+                    parts = ["    ".join(parts)]
+                for part, align in zip(parts, [look["align"], *stops], strict=False):  # name left, page number right
+                    x = {1: left + width / 2, 2: size[0] - right}.get(align, left)
+                    {1: canvas.drawCentredString, 2: canvas.drawRightString}.get(align, canvas.drawString)(x, y, part.strip())
+                if (rule := look.get("edges", {}).get("top")) and not down:
+                    canvas.setStrokeColor(colors.HexColor(rule[1]))
+                    canvas.setLineWidth(rule[0])
+                    canvas.line(left, y + look["size"] + rule[2], size[0] - right, y + look["size"] + rule[2])
+                canvas.restoreState()
+                y -= 0 if down else look["leading"]
 
     def build(stacked: bool) -> None:
         doc = SimpleDocTemplate(
-            str(target), pagesize=size, leftMargin=margin, rightMargin=margin,
-            topMargin=margin, bottomMargin=margin, title=title, author="Pyxi",
+            str(target), pagesize=size, leftMargin=left - 6 * bool(page), rightMargin=right - 6 * bool(page),
+            topMargin=margin - 6 * bool(page), bottomMargin=low - 6 * bool(page), title=title, author="Pyxi",
         )  # fmt: skip
         doc.build(lay_out(stacked), onFirstPage=count, onLaterPages=count)
 
     try:
         build(False)
+        if page and any("{NUMPAGES}" in text for k in ("header", "footer") for text, _ in page[k]):
+            pages["all"] = pages["n"]  # "Page 1 of 4": known once it has been laid out
+            build(False)
     except LayoutError:
         # Something still won't fit a page as a table: its words, at least, come through. The
         # user never sees reportlab's own "Flowable <Table@0x...> too large".
@@ -318,6 +486,25 @@ def render(
 
 
 # ---------------------------------------------------------------------------- Word
+_MARKER = {"yellow": "#ffff00", "green": "#00ff00", "cyan": "#00ffff", "magenta": "#ff00ff", "lightGray": "#d3d3d3"}
+
+
+def docx_page(path: Path) -> dict[str, Any] | None:
+    """The paper, margins, header and footer of a Word file (None when they can't be read)."""
+    from docx import Document
+
+    from pyxi.agents.word_looks import Looks, family
+
+    try:
+        page = Looks(Document(str(path))).page()
+    except Exception:
+        return None
+    for kind in ("header", "footer", "first_header", "first_footer"):
+        for _, look in page[kind]:
+            look["font"] = family(look["face"]) or fonts()[0]
+    return page
+
+
 def docx_blocks(path: Path) -> tuple[list[Block], bool]:
     """Blocks in reading order, and whether the page is A4."""
     from docx import Document
@@ -326,8 +513,10 @@ def docx_blocks(path: Path) -> tuple[list[Block], bool]:
     from docx.text.run import Run
 
     from pyxi.agents.pixel_common import W, word_runs, word_text
+    from pyxi.agents.word_looks import Looks, family
 
     doc = Document(str(path))
+    looks = Looks(doc)
     sec = doc.sections[0] if doc.sections else None
     a4 = bool(sec is not None and sec.page_width and abs(sec.page_width.inches - 8.27) < 0.1)
     out: list[Block] = []
@@ -354,7 +543,12 @@ def docx_blocks(path: Path) -> tuple[list[Block], bool]:
             formats[key] = str(found[0]) if found else ""
         return formats[key]
 
-    def rich(p: Paragraph) -> str:
+    def look_of(child: Any) -> dict[str, Any]:
+        look = looks.paragraph(child)
+        look["font"] = family(look["face"]) or fonts()[0]
+        return look
+
+    def rich(p: Paragraph, look: dict[str, Any] | None = None) -> str:
         parts = []
         # Every run, a link's included: ``p.runs`` skips those, and "Email: jane@example.com"
         # came out as "Email:".
@@ -363,14 +557,83 @@ def docx_blocks(path: Path) -> tuple[list[Block], bool]:
             t = escape(r.text).replace("\n", "<br/>")
             if not t:
                 continue
-            if r.bold:
+            own = looks.run(r_el, look, p._p) if look else {"bold": r.bold, "italic": r.italic}
+            if look:
+                said = ""
+                if own["face"] != look["face"] and (name := family(own["face"])):
+                    said += f' name="{name}"'
+                if abs(own["size"] - look["size"]) > 0.1:
+                    said += f' size="{own["size"]:g}"'
+                if own["colour"] and own["colour"] != look["colour"]:
+                    said += f' color="{own["colour"]}"'
+                if marked := _MARKER.get(r_el.xpath("string(./w:rPr/w:highlight/@w:val)")):
+                    said += f' backColor="{marked}"'
+                if said:
+                    t = f"<font{said}>{t}</font>"
+                raised = r_el.xpath("string(./w:rPr/w:vertAlign/@w:val)")
+                if raised in ("superscript", "subscript"):
+                    t = f"<{raised[:-6]}>{t}</{raised[:-6]}>"
+            if own["bold"]:
                 t = f"<b>{t}</b>"
-            if r.italic:
+            if own["italic"]:
                 t = f"<i>{t}</i>"
             if r.underline:
                 t = f"<u>{t}</u>"
+            if r.font.strike:
+                t = f"<strike>{t}</strike>"
             parts.append(t)
         return "".join(parts) or escape(p.text)
+
+    def cell_rich(tc: Any) -> str:
+        lines = [rich(Paragraph(p, doc), look_of(p)) for p in tc.iter(W + "p")]
+        while lines and not lines[-1]:
+            lines.pop()
+        return "<br/>".join(lines)
+
+    def by_cell(table: Any) -> bool:
+        """Its lines and colours are on its cells, with no table style to add others."""
+        style = table._tbl.xpath("string(./w:tblPr/w:tblStyle/@w:val)")
+        return style in ("", "TableNormal") and bool(table._tbl.xpath("./w:tr/w:tc/w:tcPr/*[self::w:tcBorders or self::w:shd[@w:fill!='auto']]"))
+
+    def drawn(table: Any, rows: list[list[str]]) -> dict[str, Any]:
+        """The lines, washes and widths a table has in the file ({} when its style decides them)."""
+        out: dict[str, Any] = {}
+        grid = [float(w) / 20 for w in table._tbl.xpath("./w:tblGrid/w:gridCol/@w:w") if str(w).isdigit()]
+        room = looks.page()
+        room = room["size"][0] - room["margins"][0] - room["margins"][1]
+        if grid and len(grid) == max(map(len, rows), default=0) and min(grid) > 15:
+            scale = min(1.0, room / sum(grid))
+            out["widths"] = [g * scale for g in grid]
+        box = table._tbl.xpath("./w:tblPr/w:tblBorders") or ([[]] if by_cell(table) else [])
+        if box:
+            lines = []
+            end = (-1, -1)
+            kinds = {"top": ("LINEABOVE", (0, 0), (-1, 0)), "bottom": ("LINEBELOW", (0, -1), end),
+                     "left": ("LINEBEFORE", (0, 0), (0, -1)), "right": ("LINEAFTER", (-1, 0), end),
+                     "insideH": ("LINEBELOW", (0, 0), (-1, -2)), "insideV": ("LINEAFTER", (0, 0), (-2, -1))}  # fmt: skip
+            for el in box[0]:
+                side = el.tag.rsplit("}", 1)[-1]
+                if side in kinds and el.get(W + "val") not in (None, "nil", "none"):
+                    lines.append((*kinds[side], float(el.get(W + "sz") or 4) / 8, looks._fill(el.get(W + "color")) or "#000000"))
+            fills: list[Any] = []
+            cells: dict[Any, Any] = {}
+            for y, tr in enumerate(table._tbl.tr_lst):
+                for x, tc in enumerate(tr.tc_lst):
+                    if colour := looks._fill(tc.xpath("string(./w:tcPr/w:shd/@w:fill)")):
+                        fills.append(((x, y), colour))
+                    for side, kind in (("top", "LINEABOVE"), ("bottom", "LINEBELOW")):
+                        if low := tc.xpath(f"./w:tcPr/w:tcBorders/w:{side}[@w:val='single']"):
+                            lines.append((kind, (x, y), (x, y), float(low[0].get(W + "sz") or 4) / 8, looks._fill(low[0].get(W + "color")) or "#000000"))
+                    if (said := next(tc.iter(W + "p"), None)) is not None:
+                        own = looks.paragraph(said)
+                        cells[x, y] = (own["align"], own["colour"])
+            out.update(lines=lines or [("LINEBELOW", (0, 0), (0, 0), 0, "#ffffff")], fills=fills, cells=cells)
+            room = {side: float(v) / 20 for side in ("top", "bottom", "left", "right") if (v := table._tbl.xpath(f"string(./w:tblPr/w:tblCellMar/w:{side}/@w:w)")).isdigit()}
+            out["room"] = {k.upper(): v for k, v in room.items()}
+            if (p := next(table._tbl.iter(W + "p"), None)) is not None:
+                first = look_of(p)
+                out["cell"] = (first["font"], first["size"])
+        return out
 
     def cell_text(tc: Any) -> str:
         """All of a cell's words: its paragraphs, and those of a table or content control in it."""
@@ -390,8 +653,10 @@ def docx_blocks(path: Path) -> tuple[list[Block], bool]:
     def paragraph(child: Any) -> None:
         p = Paragraph(child, doc)
         style = (p.style.name if p.style is not None else "") or ""
-        for blob in images(p):
-            out.append(Block("img", image=blob))
+        look = look_of(child)
+        wide = [float(v) / 12700 for v in child.xpath(".//wp:extent/@cx")]
+        for i, blob in enumerate(images(p)):
+            out.append(Block("img", image=blob, look={"align": look["align"], "width": wide[i] if i < len(wide) else 0}))
         if child.xpath(".//w:br[@w:type='page']"):
             out.append(Block("br"))
         if not word_text(child).strip():
@@ -400,9 +665,9 @@ def docx_blocks(path: Path) -> tuple[list[Block], bool]:
         listed = bool(num_id) and str(num_id[0]) != "0"  # numId 0 switches a list off
         m = re.match(r"Heading (\d)", style)
         if style == "Title":
-            out.append(Block("h", rich(p), 0))
+            out.append(Block("h", rich(p, look), 0, look=look))
         elif m:
-            out.append(Block("h", rich(p), int(m.group(1))))
+            out.append(Block("h", rich(p, look), int(m.group(1)), look=look))
         elif "List" in style or listed:
             depth = 1
             level = "0"
@@ -421,14 +686,15 @@ def docx_blocks(path: Path) -> tuple[list[Block], bool]:
             if current.get("list") != which:  # another list right after this one starts at 1
                 counters.clear()
                 current["list"] = which
+            look.update(looks.marker(child, look))
             n = None
             if numbered:
                 counters[depth] = counters.get(depth, 0) + 1
                 n = counters[depth]
-            out.append(Block("li", rich(p), depth, n))
+            out.append(Block("li", rich(p, look), depth, n, look=look))
             return
         else:
-            out.append(Block("p", rich(p)))
+            out.append(Block("p", rich(p, look), look=look))
         counters.clear()
 
     def walk(container: Any) -> None:
@@ -444,15 +710,16 @@ def docx_blocks(path: Path) -> tuple[list[Block], bool]:
             elif tag == "tbl":
                 table = Table(child, doc)
                 rows = []
+                plain = not table._tbl.xpath("./w:tblPr/w:tblBorders") and not by_cell(table)
                 for row in table.rows:
                     cells, seen = [], set()
                     for c in row.cells:
                         if id(c._tc) in seen:  # merged cells repeat
                             continue
                         seen.add(id(c._tc))
-                        cells.append(safe_markup(cell_text(c._tc)))
+                        cells.append(safe_markup(cell_text(c._tc)) if plain else cell_rich(c._tc))
                     rows.append(cells)
-                out.append(Block("table", rows=rows))
+                out.append(Block("table", rows=rows, look=drawn(table, rows)))
                 counters.clear()
 
     walk(doc.element.body)
@@ -585,7 +852,7 @@ def pptx_blocks(path: Path) -> list[Block]:
 def _md_inline(text: str) -> str:
     t = escape(text)
     t = re.sub(r"`([^`]+)`", r'<font face="Courier">\1</font>', t)
-    t = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: f"<b>{m.group(1) or m.group(2)}</b>", t)
+    t = re.sub(r"\*\*(.+?)\*\*|__(?![_\s])(.+?)(?<![_\s])__(?!_)", lambda m: f"<b>{m.group(1) or m.group(2)}</b>", t)
     t = re.sub(
         r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)|(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)",
         lambda m: f"<i>{m.group(1) or m.group(2)}</i>",
@@ -865,14 +1132,25 @@ def to_pdf(src: Path, target: Path, *, sheet: str = "") -> int:
     ext = src.suffix.lower()
     if ext == ".docx":
         blocks, a4 = docx_blocks(src)
-        return render(blocks, target, title=src.stem, a4=a4)
+        return render(blocks, target, title=src.stem, a4=a4, page=docx_page(src))
     if ext in (".xlsx", ".xlsm"):
         blocks, wide = xlsx_blocks(src, sheet)
         return render(blocks, target, title=src.stem, landscape=wide)
     if ext == ".pptx":
         return render(pptx_blocks(src), target, title=src.stem, landscape=True)
     if ext in (".md", ".markdown"):
-        return render(markdown_blocks(read_any_text(src)), target, title=src.stem)
+        import tempfile
+
+        from pyxi.agents import doc_looks
+        from pyxi.agents.draft_copy import _docx
+
+        text = read_any_text(src)
+        if doc_looks.can_dress(text):  # as designed as the Word copy of it: made from that
+            with tempfile.TemporaryDirectory() as folder:
+                made = Path(folder) / "draft.docx"
+                _docx(text, made)
+                return render(docx_blocks(made)[0], target, title=src.stem, page=docx_page(made))
+        return render(markdown_blocks(text), target, title=src.stem)
     if ext in (".html", ".htm"):
         return render(html_blocks(read_any_text(src)), target, title=src.stem)
     if ext == ".csv":

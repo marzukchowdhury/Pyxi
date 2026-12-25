@@ -408,3 +408,19 @@ async def test_a_job_started_without_the_tool_reads_its_own_task(settings, tmp_p
     assert job.status == "done", job.summary
     assert job.outputs == [str(src)] and rows(src) == 5
     assert "Changed sales.xlsx itself" in job.summary
+
+
+async def test_this_file_is_the_one_open_in_an_app_that_shows_no_name(settings, tmp_path, monkeypatch):
+    """With GenOffice open (its window is just called that), "add it on this file" was refused as
+    if a new file had been asked for."""
+    from pyxi import windows
+
+    monkeypatch.setattr(windows, "available", lambda: True)
+    monkeypatch.setattr(windows, "open_windows", lambda minimized=False: [(5, "GenOffice", "genoffice.exe")])
+    brain, _ = make_brain(settings, llm=Script(TOTALS))
+    src = sales(tmp_path / "Sales 2026.xlsx")
+    _on_screen(monkeypatch, lambda: src)
+    brain._user_text = "Add a total row on this file, not a separate file."
+    note = await filework.handle(brain, "edit_document", {"task": "Add a total row at the bottom"})
+    assert f"changing {src.name} itself" in note
+    await brain.jobs.wait_all()

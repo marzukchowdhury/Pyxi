@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barShare, type CardQuiet, factShape, figureOf, litPoints, rankingOf, SETTLE_ANYWAY_MS, SETTLE_MS, settledNext, toneOf, versusHeads } from "./cardShape";
+import { barShare, type CardQuiet, factShape, figureOf, litPoints, rankingOf, SETTLE_ANYWAY_MS, SETTLE_MS, settledNext, heroOf, restOf, seriesOf, tilesOf, toneOf, versusHeads } from "./cardShape";
 
 /** A cue card lived through, one look every 200 ms as the card itself does: what was lit when. */
 function live(points: number[], script: (ms: number) => { talking: boolean; idle: boolean; revealed: number[] }, forMs: number) {
@@ -163,5 +163,37 @@ describe("toneOf: what is lit while Pyxi talks the card through", () => {
   });
   it("leaves nothing dim once Pyxi has finished, even a point she never reached", () => {
     expect([1, 2, 3].map((n) => toneOf(n, [1], false, true))).toEqual(["said", "said", "said"]);
+  });
+});
+
+describe("a card drawn as what it is", () => {
+  const weeks = ["Week of 1 Dec: 30h 40m", "Week of 7 Dec: 38h55", "Week of 14 Dec: 37 hours 25 minutes"];
+  it("reads hours and minutes as one length of time, with nothing left over", () => {
+    expect(figureOf(weeks[0])).toEqual({ label: "Week of 1 Dec", figure: "30h 40m", value: 30 + 40 / 60, unit: "h", rest: "" });
+    expect(weeks.map((w) => figureOf(w)!.figure)).toEqual(["30h 40m", "38h 55m", "37h 25m"]);
+    expect(figureOf("Battery: 40 hours, 25 with noise cancelling")).toMatchObject({ figure: "40 hours", rest: "25 with noise cancelling" });
+  });
+  it("draws weeks as columns, and says what they share once", () => {
+    expect(seriesOf(rankingOf(weeks)!)).toEqual({ lead: "Week of", names: ["1 Dec", "7 Dec", "14 Dec"] });
+    expect(seriesOf(rankingOf(["January: $120", "February: $90", "March: $140"])!)).toMatchObject({ lead: "", names: ["January", "February", "March"] });
+    expect(seriesOf(rankingOf(["West: $120", "East: $90"])!)).toBeNull();
+  });
+  it("never gives one side of a comparison a bar", () => {
+    expect(rankingOf(["Build: $2,400 vs $2,950", "Hosting: $300 vs $960"])).toBeNull();
+  });
+  it("leaves no lone bracket behind, nor a word the drawing already says", () => {
+    expect(restOf(figureOf("West: 13,980 (25 rows), highest")!)).toBe("25 rows");
+    expect(figureOf("Week of 7 Dec: 38.92, $2,529.58 (5 rows)")!.rest).toBe("$2,529.58 (5 rows)");
+  });
+  it("puts the figure that matters at the head", () => {
+    expect(heroOf("December timesheet: 107 hours", "$6,955.00")).toEqual({ title: "December timesheet", big: "$6,955.00", beside: "107 hours" });
+    expect(heroOf("Total hours by week: 107 in all, which is $6,955.00 at $65 each.", null, true)).toEqual({ title: "Total hours by week", big: "$6,955.00", beside: "107 hours at $65" });
+    expect(heroOf("Total Amount by Region: Highest is West with 13,980.", null, true)).toEqual({ title: "Total Amount by Region", big: "13,980", beside: "West, the highest" });
+    expect(heroOf("Dinner split three ways: $96.40", null, true)).toMatchObject({ title: "Dinner split three ways", big: "$96.40" });
+    expect(heroOf("Your landlord has to give 24 hours' notice", null)).toMatchObject({ big: "" });
+  });
+  it("shows a few short facts as tiles, and longer ones as lines", () => {
+    expect(tilesOf(["Leaves: 7:15 am", "Gate: C41", "Lands: 2:40 pm, Toronto"])).toEqual([{ label: "Leaves", value: "7:15 am", more: "" }, { label: "Gate", value: "C41", more: "" }, { label: "Lands", value: "2:40 pm", more: "Toronto" }]);
+    expect(tilesOf(["Reviews checked: Soundbench, Quiet Guide", "Gate: C41"])).toBeNull();
   });
 });

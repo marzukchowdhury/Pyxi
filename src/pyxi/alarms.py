@@ -41,11 +41,13 @@ _NUM_WORDS = {
     "forty": 40, "forty-five": 45, "fifty": 50, "sixty": 60, "ninety": 90,
 }
 _NUMS = "|".join(sorted(_NUM_WORDS, key=len, reverse=True))
+_KIND = r"(?:focus|study|work|revision|reading|homework|writing|exam|break|pomodoro|tea|egg|cooking|workout|nap|countdown)"
+_POMODORO = re.compile(_LEAD + r"(?:(?:set|start|do|begin|run)\s+)?(?:a\s+|the\s+)?pomodoro(?:\s+timer|\s+session)?(?:\s+(?:please|for me|now))?[\s.!?]*$", re.I)
 _TIMER = re.compile(
     _LEAD
-    + r"(?:(?:set|start|make|put)\s+(?:a|an|the)?\s*)?"
-    + r"(?:timer\s+(?:for\s+)?(?P<n>\d+(?:\.\d+)?|an?|half an?|" + _NUMS + r")\s*(?P<unit>seconds?|secs?|minutes?|mins?|hours?|hrs?)"
-    + r"|(?P<n2>\d+|" + _NUMS + r")[\s-]*(?P<unit2>second|minute|min|hour)s?[\s-]+timer)"
+    + r"(?:(?:set|start|make|put|run|begin|give me)\s+(?:a|an|the|my)?\s*(?:new\s+)?)?"
+    + r"(?:(?:" + _KIND + r"\s+)?(?:timer|session)\s+(?:for\s+|of\s+)?(?P<n>\d+(?:\.\d+)?|an?|half an?|" + _NUMS + r")\s*(?P<unit>seconds?|secs?|minutes?|mins?|hours?|hrs?)"
+    + r"|(?P<n2>\d+|" + _NUMS + r")[\s-]*(?P<unit2>second|minute|min|hour)s?[\s-]+(?:(?P<kind>" + _KIND + r")\s+)?(?:timer|(?<=[a-z] )session))"
     + r"(?:\s+(?:for|to)\s+(?P<label>[^.?!]{2,60}))?"
     + r"(?:\s+(?:please|for me))?[\s.!?]*$",
     re.I,
@@ -215,7 +217,10 @@ def cancel_request(text: str) -> str | None:
 
 
 def timer_request(text: str) -> Timer | None:
-    m = _TIMER.match(" ".join(text.split()))
+    said = " ".join(text.split())
+    if _POMODORO.match(said):
+        return Timer(seconds=25 * 60, label="Pomodoro, take a 5 minute break")
+    m = _TIMER.match(said)
     if not m:
         return None
     raw = (m.group("n") or m.group("n2") or "").lower()
@@ -225,4 +230,8 @@ def timer_request(text: str) -> Timer | None:
     seconds = int(n * scale)
     if not 1 <= seconds <= 24 * 3600:
         return None
-    return Timer(seconds=seconds, label=(m.group("label") or "").strip())
+    # "Start a 25 minute focus timer": live, 24 December, it was not taken for a timer, and Pyxi
+    # said it doesn't run them.
+    kind = re.search(_KIND, said, re.I)
+    label = (m.group("label") or "").strip() or (f"{kind.group(0).capitalize()} time" if kind and kind.group(0).lower() != "countdown" else "")
+    return Timer(seconds=seconds, label=label)

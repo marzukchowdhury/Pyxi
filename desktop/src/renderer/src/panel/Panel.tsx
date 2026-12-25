@@ -1,3 +1,4 @@
+import { RecentBar, RecentRow } from "./Recent";
 import { useEffect, useRef, useState } from "react";
 import { bridge, type DictationPrefs, keysOf } from "../shared/bridge";
 import { trusted } from "../shared/trusted";
@@ -47,6 +48,9 @@ const STATE_LABEL: Record<string, string> = {
 export function Panel() {
   const [tab, setTab] = useState<Tab>("chat");
   const { connected, hello, state, spentToday, requests } = usePanel();
+  const account = useAccount((s) => s.account) ?? hello?.account ?? null;
+  // The server may not have answered yet when Pyxi said hello: the account's own news is newer.
+  const signInOffered = !!account?.offered || (account != null && !account.invite_codes);
   useGoTo(setTab);
   return (
     <div className="panel">
@@ -57,7 +61,7 @@ export function Panel() {
           <div className="status">{connected ? STATE_LABEL[state] ?? state : offlineLabel(import.meta.env.DEV)}</div>
         </div>
         <div className="spacer" />
-        {hello && (
+        {hello && !account?.signed_in && (
           <div className="meter" title="Model spend today (all turns and agent jobs)">
             <span>${spentToday.toFixed(3)}</span>
             <i style={{ width: `${Math.min(100, (spentToday / hello.daily_budget) * 100)}%` }} />
@@ -68,8 +72,10 @@ export function Panel() {
       {hello?.demo && (
         <div className="demo-banner">
           {hello.beta?.can_join
-            ? hello.account?.offered
-              ? <>Demo mode: Pyxi is using a scripted brain. Sign in from <b>Settings</b> to start your 7-day trial.</>
+            ? signInOffered
+              ? account?.left
+                ? <>You're signed out, so Pyxi can only give practice answers. Sign in from <b>Settings</b> to carry on.</>
+                : <>Pyxi can only give practice answers until you sign in. Start your 7-day trial from <b>Settings</b>.</>
               : <>Demo mode: Pyxi is using a scripted brain. Have an invite code? Type it in <b>Settings</b>.</>
             : <>Demo mode: no API key found, so Pyxi uses a scripted brain. Add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to <code>.env</code>, or run <code>pyxi serve --local</code>.</>}
         </div>
@@ -106,7 +112,7 @@ export function Panel() {
 }
 
 // ---------------------------------------------------------------------------- chat
-const SUGGESTIONS = ["How does HTTPS work?", "Explode this panel", "How did I get here?", "Have Scout fill in the demo form", "Show me how you did it"];
+const SUGGESTIONS = ["How does HTTPS work?", "What am I looking at?", "Remind me to stretch in 20 minutes", "Tidy my Downloads folder", "What can you do?"];
 
 /** The talk gesture: hold Ctrl + Alt when the keyboard hook is running, else the shortcut. */
 function useTalkKeys(): { verb: string; keys: string[] } {
@@ -118,7 +124,7 @@ function useTalkKeys(): { verb: string; keys: string[] } {
 }
 
 export function Chat() {
-  const { chat, agents, state } = usePanel();
+  const { chat, agents, state, recent } = usePanel();
   const talk = useTalkKeys();
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
@@ -148,7 +154,7 @@ export function Chat() {
             <div className="chips">{SUGGESTIONS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
           </div>
         )}
-        {chat.map((l) => (
+        {chat.map((l) => l.item ? <RecentRow key={l.id} item={l.item} /> : (
           <div key={l.id} className={`line ${l.who}`}>
             {l.who === "agent" && <span className="avatar" style={{ ["--c" as string]: color(l.agent) }} />}
             <div className="text">
@@ -160,6 +166,7 @@ export function Chat() {
         {(state === "thinking" || state === "looking") && <div className="line agent pending"><span className="avatar" /><div className="text shimmer-text">{state === "looking" ? "Looking at your screen" : "Thinking"}</div></div>}
         <div ref={end} />
       </div>
+      <RecentBar items={recent} />
       {(chatPicture.picture || chatPicture.problem) && (
         <div className="chat-picture">
           {chatPicture.picture && <img src={chatPicture.picture.data} alt="" draggable={false} />}
@@ -470,7 +477,7 @@ function BetaCard() {
   }, [joined]);
   if (!hello?.beta || (!joined && !hello.beta.can_join)) return null;
   // Signed in to a Pyxi account: the Account card above says it all (panel/Account.tsx).
-  if (account?.signed_in || account?.gate === "signed_out") return null;
+  if (account?.signed_in || account?.gate === "signed_out" || account?.left) return null;
   // The server has stopped taking invite codes: nothing to type one into.
   if (!joined && account?.offered && !account.invite_codes) return null;
   // The developer version (Pyxi Dev, run from the code) uses the developer's own key: no invite.
@@ -505,8 +512,8 @@ function BetaCard() {
 
 // ---------------------------------------------------------------------------- gallery
 const BLURBS: Record<string, string> = {
-  https: "Animated packets between browser, DNS, server and a certificate authority.",
-  pyxi: "A look inside Pyxi itself: ears, eyes, brain, voice and agents.",
+  https: "The same password, sent twice: once in the open, once locked.",
+  pyxi: "What happens between your question and the answer.",
   neural_net: "Layers of neurons, a forward pass, and learning from mistakes.",
   git: "Branches as lanes in time, merging back into main.",
 };
@@ -658,6 +665,7 @@ function DictationSettings({ available }: { available: boolean }) {
 
 export function Settings() {
   const { hello } = usePanel();
+  const signedIn = !!useAccount((s) => s.account)?.signed_in;
   const [keys, setKeys] = useState<Record<string, string | null>>({});
   useEffect(() => {
     void bridge.hotkeys().then(setKeys);
@@ -682,9 +690,11 @@ export function Settings() {
     <div className="settings">
       <AccountCard />
       <BetaCard />
-      <div className="kv"><span>Brain</span><b>{hello.model}{hello.local_mode ? " (local)" : ""}{hello.demo ? " · demo" : ""}</b></div>
-      <div className="kv"><span>Voice</span><b>{hello.tts}</b></div>
-      <div className="kv" id="settings-budget"><span>Spent today</span><b>${hello.spent_today.toFixed(3)} of ${hello.daily_budget.toFixed(2)}</b></div>
+      {/* Model names and dollars are for people on their own key. With a Pyxi account the card
+          above says it in shares of the plan; the day's limit shows only when it is near. */}
+      {!signedIn && <div className="kv"><span>Brain</span><b>{hello.model}{hello.local_mode ? " (local)" : ""}{hello.demo ? " · demo" : ""}</b></div>}
+      {!signedIn && <div className="kv"><span>Voice</span><b>{hello.tts}</b></div>}
+      <div className="kv" id="settings-budget" hidden={signedIn && hello.spent_today < hello.daily_budget * 0.8}><span>Spent today</span><b>${hello.spent_today.toFixed(3)} of ${hello.daily_budget.toFixed(2)}</b></div>
       <label><input type="checkbox" checked={hello.privacy_paused} onChange={(e) => set("privacy_paused", e.target.checked)} /> Pause screen sharing (Ctrl+Alt+P)</label>
       <label><input type="checkbox" defaultChecked onChange={(e) => set("jobs_headed", e.target.checked)} /> Show teammates' browser windows</label>
       <ShareToggle />

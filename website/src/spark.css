@@ -1,0 +1,66 @@
+/* "Be the spark": the engine scene the scroll bar drives (see spark.js).
+   As it stands here it is one still picture with its lines. .is-tall makes it the live one. */
+.spark { --paper: #1c1b24; --ink: #f6f1e5; --body: #d6d0c3; --soft: #a8a294; --edge: #f6f1e5; --shade: #c9a52e; position: relative; margin: var(--turn) calc(50% - 50vw) 0; background: #020203; color: var(--ink); }
+.spark + .night { margin-top: 0; }
+.spark-pin { position: relative; overflow: hidden; min-height: min(100vh, 860px); display: grid; align-items: center; isolation: isolate; }
+.spark-pin canvas, .spark-still, .spark-shade, .spark-flash { position: absolute; inset: 0; width: 100%; height: 100%; }
+.spark-pin canvas { opacity: 0; z-index: 1; touch-action: pan-y; }
+.spark-still { object-fit: cover; z-index: 0; }
+.spark-shade { z-index: 2; pointer-events: none; background: linear-gradient(90deg, rgba(2, 2, 3, 0.9) 0, rgba(2, 2, 3, 0.68) 30%, transparent 58%), linear-gradient(transparent 80%, #100f15 100%); }
+.spark-flash { z-index: 3; pointer-events: none; opacity: 0; mix-blend-mode: screen; background: radial-gradient(circle at var(--x, 67%) var(--y, 46%), #fff6dd 0, #ffd58a 32%, #ff9a35 62%, #b4480a 100%); }
+.spark-words { position: relative; z-index: 4; width: 100%; max-width: 1216px; margin: 0 auto; padding: 80px var(--pad); display: grid; gap: 26px; pointer-events: none; }
+.spark-words > * { max-width: 560px; }
+.spark-words a { pointer-events: auto; }
+.spark .said { margin-bottom: 26px; }
+.spark h2 .say { color: #17140a; }
+.spark .lede { margin-top: 20px; max-width: 26em; }
+.spark-line { font-size: clamp(27px, 3.5vw, 48px); font-weight: 760; letter-spacing: -0.05em; line-height: 1; text-wrap: balance; }
+.spark-end { max-width: 430px !important; }
+.spark-end .fine { margin-top: 16px; color: #c9c2b2; }
+.spark-hint, .spark-skip, .spark-live, .spark.is-tall .spark-flat { display: none; }
+.spark.is-tall .spark-live { display: inline; }
+
+/* the words at the end are longer, over a lit page: a darker ground behind them */
+.spark-shade::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(2, 2, 3, 0.8) 26%, transparent 50%); opacity: 0; transition: opacity 0.6s; }
+.spark.is-running .spark-shade::after { opacity: 1; }
+
+/* live: every line stands in the same place, one at a time */
+.spark.is-tall { height: 560vh; }
+.spark.is-tall .spark-pin { position: sticky; top: 0; height: 100vh; height: 100svh; min-height: 0; }
+.spark.is-tall .spark-words > * { grid-area: 1 / 1; align-self: center; opacity: 0; transform: translateY(18px); visibility: hidden; transition: opacity 0.35s ease, transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.35s; }
+.spark.is-tall .spark-words > .on { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
+.spark.is-live .spark-pin canvas { opacity: 1; transition: opacity 0.6s; }
+/* the still is of the end: it would give the story away while the scene loads */
+.spark.is-tall .spark-still { opacity: 0; }
+.spark.is-running canvas { cursor: grab; }
+.spark.is-running canvas:active { cursor: grabbing; }
+.spark.is-tall .spark-hint { display: flex; align-items: center; gap: 10px; position: absolute; z-index: 4; left: 50%; bottom: 26px; transform: translateX(-50%); font-size: 13.5px; font-weight: 640; color: #e9e3d5; pointer-events: none; white-space: nowrap; transition: opacity 0.4s; }
+.spark-hint i { position: relative; width: 20px; height: 32px; border: 2px solid var(--butter); border-radius: 999px; }
+.spark-hint i::before { content: ""; position: absolute; left: 50%; top: 6px; width: 4px; height: 7px; margin-left: -2px; border-radius: 2px; background: var(--butter); animation: spark-wheel 1.8s ease-in-out infinite; }
+@keyframes spark-wheel { 0% { transform: none; opacity: 0; } 25% { opacity: 1; } 80%, 100% { transform: translateY(10px); opacity: 0; } }
+.spark-turn { display: none; }
+.spark.is-running .spark-more { display: none; }
+.spark.is-running .spark-turn { display: inline; }
+.spark.is-running .spark-hint i { height: 20px; }
+.spark.is-running .spark-hint i::before { top: 50%; margin-top: -3px; width: 6px; height: 6px; margin-left: -3px; animation: spark-drag 2.4s ease-in-out infinite; }
+@keyframes spark-drag { 0%, 100% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
+.spark.is-turned.is-running .spark-hint { opacity: 0; }
+.spark.is-tall .spark-skip { display: block; position: absolute; z-index: 5; right: max(var(--pad), calc(50vw - 580px)); bottom: 30px; font-size: 13.5px; font-weight: 640; color: #c9c2b2; text-underline-offset: 3px; }
+.spark-skip:hover { color: #fff; }
+
+@media (max-width: 900px), (orientation: portrait) {
+  .spark-shade { background: linear-gradient(rgba(2, 2, 3, 0.9) 0, rgba(2, 2, 3, 0.6) 26%, transparent 46%), linear-gradient(transparent 82%, #100f15 100%); }
+  .spark-shade::after { display: none; }
+  .spark-pin { align-items: start; }
+  .spark-words { padding-top: max(56px, 8vh); }
+  .spark.is-tall { height: 480vh; }
+  .spark.is-tall .spark-words > * { align-self: start; }
+  .spark .lede { font-size: 16px; margin-top: 14px; }
+  .spark:not(.is-tall) .spark-still { position: relative; height: auto; }
+  .spark:not(.is-tall) .spark-shade { display: none; }
+  .spark:not(.is-tall) .spark-words { padding-top: 28px; }
+  .spark.is-tall .spark-still { object-position: 72% 50%; }
+}
+@media (max-width: 640px) {
+  .spark.is-tall .spark-hint { left: var(--pad); transform: none; }
+}

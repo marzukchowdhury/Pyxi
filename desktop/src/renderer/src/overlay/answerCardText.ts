@@ -40,7 +40,9 @@ export function cardButton(card: AnswerCard): CardLink | null {
 
 /** The small line above the title: whose card this is. */
 export function cardKicker(card: AnswerCard): string {
-  if (card.kind === "answer") return "Pyxi's pick";
+  // Nothing to open on it: it isn't a pick. It was looked up, worked out, or explains something.
+  if (card.kind === "answer") return card.button ? "Pyxi's pick" : card.sources?.length ? "Looked up" : card.figure ? "Worked out" : "Good to know";
+  if (card.kind === "written") return "Copied, ready to paste";
   const who = card.agent?.trim() || "Pyxi";
   return card.ok ? `${who} finished` : `${who} couldn't finish`;
 }
@@ -49,5 +51,6 @@ export function cardKicker(card: AnswerCard): string {
  * enough to reach for its button; a long result gets reading time for every row. */
 export function lingerMs(card: AnswerCard): number {
   if (card.kind === "answer") return 45_000;
+  if (card.kind === "written") return Math.min(120_000, 45_000 + (card.note?.length ?? 0) * 60);
   return Math.min(120_000, 20_000 + card.facts.length * 4_000);
 }

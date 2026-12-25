@@ -61,7 +61,8 @@ export interface CardLink {
  */
 export interface AnswerCard {
   id: string;
-  kind: "answer" | "result";
+  /** "written": something Pyxi wrote, whole, that is on the clipboard too. */
+  kind: "answer" | "result" | "written";
   title: string;
   figure: string | null;
   note: string | null;
@@ -126,9 +127,252 @@ export interface PlacesCard {
   place?: [number, number] | null;
 }
 
+/** A thing to buy, on its own small card. Every figure, the picture and the link come from a
+ * page the brain read (companion/shopper.py). */
+export interface Product {
+  id: string;
+  name: string;
+  /** "Best pick", "Best mic". */
+  label?: string;
+  price: string;
+  /** What it was listed at, and how many percent less it is now. */
+  was?: string;
+  off?: number;
+  /** "CA$6.00 less than Amazon, same model". */
+  deal?: string;
+  store: string;
+  url: string;
+  rating?: number;
+  ratings?: number;
+  why?: string;
+  good?: string[];
+  catch?: string;
+  /** A data URL. */
+  photo?: string;
+}
+
+/** One way to have the book: a copy at a shop, with what it costs to get it here. */
+export interface BookRung {
+  /** "New", "Used, very good". */
+  label: string;
+  price: string;
+  store: string;
+  url: string;
+  /** "with postage", "free postage", "postage extra". */
+  ship?: string;
+  seller?: string;
+  /** "international edition, no access code". */
+  note?: string;
+}
+
+/** One certain book and the cheapest ways to have it (companion/bookshop.py). */
+export interface BookFound {
+  title: string;
+  author?: string;
+  /** "12th edition". */
+  edition?: string;
+  /** Matched by its ISBN, not only by its name. */
+  exact?: boolean;
+  isbn?: string;
+  rungs: BookRung[];
+  /** What the cheapest saves against a new one. */
+  saves?: string;
+  free?: { text: string; url: string };
+  photo?: string;
+}
+
+/** The two or three things to buy that Pyxi picked in the background (overlay/ProductsCard.tsx). */
+export interface ProductsCard {
+  id: string;
+  title: string;
+  budget?: string;
+  /** How many products were looked at, and how many review pages read. */
+  looked?: number;
+  reviews?: number;
+  items: Product[];
+  sources?: { name: string; url: string }[];
+  /** Set for a book: the card is a price ladder. */
+  book?: BookFound;
+  /** Set for a look at their own PC: the card is what was found (overlay/PcCheck.tsx). */
+  check?: PcCheckup;
+}
+
+/** One finding about their PC (pyxi/companion/pc_check.py). */
+export interface PcFinding {
+  label: string;
+  value: string;
+  state: "good" | "look" | "bad" | "info";
+  note?: string;
+  /** A Windows settings page by name (main/windowsSettings.ts). */
+  page?: string;
+  /** 0 to 100 when it is a share of something. */
+  fill?: number | null;
+}
+
+/** One line of a trouble with their PC so far (companion/pc_case.py): seen, changed, not wanted. */
+export interface PcStep {
+  kind: string;
+  /** What kind of line it is, in words: "Seen", "Changed", "Didn't help". */
+  says: string;
+  text: string;
+  /** "14:05". */
+  at: string;
+}
+
+export interface PcCheckup {
+  title: string;
+  verdict: string;
+  rows: PcFinding[];
+  more?: number;
+  /** A look (none), a repair with how it stood before and after, steps to take now, or a write-up for a person. */
+  kind?: "fix" | "aid" | "ticket";
+  steps?: PcStep[];
+  /** "aid": the steps, first one first. */
+  todo?: string[];
+  /** "ticket": the write-up, names and keys taken out, and the file it was saved in ("": not saved). */
+  ticket?: string;
+  file?: string;
+}
+
+/** What a repair would do, in plain words, before it is allowed (companion/pc_fix.py). */
+export interface RepairPlan {
+  now: string;
+  does: string;
+  costs: string;
+  back: string;
+}
+
+/** One thing to order, named and priced exactly as that restaurant's menu has it. */
+export interface DiningDish {
+  name: string;
+  price: string;
+  why?: string;
+  /** A data URL, from the restaurant's own menu page. */
+  photo?: string;
+}
+
+/** Somewhere to eat (companion/dining.py): what was read about it, and a meal there. */
+export interface DiningPlace {
+  id: string;
+  name: string;
+  /** "Best pick", "Best value". */
+  label?: string;
+  why?: string;
+  catch?: string;
+  kind?: string;
+  /** Only when their own neighbourhood is known: "0.8 km". */
+  distance?: string;
+  /** Open at the time they want, until: "10 pm". */
+  till?: string;
+  address?: string;
+  phone?: string;
+  /** What the dishes come to, before tax and tip. */
+  total?: string;
+  amount?: number;
+  dishes?: DiningDish[];
+  /** Nothing anywhere had its menu: said plainly, never filled in. */
+  no_menu?: boolean;
+  menu_url?: string;
+  /** "page", "PDF", "photo", "ordering page", "another site". */
+  menu_how?: string;
+  site_url?: string;
+  maps_url?: string;
+  book_url?: string;
+  /** Who recommends it: "eater.com". */
+  guides?: string[];
+  photo?: string;
+}
+
+/** A place that takes the booking they asked for (pyxi/companion/bookcards.py). */
+export interface BookingPlace {
+  id: string;
+  name: string;
+  site?: string;
+  address?: string;
+  /** From the middle of the area they named: "0.4 km". */
+  distance?: string;
+  phone?: string;
+  /** What Book here sends, in words. */
+  ask?: string;
+  /** "Books online", or "Takes requests on its site". */
+  how?: string;
+  book_url?: string;
+  site_url?: string;
+  maps_url?: string;
+  photo?: string;
+}
+
+/** Where to book it: the places to choose from (overlay/BookingCard.tsx). */
+export interface BookingCard {
+  id: string;
+  title: string;
+  what?: string;
+  when?: string;
+  people?: string;
+  near?: string;
+  items: BookingPlace[];
+}
+
+/** A card or a file Pyxi gave lately, to open again from Chat. */
+export interface RecentItem {
+  id: string;
+  kind: "booking" | "dining" | "places" | "products" | "answer" | "written" | "quiz" | "file" | "link";
+  title: string;
+  note: string;
+  files: { name: string; path: string }[];
+  link: string;
+  /** Seconds since 1970. */
+  at: number;
+}
+
+/** A quiz to play (overlay/QuizCard.tsx). The right answer is in it only once the question is marked. */
+export interface QuizCard {
+  id: string;
+  title: string;
+  note?: string;
+  n: number;
+  total: number;
+  right: number;
+  /** How each question so far went. */
+  marks: boolean[];
+  missed: number;
+  state: "ask" | "flipped" | "marked" | "done";
+  /** The file being made now: "slides", "word" or "". */
+  saving: string;
+  files: { slides?: string; word?: string };
+  q?: string;
+  /** Empty for a flashcard, which turns over instead. */
+  choices?: string[];
+  a?: string;
+  why?: string;
+  where?: string;
+  picked?: number | null;
+  answer?: number;
+}
+
+/** Two or three places for dinner, found in the background (overlay/DiningCard.tsx). */
+export interface DiningCard {
+  id: string;
+  title: string;
+  near?: string;
+  /** For one person. */
+  budget?: number;
+  budget_text?: string;
+  people?: number;
+  /** When they want to eat, local time, "2026-03-14T19:00", and its day in words. */
+  at?: string;
+  day?: string;
+  holiday?: boolean;
+  looked?: number;
+  menus?: number;
+  items: DiningPlace[];
+  sources?: { name: string; url: string }[];
+}
+
 export type Shape =
   | "box" | "sphere" | "cylinder" | "cone" | "torus" | "capsule" | "card" | "chip" | "screen"
-  | "server" | "user" | "database" | "cloud";
+  | "server" | "user" | "database" | "cloud"
+  | "laptop" | "phone" | "key" | "lock" | "shield" | "globe" | "document" | "eye" | "gear" | "bulb" | "coin" | "house";
 
 export interface SceneNode {
   id: string;
@@ -152,6 +396,10 @@ export interface SceneEdge {
   label?: string | null;
   kind: "flow" | "arrow" | "link" | "dashed";
   bidirectional: boolean;
+  /** What the messenger holds, and the words that travel with it. Sealed: noise on the way. */
+  carries?: "document" | "key" | "lock" | null;
+  says?: string | null;
+  sealed?: boolean;
   color?: string | null;
 }
 
@@ -297,7 +545,7 @@ export interface Sketchboard {
   diagram?: DiagramSpec | null;
 }
 
-export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop" | "bars";
+export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop" | "bars" | "line";
 export interface DiagramItem {
   id: string;
   label: string;
@@ -312,6 +560,8 @@ export interface DiagramItem {
   y?: number | null;
   /** bars: how tall (0 or more); `when` is the figure as it reads over the bar */
   value?: number | null;
+  /** a small picture of the thing (overlay/diagramIcons.ts) */
+  icon?: string | null;
 }
 export interface DiagramLink {
   from: string;
@@ -325,6 +575,9 @@ export interface DiagramSpec {
   columns?: [string, string] | null;
   axes?: { x: [string, string]; y: [string, string] } | null;
   center?: string | null;
+  /** line: what each axis measures; every item has its `x` and `value` as they are */
+  x_name?: string | null;
+  y_name?: string | null;
 }
 
 export interface ObjectScene {
@@ -485,6 +738,8 @@ export interface ConnectorStatus {
 }
 
 export interface Hello {
+  /** Cards and files to open again. */
+  recent?: RecentItem[];
   state: BrainState;
   agents: Agent[];
   jobs: Job[];
@@ -525,6 +780,8 @@ export interface AccountState {
   signed_in: boolean;
   /** They signed out (or the sign-in ran out): the sign-in step comes up by itself. */
   ask_sign_in: boolean;
+  /** Had an account on this PC and is signed out of it now. */
+  left?: boolean;
   email: string;
   plan: AccountPlan | null;
   status: AccountStatus | null;
@@ -621,7 +878,7 @@ export type AccountMessage =
  * and tells the brain where it is; the brain keeps the marker, voices the lines, hands over
  * their first spoken words, and saves what they chose to tell it. Nothing here leaves the PC.
  */
-export type OnboardingStep = "code" | "arrival" | "talk"| "screen" | "about" | "google" | "demos" | "landing";
+export type OnboardingStep = "code" | "arrival" | "talk"| "screen" | "about" | "google" | "browser" | "demos" | "landing";
 export type OnboardingEnding = "finished" | "skipped" | "underage" | "failed";
 /** What they told the tour. Every field is optional; the brain keeps only what looks right. */
 export interface OnboardingDetails {
@@ -633,21 +890,29 @@ export interface OnboardingDetails {
   postal_code?: string;
   likes?: string[];
   use?: string;
+  /** What Pyxi picked up by looking around, and they left ticked. */
+  facts?: string[];
 }
 export type OnboardingEvent =
   /** Play it. `have`: what is already saved (someone updating), so the card can show it.
    * `code`: it opens with the step before the tour (the brain agrees they need it): "Continue
    * with Google" when the server has `sign_in` on, else the invite code. `offline`: the server
    * could not be asked. `only`: that step by itself, for someone who signed out. */
-  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>> }
+  | { type: "onboarding"; event: "start"; replay: boolean; code?: boolean; only?: boolean; sign_in?: boolean; invite_codes?: boolean; offline?: boolean; look?: boolean; have:Partial<Record<"first_name" | "email" | "date_of_birth" | "postal_code", string>> }
   /** Which step it is on, told to every screen (the notch and the firefly may be on another). */
   | { type: "onboarding"; event: "step"; step: OnboardingStep }
   /** One of the tour's lines in Pyxi's voice (`audio` null: quiet was asked for, or no voice yet). */
   | { type: "onboarding"; event: "voice"; line: string; text: string; audio: string | null }
   /** Their words in the "say hello" step ("" when they could not be made out). */
-  | { type: "onboarding"; event: "heard"; text: string }
+  | { type: "onboarding"; event: "heard"; text: string; typed?: boolean }
   /** What was kept. `underage`: nothing was, and the tour is over. */
   | { type: "onboarding"; event: "saved"; ok: boolean; underage: boolean; errors: Record<string, string>; saved: string[] }
+  /** What the look around picked up ([]: nothing). Kept only if they leave it ticked. */
+  | { type: "onboarding"; event: "found"; facts: string[] }
+  /** Google was connected: what is left of today. Shown, never spoken. */
+  | { type: "onboarding"; event: "glimpse"; today: { title: string; time: string }[] }
+  /** The browsers Pyxi can be added to, the one their links open in first. */
+  | { type: "onboarding"; event: "browser"; connected: boolean; browsers: { key: string; name: string }[] }
   | { type: "onboarding"; event: "ended"; how: OnboardingEnding };
 export type OnboardingMessage =
   /** The overlay is about to play it (ignored when it isn't due); `replay` from Settings.
@@ -658,6 +923,9 @@ export type OnboardingMessage =
   | { type: "onboarding"; action: "step"; step: OnboardingStep }
   | { type: "onboarding"; action: "say"; line: string; text: string }
   | { type: "onboarding"; action: "save"; details: OnboardingDetails }
+  /** "Have a look", what is on today, which browsers there are, and adding Pyxi to one. */
+  | { type: "onboarding"; action: "look" | "glimpse" | "browser" }
+  | { type: "onboarding"; action: "browser_add"; browser: string }
   | { type: "onboarding"; action: "finish"; how: OnboardingEnding }
   /** Settings: delete what the tour kept. */
   | { type: "onboarding"; action: "forget" };
@@ -753,9 +1021,16 @@ export type BrainEvent =
   | { type: "transcript"; text: string; seconds: number }
   | { type: "say"; agent: string; index: number; total: number; text: string; audio: string | null; duration_s: number; annotations: Annotation[]; notes?: number[] }
   | { type: "notes"; card: NoteCard }
-  | { type: "answer"; card: AnswerCard }
+  | { type: "answer"; card: AnswerCard; again?: boolean }
   | { type: "answer_gone"; id: string }
-  | { type: "places"; card: PlacesCard }
+  | { type: "places"; card: PlacesCard; again?: boolean }
+  | { type: "products"; card: ProductsCard; again?: boolean }
+  | { type: "quiz"; card: QuizCard; again?: boolean }
+  | { type: "quiz_gone"; id: string }
+  | { type: "dining"; card: DiningCard; again?: boolean }
+  | { type: "booking"; card: BookingCard; again?: boolean }
+  /** Cards and files Pyxi gave lately, newest first (pyxi/recent.py). */
+  | { type: "recent"; items: RecentItem[] }
   | { type: "action"; kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep"; value: string }
   /** How a dictation ended: typed where the cursor is, copied (no text box had the keyboard),
    * or nothing at all (a password box, silence, Esc). `note` is the line for the sign. */
@@ -788,8 +1063,8 @@ export type BrainEvent =
   | { type: "job_event"; job_id: string; agent: string; event: string; data: Record<string, unknown> }
   | { type: "job_frame"; job_id: string; image: string }
   | { type: "handoff"; source: string; target: string; task: string }
-  | { type: "confirm"; request_id: string; job_id: string; agent: string; action: string; reason: string; always?: string }
-  | { type: "ask"; request_id: string; job_id: string; agent: string; question: string; handover?: boolean; secret?: boolean; fields?: FormField[] }
+  | { type: "confirm"; request_id: string; job_id: string; agent: string; action: string; reason: string; always?: string; plan?: RepairPlan }
+  | { type: "ask"; request_id: string; job_id: string; agent: string; question: string; handover?: boolean; secret?: boolean; fields?: FormField[]; style?: "facts" }
   | { type: "request_closed"; request_id: string }
   // "Is this the address you meant?" (src/pyxi/companion/addresscheck.py): answered with
   // { addresses: string[] } in the same order, or false for "Never mind".
@@ -880,9 +1155,14 @@ export type ClientMessage =
   | { type: "browser_site_revoke"; host: string }
   | { type: "audit_get" }
   | { type: "stop_everything" }
+  /** Put a card from "Recent" back up. */
+  | { type: "show_again"; id: string }
+  /** A press on the quiz card. */
+  | { type: "quiz"; id: string; action: "pick" | "flip" | "knew" | "next" | "again" | "save" | "close"; choice?: number; right?: boolean; form?: "slides" | "word" }
   // The meeting sign's Stop and the caption bar's own buttons (their own press, never Pyxi's).
   | { type: "listen"; what: "meeting" | "captions"; action: "start" | "stop" | "toggle" | "set" | "size" | "move"; translate?: string; both?: boolean; delta?: number }
   | { type: "memories_get" }
+  | { type: "get_to_know" }
   | { type: "memory_forget"; store: string; scope: string; key: string }
   | { type: "memories_wipe" }
   | { type: "audit_undo"; id: string }
