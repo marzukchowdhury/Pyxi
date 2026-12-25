@@ -581,9 +581,13 @@ _ASKED_COMMAND = re.compile(r"(?i)\b(?:command|cmd|powershell|terminal|script|sf
 def instead(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     """While their PC is being looked into, no command the model wrote and no hand on the mouse
     changes it. Their own command, asked for in their own words, still goes the usual way."""
+    said = str(getattr(brain, "_user_text", "") or "")
+    turned_away = any(c.get("tool") == SPEC.name and c.get("outcome") == "refused" for c in getattr(brain, "_calls", None) or [])
+    if turned_away and name in ("use_computer", "run_command") and not _ASKED_COMMAND.search(said):
+        # Live, 25 December: "no app called that has a window open", and then the mouse was asked for to close it.
+        return f"{name}: not done, nothing was changed: fix_pc has just turned this down, and there is no way round that. Tell them why, as fix_pc said it, and ask or give them the one step to do themselves. Don't say you are doing it."
     if not pc_case.open_now(brain):
         return None
-    said = str(getattr(brain, "_user_text", "") or "")
     if name == "run_command" and not _ASKED_COMMAND.search(said):
         why = "commands you write don't mend their PC"
     elif name == "use_computer" and _BY_HAND.search(f"{args.get('task') or ''} {args.get('goal') or ''}"):

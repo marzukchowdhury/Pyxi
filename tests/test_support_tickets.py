@@ -641,3 +641,23 @@ def test_a_question_that_was_looked_up_is_answered_beside_the_page(settings, sai
 ])  # fmt: skip
 def test_blurry_screens_and_update_prompts_are_looked_at(said, area):
     assert pc_case.look_first(said) == area
+
+
+def test_what_a_repair_turned_down_is_not_done_with_the_mouse():
+    """Live in the built 0.1.29: "no app called that", then "Closing it now." with the mouse."""
+    b = desk("close the helpdesk dummy")
+    assert pc_fix.instead(b, "use_computer", {"task": "click the X of the window"}) is None  # nothing was turned down
+    b._calls = [{"tool": "fix_pc", "outcome": "refused"}]
+    for name in ("use_computer", "run_command"):
+        assert "no way round" in str(pc_fix.instead(b, name, {"task": "click the X of the window"}))
+    assert pc_fix.instead(b, "quick_action", {"action": "open_app", "value": "sound settings"}) is None
+
+
+def test_a_full_recycle_bin_is_no_failing_drive():
+    """Live, 25 December: "is my hard drive failing" got "most likely the Recycle Bin"."""
+    rows = [Row("Drive C", "75 GB free of 464 GB", "good"), Row("Disk", "an SSD, healthy", "good"), Row("Recycle Bin", "3.0 GB", "look")]
+    assert "has to name this one" not in pc_check.told(["storage"], rows, 0, "is my hard drive failing")
+    rows[0] = Row("Drive C", "3 GB free of 464 GB", "bad")
+    assert "has to name this one: Drive C" in pc_check.told(["storage"], rows, 0)
+    assert pc_check.p_disk in pc_check.AREAS["storage"][1]
+    assert "Recycle Bin (empty)" in pc_check.told(["deleted"], [Row("Recycle Bin", "empty", "look")], 0)  # there it is the answer
