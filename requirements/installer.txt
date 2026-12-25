@@ -2650,9 +2650,9 @@ winrt-windows-foundation-collections==4!10.0.28000.2957 ; sys_platform == "win32
     #   winrt-windows-media-faceanalysis
     #   winrt-windows-media-ocr
     #   winrt-windows-storage-streams
-winrt-windows-globalization==4!10.0.28000.2957 ; sys_platform == "win32" \
-    --hash=sha256:188dfa558bee1b75b5c5f9d12ca1b335501a014e3733bfe884b515c2f5ede4a2 \
-    --hash=sha256:9d0b63b245b351310a8b23211860a8a5958be547fa88656a883bcab42be3ef3f
+winrt-windows-globalization==4!10.0.28000.3231 ; sys_platform == "win32" \
+    --hash=sha256:3662af18faa474e9d773ce151cdfd4f05725b36c73380fd748a066cc1cdce4b3 \
+    --hash=sha256:7d88ababfc80f19bb12010b4713bbe828f23962601d45f7b7d5fea88894b10bc
     # via
     #   -c (the last full build)
     #   -r requirements/installer.wanted
