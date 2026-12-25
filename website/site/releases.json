@@ -1,5 +1,11 @@
 [
  {
+  "tag": "v0.1.30",
+  "name": "Pyxi 0.1.30 beta",
+  "published": "2026-12-25T14:55:19Z",
+  "notes": "Timers that mean it, sheets that add up, and reports written from your own figures.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
   "tag": "v0.1.29",
   "name": "Pyxi 0.1.29 beta",
   "published": "2026-12-25T08:11:01Z",
