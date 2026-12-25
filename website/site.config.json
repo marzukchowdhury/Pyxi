@@ -1,7 +1,7 @@
 {
   "siteUrl": "https://www.heypyxi.com",
   "apiUrl": "https://api.heypyxi.com",
-  "version": "0.1.30",
+  "version": "0.1.31",
   "downloadUrl": "https://github.com/marzukchowdhury/Pyxi/releases/latest/download/Pyxi-Setup.exe",
   "downloadFile": "Pyxi-Setup.exe",
   "downloadSize": "169 MB",
