@@ -94,6 +94,8 @@ export interface Place {
   reviews?: number;
   price?: string;
   open?: { now: boolean; until?: string; opens?: string };
+  /** They asked about a day: its hours, "closed", or "" when they couldn't be checked. */
+  day?: { name: string; hours: string };
   distance?: string;
   address?: string;
   phone?: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlacesCard } from "../shared/protocol";
-import { budgetFit, budgetLine, clockMinutes, fitLine, hoursOf, initials, money, openTicket, phoneDigits, photoSrc, pickSource, placeTones, reviewCount, saidCount, tidyPlaces } from "./placesText";
+import { budgetFit, budgetLine, clockMinutes, dayHours, fitLine, hoursOf, initials, money, openTicket, phoneDigits, photoSrc, pickSource, placeTones, reviewCount, saidCount, tidyPlaces } from "./placesText";
 
 const budget = { amount: 30, currency: "C$", per: "person" as const };
 
@@ -171,5 +171,14 @@ describe("tidyPlaces: the card as it can be trusted", () => {
   });
   it("survives a card with no places at all", () => {
     expect(tidyPlaces({ id: "c", title: "t" } as unknown as PlacesCard)).toEqual([]);
+  });
+});
+
+describe("the day they asked about", () => {
+  it("shows that day's hours, or that they weren't checked, never today's", () => {
+    expect(dayHours({ name: "Saturday", hours: "9 am to 5 pm" })).toMatchObject({ text: "Saturday: 9 am to 5 pm", state: "open" });
+    expect(dayHours({ name: "Saturday", hours: "closed" })).toMatchObject({ text: "Saturday: closed", state: "closed" });
+    expect(dayHours({ name: "Saturday", hours: "" })!.text).toBe("Saturday hours not checked");
+    expect(dayHours(undefined)).toBeNull();
   });
 });

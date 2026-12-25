@@ -70,10 +70,12 @@ from pyxi.companion import (
     bookcards,  # where to book it, on cards with their own buttons
     bookshop,  # a certain book in the right edition, for the least
     coursework,  # a paper laid out the way its course wants it
+    dayhours,  # hours for the day they asked about
     dining,  # somewhere to eat, found in the background with real menus
     fastpath,  # one-step commands by a control's name, with no model
     filework,
     graphfile,  # a graph of their numbers, in Excel too
+    grounded,  # a page is said to say only what it says
     guidemode,  # Pyxi shows and never does, until they say so
     instant,
     listening,  # meeting notes with no bot, and live captions
@@ -2843,6 +2845,8 @@ class Brain:
         # Or when they asked to be told: live, 17 December, "tell me what I have on my
         # screen, what this video is about" got its card, "I'll explain it on screen", and
         # then silence, the points never said ("tell me what" was not an explanation).
+        if (getattr(self, "_spoken", None) or {}).get("one"):
+            return False  # "in one line": the line is the answer, the card is there to read
         return bool(getattr(self, "_long_form", True) or getattr(self, "_wants_told", False))
 
     def _card_talks(self, items: Any) -> bool:
@@ -4932,7 +4936,11 @@ class Brain:
             if not synthetic:
                 self._guide_fresh = True  # a new request: a guide in it counts from step 1
             self._pending_say = ""  # an answer held back during a lookup round
-            self._spoken = {"all": 0, "answer": 0}  # sentences said this turn (fit_to_say)
+            self._spoken = {"all": 0, "answer": 0, "one": int(bool(_ONE_LINE.search(user_text)))}  # sentences said this turn (fit_to_say)
+            self._day_asked = None  # the later day they want a place for (dayhours.py)
+            self._day_hours = {}
+            self._day_notes: list[str] = []
+            self._day_told = False
             self._price_sent_back = False  # a pick's price was sent to be checked at a shop
             self._price_nudged = False  # ... and it was told once more to go and look
             self._claim_nudged = False  # said it was on it with nothing started: told once
@@ -5453,6 +5461,8 @@ class Brain:
             self._say_in_board = False  # a board only takes over the reply of its own round
             if not state.get("round"):
                 await pc_case.aid_card(self, cfg["user_text"])  # coffee in the laptop: the steps first, then the model
+                if dayhours.day_asked(cfg["user_text"], datetime.now()) is not None:  # "a haircut on Saturday"
+                    self._day_notes = await dayhours.for_turn(self, cfg["user_text"], await self._home_city())
             self._lap("did the round's work" if state.get("round", 0) else "told the screen")
             system = self._system()
             self._lap("rules")
@@ -5501,6 +5511,7 @@ class Brain:
                 memories=memories,
                 notes=[
                     *([self._whole_page] if getattr(self, "_whole_page", "") else []),
+                    *getattr(self, "_day_notes", []),
                     *([self._carried] if getattr(self, "_carried", "") else []),
                     *([guidemode.NOTE] if self.guide_mode.on else []),
                     *self._app_notes(),
@@ -6341,6 +6352,8 @@ class Brain:
                     "needs their password), say that one part plainly at the end of the line. "
                     "Call no other tool."
                 )
+            if needs_more and (day := await dayhours.for_round(self)):
+                notes.append(day)  # "on Saturday", over a map that shows today's hours
             looking = all(c.name in INFO_TOOLS for c in calls)
             if (needs_more or looking) and round_no == self.settings.budget.max_tool_rounds and self._left_undone():
                 # Live, 24 December: "I'll build the sheet", six rounds of price searches, and
@@ -6380,6 +6393,9 @@ class Brain:
                 if held:
                     self._speak(held)  # the latest answer from a lookup round
                 self._pending_say = ""
+            if not state.get("stop") and (line := dayhours.left_unsaid(self, " ".join(self._said))):
+                self._spoken = {"all": 0, "answer": 0}  # it is part of the answer, however long that was
+                self._speak(line)
             if undone and self._said and not re.search(r"(?i)\b(?:can'?t|cannot|couldn'?t)\b", self._said[-1]):
                 self._speak("I couldn't finish that one: I didn't find what I needed for it.")
             if not self._said and not state.get("stop"):
@@ -6600,6 +6616,7 @@ class Brain:
                 self._start_survey(args)
                 found = await self._survey_result()
             keep = self._turn_card if self._narrated_items else None
+            args = grounded.card_args(self, args)
             card = build_card(ctx, args, self._placed.others("card"), found, keep)
             if not card.items:
                 # Nothing is drawn, and nothing already drawn is touched: a card shown
@@ -7625,6 +7642,7 @@ class Brain:
         what came of a job, which is never dropped as a repeat of the line that started it."""
         if agent == "Pyxi" and not result:
             text = in_their_tongue(answers.as_they_wrote(self, text), self._user_text or "")
+            text = grounded.as_the_page_says(self, text)
         if agent == "Pyxi":
             text = drop_self_talk(text)
         if record and agent == "Pyxi":
@@ -9712,6 +9730,10 @@ def without_restated(sentence: str, said: list[set[str]]) -> str:
     if not dropped or len(left) < 2:
         return sentence
     body = "".join(keep).strip()
+    if re.match(r"(?i)(?:which|who|whose|where)\b", split_markers(body)[0].strip()):
+        # Live, 25 December: "Critics say it takes from old woodland, which stores far more carbon"
+        # lost its first part, and "Which stores far more carbon." was said by itself.
+        return sentence
     end = sentence.rstrip()[-1:] if sentence.rstrip()[-1:] in ".!?" else "."
     body = body.rstrip(",;: ")
     body = body if body[-1:] in ".!?" else body + end
@@ -10027,6 +10049,7 @@ SPEAK_AHEAD = 3 # sentences voiced at once: the one to say now and the two after
 ZONE_KEPT_S = 600 # the calendar's time zone is asked of Google once in ten minutes (_now)
 WARM_AFTER_S = 55 * 60 # the model's cache lasts an hour from its last read (stream_llm.cache_for)
 EARLY_WORDS = 12# a first sentence this short is spoken as it arrives; a longer one waits
+_ONE_LINE = re.compile(r"(?i)\bin (?:just )?(?:one|a|a single) (?:short |quick )?(?:line|sentence)\b")  # "what's this about, in one line?"
 SAY_LIMIT = {False: (3, 2), True: (6, 5), "aloud": (150, 150)}  # sentences a turn, and of them the answer's
 # "Read this whole article out loud to me": the reading is the answer. Live, 25 December: it stopped
 # after five sentences with nothing said, and once was told that 223 words were too many.
@@ -10141,7 +10164,7 @@ def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool | s
     plain = [i for i, part in enumerate(parts) if not MARKER.search(part)]
     if not plain:
         return text, 0
-    most, of_answer = SAY_LIMIT[long_form]
+    most, of_answer = SAY_LIMIT[long_form] if not spoken.get("one") else (1, 1)
     room = most - spoken.get("all", 0)
     if kind == "lookup":
         if spoken.get("all", 0) or room <= 0:
