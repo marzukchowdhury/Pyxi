@@ -1,5 +1,11 @@
 [
  {
+  "tag": "v0.1.28",
+  "name": "Pyxi 0.1.28 beta",
+  "published": "2026-12-25T05:57:07Z",
+  "notes": "Spreadsheets you'd want to keep open: weekly schedules, meal plans, budgets, checklists and habit trackers come designed for what they are. Slides show the figures you compare, large. Pyxi can check a keyboard typing the wrong letters and a hot, loud laptop. Meeting notes come back as an email ready to paste, timers count down at the top of your screen, and a new file is never mixed up with the one you have open.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
   "tag": "v0.1.27",
   "name": "Pyxi 0.1.27 beta",
   "published": "2026-12-25T02:53:40Z",
