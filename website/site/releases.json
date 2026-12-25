@@ -1,5 +1,11 @@
 [
  {
+  "tag": "v0.1.27",
+  "name": "Pyxi 0.1.27 beta",
+  "published": "2026-12-25T02:53:40Z",
+  "notes": "Ask it to book, and it books. Real research for shopping and dinner, on picture cards. Quizzes, invoices, clean spreadsheets and designed slides and documents. Pyxi looks your PC over when it is slow or silent, draws in Paint in front of you, and has new cards. What's new has the full list: https://www.heypyxi.com/whats-new\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
   "tag": "v0.1.26",
   "name": "Pyxi 0.1.26 beta",
   "published": "2026-12-03T13:34:18Z",
