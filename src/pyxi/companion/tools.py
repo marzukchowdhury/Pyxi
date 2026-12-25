@@ -1332,6 +1332,9 @@ COMPANION_TOOLS += [
         "photos and colours (or lays out the document or sheet the same way) and keeps every "
         "word and figure, so don't list colours, fonts or rules of your own. "
         "If they haven't said what the deck is about and gave no file, ask that first. "
+        "A NEW DOCUMENT to write ('a one page report for my manager from my sales spreadsheet', 'a letter from "
+        "these figures'): files ['new docx: <title>'] with the path of the file it is made from beside it. "
+        "Quill writes it, every figure from the file. "
         "For fixing the grammar of a "
         "document, delegate to Quill instead. A second teammate on the result (Ledger builds "
         "it, then Pixel makes it a PDF) is then_agent and then_task in this same call. Say one "
@@ -1350,7 +1353,8 @@ COMPANION_TOOLS += [
                 "build a new Excel workbook that doesn't exist yet, the one entry 'new xlsx: "
                 "<title>' (it is saved in Documents\\Pyxi and opened for them). Or, to make a "
                 "new deck, 'new pptx: <title>', alone for a deck on a subject or with the "
-                "paths of the files to make it from (saved beside them and opened).",
+                "paths of the files to make it from (saved beside them and opened). A new Word document "
+                "is 'new docx: <title>', the same way.",
             },
             "google": {
                 "type": "array",

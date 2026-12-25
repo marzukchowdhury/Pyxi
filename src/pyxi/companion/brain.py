@@ -4617,6 +4617,9 @@ class Brain:
             # "open Facebook on Chrome" opened Chrome only, and was reported as done).
             self._promise_nudged = True
             return gap
+        if not self._synthetic and not self.guide_mode.on and (gap := unpressed(self._user_text or "", self._calls, self._said)):
+            self._promise_nudged = True
+            return gap
         if who := filework.nobody_started(self):
             self._promise_nudged = True
             return (
@@ -10649,6 +10652,34 @@ def _in_urls(words: str, urls: list[str]) -> bool:
         if keys and keys[0] and keys[0] in flat:
             return True
     return False
+
+
+# "Press play on my recording, then set a timer": what presses nothing, however many of them ran.
+_NO_HANDS = QUIET_NOTES | {"timer", "schedule_routine", "cancel_routine", "draw_diagram", "sketch_diagram"}
+_ASKED_PRESS = re.compile(
+    r"(?i)(?:^\W*|\b(?:and|then|please|can you|could you|just)\s+|[,.;]\s*)(?:press|click|tap|hit|push)\s+(?:on\s+)?(?:the\s+)?(?P<what>[^,.;!?]{2,60})"
+)
+
+
+def unpressed(words: str, calls: list[dict[str, Any]], said: list[str]) -> str:
+    """The note when they asked for a button to be pressed and nothing this turn could press one.
+    Live, 25 December: "press play on my rain recording, then set a 25 minute timer" set the timer,
+    pointed at Play, and said "Pressing Play"; the next time it said "Done." A timer that ran took
+    the turn past every check that asks whether anything was done."""
+    m = _ASKED_PRESS.search(" ".join(words.split()))
+    if not m or (_ASKS_A_QUESTION.match(words.strip()) and not re.match(r"(?i)\W*(?:can|could) you\b", words)):
+        return ""
+    if any(c.get("tool") not in _NO_HANDS and c.get("tool") not in INFO_TOOLS for c in calls if not c.get("outcome")):
+        return ""
+    lines = [s for text in said for s in split_sentences(text or "")]
+    if any(s.rstrip().endswith("?") or _SAYS_CANT.search(s) for s in lines):
+        return ""
+    what = re.sub(r"(?i)\s+(?:and|then)\b.*$", "", m.group("what")).strip()
+    return (
+        f'They asked you to press "{what}", and nothing was pressed: pointing at a button only shows it. '
+        "Press it now with use_computer (only that one step; the rest is done, don't do it again), with no line before it, "
+        "or tell them plainly that it isn't pressed."
+    )
 
 
 def unmet_part(user_text: str, calls: list[dict[str, Any]], said: list[str]) -> str:

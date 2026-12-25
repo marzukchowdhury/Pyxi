@@ -35,7 +35,7 @@ from otto.types import AgentEvent
 from pydantic import BaseModel, Field, model_serializer
 
 from pyxi import plainwords
-from pyxi.agents import deck_restyle, file_looks
+from pyxi.agents import deck_restyle, file_looks, written_from
 from pyxi.agents.draft_copy import the_piece
 from pyxi.agents.registry import AgentProfile, AgentRegistry
 from pyxi.booking import CHECKIN_PATTERNS, CHECKIN_SAFE, CONFIRM_PATTERNS, HANDOVER
@@ -624,10 +624,22 @@ _REFUSAL = re.compile(
 )
 
 
-def refusal(text: str) -> str:
+_NOT_READ = re.compile(
+    r"(?i)\bi(?:['’]m| am)? ?(?:can['’]?t|cannot|couldn['’]?t|unable to|not able to|wasn['’]t able to)(?: \w+){0,2}? (?:open|read|see|access|view)"
+    r"\s+(?:the|your|that|this|any)\s+(?:\w+\s+){0,3}?(?:spreadsheet|workbook|sheet|files?|documents?|attachments?|pdf)\b"
+    # said of the piece itself, and not to somebody the letter is for
+    r"(?=[^\n]{0,240}?\b(?:from here|so i (?:don['’]t|do not) have (?:its|the|your|any)|in (?:square )?brackets|i won['’]t guess|paste|pyxi)\b)[^.!?\n]{0,160}[.!?]?"
+)
+
+
+def refusal(text: str, task: str = "") -> str:
     """The first sentence of an answer that is only "I can't do this without the file": said as
     what went wrong, never saved as the piece they asked for. "" for anything else."""
     text = (text or "").strip()
+    # Live, 25 December: "I can't open the spreadsheet from here" stood under a title, over ten
+    # blanks to fill in, and was handed over as the report.
+    if (m := _NOT_READ.search(text[:900])) and not re.search(r"(?i)\b(?:can['’]?t|cannot|couldn['’]?t|unable)\b", task):
+        return m[0].strip(" *_-")
     if len(text) > 1500 or not _REFUSAL.search(text):
         return ""
     return re.split(r"(?<=[.!?])\s|\n", text, maxsplit=1)[0][:240]
@@ -1170,7 +1182,14 @@ class JobManager:
             return
         mode = document_mode(job.task)  # fix, translate, rewrite or summarize
         exts = SUMMARY_EXTS if mode == "summarize" else SUPPORTED
+        # A report from a spreadsheet: the sheet is read, and what's written is held to its
+        # figures (written_from.py).
+        new_piece = bool(job.params.get("new_piece"))
+        figures = new_piece or bool(written_from.a_piece_from(job.files, job.task, job.task))
+        if figures or new_piece:
+            exts = exts | written_from.FIGURES
         docs = [Path(f) for f in job.files if Path(f).suffix.lower() in exts]
+        figures = figures and any(d.suffix.lower() in written_from.FIGURES for d in docs)
         if job.files and not docs:
             # Handed a file it can't open (an old .doc, a .rtf), Quill used to go on to write
             # a draft from the task alone: "Your draft is ready", and the file never read.
@@ -1182,7 +1201,7 @@ class JobManager:
             )
         if gone := [d.name for d in docs if not d.is_file()]:
             raise ValueError(f"I can't find {', '.join(gone[:3])}. Where is it?")
-        side_by_side = len(docs) >= 2 and mode != "translate" and bool(_COMPARES.search(job.task[:400]))
+        side_by_side = len(docs) >= 2 and mode != "translate" and not figures and bool(_COMPARES.search(job.task[:400]))
         if side_by_side and len(docs) == 2 and await asyncio.to_thread(_two_versions, *docs):
             # Live, 24 December: "compare contract v1 and v2" came here with both files, each
             # was read on its own, and what was saved was "I can't do this comparison yet".
@@ -1191,11 +1210,14 @@ class JobManager:
             await self._run_files(job, agent)
             return
         message = bool(docs) and mode == "summarize" and not side_by_side and bool(_A_MESSAGE.search(job.task[:300]))
-        if docs and mode == "summarize" and not side_by_side and not message:
+        if docs and mode == "summarize" and not (side_by_side or message or figures or new_piece):
             await self._summarize_documents(job, docs, llm)
             return
-        made_from = ""
-        if docs and (side_by_side or message or (mode in ("fix", "rewrite") and makes_new(job.task))):
+        made_from, source = "", None
+        if figures:
+            await self._status(job, f"Reading {docs[0].name}")
+            source, made_from = await asyncio.to_thread(written_from.read, docs[:6])
+        elif docs and (side_by_side or message or new_piece or (mode in ("fix", "rewrite") and makes_new(job.task))):
             parts = [f"{d.name}:\n{await asyncio.to_thread(whole_text, d)}" for d in docs[:6]]
             if any(len(p) > len(d.name) + 40 for p, d in zip(parts, docs, strict=False)):
                 made_from = "\n\n".join(p[:40_000] for p in parts)
@@ -1208,7 +1230,9 @@ class JobManager:
         prompt = f"Task: {job.task}"
         if job.context:
             prompt += f"\n\nContext:\n{job.context}"
-        if made_from:
+        if source is not None:
+            prompt += f"{written_from.RULE}\n\nThe file:\n{made_from}"
+        elif made_from:
             prompt += (
                 "\n\nWhat to make it from (their file: use everything in it that belongs in the piece, change no name, "
                 "date or figure, leave out nothing that was decided or is owed, and where it doesn't say who or when, "
@@ -1250,8 +1274,8 @@ class JobManager:
             prompt += "\n\nIt has to fit on ONE page with its title: at most 260 words, five parts and one small table in all."
         if memories:
             prompt += f"\n\nThings you remember:\n{memories}"
-        response = await llm.complete(
-            system=f"You are {agent.name}, a writer on the user's team. {agent.persona} "
+        system = (
+            f"You are {agent.name}, a writer on the user's team. {agent.persona} "
             "Write the deliverable itself, ready to use, with no preamble. Never invent facts that are not in the context. "
             "You write the words; Pyxi makes the Word file (or whatever file was asked for) out of exactly "
             "what you answer, gives it its name and saves it in the right folder. So never say that you can't "
@@ -1263,17 +1287,32 @@ class JobManager:
             "- [ ] for things to tick off, and > Tip: or > Important: for the one or two things not to miss. A letter, "
             "an email, an essay, a speech or a story gets none of that beyond what its own kind has. A detail you weren't given goes in square brackets where it belongs, once. What follows from the figures you do have is worked out, never "
             "bracketed (half of a $900 price is $450)."
-            + UNTRUSTED_RULE,
-            messages=[Message.user(prompt)],
-            max_tokens=4000,
+            + UNTRUSTED_RULE
         )
+        response = await llm.complete(system=system, messages=[Message.user(prompt)], max_tokens=4000)
+        cost = float(response.usage.cost_usd or 0.0)
         # No em dashes in what they send, even when the model slips one in (a spaced en dash
         # is the same thing; "9-5" style ranges are left alone).
-        text = title_first(shares_worked_out(the_piece(re.sub(r"\s*—\s*|\s+–\s+", ", ", response.text)), job.task))
+        def tidy(words: str) -> str:
+            return title_first(shares_worked_out(the_piece(re.sub(r"\s*—\s*|\s+–\s+", ", ", words)), job.task))
+
+        text = tidy(response.text)
         if not text:
             raise RuntimeError("The writer returned nothing.")
-        if why := refusal(text):
+        if why := refusal(text, job.task):
             raise RuntimeError(why)
+        if source is not None:
+            async def again(why: str) -> str:
+                nonlocal cost
+                log.info("job %s: figures not in the file, written again", job.id)
+                second = await llm.complete(
+                    system=system, messages=[Message.user(f"{prompt}\n\nWhat you wrote:\n{text}\n\n{why}")], max_tokens=4000
+                )
+                cost += float(second.usage.cost_usd or 0.0)
+                new = tidy(second.text)
+                return "" if refusal(new, job.task) else new
+
+            text = await written_from.held_to(text, source, f"{job.task} {job.params.get('said') or ''}", again)
         out_dir = self.settings.data_dir / "outputs"
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / f"{job.id}-{agent.id}.md"
@@ -1281,7 +1320,7 @@ class JobManager:
         job.summary, job.data, job.outputs = text, {"draft": text}, [str(path)]
         if made_from:  # the new piece belongs beside what it was made from
             job.data["beside"] = str(docs[0].parent)
-        job.cost_usd, job.status = response.usage.cost_usd, "done"
+        job.cost_usd, job.status = cost, "done"
 
     async def _summarize_documents(self, job: Job, docs: list[Path], llm: LLMProvider) -> None:
         """A summary of each document, saved beside it as "<name> (summary).md"."""

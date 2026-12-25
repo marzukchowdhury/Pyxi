@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pyxi import files_access
+from pyxi.agents import written_from
 from pyxi.agents.pixel import NEEDS_PASSWORD, OPERATIONS
 
 if TYPE_CHECKING:
@@ -1398,6 +1399,22 @@ async def _handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             # create a new presentation". The same words had made a deck an hour before.
             new, deck = [Path(files[0]).stem[:70]], True
             args = {**args, "files": [f"new pptx: {new[0]}", *files]}
+        if files and not (missing or new or google or letters) and (piece := written_from.a_piece_from(files, words, task)):
+            # "Write a report for my manager from my sales spreadsheet": live, 25 December, sent
+            # with the spreadsheet alone, it was an edit, and "I can't write the Word report".
+            stem = Path(next(f for f in files if Path(f).suffix.lower() in written_from.FIGURES)).stem
+            letters = [stem if piece in stem.lower() else f"{stem} {piece}"[:80]]
+            args = {**args, "files": [f"new docx: {letters[0]}", *files]}
+        if (letters or deck) and not (files or google or missing):
+            # What it is made from, named in the task and not in the files. Live, 25 December: the
+            # writer got "based on C:\\...\\Bakery sales autumn.xlsx" and no file, and left blanks.
+            from pyxi.agents.deck_build import SOURCE_EXTS
+            from pyxi.companion import named_files
+
+            title = (letters or new)[0].rsplit(".", 1)[0].casefold()
+            named = await asyncio.to_thread(named_files.find, brain, words, task)
+            files = [f for f in named if Path(f).suffix.lower() in SOURCE_EXTS - {".pptx"} and Path(f).stem.casefold() != title]
+            args = {**args, "files": [*given, *files]}
         if deck and not missing and (note := _deck_not_ready(task, new, files, google)):
             return note
         if not task:
@@ -1437,16 +1454,23 @@ async def _handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         if note:
             return note
         if letters:
-            if files or new or google or len(letters) > 1:
+            from pyxi.agents.deck_build import SOURCE_EXTS
+
+            odd = [Path(f).name for f in files if Path(f).suffix.lower() not in SOURCE_EXTS - {".pptx"}]
+            if odd or new or google or len(letters) > 1:
                 return (
                     "edit_document: a new Word document is written on its own: one 'new docx: "
-                    "<title>' in files, and nothing else in files or google."
+                    "<title>' in files, with the files it is made from beside it (Word, PDF, text, Excel or CSV), and "
+                    "nothing in google."
                 )
             title = re.sub(r"(?i)\.docx?$", "", letters[0])
-            job = await brain.jobs.start("quill", f'{task}\nSave it as a Word file named "{title}".', then=then)
+            job = await brain.jobs.start(
+                "quill", f'{task}\nSave it as a Word file named "{title}".', files=files, then=then, **({"params": {"new_piece": True}} if files else {})
+            )
+            made_of = f" from {', '.join(Path(f).name for f in files[:2])}" if files else ""
             return (
-                f"Started {job.id}: {job.agent_name} (not Ledger) is writing {title}.docx, and a card "
-                "comes up when it's ready. Say one short line that names the job."
+                f"Started {job.id}: {job.agent_name} (not Ledger) is writing {title}.docx{made_of}, and a card "
+                f"comes up when it's ready. Say one short line that names {job.agent_name}."
             )
         # "Add it on this file, not a separate file": the file itself is changed, never a
         # second copy (agents/ledger_inplace.py). Their own words say it, or the task does.

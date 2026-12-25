@@ -807,3 +807,33 @@ def test_one_line_asked_for_is_one_line_and_no_half_sentence_is_said():
         _user_text = "How much did that forest cost?"
 
     assert as_the_page_says(B(), "The first forest cost 18,400 dollars. The article doesn't say which dollars, so I've left it as written.") == "The first forest cost 18,400 dollars."
+
+
+def _board(shapes):
+    from pyxi.scenes.sketch import Sketchboard
+
+    return Sketchboard.model_validate({"title": "T", "steps": [{"narration": "One."}], "shapes": shapes})
+
+
+def test_labels_never_lie_on_each_other_and_words_in_shapes_are_laid_out_as_a_diagram():
+    from pyxi.scenes.sketch import _written, only_boxes
+
+    text = lambda x, y, t: {"kind": "text", "at": [x, y], "text": t}  # noqa: E731
+    ring = lambda x, y, w, h: {"kind": "ellipse", "at": [x, y], "size": [w, h]}  # noqa: E731
+    arrow = lambda a, b: {"kind": "arrow", "points": [a, b]}  # noqa: E731
+    water = _board([
+        ring(8, 46, 84, 14), text(36, 58, "Sea and lakes"), ring(12, 4, 16, 12), text(8, 18, "Sun heats water"), arrow([30, 38], [30, 24]),
+        text(32, 30, "Evaporation"), ring(50, 6, 36, 14), text(52, 11, "Clouds"), arrow([62, 22], [62, 36]), text(64, 28, "Condensation"),
+        arrow([78, 22], [78, 40]), text(80, 30, "Precipitation"),
+    ])  # fmt: skip
+    boxes = [_written(s) for s in water.shapes if s.kind == "text"]
+    for i, a in enumerate(boxes):
+        assert not any(a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3] for b in boxes[i + 1 :])
+    assert only_boxes(water)
+    room = lambda x, y: {"kind": "rect", "at": [x, y], "size": [30, 20]}  # noqa: E731
+    heart = [room(14, 14), text(18, 10, "Right atrium"), room(14, 38), text(18, 60, "Right ventricle"), room(56, 14), text(60, 10, "Left atrium"),
+             room(56, 38), text(60, 60, "Left ventricle"), arrow([44, 46], [60, 46]), arrow([86, 48], [100, 48])]  # fmt: skip
+    assert only_boxes(_board(heart))
+    # A ball and the forces on it is a drawing, and so is anything with a line of its own.
+    assert not only_boxes(_board([ring(40, 20, 20, 20), text(45, 30, "Ball"), text(45, 60, "Weight"), text(60, 10, "Lift"), arrow([50, 40], [50, 58]), arrow([50, 20], [50, 6])]))
+    assert not only_boxes(_board([*heart, {"kind": "curve", "points": [[1, 1], [5, 9], [20, 4]]}]))

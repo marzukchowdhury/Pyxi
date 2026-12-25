@@ -210,3 +210,25 @@ async def test_pointing_at_an_app_they_asked_to_open_is_refused(settings):
     assert note and note.startswith("point:") and "quick_action open_app with 'Google Chrome'" in note
     brain._user_text = "where is Chrome on my taskbar?"
     assert brain._open_not_shown("point") is None
+
+
+def test_a_button_they_asked_for_and_only_pointed_at():
+    from pyxi.companion.brain import unpressed
+
+    ask = "Press play on my rain recording, then set a 25 minute timer called introduction."
+    calls = [
+        {"tool": "quick_action", "arguments": {"action": "open_url", "value": "about:blank"}, "outcome": "refused"},
+        {"tool": "timer", "arguments": {"seconds": 1500}},
+        {"tool": "point", "arguments": {"element_id": 744}},
+    ]
+    for line in ("Pressing Play on Rain on the window, and your timer is counting down.", "Done."):
+        note = unpressed(ask, calls, [line])
+        assert '"play on my rain recording"' in note and "use_computer" in note
+    assert unpressed("Set a timer, then click Save", calls, ["Done."]) and unpressed("Can you press Save?", [], ["Sure."])
+    # Something with hands ran, or it is said plainly, or nobody asked for a press: nothing to put right.
+    assert unpressed(ask, [*calls, {"tool": "use_computer", "arguments": {"task": "press Play"}}], ["Done."]) == ""
+    assert unpressed(ask, calls, ["Your timer is set. I can't press Play there."]) == ""
+    assert unpressed("Where do I press to save?", calls, ["Press Save, up here."]) == ""
+    assert unpressed("How do I press flowers?", [], ["Pressing flowers takes two weeks."]) == ""
+    assert unpressed("Show me where to click", calls, ["Right here."]) == ""
+    assert unpressed("What happens if I click this?", calls, ["It saves."]) == ""
