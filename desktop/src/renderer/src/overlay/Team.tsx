@@ -28,10 +28,13 @@ export function Team() {
   const plans = useOverlay((s) => s.jobPlans);
   const results = useOverlay((s) => [...s.toasts.map((t) => t.job_id), s.worked?.job_id ?? ""].join("|"));
   const edges = useNotchEdges();
-  const [now, setNow] = useState(Date.now() / 1000);
+  // The clock is read at each draw: one kept from the last tick is up to a second old, and a new
+  // one-minute timer began at 1:01.
+  const [, tick] = useState(0);
+  const now = Date.now() / 1000;
   const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
+    const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, []);
 
