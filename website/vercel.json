@@ -7,7 +7,8 @@
   "trailingSlash": false,
   "redirects": [
     { "source": "/why", "destination": "/features", "permanent": true },
-    { "source": "/ask", "destination": "/features", "permanent": true }
+    { "source": "/ask", "destination": "/features", "permanent": true },
+    { "source": "/whats-new", "destination": "/changelog", "permanent": true }
   ],
   "headers": [
     {
