@@ -20,6 +20,8 @@ _PART = re.compile(r"(?i)^\s*(?:early |late )?(?:morning|noon|midday|lunch(?:tim
 _NOT_WORDS = re.compile(r"^\s*[-+$\u20ac\u00a3]?\s*\d[\d.,]*\s*%?\s*$")
 _NOTHING = re.compile(r"(?i)^\W*(?:free(?: time)?|none|nothing|empty|open|n/?a)?\W*$")
 _IN = re.compile(r"(?i)\b(?:income|salary|wages?|take[- ]home|pay ?(?:check|cheque)?|earnings?|freelance|money in|revenue)\b")
+_CELL = re.compile(r"\$?[A-Z]{1,3}\$?\d+")
+_SUMMED = re.compile(r"(?i)\b(?:total|average|avg|mean)\b")
 _TOTAL = re.compile(r"(?i)\b(?:total|sub ?total|left ?over|remaining|balance|net|what'?s left|surplus)\b")
 
 
@@ -32,6 +34,17 @@ def tidy_away(wb: Any) -> None:
         # (A tab with a name of its own was left empty for a reason: other sheets may read it.)
         if len(wb.worksheets) > 1 and re.fullmatch(r"(?i)sheet\s?\d*", ws.title) and not ws._charts and not ws._images and all(c.value in (None, "") for c in ws._cells.values()):
             wb.remove(ws)
+    wb.active = 0
+
+
+def in_the_order_named(wb: Any, name: str) -> None:
+    """Sheets the file is named after, in the order it names them. Live, 24 December: "Weekly Meal
+    Plan and Shopping List" opened on the shopping list."""
+    at = {ws: i for ws in wb.worksheets if len(ws.title) > 2 and (i := name.casefold().find(ws.title.casefold())) >= 0}
+    if len(at) < 2 or len(set(at.values())) < len(at):
+        return
+    for to, ws in enumerate(sorted(at, key=at.__getitem__)):
+        wb.move_sheet(ws, to - wb.index(ws))
     wb.active = 0
 
 
@@ -94,7 +107,10 @@ def _title(ws: Any, r: int, text: str, last_col: int, look: Palette, *, big: boo
 
     cell = ws.cell(r, 1, text)
     cell.font = Font(bold=big, size=22 if big else 11, color=look.ink if big else look.muted)
-    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=last_col)
+    # A title runs on over the empty cells beside it. Merged, it was cut to its first cell in the
+    # PDFs GenOffice makes, on every sheet after the first; only a line that may wrap needs it.
+    if not big:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=last_col)
     cell.alignment = Alignment(vertical="center", wrap_text=not big)
     ws.row_dimensions[r].height = 38 if big else 18 * (1 + len(text) // 130)
 
@@ -114,7 +130,8 @@ def _page(ws: Any, last_col: int, last_row: int) -> None:
 # ------------------------------------------------------------------------------ days down the side
 def days_down(ws: Any, head: int, last: int, name: str, look: Palette = PLAIN) -> bool:
     """A day a row and words beside it (meals, chores, a workout plan): each day a band, each
-    column in its own colour. Only words: a day's figures are a table, and stay one."""
+    column in its own colour. A figure may come with the words (a day's calories, its minutes),
+    and be added up below; days that are mostly figures are a table, and stay one."""
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
 
@@ -124,19 +141,38 @@ def days_down(ws: Any, head: int, last: int, name: str, look: Palette = PLAIN) -
         heads.pop()
     if over is None or not 2 <= len(heads) <= 7 or not all(heads) or any(h.startswith("=") for h in heads) or _drawn_on(ws) or _read_elsewhere(ws):
         return False
-    rows, notes = [], []
+    rows, notes, sums, first = [], [], [], 0
     for r in range(head + 1, last + 1):
         said = _filled(ws, r)
         row = [ws.cell(r, c).value for c in range(1, len(heads) + 1)]
-        if _DAY.match(str(row[0] or "")) and len(str(row[0])) < 24 and not notes:
+        if _DAY.match(str(row[0] or "")) and len(str(row[0])) < 24 and not notes and not sums:
             rows.append(row)
+            first = first or r
+        elif rows and not notes and len(said) > 1 and _SUMMED.search(str(row[0] or "")):
+            sums.append(row)
         elif len(said) == 1 and rows:
             notes.append(str(said[0]))
         elif said:
             return False
-    words = [v for row in rows for v in row[1:] if v not in (None, "")]
+    kept = [[row[c] for row in rows if row[c] not in (None, "")] for c in range(len(heads))]
+    count = [c for c in range(1, len(heads)) if kept[c] and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in kept[c])]
+    words = [v for c in range(1, len(heads)) if c not in count for v in kept[c]]
     if not 5 <= len(rows) <= 14 or len(words) < len(rows) or any(not isinstance(v, str) or v.startswith("=") for v in words):
         return False
+    if count and len(heads) - 1 - len(count) < max(2, len(count) + 1):
+        return False
+    # What is added up below has to be the days above it, all of them: its cells move with them.
+    here = first + len(rows) - 1
+    for row in sums:
+        for c, v in enumerate(row[1:], 1):
+            if v in (None, ""):
+                continue
+            of = get_column_letter(c + 1)
+            if c not in count or not isinstance(v, str) or not v.startswith("=") or _CELL.findall(v) != [f"{of}{first}", f"{of}{here}"]:
+                return False
+    if sums and any(r != first + i for i, r in enumerate(r for r in range(head + 1, last + 1) if _DAY.match(str(ws.cell(r, 1).value or "")))):
+        return False  # a gap between the days: what the sum covers isn't plain
+    shown = {c: next((f for r in range(first, here + 1) if (f := ws.cell(r, c + 1).number_format) != "General"), "#,##0" if all(float(v).is_integer() for v in kept[c]) else "#,##0.0#") for c in count}
     if any(_NOT_WORDS.match(v) for v in words) or len(_filled(ws, head)) > len(heads):
         return False
 
@@ -152,14 +188,14 @@ def days_down(ws: Any, head: int, last: int, name: str, look: Palette = PLAIN) -
     gap = Side(style="medium", color="FFFFFF")
     shades = [look.accent, look.accent2, "2E9E6B", "8A5CD1", "D6577A", "2B8FB8"]
     ws.column_dimensions["A"].width = 15
-    each = max(18, min(34, 116 // max(1, wide - 1)))
+    each = max(18, min(34, 116 // max(1, wide - 1 - len(count))))
     for c in range(1, wide + 1):
         cell = ws.cell(top, c, heads[c - 1])
         cell.fill = solid(look.ink if c == 1 else shades[(c - 2) % len(shades)])
         cell.font, cell.border = Font(bold=True, size=11, color="FFFFFF"), Border(left=gap, right=gap)
         cell.alignment = Alignment(horizontal="center", vertical="center")
         if c > 1:
-            ws.column_dimensions[get_column_letter(c)].width = each
+            ws.column_dimensions[get_column_letter(c)].width = max(13, min(20, len(heads[c - 1]) + 4)) if c - 1 in count else each
     ws.row_dimensions[top].height = 28
     for r, row in enumerate(rows, top + 1):
         off = bool(re.match(r"(?i)\s*(?:sat|sun)", str(row[0])))
@@ -169,9 +205,24 @@ def days_down(ws: Any, head: int, last: int, name: str, look: Palette = PLAIN) -
             cell.border = Border(left=gap, right=gap, top=gap, bottom=gap)
             cell.font = Font(bold=c == 1, size=12 if c == 1 else 11, color=look.ink if c == 1 else mix(ink, "111827", 0.72))
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            if c - 1 in shown:
+                cell.number_format = shown[c - 1]
         ws.row_dimensions[r].height = max(40, 15.5 * max(-(-len(str(v or "")) // max(1, each - 3)) for v in row[1:]) + 12)
+    end = top + len(rows)
+    for r, row in enumerate(sums, end + 1):
+        for c, v in enumerate(row, 1):
+            of = get_column_letter(c)
+            if c > 1 and v not in (None, ""):
+                ends = iter((f"{of}{top + 1}", f"{of}{end}"))
+                v = _CELL.sub(lambda _, ends=ends: next(ends), v)
+            cell = ws.cell(r, c, v)
+            cell.fill, cell.font = solid(mix(look.ink, "FFFFFF", 0.80)), Font(bold=True, size=11, color=look.ink)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            if c - 1 in shown:
+                cell.number_format = shown[c - 1]
+        ws.row_dimensions[r].height = 30
     ws.freeze_panes = ws.cell(top + 1, 2)
-    _page(ws, wide, top + len(rows))
+    _page(ws, wide, end + len(sums))
     return True
 
 
@@ -693,7 +744,6 @@ def checklist(ws: Any, head: int, last: int, name: str, look: Palette = PLAIN) -
         cells = [str(row[c - 2] or "") for _, row in rows] if c > 1 else []
         ws.column_dimensions[get_column_letter(c)].width = 7 if c == 1 else max(12 if c > 2 else 34, min(46, max([len(names[c - 2]), *map(len, cells)]) + 5))
     _title(ws, 1, over[0] if over else name, wide, look, big=True)
-    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=wide)
     ws.row_dimensions[2].height, ws.row_dimensions[3].height = 21, 8
     r, boxes = 4, []
     parts = list(dict.fromkeys(g for g, _ in rows))
@@ -705,7 +755,6 @@ def checklist(ws: Any, head: int, last: int, name: str, look: Palette = PLAIN) -
             cell = ws.cell(r, c, (part or names[0]) if c == 1 else names[c - 2] if i == 0 and c > 2 else None)
             cell.fill, cell.font = solid(look.accent if part else look.ink), Font(bold=True, size=11, color="FFFFFF")
             cell.alignment = Alignment(horizontal="left" if c == 1 else "center", vertical="center", indent=1 if c == 1 else 0)
-        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
         ws.row_dimensions[r].height = 25
         for own, values in rows:
             if own != part:

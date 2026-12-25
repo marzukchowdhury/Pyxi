@@ -506,3 +506,13 @@ async def test_the_same_figures_are_not_charted_twice(tmp_path):
     r = await make(tmp_path, "a deck from this", Model(layouts=["chart", "chart", "bullets"], write=write), [sales_book(tmp_path / "s.xlsx")])
     prs = Presentation(r.outputs[0])
     assert sum(1 for s in prs.slides for sh in s.shapes if getattr(sh, "has_chart", False) and sh.has_chart) == 1
+
+
+def test_a_big_figure_stays_whole_with_room_to_spare(tmp_path):
+    """"$12,400" was fitted to its box with 0.007 inches to spare, and broke in two when opened."""
+    from pyxi.agents import deck_design as dd
+
+    for font in ("Segoe UI Semibold", "Georgia", "Arial"):
+        for number in ("$12,400", "$1,240,000", "98.6%", "5"):
+            size = dd.fit([number], font, 3.9, 2.6, 120, 30)
+            assert size and dd.text_width(number, font, size) <= 3.9 * 0.95 + 0.001

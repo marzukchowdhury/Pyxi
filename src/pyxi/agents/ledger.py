@@ -1062,6 +1062,7 @@ class Workbook(WorkbookExtras):
         from pyxi.agents import sheet_designs
 
         sheet_designs.tidy_away(self.wb)
+        sheet_designs.in_the_order_named(self.wb, self.path.stem)
         for ws in self.wb.worksheets:
             if ws not in self.wb.worksheets:
                 continue  # it only said again what another one counts, and went with its drawing

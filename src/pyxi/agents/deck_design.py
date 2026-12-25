@@ -325,12 +325,17 @@ def widest_word(paras: list[str], font: str, size: float, bold: bool = False) ->
     return max((text_width(w, font, size, bold) for p in paras for w in p.split()), default=0.0)
 
 
+# A word that breaks in two is the worst way for text not to fit, and whoever opens the deck may
+# have a slightly wider font: no word comes closer to its box's edge than this.
+_ROOM = 0.95
+
+
 def fit(paras: list[str], font: str, width: float, height: float, big: float, small: float, *, bold: bool = False, gap: float = 0.0) -> float | None:
     """The largest size from ``big`` down to ``small`` at which the paragraphs fit the box, or
     None when they don't fit even at ``small``."""
     size = float(big)
     while size >= small - 0.01:
-        if measure(paras, font, size, width, bold=bold, gap=gap) <= height and widest_word(paras, font, size, bold) <= width:
+        if measure(paras, font, size, width, bold=bold, gap=gap) <= height and widest_word(paras, font, size, bold) <= width * _ROOM:
             return size
         size -= 1.0 if size > 20 else 0.5
     return None
@@ -1065,7 +1070,10 @@ class DeckWriter(MoreLayouts):
             self._light(slide, half / 2 - 3.1, H / 2 - 3.1, 6.2, t.glow, 0.42)
         for grow, faint in ((4.4, 0.45), (5.2, 0.25), (6.0, 0.12)):
             self._ring(slide, half / 2 - grow / 2, H / 2 - grow / 2, grow, t.glow, alpha=faint)
-        self._text(slide, "big number", [number], 0.5, 2.0, half - 1.0, 3.5, big=120, small=44, colour="FFFFFF", font=t.head, align="center", anchor="middle")
+        # Inside the ring when it can be read there ("$12,400" ran past it and broke in two, live,
+        # 24 December); a longer one gets the whole panel.
+        inside = 3.9 if fit([number], t.head, 3.9, 2.6, 120, 48, bold=t.head_bold) else half - 1.0
+        self._text(slide, "big number", [number], half / 2 - inside / 2, 2.0, inside, 3.5, big=120, small=44, colour="FFFFFF", font=t.head, align="center", anchor="middle")
         x = half + 0.75
         w = W - MX - x
         self._title(slide, s.get("title") or "", x=x, y=0.95, w=w, h=1.75, big=36, small=22)

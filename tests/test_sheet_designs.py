@@ -146,6 +146,26 @@ def test_a_day_a_row_of_figures_stays_a_table(tmp_path):
     assert not sheet_designs.days_down(book.wb.worksheets[-1], 1, 8, "Sales")
 
 
+def test_a_day_a_row_keeps_the_figure_that_comes_with_it(tmp_path):
+    meals = [["Day", "Breakfast", "Lunch", "Dinner", "Calories"], *[[d, "Oats", "Soup", "Roast chicken", 1800 + i] for i, d in enumerate(DAYS)], ["Average", None, None, None, "=ROUND(AVERAGE(E2:E8),0)"]]
+    ws = openpyxl.load_workbook(_book(tmp_path, "Meal plan", meals).save()).active
+    assert [ws["A1"].value, ws["A3"].value, ws["E4"].value, ws["E10"].value] == ["Meal plan", "Day", 1800, 1806]
+    assert ws["E11"].value == "=ROUND(AVERAGE(E4:E10),0)" and ws["E4"].number_format == "#,##0"
+    # Added up over something else than those days, nothing moves.
+    book = _book(tmp_path / "b", "Meals", [*meals[:-1], ["Total", None, None, None, "=SUM(E2:E5)"]])
+    assert not sheet_designs.days_down(book.wb.worksheets[-1], 1, 9, "Meals")
+
+
+def test_sheets_stand_in_the_order_the_file_names_them(tmp_path):
+    wb = openpyxl.Workbook()
+    wb.active.title = "Shopping List"
+    wb.create_sheet("Notes"), wb.create_sheet("Meal Plan")
+    sheet_designs.in_the_order_named(wb, "Weekly Meal Plan and Shopping List")
+    assert wb.sheetnames == ["Meal Plan", "Shopping List", "Notes"] and wb.active.title == "Meal Plan"
+    sheet_designs.in_the_order_named(wb, "Notes for the year")
+    assert wb.sheetnames == ["Meal Plan", "Shopping List", "Notes"]
+
+
 def _habits(days: int = 31) -> list[list]:
     end = openpyxl.utils.get_column_letter(days + 1)
     return [
