@@ -127,6 +127,22 @@ def test_a_no_or_silence_changes_nothing(name, answer, says):
     assert b.logged[0][0] == "refused" and b._pc_case.lines[-1].kind == "declined"
 
 
+@pytest.mark.parametrize(("asked", "answer", "line"), [
+    ("Paper Planner is frozen. Can you close it?", False, "OK, I've left Excel as it is."),
+    ("Close Excel please", None, "You didn't answer the card, so I've left Excel as it is."),
+    ("এক্সেল বন্ধ করে দাও", False, "ঠিক আছে, Excel যেমন ছিল তেমনই আছে।"),
+    ("Close Excel and then open my budget", False, ""),
+])  # fmt: skip
+def test_after_a_no_pyxi_says_so_itself_and_the_turn_ends(asked, answer, line):
+    """Live: Don't was pressed, and what they heard was "so I'll end it for you now"."""
+    b = desk(asked, answer)
+    b.spoken = []
+    b._speak = lambda text, result=False: b.spoken.append(text)
+    said = fix(b, "end_app", "excel")
+    assert b.did == [] and "NOTHING was changed" in said
+    assert b.spoken == ([line] if line else []) and bool(getattr(b, "_end_turn", False)) is bool(line)
+
+
 def test_a_repair_that_does_not_help_is_said_so_and_put_back():
     b = desk(out={"name": "S", "muted": True, "level": 12}, stubborn=("unmute",))
     said = fix(b, "unmute_sound")
@@ -502,6 +518,19 @@ async def test_a_repair_through_the_whole_loop_and_a_command_that_is_turned_away
     assert kinds == ["check", "fix"]
 
 
+async def test_after_a_no_the_turn_is_over_and_pyxi_says_only_that(settings, monkeypatch):
+    model = Scripted([call("fix_pc", "f", fix="end_app", target="Excel"), say("Force closing Excel now.")], [say("It will lose anything not saved, so I'll end it for you now.", "s2")])
+    brain, rec = make_brain(settings, model)
+    did: list[str] = []
+    brain._pc_hands = pc_fix.Pretend(did)
+    asked = at_the_pc(brain, monkeypatch, [], answer=False)
+    await brain.turn("excel is not responding, force close it please")
+    await asyncio.sleep(0.3)
+    said = " ".join(e["text"] for e in rec.of("say"))
+    assert len(asked) == 1 and not did and len(model.tools) == 1, "nothing more is asked of the model"
+    assert "left Excel as it is" in said and "end it for you" not in said and "closing Excel now" not in said
+
+
 async def test_after_a_no_nothing_is_claimed_and_nothing_tried_again(settings, monkeypatch):
     """Live, 24 December: Don't was pressed on "Force Photoshop to close?", and Pyxi said "I'm doing that now"."""
     model = Scripted([call("fix_pc", "f", fix="end_app", target="Excel"), say("Force closing Excel now.")], [call("fix_pc", "g", fix="end_app", target="Excel"), say("I'm doing that now.", "s2")], [say("Okay, I left Excel as it is.", "s3")])
@@ -509,7 +538,7 @@ async def test_after_a_no_nothing_is_claimed_and_nothing_tried_again(settings, m
     did: list[str] = []
     brain._pc_hands = pc_fix.Pretend(did)
     asked = at_the_pc(brain, monkeypatch, [], answer=False)
-    await brain.turn("excel is not responding, force close it please")
+    await brain.turn("excel is not responding, force close it please and then tell me why it froze")
     await asyncio.sleep(0.3)
     said = " ".join(e["text"] for e in rec.of("say"))
     assert len(asked) == 1 and not did and set(model.tools[1]) <= {"say", "it_ticket"}

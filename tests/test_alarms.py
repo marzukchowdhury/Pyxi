@@ -6,6 +6,8 @@ import asyncio
 import json
 from datetime import datetime
 
+import pytest
+
 from conftest import FakeScreen
 from pyxi.alarms import alarm_request, timer_request
 from pyxi.companion.brain import Brain
@@ -117,13 +119,19 @@ async def test_a_label_that_only_says_alarm_rings_as_time_to_get_up(settings) ->
 
 async def test_media_keys_still_work_next_to_screen_playpause(settings, monkeypatch) -> None:
     """Night run: 'Pause the music' crashed with UnboundLocalError ('hands')."""
-    from pyxi.companion import brain as brain_mod
+    from pyxi import hands
 
-    pressed: list[str] = []
-    monkeypatch.setattr(brain_mod.media, "press", lambda key: pressed.append(key), raising=False)
+    sent: list[int] = []
+    monkeypatch.setattr(hands, "available", lambda: True)
+    monkeypatch.setattr(hands.Hands, "check", lambda self: None)
+    monkeypatch.setattr(hands.Hands, "_send", lambda self, *keys: sent.append(len(keys)))  # nothing on this PC is played or paused
+    monkeypatch.setattr(hands, "is_own", lambda window: True)  # asked in Pyxi's own Chat
     b = Brain(settings, Hub(), llm=DemoLLM(), screen=FakeScreen())
-    note = await b._quick_action("media", "playpause")
-    assert note is None or "UnboundLocal" not in str(note)
+    assert await b._quick_action("media", "playpause") is None and sent == [2]
+    for typed in ("enter", "ctrl+v", "alt+volumeup"):
+        with pytest.raises(hands.OwnWindow):
+            hands.Hands().press(typed)
+    assert sent == [2], "a key that could answer a card still never reaches Pyxi's own windows"
 
 
 def test_today_when_that_time_has_gone_says_so() -> None:

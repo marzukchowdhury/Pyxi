@@ -255,6 +255,11 @@ def available() -> bool:
     return sys.platform == "win32"
 
 
+# Play, pause, next, back, volume, mute: Windows gives them to the player, never to the window in
+# front. They can't answer a card, so "pause the music" typed in Pyxi's own Chat pauses the music.
+SOUND_KEYS = frozenset(range(0xAD, 0xB4))
+
+
 def parse_keys(combo: str) -> list[int]:
     """'ctrl+shift+s' -> virtual keys, in press order. Raises ValueError for unknown keys."""
     keys = []
@@ -516,8 +521,9 @@ class Hands:
                 raise Interrupted
         else:
             self.check()
-        self.guard_keys()
         keys = parse_keys(combo)
+        if not SOUND_KEYS.issuperset(keys):
+            self.guard_keys()
         self._send(
             *[self._key(k, False) for k in keys], *[self._key(k, True) for k in reversed(keys)]
         )

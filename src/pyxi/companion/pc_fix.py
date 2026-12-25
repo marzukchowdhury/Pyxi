@@ -502,6 +502,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         brain._pc_no = getattr(brain, "_turn_id", None) or ""  # type: ignore[attr-defined]
         _log(brain, "refused", f"They said no: {title}")
         _note(brain, key, "declined", f"{title}: offered, not wanted, nothing changed")
+        if line := _left_alone(brain, label if fix.of == "app" else "", ok is False):
+            return f"fix_pc: they {'chose Don' + chr(39) + 't' if ok is False else 'gave no answer'}, so NOTHING was changed, and they have been told so in these words: \"{line}\" Say nothing more and call no tool."
         return (
             f"fix_pc: they {'chose Don' + chr(39) + 't' if ok is False else 'gave no answer'}, so NOTHING was changed: {f(fix.label)} is still {before.value}. Say that's fine in a few words, never that it "
             "is done, offer the way they can do it themselves, and don't try it another way."
@@ -547,6 +549,29 @@ _AREA = {"flush_dns": "network", "close_app": "frozen_app", "end_app": "frozen_a
 
 def _note(brain: Brain, key: str, kind: str, text: str) -> None:
     pc_case.note(brain, kind, text, [_AREA[key]] if key in _AREA else None)
+
+
+_ENGLISH = re.compile(r"(?i)\b(?:the|is|my|it|its|please|can|could|you|this|that|not|won'?t|close|sound|fix)\b")
+_MORE_ASKED = re.compile(r"(?i)\b(?:and|then|also|plus)\b[^.?!]{0,30}\b(?:open|look|find|show|tell|explain|add|check|make|write|play|set|start|search|remind|turn|restart|clear|send|book)\b")
+
+
+def _left_alone(brain: Brain, what: str, said_no: bool) -> str:
+    """The turn ends on Pyxi's own words after a no; "" when the model has to say it (they asked for
+    something else too, or in a language there is no line for here). Live, 25 December: they pressed
+    Don't, and heard "it will lose anything not saved, so I'll end it for you now". Nothing was ended."""
+    asked, speak = str(getattr(brain, "_user_text", "") or ""), getattr(brain, "_speak", None)
+    if speak is None or _MORE_ASKED.search(asked):
+        return ""
+    if re.search(r"[\u0980-\u09ff]", asked):
+        line = f"ঠিক আছে, {what or 'সব'} যেমন ছিল তেমনই আছে।"
+    elif _ENGLISH.search(asked):
+        it = f"{what} as it is" if what else "everything as it was"
+        line = f"OK, I've left {it}." if said_no else f"You didn't answer the card, so I've left {it}."
+    else:
+        return ""
+    speak(line, result=True)
+    brain._end_turn = True  # type: ignore[attr-defined]
+    return line
 
 
 def said_no(brain: Brain) -> bool:
