@@ -347,3 +347,15 @@ def test_years_and_addresses_are_not_guessed_figures():
     task = "Add a table for Fall 2024/25: " + "; ".join(f"{n}, founded {y}, {s} students, https://example.com/{y}77" for n, y, s in rows)
     read = " ".join(f"{n} {s}" for n, _, s in rows)
     assert filework._guessed_figures(SimpleNamespace(_calls=[], _user_text=ASKED), task, read) is None
+
+
+def test_a_timetable_is_not_a_page_of_guesses():
+    """Live, 24 December: a study timetable came back as "guesses, not read: 28, 29, 30 ..."."""
+    task = (
+        "Create a study timetable for Mon 28 Dec 2026 to Fri 1 Jan 2027. Columns Time, Mon 28 Dec, Tue 29 Dec, "
+        "Wed 30 Dec, Thu 31 Dec. Rows: 9:00-10:30, 11:00-12:30, 14:00-15:30, 16:00-17:30, 7pm to 8:30pm. Three "
+        "45 minute blocks a day, chapters 10 to 14, the last on December 31."
+    )
+    assert filework._guessed_figures(SimpleNamespace(_calls=[]), task, "The Human Heart 122.5%") is None
+    task = "Create a table of goals: Kade 344, Orla 512, Finn 611, Mara 45, Jude 78, Rhea 93, Sol 71, Tam 88, Una 64."
+    assert filework._guessed_figures(SimpleNamespace(_calls=[]), task, "The Human Heart 122.5%")

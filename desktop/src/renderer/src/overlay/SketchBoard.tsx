@@ -179,7 +179,7 @@ export function SketchBoard() {
           </div>
         </div>
         <svg className="sketch-art" width={width} height={height} viewBox={view} key={key}>
-          {layout && <DiagramArt layout={layout} scale={scale} step={step} delays={inking?.[step]?.delays} onAsk={askItem} />}
+          {layout && <DiagramArt layout={layout} scale={scale} step={step} delays={inking?.[step]?.delays} onAsk={askItem} icons={board.diagram?.items.map((it) => it.icon)} />}
           {/* What has not been said yet is there in pencil; each stroke is inked as it is spoken. */}
           {!layout && (
             <g className="sk-ghost" aria-hidden="true">

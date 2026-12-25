@@ -12,6 +12,7 @@ Each picture carries its credit, which goes with it into the deck or document.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import re
@@ -27,11 +28,15 @@ API = "https://commons.wikimedia.org/w/api.php"
 # Without a way to reach the app's makers it is refused (403).
 HEADERS = {"User-Agent": "PyxiDesktop/0.1 (https://www.heypyxi.com) httpx"}
 _KINDS = {"image/jpeg": ".jpg", "image/png": ".png"}
-_SKIP = re.compile(r"\b(logo|icon|map|flag|coat of arms|signature|diagram|chart|svg)\b", re.I)
+_SKIP = re.compile(r"\b(logo|icon|map|flag|coat of arms|signature|diagram|chart|graph|plot|scheme|schematic|infographic|screenshot|svg)\b", re.I)
 
 
 class PictureError(Exception):
     pass
+
+
+class Busy(Exception):
+    """The photo search is there but has no time just now."""
 
 
 @dataclass
@@ -42,6 +47,7 @@ class Picture:
     width: int
     height: int
     mime: str
+    about: str = ""  # what its page says it shows
 
     @property
     def host(self) -> str:
@@ -75,7 +81,7 @@ def _pick(pages: list[dict[str, Any]], wide: bool | None) -> list[Picture]:
         meta = info.get("extmetadata") or {}
         who = _plain(str((meta.get("Artist") or {}).get("value") or ""))[:60] or "unknown"
         licence = _plain(str((meta.get("LicenseShortName") or {}).get("value") or "")) or "free licence"
-        out.append(Picture(url, title, f"Photo: {who}, {licence}, Wikimedia Commons", width, height, mime))
+        out.append(Picture(url, title, f"Photo: {who}, {licence}, Wikimedia Commons", width, height, mime, _plain(str((meta.get("ImageDescription") or {}).get("value") or ""))[:160]))
     if wide is not None:  # the shape the slide wants first, the rest after
         out.sort(key=lambda p: (p.width >= p.height) != wide)
     return out
@@ -112,17 +118,27 @@ async def _search(q: str, wide: bool | None) -> list[Picture]:
         "prop": "imageinfo",
         "iiprop": "url|size|mime|extmetadata",
         "iiurlwidth": "1600",
-        "iiextmetadatafilter": "LicenseShortName|Artist",
+        "iiextmetadatafilter": "LicenseShortName|Artist|ImageDescription",
     }
-    try:
-        async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
-            r = await client.get(API, params=params)
-            r.raise_for_status()
-            pages = list(((r.json().get("query") or {}).get("pages") or {}).values())
-    except Exception as exc:  # no network, Commons down: the edit says so, nothing breaks
-        log.info("pictures: the search for %r failed: %s", q, type(exc).__name__)
-        return []
-    return _pick(pages, wide)
+    for wait in (0.8, 1.5, 2.5, 3.5, 0):  # several searches at once are now and then turned away
+        try:
+            async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
+                r = await client.get(API, params=params)
+                r.raise_for_status()
+                said = r.json()
+                if "busy" in str((said.get("error") or {}).get("code") or ""):
+                    # Said in an answer that looks fine (200): it was read as "no such photo", and
+                    # a deck about volcanoes came without one.
+                    raise Busy(q)
+                pages = list(((said.get("query") or {}).get("pages") or {}).values())
+            return _pick(pages, wide)
+        except Exception as exc:  # no network, Commons down: the edit says so, nothing breaks
+            busy = isinstance(exc, Busy) or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (429, 503))
+            log.info("pictures: the search for %r failed: %s%s", q, type(exc).__name__, ", trying again" if busy and wait else "")
+            if not busy or not wait:
+                return []
+            await asyncio.sleep(wait)
+    return []
 
 
 async def fetch(pic: Picture) -> bytes:

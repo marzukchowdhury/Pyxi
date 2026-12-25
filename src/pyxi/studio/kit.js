@@ -366,7 +366,50 @@
   }
   [car, chessboard, chessman, tree] = [((fn) => (...a) => { const [, p, k] = sorted(a); return fn(p, k); })(car), ((fn) => (...a) => { const [, p, k] = sorted(a); return fn(p, k); })(chessboard), loosely(chessman, 1), ((fn) => (v, ...a) => { const [, p, k] = sorted(a); return fn(v, p, k); })(tree)];
 
-  Object.assign(window, { car, chessboard, chessman, tree, W, H, c, stage, mat, put, box, ball, cyl, cone, ring, lathe, tube, extrude, wheel, group, copy, lamp, texture, wood, marble, shade, rnd, sky, glow, curve, grad });
+  /** Names for the parts of a picture: labels([["Aorta", [x, y]], ...]), or [x, y, z] in 3D. Each
+   * name stands in a column at the side its part is on, and its line ends on the very point given. */
+  function labels(list, k = {}) {
+    const size = num(k.size, Math.round(H / 32)), pad = size * 0.55, tall = size * 1.75, edge = size * 0.9;
+    c.save();
+    c.globalAlpha = 1; c.globalCompositeOperation = "source-over"; c.shadowBlur = 0; c.shadowColor = "transparent"; c.setTransform(1, 0, 0, 1, 0, 0);
+    c.font = `600 ${size}px "Segoe UI", sans-serif`; c.textBaseline = "middle"; c.textAlign = "left";
+    if (camera) camera.updateMatrixWorld(true);
+    const all = (Array.isArray(list) ? list : []).flatMap((it) => {
+      const [text, p] = Array.isArray(it) ? it : [it && (it.text || it.label), it && (it.at || it.point)];
+      if (!text || !Array.isArray(p) || !p.slice(0, 3).every((v) => isFinite(v))) return [];
+      let [x, y] = p;
+      if (p.length > 2 && camera) { const q = new THREE.Vector3(...p).project(camera); x = ((q.x + 1) / 2) * W; y = ((1 - q.y) / 2) * H; }
+      return [{ text: String(text), x: Math.min(W - 6, Math.max(6, x)), y: Math.min(H - 6, Math.max(6, y)), w: c.measureText(String(text)).width + pad * 2 }];
+    }).sort((a, b) => a.x - b.x);
+    // Half the names a side at most one apart, and a part well over to one side keeps that side.
+    const most = Math.max(Math.ceil(all.length / 2), Math.floor((H - edge * 2) / (tall * 1.25)));
+    const left = all.filter((q, i) => q.x < W / 2 && i < most), right = all.filter((q) => !left.includes(q));
+    while (left.length - right.length > 2) right.push(left.pop());
+    while (right.length - left.length > 2) left.push(right.shift());
+    for (const [side, column] of [[0, left], [1, right]]) {
+      column.sort((a, b) => a.y - b.y);
+      const gap = Math.min(tall * 1.3, (H - edge * 2 - tall) / Math.max(1, column.length - 1));
+      column.forEach((q, i) => { q.at = Math.max(q.y, i ? column[i - 1].at + gap : edge + tall / 2); });
+      for (let i = column.length - 1, low = H - edge - tall / 2; i >= 0; i--, low -= gap) column[i].at = Math.min(column[i].at, low);
+      for (const q of column) q.left = side ? W - edge - q.w : edge;
+    }
+    for (const q of all) {
+      const from = q.x > q.left + q.w ? q.left + q.w : q.x < q.left ? q.left : q.x;
+      for (const [ink, wide] of [["rgba(255,255,255,0.9)", size * 0.24], ["#1d2230", size * 0.09]]) {
+        c.strokeStyle = ink; c.lineWidth = wide; c.beginPath(); c.moveTo(from, q.at); c.lineTo(q.x, q.y); c.stroke();
+      }
+      c.fillStyle = "#1d2230"; c.strokeStyle = "#ffffff"; c.lineWidth = size * 0.11; c.beginPath(); c.arc(q.x, q.y, size * 0.24, 0, 7); c.fill(); c.stroke();
+    }
+    for (const q of all) {
+      c.fillStyle = "rgba(255,253,246,0.96)"; c.strokeStyle = "#1d2230"; c.lineWidth = size * 0.07;
+      c.beginPath(); c.roundRect(q.left, q.at - tall / 2, q.w, tall, size * 0.4); c.fill(); c.stroke();
+      c.fillStyle = "#1d2230"; c.fillText(q.text, q.left + pad, q.at + size * 0.04);
+    }
+    c.restore();
+    return all.map((q) => ({ text: q.text, x: q.x, y: q.y, box: [q.left, q.at - tall / 2, q.w, tall] }));
+  }
+
+  Object.assign(window, { labels, car, chessboard, chessman, tree, W, H, c, stage, mat, put, box, ball, cyl, cone, ring, lathe, tube, extrude, wheel, group, copy, lamp, texture, wood, marble, shade, rnd, sky, glow, curve, grad });
 
   for (const [name, get] of [["scene", () => scene], ["camera", () => camera], ["sun", () => sun]]) Object.defineProperty(window, name, { get, set() {}, configurable: true });
 

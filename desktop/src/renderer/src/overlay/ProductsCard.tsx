@@ -15,6 +15,7 @@ import { SIDE_WIDTHS, type SideCard, sideSpot, topEdge } from "./cardPlace";
 import { Interactive } from "./Interactive";
 import { initials } from "./placesText";
 import { countWords, lookedLine, tidyProducts } from "./productsText";
+import { BookLadder } from "./BookLadder";
 import { useOverlay } from "./store";
 
 const LINGER_MS = 180_000; // they are busy with something else: time to come to it
@@ -51,6 +52,7 @@ export function ProductsCard() {
       onLeave={life.onLeave}
     >
       <div ref={inner} className="pd-stack">
+      {card.book?.rungs?.length ? <BookLadder book={card.book} live={life.talking} close={close} /> : <>
       <div className="pc-card pd-head">
         <button className="pc-close" onClick={close} aria-label="Close"><Close /></button>
         <div className="pc-title">
@@ -67,6 +69,7 @@ export function ProductsCard() {
           {sources.map((s) => <button key={s.url} title={s.url} onClick={trusted(() => bridge.openExternal(s.url))}>{s.name.replace(/\.(com|ca|net|org|co\.uk)$/, "")}</button>)}
         </div>
       )}
+      </>}
       </div>
     </Interactive>
   );

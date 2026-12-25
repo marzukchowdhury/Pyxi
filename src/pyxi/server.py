@@ -770,6 +770,10 @@ def create_app(
             brain.object_closed(by_them=bool(msg.get("by_them", True)))
         elif kind == "show_again" and msg.get("id"):  # a card or file from Chat's "Recent"
             await hub.show_again(str(msg["id"]))
+        elif kind == "quiz":  # a press on the quiz card
+            from pyxi.companion import quizcard
+
+            brain._spawn(quizcard.on_message(brain, msg))
         elif kind == "stop_everything":
             await brain.stop_everything()
         elif kind == "listen":

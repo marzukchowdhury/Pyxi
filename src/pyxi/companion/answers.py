@@ -700,6 +700,8 @@ def say_pick(brain: Brain, said_from: int) -> None:
 
 def spoken_pick(card: AnswerCard) -> str:
     """The card's pick as one spoken line, for when the model showed it without saying it."""
+    if not (card.button or card.figure or card.sources):  # it explains something: nothing is picked
+        return f"{card.title}: {card.note or '. '.join(card.facts) or 'it is on the card'}".rstrip(".") + "."
     line = f"My pick is the {card.title}" + (f", {card.figure}" if card.figure else "") + "."
     return f"{line} {card.note.rstrip('.')}." if card.note else line
 

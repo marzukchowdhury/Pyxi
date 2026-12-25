@@ -4,12 +4,11 @@
   here (:func:`read_notes`: tables and speaker notes too, scanned pages with OCR), and one
   small model call per part writes question-and-answer cards and multiple-choice questions,
   each pointing back at its slide or page. Nothing is invented: a card has to come from the file.
-* **Saved where they can use them.** ``Documents\\Pyxi\\Study\\<name> flashcards.csv`` (Anki
-  and Quizlet import it as front/back), ``<name> quiz.docx`` (questions first, answers at the
-  end), and the deck itself in ``.pyxi/study`` for the spoken quiz.
-* **A quiz out loud.** :class:`Quiz` asks the cards one at a time in Pyxi's voice; the user
-  answers by voice; the companion model judges the answer (generous with wording, strict on
-  facts) and the quiz keeps the score and the ones they missed for another round.
+* **Saved where they can use them.** In ``Documents\\Pyxi\\Study``: the quiz as a slide game or
+  a Word sheet and the flashcards as a pack (quizfiles.py), ``<name> flashcards.csv`` (Anki and
+  Quizlet import it as front/back), and the deck itself in ``.pyxi/study`` to be quizzed on.
+* **A quiz on screen.** :class:`Quiz` keeps which question is asked, the score and the ones they
+  missed for another round; companion/quizcard.py shows it, asks out loud and marks it.
 * Diagrams on a slide are explained on the picture itself with ``explain_on_screen`` (style
   'on_picture'); that's the companion's job, not this module's.
 """
@@ -46,7 +45,10 @@ SYSTEM = """You make study material from course notes. Reply with JSON only:
 Rules: every card and question comes from the notes, nothing outside them. Cover the important
 ideas evenly: definitions, how and why, cause and effect, the steps of processes, formulas
 with what each symbol means, the numbers worth remembering. One fact per card. Questions are
-specific ("What does the mitral valve stop?"), never "What is on slide 3?". Wrong choices are
+specific ("What does the mitral valve stop?"), never "What is on slide 3?". Ask what an exam on
+the subject would ask, never about the paper itself: not its author, course, teacher, date,
+title, layout or citation style, and not who published a source or where. Fewer good cards
+beat the number asked for. Wrong choices are
 plausible. Plain text, no markdown, no em dashes."""
 
 # "Make a quiz on World War 2", with no notes: well-known facts are the source.
@@ -61,6 +63,8 @@ class Card:
     q: str
     a: str
     where: str = ""
+    choices: list[str] = field(default_factory=list)  # a question to pick from, in a quiz
+    why: str = ""
 
 
 @dataclass
@@ -235,35 +239,31 @@ def write_csv(deck: Deck, folder: Path) -> Path:
     return path
 
 
-def write_quiz(deck: Deck, folder: Path) -> Path:
-    """The quiz as a Word document. It was a .md file, which most PCs open as raw text or not
-    at all (live, 24 December)."""
-    from docx import Document
-    from docx.shared import Inches, Pt
+def write_quiz(deck: Deck, folder: Path, form: str = "slides") -> Path:
+    """The quiz as a game in slides, or as a sheet to print in Word (quizfiles.py)."""
+    from pyxi.agents import quizfiles
 
-    path = unique(folder, f"{Path(deck.source).stem} quiz.docx")
-    doc = Document()
-    doc.add_heading(f"Quiz: {deck.title}", 0)
-    if origin := named(deck.source):
-        doc.add_paragraph(origin)
-    for i, q in enumerate(deck.quiz, 1):
-        ask = doc.add_paragraph()
-        ask.add_run(f"{i}. {q.q}").bold = True
-        ask.paragraph_format.keep_with_next = True
-        ask.paragraph_format.space_after = Pt(2)
-        for j, c in enumerate(q.choices):
-            line = doc.add_paragraph(f"{'ABCDEFGH'[j]}) {c}")
-            line.paragraph_format.left_indent = Inches(0.3)
-            line.paragraph_format.space_after = Pt(8 if j == len(q.choices) - 1 else 0)
-            line.paragraph_format.keep_with_next = j < len(q.choices) - 1
-    doc.add_page_break()  # the answers can't be seen while the questions are read
-    doc.add_heading("Answers", 1)
-    for i, q in enumerate(deck.quiz, 1):
-        doc.add_paragraph(
-            f"{i}. {'ABCDEFGH'[q.answer]}) {q.choices[q.answer]}" + (f". {q.why}" if q.why else "")
-        )
-    doc.save(str(path))
-    return path
+    word = form == "word"
+    path = unique(folder, f"{Path(deck.source).stem} quiz.{'docx' if word else 'pptx'}")
+    return (quizfiles.quiz_sheet if word else quizfiles.quiz_slides)(deck, path, named(deck.source))
+
+
+def write_cards(deck: Deck, folder: Path, form: str = "slides") -> Path:
+    """The flashcards as a pack to press through in slides, or to cut out and fold in Word."""
+    from pyxi.agents import quizfiles
+
+    word = form == "word"
+    path = unique(folder, f"{Path(deck.source).stem} flashcards.{'docx' if word else 'pptx'}")
+    return (quizfiles.card_sheet if word else quizfiles.card_slides)(deck, path, named(deck.source))
+
+
+def playable(deck: Deck) -> Deck:
+    """The deck as a quiz is played: its questions with choices first, then the cards no
+    question asks about already. (A deck saved before there were choices is just its cards.)"""
+    asks = [Card(q.q, q.choices[q.answer], "", list(q.choices), q.why) for q in deck.quiz]
+    seen = {re.sub(r"\W+", " ", c.q.lower()).strip() for c in asks}
+    rest = [c for c in deck.cards if re.sub(r"\W+", " ", c.q.lower()).strip() not in seen]
+    return Deck(deck.title, deck.source, [*asks, *rest], deck.quiz)
 
 
 def save_deck(data_dir: Path, deck: Deck) -> Path:
@@ -324,13 +324,22 @@ def find_deck(data_dir: Path, said: str = "", strict: bool = False) -> Deck | No
     # Their own notes before a deck Pyxi once made up on the same topic.
     by_theirs = sorted(decks, key=lambda d: is_topic_deck(d))
 
+    numbers = set(re.findall(r"\d+", said))
+
     def having(group: list[str]) -> Deck | None:
+        """The one whose name has the most of their words, and at least half of them: "World"
+        alone doesn't make the First World War a deck on the World Cup."""
+        best, most = None, 0
         for d in by_theirs:
             hay = f"{d.title} {Path(d.source).stem}".lower()
             names = re.findall(r"[^\W_]+", hay)
-            if any(w in hay or singular(w) in hay or about(w, names) for w in group):
-                return d
-        return None
+            theirs = set(re.findall(r"\d+", hay))
+            if numbers and theirs and not numbers & theirs:
+                continue  # World War 1 is not World War 2, nor week 3 week 4
+            n = sum(1 for w in group if w in hay or singular(w) in hay or about(w, names))
+            if n > most and 2 * n >= len(group):
+                best, most = d, n
+        return best
 
     def asking(group: list[str]) -> Deck | None:
         """The deck whose cards say the most about it: "the heart" is in the cards of The
@@ -338,12 +347,9 @@ def find_deck(data_dir: Path, said: str = "", strict: bool = False) -> Deck | No
         want = {singular(w) for w in group if len(w) >= 4 or not w.isascii()}
         best, most = None, 0
         for d in by_theirs:
-            n = sum(
-                1
-                for c in d.cards
-                if want & {singular(t) for t in re.findall(r"[^\W_]+", f"{c.q} {c.a}".lower())}
-            )
-            if n > most:
+            has = [want & {singular(t) for t in re.findall(r"[^\W_]+", f"{c.q} {c.a}".lower())} for c in d.cards]
+            n = sum(1 for h in has if h)
+            if n > most and 2 * len(set().union(*has)) >= len(want):
                 best, most = d, n
         return best
 
@@ -351,6 +357,14 @@ def find_deck(data_dir: Path, said: str = "", strict: bool = False) -> Deck | No
     if topic and ((deck := having(topic) or asking(topic)) or strict):
         return deck
     return having([w for w in words if w in VAGUE]) or (decks[0] if decks else None)
+
+
+_A_FILE = re.compile(r"[A-Za-z]:[\\/][^\"'<>|?*\n]+?\.(?:pdf|pptx|docx|txt|md|markdown|rtf|html?|csv)\b", re.I)
+
+
+def files_in(text: str) -> list[Path]:
+    """The files a task names in its own words ("flashcards from C:\\Notes\\bio.pdf")."""
+    return [p for p in map(Path, _A_FILE.findall(text)) if p.is_file()]
 
 
 def is_topic_deck(deck: Deck) -> bool:
@@ -430,6 +444,7 @@ class Quiz:
     at: int = 0
     right: int = 0
     missed: list[int] = field(default_factory=list)
+    marks: list[bool] = field(default_factory=list)  # how each one asked so far went, in order
 
     @classmethod
     def start(
@@ -437,6 +452,7 @@ class Quiz:
     ) -> Quiz:
         idx = list(only if only is not None else range(len(deck.cards)))
         random.Random(seed).shuffle(idx)
+        idx.sort(key=lambda i: not deck.cards[i].choices)  # the ones to pick from come first
         return cls(deck, idx[: max(1, min(n, len(idx)))])
 
     @property
@@ -450,14 +466,28 @@ class Quiz:
         c = self.current()
         return (
             f"Question {self.at + 1} of {len(self.order)}: {c.q}\n"
-            f"(The answer, for you only until they reply: {c.a.rstrip('.') if c.where else c.a}"
-            + (f", from {c.where}" if c.where else "")
-            + ")"
+            "(Its answer comes to you with their reply.)"
+        )
+
+    def waiting(self) -> str:
+        """For the turn in which they reply: what was asked, and what counts as right. (Given
+        with the question instead, the answer was sometimes said before they had tried.)"""
+        if self.done:
+            return ""
+        c = self.current()
+        return (
+            f"QUIZ RUNNING on {self.deck.title}, question {self.at + 1} of {len(self.order)}: {c.q} "
+            + ("The choices on screen: " + "; ".join(f"{'ABCDEFGH'[i]}, {x}" for i, x in enumerate(c.choices)) + ". " if c.choices else "")
+            + f"The card's answer: {c.a}" + (f" (from {c.where})" if c.where else "") + " If their "
+            "words are a try at it, or 'I don't know', call quiz with action answer, once. Judge "
+            "them against that answer. If they ask for a hint, give one without the answer. "
+            "Anything else they ask is done as usual, and the quiz waits."
         )
 
     def mark(self, right: bool) -> None:
         if self.done:
             return
+        self.marks.append(right)
         if right:
             self.right += 1
         else:
@@ -525,7 +555,10 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     from otto.llm.base import Message
 
     topic = str(job.params.get("topic") or "").strip()  # no notes: what is well known about it
-    paths = [Path(f) for f in job.files if Path(f).is_file()] or ([Path(f"{as_name(topic) or 'Topic'}.topic")] if topic else [])
+    paths = [Path(f) for f in job.files if Path(f).is_file()] or files_in(job.task)
+    if not paths and not topic and not job.files:  # handed over in words alone
+        topic = topic_of(job.task)
+    paths = paths or ([Path(f"{(as_name(topic) or 'topic')[:1].upper()}{(as_name(topic) or 'topic')[1:]}.topic")] if topic else [])
     if not paths:
         raise RuntimeError("I couldn't find those notes.")
     asked = as_count(job.params.get("questions"), 0)  # quiz questions, when they said how many
@@ -534,6 +567,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     if quiz_only:
         want = min(asked, 10)  # a few cards all the same: "quiz me" works afterwards
     focus = str(job.params.get("focus") or "").strip()
+    form = "word" if job.params.get("form") == "word" else "slides"
     llm = manager.llm_factory(agent)
     folder = Path(job.params.get("folder") or out_dir())
     folder.mkdir(parents=True, exist_ok=True)
@@ -592,9 +626,12 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
             if not about_it and len(text.split()) < THIN_WORDS:
                 thin.append(path.name)
             continue
-        if deck.quiz:  # no empty quiz file when the reply had no questions
-            outputs.append(str(write_quiz(deck, folder)))
-        if not (quiz_only and deck.quiz):  # they asked for a quiz: that is what they get
+        if quiz_only and deck.quiz:  # they asked for a quiz: that is what they get
+            outputs.append(str(await asyncio.to_thread(write_quiz, deck, folder, form)))
+        else:
+            outputs.append(str(await asyncio.to_thread(write_cards, deck, folder, form)))
+            if deck.quiz:  # no empty quiz file when the reply had no questions
+                outputs.append(str(await asyncio.to_thread(write_quiz, deck, folder, form)))
             outputs.append(str(write_csv(deck, folder)))
         save_deck(manager.settings.data_dir, deck)
         decks.append(deck)
@@ -621,6 +658,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     title = decks[0].title if len(decks) == 1 else f"{len(decks)} decks"
     quiz = f" and a {n_quiz}-question quiz" if n_quiz else ""
     only = quiz_only and n_quiz > 0
+    how = ", with the answers on a page of their own" if form == "word" else ": press a choice to see if it's right"
     made = f"a {n_quiz}-question quiz" if only else f"{n_cards} flashcards{quiz}"
     partly = (
         f"Only the first part of {', '.join(short)} was read: it is long, so the cards "
@@ -635,7 +673,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
     )
     job.data = {
         "title": f"{'Quiz' if only else 'Flashcards'}: {title}"[:70],
-        "body": f'{f"{n_quiz} questions, with the answers at the end" if only else f"{n_cards} cards{quiz}"}. {partly}Say "quiz me" and I\'ll ask you out loud.',
+        "body": f'{f"{n_quiz} questions{how}" if only else f"{n_cards} cards{quiz}"}. {partly}{"It is on your screen to play now." if job.params.get("play") else "Say " + chr(34) + "quiz me" + chr(34) + " and I will ask you out loud."}',
         "notes": [partly.strip()] if partly else [],
         "changes": [c.q for c in decks[0].cards[:5]],
         "card": {

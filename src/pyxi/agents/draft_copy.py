@@ -69,53 +69,76 @@ def plain(md: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"
 
 
-def _docx(md: str, path: Path) -> None:
+_SOURCES = re.compile(r"(?i)^#{0,6}\s*\**(references|works cited|bibliography|reference list)\**:?\s*$")
+_COUNT = re.compile(r"(?is)\n+\s*[\[(]?\**word count\b[^\n]*\s*$")
+
+
+def _paper(md: str, path: Path) -> None:
+    """An essay with its sources: Times New Roman 12, double spaced, inch margins, the title in
+    the middle, titles of books in italics, and each source hanging, on a page of its own. What
+    APA and MLA both ask for; a student gets marks off without it."""
     from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+    from docx.shared import Inches, Pt, RGBColor
 
     doc = Document()
+    for s in doc.sections:
+        s.left_margin = s.right_margin = s.top_margin = s.bottom_margin = Inches(1)
+    for name in ("Normal", "Heading 1", "Heading 2", "Heading 3"):
+        st = doc.styles[name]
+        st.font.name, st.font.size = "Times New Roman", Pt(12)
+        st.font.color.rgb = RGBColor(0, 0, 0)
+        fonts = st.element.get_or_add_rPr().get_or_add_rFonts()
+        for key in list(fonts.attrib):
+            if "Theme" in key:
+                del fonts.attrib[key]
+        st.paragraph_format.line_spacing_rule = WD_LINE_SPACING.DOUBLE
+        st.paragraph_format.space_before = st.paragraph_format.space_after = Pt(0)
 
-    def runs(par, text: str) -> None:  # bold where the draft marked it
+    def runs(par: Any, text: str) -> None:
         pos = 0
-        for m in re.finditer(r"\*\*(.+?)\*\*", text):
-            if m.start() > pos:
-                par.add_run(plain(text[pos : m.start()]).rstrip("\n"))
-            par.add_run(m.group(1)).bold = True
+        for m in re.finditer(r"\*\*(.+?)\*\*|(?<![\w*])[*_](?!\s)(.+?)(?<!\s)[*_](?![\w*])", text):
+            par.add_run(text[pos : m.start()])
+            run = par.add_run(m.group(1) or m.group(2))
+            run.bold, run.italic = bool(m.group(1)) or None, bool(m.group(2)) or None
             pos = m.end()
-        if pos < len(text):
-            par.add_run(plain(text[pos:]).rstrip("\n"))
+        par.add_run(text[pos:])
 
-    rows: list[list[str]] = []
-
-    def table() -> None:
-        if not rows:
-            return
-        wide = max(map(len, rows))
-        t = doc.add_table(rows=0, cols=wide, style="Light Grid Accent 1")
-        for row in rows:
-            for cell, text in zip(t.add_row().cells, [*row, *[""] * (wide - len(row))], strict=True):
-                runs(cell.paragraphs[0], text)
-        doc.add_paragraph()
-        rows.clear()
-
-    for line in md.splitlines():
-        if _TABLE_ROW.match(line):
-            if not _TABLE_RULE.match(line):
-                rows.append([c.strip() for c in line.strip().strip("|").split("|")])
-            continue
-        table()
-        if not line.strip() or re.fullmatch(r"\s*([-*_])\1{2,}\s*", line):
-            continue
-        if h := _HEADING.match(line):
-            level = len(h.group(1))
-            doc.add_heading(plain(h.group(2)).strip(), level=0 if level == 1 else min(level - 1, 4))
+    lines = [ln.strip() for ln in md.splitlines() if ln.strip() and not re.fullmatch(r"\s*([-*_])\1{2,}\s*", ln)]
+    sources = False
+    for i, line in enumerate(lines):
+        h = _HEADING.match(line)
+        bare = plain(h.group(2) if h else line).strip()
+        if _SOURCES.match(line):
+            sources = True
+            par = doc.add_heading(bare.rstrip(":"), level=1)
+            par.alignment, par.paragraph_format.page_break_before = WD_ALIGN_PARAGRAPH.CENTER, True
+        elif i == 0 and (h or (len(bare) < 160 and not bare.endswith("."))):
+            par = doc.add_paragraph()
+            par.add_run(bare).bold = True
+            par.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        elif h:
+            doc.add_heading(bare, level=2)
+        elif sources:
+            par = doc.add_paragraph()
+            runs(par, re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", line))
+            par.paragraph_format.left_indent, par.paragraph_format.first_line_indent = Inches(0.5), Inches(-0.5)
         elif b := _BULLET.match(line):
             runs(doc.add_paragraph(style="List Bullet"), b.group(1))
-        elif n := _NUMBERED.match(line):
-            runs(doc.add_paragraph(style="List Number"), n.group(1))
         else:
-            runs(doc.add_paragraph(), line.strip())
-    table()
+            par = doc.add_paragraph()
+            runs(par, line)
+            par.paragraph_format.first_line_indent = Inches(0.5)
     doc.save(str(path))
+
+
+def _docx(md: str, path: Path) -> None:
+    if any(_SOURCES.match(ln.strip()) for ln in md.splitlines()) and not any(_TABLE_ROW.match(ln) for ln in md.splitlines()):
+        _paper(md, path)
+        return
+    from pyxi.agents import doc_looks
+
+    doc_looks.write(md, path)
 
 
 # Words to the person around the piece ("I can't save the .docx from here, but here is the
@@ -142,7 +165,7 @@ def the_piece(text: str) -> str:
         after = text[last.end() :].strip()
         if not after or (len(after) <= 400 and _OFFER.search(after)):
             text = text[: last.start()].strip() or text
-    return text
+    return _COUNT.sub("", text).strip() or text
 
 
 _SAVE = re.compile(r"(?i)\b(?:sav(?:e|ed|ing)|put|keep|store|leave)\b")

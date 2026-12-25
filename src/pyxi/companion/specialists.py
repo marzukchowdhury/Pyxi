@@ -137,7 +137,9 @@ MEETING = ToolSpec(
 FLASHCARDS = ToolSpec(
     "make_flashcards",
     "Sage, the study teammate: turns lecture slides, a PDF or notes on this PC into flashcards "
-    "(a CSV that Anki and Quizlet import) and a multiple-choice quiz, in the background. "
+    "(a pack of slides, and a CSV that Anki and Quizlet import) and a multiple-choice quiz (a game "
+    "in slides, or a sheet to print in Word), in the background. A quiz comes up on their screen "
+    "to play as well. To be quizzed on something with no file named, use `quiz`. "
     "`files` are full paths (search_files first if they only named them). For notes they typed or "
     "pasted here, a page or anything on their screen, put the words themselves in `text` instead: "
     "no file is needed, and don't ask to save one. With no notes at all (\"a quiz on World War 2\", "
@@ -152,7 +154,8 @@ FLASHCARDS = ToolSpec(
             "title": {"type": "string", "description": "With `text`: what the notes are about, in a few words."},
             "topic": {"type": "string", "description": "What it is about, when there are no notes: made from general knowledge."},
             "count": {"type": "integer", "description": "How many flashcards (default 20). Leave out when they only asked for a quiz."},
-            "questions": {"type": "integer", "description": "How many quiz questions, when they asked for a quiz. Without `count`, only the quiz is made (a Word document)."},
+            "questions": {"type": "integer", "description": "How many quiz questions, when they asked for a quiz. Without `count`, only the quiz is made."},
+            "form": {"type": "string", "enum": ["slides", "word"], "description": "'word' when they want Word, a worksheet or something to print; else 'slides'."},
             "focus": {"type": "string", "description": "A part to focus on, if they said."},
         },
         "required": [],
@@ -161,12 +164,12 @@ FLASHCARDS = ToolSpec(
 
 QUIZ = ToolSpec(
     "quiz",
-    "Quiz them out loud, one question per turn. action 'start' (from the latest deck, or "
+    "Quiz them, on a card on screen and out loud, one question per turn. action 'start' (from the latest deck, or "
     "`deck`: a topic or file name; a topic with no flashcards gets a short deck from general "
     "knowledge, so 'quiz me on the heart' just works), 'again' (only the ones they missed), "
     "'answer' (after they reply: `right` true if it means the same as the card's answer, "
-    "generous with wording, strict on facts; `said` is what they said), 'stop'. The result "
-    "tells you what to say next. Never say the answer before they've tried.",
+    "generous with wording, strict on facts; `said` is what they said), 'stop'. The quiz "
+    "says its questions, the marking and the score itself: say nothing beside this call.",
     {
         "type": "object",
         "properties": {
@@ -175,6 +178,7 @@ QUIZ = ToolSpec(
             "questions": {"type": "integer", "description": "How many questions (default 10)."},
             "right": {"type": "boolean"},
             "said": {"type": "string"},
+            "choice": {"type": "string", "description": "With 'answer', on a question with choices: the letter of the one they mean."},
         },
         "required": ["action"],
     },
@@ -392,6 +396,8 @@ async def after_job(brain: Brain, job: Job) -> None:
             brain._spawn(after_fix(brain, job))
         elif job.role == "automation":
             brain._spawn(after_repeat(brain, job))
+        elif job.role == "study":
+            await after_study(brain, job)
     except Exception:
         log.exception("after %s's job", job.agent_name)
 
@@ -810,25 +816,26 @@ async def _topic_deck(brain: Brain, topic: str, n: int) -> Any:
 
     from pyxi.agents import sage
 
-    n = max(3, min(n, 10))
+    n = max(3, min(n, 15))
     try:
         resp = await brain.llm.complete(
-            system=sage.SYSTEM,
+            system=sage.SYSTEM_TOPIC,
             messages=[
                 Message.user(
-                    f"No notes: use well-established facts only. About {n} cards (and no quiz "
-                    f"questions) on: {topic}. Short, exam-style questions; answers of one sentence."
+                    f"No notes: use well-established facts only. 3 cards and exactly {n} quiz "
+                    f"questions on: {topic}. Short, exam-style questions; answers of one sentence."
                 )
             ],
-            max_tokens=1500,
+            max_tokens=2500,
         )
     except Exception:
         log.exception("couldn't make a deck on %s", topic)
         return None
-    title, cards, _ = sage.parse(resp.text)
-    if not cards:
+    title, cards, quiz = sage.parse(resp.text)
+    if not cards and not quiz:
         return None
-    deck = sage.Deck(title=title or topic, source=f"{topic}.topic", cards=cards[:n])
+    cards = cards[:n] or [sage.Card(q.q, q.choices[q.answer]) for q in quiz]
+    deck = sage.Deck(title or topic, f"{topic}.topic", cards, sage.spread(quiz[:n], seed=len(topic)))
     try:
         sage.save_deck(brain.settings.data_dir, deck)  # "quiz me again" finds it later
     except Exception:
@@ -836,8 +843,38 @@ async def _topic_deck(brain: Brain, topic: str, n: int) -> Any:
     return deck
 
 
+async def _play(brain: Brain, deck: Any, asked: int, note: str = "", opener: str = "", files: dict[str, str] | None = None) -> Any:
+    """Put a quiz on this deck on screen and ask its first question. The ones to pick from
+    alone when there are enough of them, the plain cards after them when there aren't."""
+    from pyxi.agents import sage
+    from pyxi.companion import quizcard
+
+    playing = sage.playable(deck)
+    pick = sum(1 for c in playing.cards if c.choices)
+    quiz = sage.Quiz.start(playing, asked or (min(10, pick) if pick >= 3 else 10))
+    await quizcard.show(brain, quiz, note, files)
+    if opener:
+        brain._speak(f"{opener} {quizcard.question(quiz)}", result=True)
+        brain._end_turn = True  # asked, and now it is theirs to answer
+    return quiz
+
+
+async def after_study(brain: Brain, job: Job) -> None:
+    """A quiz was made: it comes up as a card to play, as well as the file."""
+    from pyxi.agents import sage
+
+    if job.status != "done" or not job.params.get("play"):
+        return
+    decks = job.data.get("decks") if isinstance(job.data, dict) else None
+    deck = next((d for d in sage.load_decks(brain.settings.data_dir) if decks and d.slug == decks[0]), None)
+    if deck is not None:
+        made = {("word" if f.endswith(".docx") else "slides"): f for f in job.outputs if Path(f).stem.rstrip(")0123456789 (").endswith("quiz") and f.endswith((".docx", ".pptx"))}
+        await _play(brain, deck, sage.as_count(job.params.get("questions"), 0), sage.named(deck.source), files=made)
+
+
 async def _study(brain: Brain, args: dict[str, Any]) -> str:
     from pyxi.agents import sage
+    from pyxi.companion import quizcard
 
     action = str(args.get("action") or "make")
     quiz: sage.Quiz | None = getattr(brain, "study_quiz", None)
@@ -849,8 +886,10 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
             if str(f).strip()
         ]
         typed = str(args.get("text") or "").strip()
+        said = str(getattr(brain, "_user_text", "") or "")
         topic = " ".join(str(args.get("topic") or "").split())[:120]
         if typed and not paths and sage.is_request(typed):  # the request itself, sent as notes
+            said = said or typed
             topic, typed = topic or str(args.get("title") or "").strip() or sage.topic_of(typed), ""
         if typed and not paths:
             paths = [await asyncio.to_thread(sage.keep_typed, typed, str(args.get("title") or ""), brain.settings.data_dir)]
@@ -858,11 +897,19 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
         if missing or not (paths or topic):
             names = ", ".join(p.name for p in missing) or "the notes"
             return f"make_flashcards: I can't find {names}. Find the exact path with search_files first."
+        if re.search(r"(?i)\b(?:quiz|test) me\b", said) and not re.search(r"(?i)\b(?:make|create|write|generate|build)\b", said):
+            # "Quiz me on my essay" is played at once when its cards are there already, never
+            # made again (live, 24 December). With no notes, a topic has its own quick way.
+            about = " ".join(p.stem for p in paths) or topic
+            deck = sage.find_deck(brain.settings.data_dir, about, strict=True)
+            if (deck is not None and deck.cards) or not paths:
+                return await _study(brain, {"action": "quiz", "deck": deck.title if deck is not None and deck.cards else topic, "questions": args.get("questions")})
         odd = [p for p in paths if p.suffix.lower() not in sage.READABLE]
         if odd:
             return f"make_flashcards: Sage can't read {odd[0].name} (slides, PDFs, Word and text files work)."
         questions = sage.as_count(args.get("questions"), 0)
         quiz_only = questions > 0 and not args.get("count")
+        form = str(args.get("form") or "").lower() or ("word" if re.search(r"(?i)\b(?:word|docx|document|print\w*|worksheet|on paper|hand ?outs?)\b", said) else "slides")
         job = await brain.jobs.start(
             "sage",
             f"{'Quiz' if quiz_only else 'Flashcards'}: {', '.join(p.name for p in paths[:3]) or topic}",
@@ -872,18 +919,29 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
                 "focus": str(args.get("focus") or ""),
                 "questions": min(questions, 30),
                 "quiz_only": quiz_only,
+                "form": form,
+                "play": quiz_only or bool(re.search(r"(?i)\b(?:quiz|test) me\b", said)),
                 "topic": "" if paths else topic,
             },
         )
         return (
             f"Started {job.id}: {job.agent_name} is making the {'quiz' if quiz_only else 'cards'} in the background. Say one "
-            "short line that names the job; they get a notification, then can say 'quiz me'."
+            "short line that names the job; "
+            + ("the quiz comes up on their screen to play, with the file." if quiz_only else "they get a notification, then can say 'quiz me'.")
         )
     if action in ("quiz", "again"):
         if action == "again" and quiz and quiz.missed:
             quiz = sage.Quiz.start(quiz.deck, len(quiz.missed), only=list(quiz.missed))
+            await quizcard.show(brain, quiz)
+            brain._speak(f"Here we go. {quizcard.question(quiz)}", result=True)
+            brain._end_turn = True
         else:
-            topic = str(args.get("deck") or "").strip()
+            # (Live, 24 December: the topic came in `topic`, was not looked at, and "test me on
+            # the heart" was a quiz on photosynthesis.)
+            topic = next((w for k in ("deck", "topic", "title", "file") if (w := str(args.get(k) or "").strip())), "")
+            topic = Path(topic).stem if re.search(r"[\\/]", topic) else topic
+            if not topic and re.search(r"(?i)\b(?:quiz|test) me\b", str(getattr(brain, "_user_text", "") or "")):
+                topic = sage.topic_of(brain._user_text)
             # A named topic gets its own deck or none: "quiz me on the heart" with only a
             # French Revolution deck saved was a quiz on the French Revolution (audit).
             deck = sage.find_deck(brain.settings.data_dir, topic, strict=True)
@@ -910,20 +968,22 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
                     " (None of their own decks is about this, so these cards are from "
                     "general knowledge, not their notes. Say so in the line that starts it.)"
                 )
-            quiz = sage.Quiz.start(deck, sage.as_count(args.get("questions"), 10))
-            brain.study_quiz = quiz
-            return (
-                f"quiz: on {quiz.deck.title}, {len(quiz.order)} questions.{other} Say one short "
-                "line to start, then ask the first question out loud, word for word, and stop "
-                f"there.\n{quiz.ask()}"
+            theirs = "" if not other else (
+                f"I have no cards on {topic}, so this is your latest set, {deck.title}." if "no cards on" in other
+                else "These are from general knowledge, not your notes."
             )
-        brain.study_quiz = quiz
+            quiz = await _play(brain, deck, sage.as_count(args.get("questions"), 0), theirs or sage.named(deck.source),
+                               theirs or f"Here's your quiz on {deck.title}.")
+            return (
+                f"quiz: on {quiz.deck.title}, {len(quiz.order)} questions.{other} It is on their "
+                f"screen and the first question was asked out loud. Say nothing more.\n{quiz.ask()}"
+            )
         return (
-            f"quiz: on {quiz.deck.title}, {len(quiz.order)} questions. Say one short line to "
-            f"start, then ask the first question out loud, word for word, and stop there.\n{quiz.ask()}"
+            f"quiz: on {quiz.deck.title}, {len(quiz.order)} questions, the ones they missed. It is on "
+            f"their screen and the first was asked out loud. Say nothing more.\n{quiz.ask()}"
         )
     if action == "stop":
-        brain.study_quiz = None
+        await quizcard.close(brain, quizcard.board(brain))
         if quiz is None:
             return "quiz: there's no quiz going."
         return f"quiz: quiz stopped at {quiz.score()}. Say so in a few words."
@@ -941,24 +1001,16 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
                 "turn: say what the earlier result told you, ask that question, and stop."
             )
         card = quiz.current()
-        right = bool(args.get("right"))
-        quiz.mark(right)
-        verdict = (
-            "They got it: say so in a few words."
-            if right
-            else f"Not quite: kindly give the answer in one sentence ({card.a})."
-        )
-        if quiz.done:
-            brain.study_quiz = quiz  # kept for "again"
-            missed = len(quiz.missed)
-            return (
-                f"quiz: {verdict} That was the last one: {quiz.score()} right. Tell them the "
-                "score warmly"
-                + (f" and offer to go again on the {missed} they missed." if missed else ".")
-            )
-        return (
-            f"quiz: {verdict} Then ask the next one, word for word, and stop there.\n{quiz.ask()}"
-        )
+        right, pick = bool(args.get("right")), None
+        if card.choices:  # which one they meant is the model's to hear; whether it's right is not
+            pick = quizcard.choice_said(str(args.get("choice") or "") or str(args.get("said") or ""), card.choices)
+            right = pick == quizcard.right_choice(card) if pick is not None else right
+        shown = quizcard.board(brain) or await quizcard.show(brain, quiz)
+        await quizcard.catch_up(brain, shown)
+        await quizcard.mark(brain, shown, right, pick)
+        line = await quizcard.say_marked(brain, shown, card, right)
+        brain._end_turn = True  # marked and asked from the deck: nothing for the model to add
+        return f'quiz: marked {"right" if right else "wrong"}, {quiz.right} of {quiz.at} so far. They heard: "{line}" Say nothing more.'
     return f"quiz: unknown action {action!r}."
 
 

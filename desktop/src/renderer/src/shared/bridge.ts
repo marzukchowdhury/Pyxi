@@ -92,8 +92,9 @@ export interface Bridge {
   /** Quick actions from the brain: open a URL, copy text, or paste a draft into the focused field. */
   runAction(kind: "open_url" | "copy" | "insert" | "insert_table" | "dictate" | "dictate_keep", value: string): void;
   /** Open a file Pyxi made, or show it in Explorer (only files in Pyxi's own folders). */
-  openFile(path: string): void;
-  showInFolder(path: string): void;
+  /** False when the file isn't there any more (and the person has been told). */
+  openFile(path: string): Promise<boolean>;
+  showInFolder(path: string): Promise<boolean>;
   /** Name, size, folder and Windows' own thumbnail of a file Pyxi made (null for any other file). */
   fileInfo(path: string): Promise<FileInfo | null>;
   /** Every document Pyxi made that is still on the PC, newest first (the Files tab). */
@@ -314,11 +315,13 @@ function mockBridge(): Bridge {
       return () => window.removeEventListener("keyup", h);
     },
     focusOverlay() {},
-    openFile(path) {
+    async openFile(path) {
       console.info("open", path);
+      return true;
     },
-    showInFolder(path) {
+    async showInFolder(path) {
       console.info("show in folder", path);
+      return true;
     },
     async fileInfo(path) {
       // Browser preview: a plausible file, no thumbnail (the card draws its badge).

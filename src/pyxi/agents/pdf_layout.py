@@ -865,7 +865,7 @@ def _paragraphs(lines: list[_Line], body: float, page: int) -> list[Para]:
         prev = ln
         if heading:
             flush()
-            level = "h1" if ln.size >= body * 1.5 else "h2"
+            level = "h1" if ln.size >= body * 1.25 else "h2"  # Word: 14 over 11, then 13
             if out and out[-1].kind == level and out[-1].page == page and 0 < gap <= ln.size * 1.6:
                 out[-1].text += " " + ln.text  # a heading on two lines
             else:

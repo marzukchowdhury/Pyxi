@@ -45,7 +45,8 @@ and `copy`, no comments, usually 90 to 180 lines in all. It is a still picture: 
 events, no network, no images or fonts from files.
 
 Choose 3D for objects, products, rooms, buildings, vehicles, games, planets and whenever they say 3D. \
-Choose 2D painting for landscapes, characters, animals, portraits, cartoons, logos, flowers, posters.
+Choose 2D painting for landscapes, characters, animals, portraits, cartoons, logos, flowers, posters, \
+and always for a cross-section or the inside of something with its parts named (cut open and seen straight on, large).
 
 3D kit (y is up, units are yours, angles in radians):
 stage({{mood, size, camera:[x,y,z], look:[x,y,z], fov, floor, bg, sun:[x,y,z], power, exposure}}) first, \
@@ -88,7 +89,16 @@ to 0). Overlap shapes, vary their sizes, let distant things be paler. Things tha
 light, middle and dark tones: a tree is a trunk with branches and 20 to 60 overlapping leaf clumps in three \
 greens, never a blur (glow is only for light). Animals and people need right anatomy: joints, both eyes \
 placed, limbs that join the body: one coherent view of the whole \
-animal (all in profile, or sitting and facing us), its body one flowing `curve` of 20 or more points, legs at full length. c also draws over a 3D picture."""
+animal (all in profile, or sitting and facing us), its body one flowing `curve` of 20 or more points, legs at full length. c also draws over a 3D picture.
+
+A picture that teaches or that they want labelled (the heart, a cell, an engine): name its parts with \
+labels([["Aorta", [x, y]], ["Left ventricle", [x, y]]]), once, as the very last part, with [x, y, z] for a 3D scene. \
+Never write names or their lines yourself: it sets them in a column down each side. Give a point well inside the part, where that part is \
+really seen and nothing painted later lies over it. Keep the outer fifth of the picture on each side clear \
+for the names. Paint every named part so all of it that matters shows, in its true place and joined to what it joins (the \
+aorta arches over the top, in front of the pulmonary artery's branches where they cross), and only name what you painted; for something tiny \
+or scattered, give the exact place of one you painted yourself. Use the colours a textbook does (vessels with oxygen-rich blood red, \
+the pulmonary veins and aorta among them; oxygen-poor blue)."""
 
 CHANGE = """This is a picture you wrote, with its parts. They want a change to it: {ask}
 Answer with only the parts that change, each whole, under its same //// name (a new part gets a new \
@@ -97,7 +107,7 @@ name and goes last; a part to remove is its name with nothing under it). Everyth
 LOOK = """This is the picture your code drew. Look at it as a strict art director who asked for: {ask}
 First check that everything the request needs can really be seen (squares on a board, four legs, all the \
 wheels). Then find what a person would notice first as wrong: a part floating, sunk, cut off, missing or in the wrong \
-place; the wrong number of something; a shape that doesn't read as what it is; a subject too small, too \
+place; the wrong number of something; a name whose line ends on something else than the part it names, or a named part hidden behind another; a shape that doesn't read as what it is; a subject too small, too \
 dark, or lost against its background; an empty or clumsy composition.
 If there is nothing like that, answer only: GOOD
 Else rewrite the parts that fix it (at most the 3 that matter most), each whole, under its same //// name \

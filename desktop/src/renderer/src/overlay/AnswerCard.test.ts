@@ -52,6 +52,7 @@ describe("the answer card", () => {
 
   it("says whose card it is", () => {
     expect(cardKicker(pick)).toBe("Pyxi's pick");
+    expect(cardKicker({ ...pick, title: "Affect vs effect", figure: null, button: null, sources: [] })).toBe("Good to know");
     const result: AnswerCard = { ...pick, kind: "result", agent: "Scout", facts: Array.from({ length: 9 }, (_, i) => `Table ${i + 1}`) };
     expect(cardKicker(result)).toBe("Scout finished");
     expect(cardKicker({ ...result, ok: false })).toBe("Scout couldn't finish");

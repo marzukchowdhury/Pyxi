@@ -36,17 +36,18 @@ function walk(dir: string, depth: number, out: string[]): void {
   }
 }
 
-/** ``home``: where the brain runs (its paths are from there); ``documents``: Windows' Documents. */
-export function madeFiles(home: string, documents: string): MadeFile[] {
+/** ``home``: where the brain runs (its paths are from there); ``documents``: Windows' Documents;
+ * ``data``: where it keeps its lists. */
+export function madeFiles(home: string, documents: string, data = join(home, ".pyxi")): MadeFile[] {
   const found: string[] = [];
   try {
-    const list = JSON.parse(readFileSync(join(home, ".pyxi", "made.json"), "utf-8"));
+    const list = JSON.parse(readFileSync(join(data, "made.json"), "utf-8"));
     if (Array.isArray(list)) for (const p of list) if (typeof p === "string" && p) found.push(resolve(home, p));
   } catch {
     // nothing made yet
   }
   walk(join(documents, "Pyxi"), 3, found);
-  walk(join(home, ".pyxi", "outputs", "for you"), 3, found);
+  walk(join(data, "outputs", "for you"), 3, found);
   const seen = new Set<string>();
   const files: MadeFile[] = [];
   for (const path of found) {

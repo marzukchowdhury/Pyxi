@@ -728,7 +728,7 @@ def pdf_to_word(files: list[Path], out: Path | None = None) -> PixelResult:
         for text, size, bold, kind in _paragraphs(lines, body):
             made += 1
             if kind == "h":
-                level = 1 if size >= body * 1.5 else 2
+                level = 1 if size >= body * 1.25 else 2  # Word's own: 14 over 11, then 13
                 doc.add_heading(text, level=level)
             elif kind in ("bullet", "number"):
                 doc.add_paragraph(text, style="List Bullet" if kind == "bullet" else "List Number")
@@ -1087,8 +1087,10 @@ def _word_diff(a: str, b: str) -> str:
 def compare_documents(files: list[Path], out: Path | None = None) -> PixelResult:
     """What changed from the first document to the second, as a short list and a Word report
     (removed text struck through in red, new text in green)."""
-    from docx import Document
     from docx.shared import RGBColor
+
+    from pyxi.agents.doc_looks import Doc
+    from pyxi.agents.palettes import PALETTES
 
     files = need(files, COMPARABLE, "document", many=True)
     if len(files) != 2:
@@ -1130,11 +1132,11 @@ def compare_documents(files: list[Path], out: Path | None = None) -> PixelResult
         return PixelResult(
             [], f"No differences in the text of {a.name} and {b.name}.", {"changes": []}
         )
-    doc = Document()
-    doc.add_heading(f"What changed: {a.name} to {b.name}", 1)
-    doc.add_paragraph(
-        f"{counts['changed']} changed, {counts['added']} added, {counts['removed']} removed."
-    )
+    made = Doc(PALETTES["slate"])
+    doc = made.doc
+    made.title("What changed", f"{a.name} to {b.name}")
+    made.lead(f"{counts['changed']} changed, {counts['added']} added, {counts['removed']} removed.")
+    made.foot(f"{a.name} to {b.name}")
     red, green = RGBColor(0xC0, 0x1F, 0x1F), RGBColor(0x1A, 0x7F, 0x37)
     lines = []
     for kind, old, new in changes:

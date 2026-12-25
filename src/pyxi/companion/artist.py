@@ -4,12 +4,17 @@ The picture is made by the studio (pyxi/studio) and grows in a new Paint window,
 (pyxi/studio/canvas.py). It is one short job in the background: they can talk, or stop it with
 "stop", Esc or the Stop key, and what is on the canvas by then stays theirs. The last picture's
 own parts are kept, so "make the roof red" changes the roof and nothing else.
+
+A person is sketched from a photo of them instead (companion/portrait.py, studio/pencil.py): a
+model asked for a face makes one up, and it is nobody's.
 """
 
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import re
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,8 +22,10 @@ from typing import TYPE_CHECKING, Any
 from otto.llm.base import ToolSpec
 
 from pyxi import studio
+from pyxi.companion import portrait
+from pyxi.scenes import photo
 from pyxi.stream_llm import StreamingChat
-from pyxi.studio import canvas
+from pyxi.studio import canvas, pencil
 from pyxi.studio.page import SIZE
 from pyxi.studio.reveal import Performer
 
@@ -37,7 +44,10 @@ SPEC = ToolSpec(
         "use_computer for drawing, and nothing to allow first. It opens its own new window, so a drawing "
         "they have open is safe. An explanation drawn on screen ('draw me how a pump works') is sketch_diagram "
         "or draw_diagram, and a 3D model they can turn and take apart is build_3d_model. To alter the picture "
-        "you drew last ('make the roof red', 'add a moon', 'now at night'), give `change`. Say one short "
+        "you drew last ('make the roof red', 'add a moon', 'now at night'), give `change`. "
+        "A real person is always sketched from a photo, in pencil, and it looks like them: someone well "
+        "known by `person`; anyone else, a pet, or 'sketch this picture' by `photo`. Someone they know with no photo "
+        "given: ask for one in one short line and don't call this. Say one short "
         "line, such as 'Watch Paint.', and don't describe a picture you haven't seen."
     ),
     parameters={
@@ -50,6 +60,18 @@ SPEC = ToolSpec(
             },
             "name": {"type": "string", "description": "Two or three words to name the file: 'Chess board'."},
             "change": {"type": "string", "description": "What to alter in the last picture. Leave out for a new one."},
+            "photo": {
+                "type": "string",
+                "enum": ["attached", "screen", "file"],
+                "description": "A pencil sketch of a photo of theirs: the one in the chat box, the one on "
+                "their screen, or a picture file (then give `file`).",
+            },
+            "file": {"type": "string", "description": "The picture file's name or path, as they said it."},
+            "person": {
+                "type": "string",
+                "description": "Only somebody famous enough for their own Wikipedia article, alive or not: "
+                "their full name as that article has it, 'Albert Einstein'. Never for someone they know.",
+            },
             "where": {
                 "type": "string",
                 "enum": ["paint", "here"],
@@ -83,7 +105,13 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if running is not None and not running.done():
         return "draw_picture: you're still drawing the last picture; it takes a few seconds more. Say so."
     into = brain._paste_target() if args.get("where") == "here" else None
-    task = asyncio.ensure_future(_draw(brain, what, str(args.get("name") or what), change, last, into))
+    sketch = None
+    if not change:
+        sketch = await portrait.source(brain, args)
+        if isinstance(sketch, str):
+            return sketch
+    whole = not (args.get("person") or re.search(r"\b(portrait|face|head)\b", what, re.I))
+    task = asyncio.ensure_future(_draw(brain, what, str(args.get("name") or what), change, last, into, sketch, whole))
     brain._drawing_task = task
     brain._bg.add(task)  # Stop everything ends it with the rest
     task.add_done_callback(brain._bg.discard)
@@ -102,6 +130,29 @@ def stop(brain: Brain) -> None:
         task.cancel()
 
 
+_IN_PENCIL = " (A pencil sketch: graphite lines and hatching on off-white paper, no colour at all.)"
+_MOMENTS = (10, 11, 11, 9, 7)  # how long each stage of a sketch takes: about nine seconds in all
+
+
+async def _sketched(picture: photo.Picture, performer: Any, status: Any, portrait_only: bool) -> bytes:
+    """A photo drawn in pencil, a stage at a time."""
+    await status("Looking at the photo")
+    pages = await asyncio.to_thread(pencil.stages, picture.image, SIZE, portrait=portrait_only)
+
+    def png(page: Any) -> bytes:
+        buf = io.BytesIO()
+        page.save(buf, "PNG", compress_level=1)
+        return buf.getvalue()
+
+    done = await asyncio.gather(*(asyncio.to_thread(png, p) for p in pages))
+    if performer is not None:
+        performer.add(await asyncio.to_thread(canvas.blank, SIZE, pencil.PAPER), plain=True)
+        for stage, n in zip(done, _MOMENTS, strict=True):
+            performer.add(stage, pencil=n)
+    await status("Sketching")
+    return done[-1]
+
+
 def _artist(brain: Brain) -> Any:
     settings = brain.settings
     if settings.local_mode or not settings.model_3d:
@@ -110,7 +161,8 @@ def _artist(brain: Brain) -> Any:
 
 
 async def _draw(
-    brain: Brain, what: str, name: str, change: str, last: studio.Drawing | None, into: int | None
+    brain: Brain, what: str, name: str, change: str, last: studio.Drawing | None, into: int | None,
+    sketch: tuple[photo.Picture, str] | None = None, whole: bool = True,
 ) -> None:
     t0 = time.monotonic()
     job = await brain.jobs.track("Pyxi", f"Draw {what}" if not change else f"Change the picture: {change}")
@@ -185,19 +237,25 @@ async def _draw(
     ok, summary = False, ""
     try:
         path = await asyncio.to_thread(canvas.new_file, name)
-        pic = await studio.draw(Counted(), what, show, change=change, last=last, step=step if into is None else None)
-        latest = pic.png
-        brain._drawing = pic
+        if sketch is not None:
+            await set_up()
+            latest = final = await _sketched(sketch[0], performer, status, not whole)
+            brain._drawing = None  # made of strokes, not parts: there is nothing to change one by one
+        else:
+            pencilled = _IN_PENCIL if not change and re.search(r"\b(sketch|pencil)", what, re.I) else ""
+            pic = await studio.draw(Counted(), what + pencilled, show, change=change, last=last, step=step if into is None else None)
+            latest = final = pic.png
+            brain._drawing = pic
         ok = True
         summary = "There you go." if not change else "Changed."
         if into is not None:
-            await asyncio.to_thread(path.write_bytes, pic.png)
-            if not await asyncio.to_thread(canvas.paste_into, into, pic.png):
+            await asyncio.to_thread(path.write_bytes, final)
+            if not await asyncio.to_thread(canvas.paste_into, into, final):
                 await asyncio.to_thread(_open, path)
                 summary = "I couldn't put it in that window, so I opened the picture instead."
-        elif not await finished(pic.png):
+        elif not await finished(final):
             # No Paint, or they closed it or are busy elsewhere: the finished file is what counts.
-            await asyncio.to_thread(path.write_bytes, pic.png)
+            await asyncio.to_thread(path.write_bytes, final)
             if easel is None or not await asyncio.to_thread(easel.there):
                 await asyncio.to_thread(_open, path)
             else:
@@ -219,12 +277,15 @@ async def _draw(
         if easel is not None:
             await asyncio.shield(asyncio.to_thread(canvas.give_back, easel))
         brain.turns.add_spend("drawing", spent)
-        await asyncio.shield(brain.jobs.settle(job, ok=ok, summary=summary or "Stopped.", cost=spent))
+        await asyncio.shield(brain.jobs.settle(job, ok=ok, summary=" ".join([summary or "Stopped.", *([sketch[1]] if ok and sketch else [])]).strip(), cost=spent))
         log.info("draw_picture: %s in %.1f s ($%.4f)", "ok" if ok else summary, time.monotonic() - t0, spent)
     did = f"changed the picture you drew: {change}" if change else f"drew this picture in Paint: {what[:200]}"
+    after = "For changes to it: draw_picture with `change`."
+    if sketch is not None:
+        after = f"{sketch[1]} A sketch of a photo can't be changed part by part: draw it again instead.".strip()
     brain.history = [
         *brain.history[-11:],
-        (f"(you {did})", f"({summary} File: {path}. For changes to it: draw_picture with `change`.)"),
+        (f"(you {did})", f"({summary} File: {path}. {after})"),
     ]
     if not (ok and brain._lock.locked()):  # they saw it appear: not worth talking over them
         brain._spawn(brain._say_when_free(summary, about="Pyxi", ended=time.monotonic(), fresh=8.0 if ok else 0.0))

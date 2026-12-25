@@ -429,7 +429,8 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "Draw a hand-made diagram that inks itself in while you talk: the fastest, clearest way to explain how "
         "a physical thing works, a mechanism, a force or a flow through a shape ('is this real?', 'how does it "
         "hover?', 'why does it float?', 'how does the signal get there?'). For an idea with a known shape (a "
-        "process, a decision, an order of events, a comparison, a hierarchy, a cycle) use draw_diagram instead. "
+        "process, a decision, an order of events, a comparison, a hierarchy, a cycle), and for anything whose stages "
+        "or messages you would only write in boxes (photosynthesis, digestion, logging in), use draw_diagram instead. "
         "Grid is 100 wide x 64 tall, y down. Draw the subject simply "
         "(a side view outline as one polygon or curve, its key parts as rects/ellipses), then what acts on it "
         "(arrows; flow=true when something moves: air, water, current, data), then short labels (text) next to "
@@ -451,7 +452,8 @@ COMPANION_TOOLS: list[ToolSpec] = [
         "the content; Pyxi lays it out, so nothing overlaps. Types: steps (a process in order), flowchart (a "
         "decision with branches), timeline (events in order, each with `when`), comparison (two `columns` "
         "with a `side` on each item, or two `axes` with x and y on each item), tree (a hierarchy), loop (a "
-        "cycle that feeds itself). Fewer is clearer: 3-7 items, never more than 9, each label 1-4 words and "
+        "cycle whose last stage really brings about its first; one that only ends in a result is steps), bars (figures side by side), line (a real graph with number axes: measurements, lab "
+        "results, anything against time). A graph or chart of numbers is bars or line, never a comparison. Fewer is clearer: 3-7 items, never more than 9, each label 1-4 words and "
         "28 characters at most ('Valve drops pressure', not 'Expansion valve drops pressure': a longer one "
         "is sent back and the drawing is late), and "
         "`focus` on the one or two that matter most (the answer, the turning point). Each item has a `step`; "
@@ -1099,6 +1101,11 @@ COMPANION_TOOLS += [
                     ],
                 },
             },
+            "date": {
+                "type": "string",
+                "description": "YYYY-MM-DD, for something on one day only ('remind me on 14 January', 'tomorrow', "
+                "'two days before it is due'): it happens once, that day. Always give it for any one-off that isn't today.",
+            },
             "time": {"type": "string", "description": "Local time like '09:00' or '6pm'."},
             "every_minutes": {
                 "type": "integer",
@@ -1115,8 +1122,11 @@ COMPANION_TOOLS += [
     _tool("list_routines", "List the user's routines.", {}),
     _tool(
         "cancel_routine",
-        "Delete a routine by id or by a word from its task.",
-        {"routine": {"type": "string"}},
+        "Delete a routine, reminder or alarm by its id or by words from it.",
+        {
+            "routine": {"type": "string"},
+            "all": {"type": "boolean", "description": "True to delete every one that matches."},
+        },
         ["routine"],
     ),
     _tool(
@@ -1308,6 +1318,12 @@ COMPANION_TOOLS += [
         "screen: Ledger plans, writes and designs every slide there the same way. Either way "
         "the task is their request as they said it (subject, slide count, audience); never "
         "write the slides into the task yourself. "
+        "A NEW LOOK for a deck, Word document or spreadsheet they already have ('make this "
+        "PowerPoint more beautiful', 'edit these slides and make them look professional', 'my "
+        "budget looks boring') is Ledger's too: files [its path] (or app), new_look true, and "
+        "their own words as the task. Ledger draws every slide again with designed layouts, "
+        "photos and colours (or lays out the document or sheet the same way) and keeps every "
+        "word and figure, so don't list colours, fonts or rules of your own. "
         "If they haven't said what the deck is about and gave no file, ask that first. "
         "For fixing the grammar of a "
         "document, delegate to Quill instead. A second teammate on the result (Ledger builds "
@@ -1336,6 +1352,12 @@ COMPANION_TOOLS += [
                 "words from the file's name ('sales sheet'), 'this sheet' / 'this doc' / 'this "
                 "deck' for the one open on screen, or 'new sheet: <title>' / 'new doc: <title>' / "
                 "'new slides: <title>' to make a new one.",
+            },
+            "new_look": {
+                "type": "boolean",
+                "description": "True only for a deck, Word document or spreadsheet they already "
+                "have, when they want the whole of it to look better. Not for one slide, one "
+                "chart, one row or one colour, and not for APA, MLA or a course's own format.",
             },
             "app": {
                 "type": "string",
@@ -1376,7 +1398,8 @@ COMPANION_TOOLS += [
     _tool(
         "read_file",
         "Read a file on their PC (text, PDF, Word, Excel, PowerPoint; an image's size) to answer a "
-        "question about it. Only inside the folders they allowed.",
+        "question about it, or to TELL them something from it ('read my assignment and tell me what I have to do "
+        "and when it's due'): then you say the answer, and no file is made. Only inside the folders they allowed.",
         {"path": {"type": "string"}},
         ["path"],
     ),
@@ -1419,10 +1442,20 @@ from pyxi.companion.shopper import SPEC as FIND_PRODUCTS  # noqa: E402
 
 COMPANION_TOOLS.append(FIND_PRODUCTS)
 
+# One certain book, in the edition they need, for the least (companion/bookshop.py).
+from pyxi.companion.bookshop import SPEC as FIND_BOOK  # noqa: E402
+
+COMPANION_TOOLS.append(FIND_BOOK)
+
 # Somewhere to eat, found in the background and shown as dish cards (companion/dining.py).
 from pyxi.companion.dining import SPEC as FIND_FOOD  # noqa: E402
 
 COMPANION_TOOLS.append(FIND_FOOD)
+
+# A student's paper in the style its course wants (companion/coursework.py).
+from pyxi.companion.coursework import SPEC as FORMAT_ASSIGNMENT  # noqa: E402
+
+COMPANION_TOOLS.append(FORMAT_ASSIGNMENT)
 
 # Where to go and what to get there, on one card (companion/places.py).
 from pyxi.companion.places import READ_MENUS  # noqa: E402

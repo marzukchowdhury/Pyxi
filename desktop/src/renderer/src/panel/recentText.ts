@@ -1,7 +1,7 @@
 // The words of Chat's Recent list (Recent.tsx).
 import type { RecentItem } from "../shared/protocol";
 
-const BADGE: Record<RecentItem["kind"], string> = { booking: "BOOK", dining: "EAT", places: "MAP", products: "SHOP", answer: "INFO", written: "TEXT", file: "FILE", link: "LINK" };
+const BADGE: Record<RecentItem["kind"], string> = { booking: "BOOK", dining: "EAT", places: "MAP", products: "SHOP", answer: "INFO", written: "TEXT", quiz: "QUIZ", file: "FILE", link: "LINK" };
 export function badgeOf(kind: RecentItem["kind"]): string {
   return BADGE[kind] ?? "CARD";
 }

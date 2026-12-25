@@ -494,3 +494,15 @@ def test_the_model_is_told_how_a_deck_is_asked_for():
     text = json.dumps(tools.__dict__, default=str)
     assert "new pptx: <title>" in text
     assert any("new pptx: <title>" in str(v) for v in vars(prompts).values() if isinstance(v, str))
+
+
+async def test_the_same_figures_are_not_charted_twice(tmp_path):
+    """Live, 24 December: one table, and a second slide "Hours slept by age" with its figures."""
+
+    def write(layout, again, prompt):
+        if layout == "chart":
+            return {"chart": {"table": "Sales", "labels": "Region", "values": ["Revenue"]}, "takeaway": "The west leads."}
+
+    r = await make(tmp_path, "a deck from this", Model(layouts=["chart", "chart", "bullets"], write=write), [sales_book(tmp_path / "s.xlsx")])
+    prs = Presentation(r.outputs[0])
+    assert sum(1 for s in prs.slides for sh in s.shapes if getattr(sh, "has_chart", False) and sh.has_chart) == 1

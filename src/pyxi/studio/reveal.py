@@ -28,6 +28,7 @@ _Q = 4  # the brush's path is worked out at a quarter of the size
 _SLANT = math.radians(-14)
 _SEEN = 9  # a difference in a colour smaller than this is not worth a stroke
 _MOST_WAITING = 16
+GLIDE = 3  # moments a moved view takes to settle
 _BEHIND = 54  # moments the canvas may be behind the writing: about nine seconds
 
 
@@ -80,19 +81,34 @@ def _hold(im: Image.Image, kind: str, tip: tuple[float, float], tint: tuple[int,
     im.paste(tool, (x, y), tool)
 
 
+def _edges(small: Any) -> Any:
+    """Where a picture has lines, small and yes or no."""
+    grey = small.mean(axis=2)
+    line = np.zeros(grey.shape, dtype=np.float32)
+    line[:, 1:-1] += np.abs(grey[:, 2:] - grey[:, :-2])
+    line[1:-1, :] += np.abs(grey[2:, :] - grey[:-2, :])
+    return line > 26
+
+
 class Strokes:
     """What changes from one picture to the next, and the way a hand would go over it."""
 
-    def __init__(self, before: Image.Image, after: Image.Image) -> None:
-        self.before, self.after = before, after
+    def __init__(self, before: Image.Image, after: Image.Image, *, pencil: bool = False) -> None:
+        """``pencil``: a sketch, where everything new is itself pencil."""
+        self.before, self.after, self.pencil = before, after, pencil
         w, h = after.size
         small = (w // _Q, h // _Q)
         a = np.asarray(before.resize(small, Image.Resampling.BOX), dtype=np.int16)
         b = np.asarray(after.resize(small, Image.Resampling.BOX), dtype=np.int16)
         new = np.abs(a - b).max(axis=2) > _SEEN
         self.area = float(new.mean())
+        self.moved = False
         if not new.any():
             return
+        old, now = _edges(a), _edges(b)
+        near = np.asarray(Image.fromarray(now).filter(ImageFilter.MaxFilter(3)))
+        # Most of what was drawn is somewhere else now: the view moved, and nothing was drawn.
+        self.moved = not pencil and old.mean() > 0.01 and now.sum() > old.sum() * 0.6 and new[old].mean() > 0.4 and near[old].mean() < 0.8
         ys, xs = np.mgrid[0 : small[1], 0 : small[0]].astype(np.float32)
         self._cos, self._sin = math.cos(_SLANT), math.sin(_SLANT)
         u = xs * self._cos + ys * self._sin
@@ -107,13 +123,17 @@ class Strokes:
         along = np.where(row % 2 == 0, along, self._len - along)
         self._key = row * self._len + along
         self._order = np.sort(self._key[new])
+        if pencil:
+            return
         # Pencil lines where the new picture has edges, on what was there before.
         edges = np.asarray(after.convert("L").filter(ImageFilter.GaussianBlur(1.2)), dtype=np.int16)
         line = np.zeros(edges.shape, dtype=np.int16)
         line[:, 1:-1] += np.abs(edges[:, 2:] - edges[:, :-2])
         line[1:-1, :] += np.abs(edges[2:, :] - edges[:-2, :])
         where = np.asarray(Image.fromarray((new * 255).astype(np.uint8)).resize((w, h)), dtype=np.uint8) > 0
-        ink = (np.clip((line - 12) * 9, 0, 205) * where).astype(np.uint8)
+        # (Not over a line that is there already: only its colour is new.)
+        there = np.asarray(Image.fromarray(old).filter(ImageFilter.MaxFilter(3)).resize((w, h)))
+        ink = (np.clip((line - 12) * 9, 0, 205) * where * ~there).astype(np.uint8)
         self.lines = float((ink > 60).mean())  # how much there is to sketch
         dark = np.asarray(before.convert("L").resize((1, 1), Image.Resampling.BOX))[0, 0] < 90
         self._sketch = before.copy()
@@ -141,7 +161,16 @@ class Strokes:
 
     def frames(self, n: int) -> Iterator[Image.Image]:
         """``n`` moments, the last of them the new picture itself."""
-        if self.area > 0:
+        if self.moved:
+            for i in range(1, GLIDE):  # the finished parts are not drawn a second time
+                yield Image.blend(self.before, self.after, i / GLIDE)
+        elif self.pencil and self.area > 0:
+            for i in range(1, n):
+                im = self.before.copy()
+                im.paste(self.after, (0, 0), self._mask(i / n))
+                _hold(im, "pencil", self._tip(i / n), (0, 0, 0))
+                yield im
+        elif self.area > 0:
             sketching = 0.4 if n >= 5 and self.lines > 0.0008 else 0.0
             for i in range(1, n):
                 t = i / n
@@ -169,15 +198,16 @@ class Performer:
 
     def __init__(self, easel: Any, opening: asyncio.Future[bool]) -> None:
         self.easel, self._opening = easel, opening
-        self._waiting: deque[tuple[bytes, bool]] = deque()
+        self._waiting: deque[tuple[bytes, bool, int]] = deque()
         self._now: Image.Image | None = None
         self._more = asyncio.Event()
         self._over = self._ended = False
         self._task = asyncio.ensure_future(self._play())
 
-    def add(self, picture: bytes, *, plain: bool = False) -> None:
-        """``plain``: shown as it is (the view moved), with nothing to paint in."""
-        self._waiting.append((picture, plain))
+    def add(self, picture: bytes, *, plain: bool = False, pencil: int = 0) -> None:
+        """``plain``: shown as it is (the view moved), with nothing to paint in. ``pencil``: a
+        stage of a sketch, drawn with the pencil alone over this many moments."""
+        self._waiting.append((picture, plain, pencil))
         self._more.set()
 
     async def finish(self) -> None:
@@ -201,13 +231,13 @@ class Performer:
                 await self._more.wait()
             while len(self._waiting) > _MOST_WAITING:
                 del self._waiting[0]  # the next one has all of this in it
-            picture, plain = self._waiting.popleft()
+            picture, plain, pencil = self._waiting.popleft()
             try:
-                await asyncio.to_thread(self._one, picture, plain, len(self._waiting))
+                await asyncio.to_thread(self._one, picture, plain, len(self._waiting), pencil)
             except Exception as exc:  # the finished picture still lands
                 log.info("studio: a stage couldn't be played (%s: %s)", type(exc).__name__, exc)
 
-    def _one(self, picture: bytes, plain: bool, waiting: int) -> None:
+    def _one(self, picture: bytes, plain: bool, waiting: int, pencil: int = 0) -> None:
         after = opened(picture)
         if after is None:
             self.easel.show(picture)
@@ -215,9 +245,9 @@ class Performer:
         before = self._now or Image.new("RGB", after.size, "white")
         self._now = after
         if plain or before.size != after.size:
-            self.easel.show(after, quick=True)
+            self.easel.show(after)
             return
-        strokes = Strokes(before, after)
-        for im in strokes.frames(moments(strokes.area, waiting)):
-            if self._ended or not self.easel.show(im, quick=True):
+        strokes = Strokes(before, after, pencil=pencil > 0)
+        for im in strokes.frames(pencil or moments(strokes.area, waiting)):
+            if self._ended or not self.easel.show(im):
                 return  # stopped, or they are in another window: the next stage has it all

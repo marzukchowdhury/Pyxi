@@ -5,13 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import io
+import struct
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from pyxi import studio
 from pyxi.companion import artist
 from pyxi.studio import canvas
+from pyxi.studio.page import SIZE
 
 PICTURE = "//// the sky\nsky('#fff');\n//// the house\nhouse();\n//// the sun\nsun();"
 
@@ -139,11 +143,83 @@ def test_a_new_file_never_lands_on_one_that_is_there(tmp_path, monkeypatch):
 
 
 def test_the_clipboard_picture_is_a_plain_bitmap():
-    from PIL import Image
 
     dib = canvas.as_dib(canvas.blank((4, 3)))
     assert dib[:4] == (40).to_bytes(4, "little") and len(dib) == 40 + 4 * 3 * 3
     assert Image.open(io.BytesIO(canvas.blank((4, 3)))).size == (4, 3)
+
+
+REAL_EASEL = canvas.Easel
+
+
+class Paint:
+    """Paint as the easel meets it: reads what is offered when told to paste, and saves it."""
+
+    def __init__(self, path, *, boxes=0, saves=True) -> None:
+        self.path, self.boxes, self.saves = path, boxes, saves
+        self.offered, self.on, self.pressed = None, None, []
+
+    def offer(self, dib) -> bool:
+        self.offered = dib
+        return True
+
+    def taken(self, wait_s) -> bool:
+        return self.on is self.offered
+
+    def ours(self) -> bool:
+        return True
+
+    def close(self) -> None: ...
+
+    def press(self, combo, *, mouse_is_theirs=False) -> None:
+        assert mouse_is_theirs  # a nudge of the mouse never ends a drawing
+        self.pressed.append(combo)
+        if combo == "ctrl+v" and not self.boxes:
+            self.on = self.offered
+        if combo == "ctrl+s" and self.saves:
+            size = struct.unpack("<ii", self.on[4:12])
+            header = b"BM" + struct.pack("<IHHI", 14 + len(self.on), 0, 0, 54)
+            Image.open(io.BytesIO(header + self.on)).resize(size).save(self.path)
+
+    def _esc(self) -> bool:
+        return False
+
+
+def easel_on(paint, monkeypatch):
+    easel = REAL_EASEL(paint.path, (32, 18))
+    easel.hwnd, easel._hands, easel._handout, easel._theirs = 7, paint, paint, []
+    monkeypatch.setattr(easel, "there", lambda: True)
+    monkeypatch.setattr(canvas, "_keys_free", lambda s: True)
+    monkeypatch.setattr(canvas, "clip_all", lambda: [])
+    monkeypatch.setattr(canvas.windows, "foreground", lambda: 7)
+
+    def clear() -> bool:
+        had, paint.boxes = paint.boxes > 0, max(0, paint.boxes - 1)
+        return had
+
+    monkeypatch.setattr(easel, "_clear_box", clear)
+    return easel
+
+
+def test_a_message_over_the_picture_is_cleared_and_the_stage_goes_on(tmp_path, monkeypatch):
+    """Live, 24 December: "can't be inserted into Paint", the board half done behind it, and
+    Pyxi said it was finished."""
+    paint = Paint(tmp_path / "a.png", boxes=1)
+    easel = easel_on(paint, monkeypatch)
+    red = Image.new("RGB", (32, 18), "red")
+    assert easel.show(red, last=True)
+    assert paint.pressed == ["ctrl+v", "ctrl+v", "ctrl+s", "esc"]
+    assert canvas.same_picture(paint.path, red) and not canvas.same_picture(paint.path, Image.new("RGB", (32, 18), "blue"))
+
+
+def test_not_done_until_the_file_is_the_picture(tmp_path, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(canvas.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(canvas.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    paint = Paint(tmp_path / "a.png", saves=False)
+    paint.path.write_bytes(canvas.blank((32, 18)))
+    assert not easel_on(paint, monkeypatch).show(Image.new("RGB", (32, 18), "red"), last=True)  # the caller writes the file then
+    assert paint.pressed.count("ctrl+s") == 3
 
 
 class Easel:
@@ -163,7 +239,7 @@ class Easel:
     def there(self) -> bool:
         return not Easel.fails
 
-    def show(self, png, *, last=False, quick=False) -> bool:
+    def show(self, png, *, last=False) -> bool:
         if Easel.fails:
             return False
         self.shown.append((png, last))
@@ -270,6 +346,31 @@ async def test_the_kit_draws_and_the_page_is_cut_off():
         await page.close()
 
 
+@pytest.mark.browser
+async def test_names_stand_clear_of_each_other_and_point_where_told():
+    from pyxi.studio.page import StudioPage
+
+    page = await StudioPage().open()
+    try:
+        many = ", ".join(f'["Part number {i}", [{500 + i * 5}, {300 + i * 4}]]' for i in range(12))
+        assert not await page.part(f"window.got = labels([{many}, ['No place'], null]);")
+        got = await page._run("() => window.got")
+        assert len(got) == 12 and {(g["x"], g["y"]) for g in got} == {(500 + i * 5, 300 + i * 4) for i in range(12)}
+        for i, a in enumerate(got):
+            x, y, w, h = a["box"]
+            assert x >= 0 and y >= 0 and x + w <= SIZE[0] and y + h <= SIZE[1]
+            for b in got[i + 1 :]:
+                p, q, r, s = b["box"]
+                assert x + w <= p or p + r <= x or y + h <= q or q + s <= y
+        # A place in a 3D scene is found on the picture.
+        assert not await page.part("stage({size:10}); box(4,4,4,'red',[0,0,0]);")
+        assert not await page.part("window.got = labels([['Middle', [0,2,0]]]);")
+        spot = (await page._run("() => window.got"))[0]
+        assert abs(spot["x"] - SIZE[0] / 2) < 120 and abs(spot["y"] - SIZE[1] / 2) < 120
+    finally:
+        await page.close()
+
+
 def _png(colour: str, box: tuple[int, int, int, int] | None = None) -> bytes:
     from PIL import Image, ImageDraw
 
@@ -325,3 +426,98 @@ async def test_a_part_comes_with_the_moments_inside_it():
         assert len(await page.steps()) == 4 and await page.steps() == []
     finally:
         await page.close()
+
+
+def test_a_view_that_moved_glides_and_is_not_drawn_again():
+    """Live, 24 December: the chess board was finished, the view shifted a little, and pencil
+    lines went all over the pieces."""
+    from PIL import ImageDraw
+
+    from pyxi.studio import reveal
+
+    def board(shift: int, *more: tuple[int, int], back: str = "white") -> Image.Image:
+        im = Image.new("RGB", (640, 360), back)
+        d = ImageDraw.Draw(im)
+        for x in range(8):
+            for y in range(5):
+                d.rectangle([80 + x * 50 + shift, 40 + y * 50 + shift // 2, 104 + x * 50 + shift, 64 + y * 50 + shift // 2], fill="black")
+        for x, y in more:
+            d.ellipse([x, y, x + 40, y + 40], fill="red")
+        return im
+
+    moved = reveal.Strokes(board(0), board(16))
+    assert moved.moved and len(list(moved.frames(30))) == reveal.GLIDE
+    # Two more things on it, or the whole of it recoloured where it stands: painted, as ever.
+    added = reveal.Strokes(board(0), board(0, (500, 40), (500, 200)))
+    assert not added.moved and len(list(added.frames(12))) == 12
+    night = reveal.Strokes(board(0), board(0, back="skyblue"))
+    assert not night.moved and night.lines < 0.002  # and no pencil over lines that are there
+
+
+# ------------------------------------------------------------------ a person, sketched from a photo
+def _photo(size: tuple[int, int] = (600, 700)) -> Image.Image:
+    """Nobody: a pale oval with two dark spots on a grey wall."""
+    from PIL import ImageDraw
+
+    im = Image.new("RGB", size, (120, 120, 126))
+    d = ImageDraw.Draw(im)
+    d.ellipse((180, 130, 420, 470), fill=(214, 180, 160))
+    for x in (250, 350):
+        d.ellipse((x - 14, 270, x + 14, 290), fill=(30, 26, 26))
+    d.rectangle((120, 480, 480, 700), fill=(40, 50, 90))
+    return im
+
+
+def test_a_sketch_grows_and_keeps_what_was_drawn(monkeypatch):
+    import numpy as np
+
+    from pyxi.studio import faces, pencil
+
+    monkeypatch.setattr(faces, "find", lambda im: [(0.3, 0.2, 0.4, 0.45)])
+    pages = [np.asarray(p.convert("L"), dtype=np.int16) for p in pencil.stages(_photo(), (800, 450))]
+    assert len(pages) == len(artist._MOMENTS)
+    for before, after in pairwise(pages):
+        assert (after <= before + 1).all() and after.mean() < before.mean()  # only ever more lead
+    red, _, blue = pencil.stages(_photo(), (800, 450))[-1].split()
+    assert abs(np.asarray(red, dtype=int) - np.asarray(blue, dtype=int)).max() < 14  # no colour
+
+
+def test_a_portrait_is_framed_on_the_face_and_a_small_one_is_left_whole():
+    from pyxi.studio import pencil
+
+    im = _photo((1000, 1000))
+    near, found = pencil.framed(im, [(0.45, 0.2, 0.1, 0.12)])
+    assert near.width < 400 and 0.2 < found[0][0] < 0.4
+    assert pencil.framed(im, [(0.45, 0.2, 0.02, 0.02)])[0] is im
+    assert pencil.framed(im, [])[0] is im
+
+
+async def test_their_photo_is_sketched_with_no_model(brain, monkeypatch, tmp_path):
+    from pyxi.scenes import photo
+
+    brain._attached = photo.load_picture(_photo())
+    brain.model = Model()
+    assert await artist.handle(brain, "draw_picture", {"what": "a sketch of this photo", "name": "Me", "photo": "attached"}) is None
+    await brain._drawing_task
+    await asyncio.sleep(0)
+    assert brain.settled[0]["ok"] and brain.settled[0]["cost"] == 0 and not brain.model.asked
+    assert len(Easel.made[0].shown) > 30 and Easel.made[0].shown[-1][1]
+
+
+async def test_no_photo_means_asking_for_one(brain, monkeypatch):
+    from pyxi.companion import portrait
+
+    note = await artist.handle(brain, "draw_picture", {"what": "my friend", "name": "x", "photo": "attached"})
+    assert "nothing was drawn" in note and "photo" in note and not Easel.made
+
+    async def several(client, **k):
+        return {"query": {"pages": [{"pageprops": {"disambiguation": ""}}]}}
+
+    monkeypatch.setattr(portrait.wikifacts, "_get", several)
+    assert "which one" in await portrait.of_person("John Example")
+
+    async def none(client, **k):
+        return {"query": {"pages": [{"title": "x"}]}}
+
+    monkeypatch.setattr(portrait.wikifacts, "_get", none)
+    assert "no free photo" in await portrait.of_person("John Example")

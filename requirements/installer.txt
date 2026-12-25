@@ -1958,30 +1958,30 @@ pypdf==7.0.0 \
     # via
     #   -c (the last full build)
     #   -r requirements/installer.wanted
-pypdfium2==5.15.1 \
-    --hash=sha256:0369e796ce18863df3530caf3dc3034ccd7064007a18df39e6cfd8304dea7f9a \
-    --hash=sha256:1ea50ab4636a89807f872f322016c669662f3f5a90f99015fbce62d079a850a8 \
-    --hash=sha256:203e658ba7aaca003f80e40f30728cc9880a0ba49131330a69477e925205d02c \
-    --hash=sha256:597260e1ec323da93ecdba54aec1fe10181657a8c6a98fa74812293b8dfc7b0b \
-    --hash=sha256:60f449808c13acefbec679f24fef3bb72a71d73a851b6da56639919367c1690a \
-    --hash=sha256:633050b79987ad8aba13294a0ca500f75727e8f2d9be32896d7cb27e0e0a50e6 \
-    --hash=sha256:701418fd3e75f8a8e60a68833aa1590feb78be37d73ac69818ee6b1ede902001 \
-    --hash=sha256:74760230b998b62c0b39a9008211e295759fe493699b1634a3191b3b0ec05cf6 \
-    --hash=sha256:8031a4550fb492999bb935cbe44ff9e63ddc4f2f3eaa68764d06fa6c1da28b0e \
-    --hash=sha256:8cb84f21ed36428ecf483e136ccbe71fc258ee730eae87d69baa3e178e56c8d6 \
-    --hash=sha256:9488aac518ab8161116dbec2dde323818c3d873c61f32b354c08cfe49ecb259a \
-    --hash=sha256:9834b5d5e569c72bafa0f8c9ab81fa4357aa47d83d23bb0afa4a59aae99cce28 \
-    --hash=sha256:9cf0fda610da25ef9c1e1234a85020a3275645ab95f7f74f67840bb5f8de10f7 \
-    --hash=sha256:b0aa166a3df7e49db91e34603879a1da2505eed9ed5d036ccef844a4cfa61e43 \
-    --hash=sha256:b4656a0efce21be7f2429038ce3fbb417644565fc50858e65aaed23801f33d42 \
-    --hash=sha256:b69b8b8edcc490ce5a9fba10d3aedd0a45f017f1c0e05651c6e9ead6f153256b \
-    --hash=sha256:bffc1f1e01d32cabc76510cc770080113a42975a98d8ac0de78e58c292df81e8 \
-    --hash=sha256:c9adfded14ba72d10e6cfc399fbf657b2738bfb9d1540266e1a4c61caba7a033 \
-    --hash=sha256:ccfb3e777e7eeec0d4e8c5ca82af4908b725df5a3417fc4b34ac44ae34f61b19 \
-    --hash=sha256:d3086b72825c3b976d38fa6ca015703e26e615c1de7d6f48e26448268fe1d7aa \
-    --hash=sha256:e479df7f9260865554f301889bf1afcdf9aaf5e2ad98c69797a2ebaa1c5e3a3b \
-    --hash=sha256:f024cc6ccbc7cf94216856c3be6a63ea9e2b2a4c4e50653334ed6aa4d0ebab1d \
-    --hash=sha256:f711092ba714959c6bc04eb747cbf9d188875b842e1fe8ecd3aa61b201572737
+pypdfium2==5.16.0 \
+    --hash=sha256:01e75d8135831372b9dbce0ca35800d9782771a1197778f74ccbc72a9084c552 \
+    --hash=sha256:0e3db86fab2a61f32fee081bad893fd7935bf2ff48f1dadd4d38d53d27058e75 \
+    --hash=sha256:12de4d79191b6757d6e5c67f0f7d7e757ae53c1c72b32baffaa62d294ea40a38 \
+    --hash=sha256:1f5924b841177275014fd0aa3f526a9cde049892fc0b85b332be0a83e0596edc \
+    --hash=sha256:20b6c37a2e88c2f8a446f4c64fa782fb55851202026bff743583be7ea7be47dc \
+    --hash=sha256:3650265a591f789e2ba80450f90f482db95bc9cf3aa8f1b77233f156e9276d75 \
+    --hash=sha256:4e2467f514f3bf50273514f99430efcb743c2c6322c60aeb2e415f90782b7e28 \
+    --hash=sha256:5a27a4cc9d8553d3da0da5cd6c786cba306adf2fa860df3136a33d13d445b7af \
+    --hash=sha256:5a3d3dc7d80cec6fe947b6dbdb1f69c3fede10901b710f328d8049b3d3f8dc10 \
+    --hash=sha256:65aeda7bb1baa9b445b4a5e0312ad2e753f0d0b54f3a44628f7fdbf7c2b1cdd1 \
+    --hash=sha256:6a07acb108be09754c60dfb4738a0f9a94a171f3f0d71d440c016bc7cd003df9 \
+    --hash=sha256:748d6fcfe242b4cd71c4997fc1daf6c5027eff87b04523b58cffef781f1edba6 \
+    --hash=sha256:7b19f4190677034d9fe1f52b8d33f23fef8f770a90a61da621ad2cd7853253e8 \
+    --hash=sha256:8abf568084614a8607d5efd60d313a894a693ad2e7de53c9e09c30deb9e4d1e8 \
+    --hash=sha256:9aad6b7a88d6ab2fc29aab5d077fa0be8a971d073b26353081cb8887d56a7b7c \
+    --hash=sha256:ac16aaea19c01a79da39dae2cab5445d6bdcb137ee394f9741d2acdfbd67690e \
+    --hash=sha256:ae325bc581396903aa081fd4e96a4564bd48bbf59b3927cd6827dc3762dc40b4 \
+    --hash=sha256:b16e74ee74b5390c96d446d8cb56ebb4f7056c4755ec4ea6a16e637515a21e59 \
+    --hash=sha256:bb6336bf8d28dc1ab1e34af470256c3bc4e592bc78d00e8ca643b296410f7e68 \
+    --hash=sha256:c5da8b7dda11331208dc5678f06184ed87444078dd3cdc9830aa56c4f9c427cc \
+    --hash=sha256:e330a6681cb0720e765df376dd734e5840e29d84af826cfae19384c089e68fa6 \
+    --hash=sha256:eed3dcd8ca89a4333ba55900ff3ffa69489a09baf36a508828754b1f913134a9 \
+    --hash=sha256:f5c352bde326663be6b7189b4b6dd29b78f33aa1ebba81e88c5e1c7b397d9377
     # via -r requirements/installer.wanted
 python-docx==1.2.0 \
     --hash=sha256:3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7 \
@@ -2627,6 +2627,7 @@ winrt-runtime==4.1.0 ; sys_platform == "win32" \
     #   winrt-windows-foundation-collections
     #   winrt-windows-globalization
     #   winrt-windows-graphics-imaging
+    #   winrt-windows-media-faceanalysis
     #   winrt-windows-media-ocr
     #   winrt-windows-storage-streams
 winrt-windows-foundation==4!10.0.28000.2957 ; sys_platform == "win32" \
@@ -2638,6 +2639,7 @@ winrt-windows-foundation==4!10.0.28000.2957 ; sys_platform == "win32" \
     #   winrt-windows-foundation-collections
     #   winrt-windows-globalization
     #   winrt-windows-graphics-imaging
+    #   winrt-windows-media-faceanalysis
     #   winrt-windows-media-ocr
     #   winrt-windows-storage-streams
 winrt-windows-foundation-collections==4!10.0.28000.2957 ; sys_platform == "win32" \
@@ -2649,6 +2651,7 @@ winrt-windows-foundation-collections==4!10.0.28000.2957 ; sys_platform == "win32
     #   winrt-windows-foundation
     #   winrt-windows-globalization
     #   winrt-windows-graphics-imaging
+    #   winrt-windows-media-faceanalysis
     #   winrt-windows-media-ocr
     #   winrt-windows-storage-streams
 winrt-windows-globalization==4!10.0.28000.2957 ; sys_platform == "win32" \
@@ -2663,6 +2666,10 @@ winrt-windows-graphics-imaging==4!10.0.28000.2957 ; sys_platform == "win32" \
     # via
     #   -c (the last full build)
     #   -r requirements/installer.wanted
+winrt-windows-media-faceanalysis==4!10.0.28000.2957 ; sys_platform == "win32" \
+    --hash=sha256:c48f925dac145dab3864730615aad90652d51e48c8ff742d7c743e243990318b \
+    --hash=sha256:d627d94d16670734720d602b7251622904691d7546ce3a40c186fe0dff639412
+    # via -r requirements/installer.wanted
 winrt-windows-media-ocr==4!10.0.28000.2957 ; sys_platform == "win32" \
     --hash=sha256:945140b8964e0583018e69968cfbcbfee336ec2940542009cd861ab5a51af8ec \
     --hash=sha256:9502c925ed3b371fae097e59a72783fec32eee85c44e233517b984d3e1fbc758

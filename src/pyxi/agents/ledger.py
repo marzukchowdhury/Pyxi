@@ -43,7 +43,9 @@ from pyxi.agents.ledger_google import DocExtras, GoogleSlides, SheetExtras, tabl
 from pyxi.agents.ledger_live import Unreachable
 from pyxi.agents.ledger_live import menus as _live_menus
 from pyxi.agents.ledger_office import DeckExtras, WordExtras, WorkbookExtras
+from pyxi.agents.palettes import suits
 from pyxi.agents.pixel import out_dir_for, unique_path
+from pyxi.agents.sheet_looks import dress_chart, dress_sheet
 
 _EDITED = re.compile(r"(?: \(edited by Pyxi\))+(?: \(\d+\))?$")
 
@@ -714,11 +716,12 @@ class Workbook(WorkbookExtras):
         labels = [self.value(ws, r, lc) for r in range(head + 1, last + 1)] if lc != vc else []
         folded = [x.casefold() if isinstance(x, str) else x for x in labels if x not in (None, "")]
         if len(set(folded)) == len(folded):
-            chart.title = str(op.get("title") or ws.cell(head, vc).value or "Chart")
             chart.add_data(
                 Reference(ws, min_col=vc, min_row=head, max_row=last), titles_from_data=True
             )
             chart.set_categories(Reference(ws, min_col=lc, min_row=head + 1, max_row=last))
+            title = str(op.get("title") or ws.cell(head, vc).value or "Chart")
+            dress_chart(chart, title, self._head_of(ws, head, lc), self._head_of(ws, head, vc), labels=last - head <= 16, look=self._palette())
             dest.add_chart(chart, at)
             return f"Added a {kind} chart of {value} on {ws.title}{moved}"
         label = ws.cell(head, lc).value or get_column_letter(lc)
@@ -732,18 +735,24 @@ class Workbook(WorkbookExtras):
             label_col, value_col, top, bottom = 1, 2, 2, len(keys) + 1
             where = f"a small table of totals written for it on the new sheet {sums.title}"
         named = top > 1 and sums.cell(top - 1, value_col).value not in (None, "")
-        chart.title = str(op.get("title") or f"{value} by {label}")
         chart.add_data(
             Reference(sums, min_col=value_col, min_row=top - 1 if named else top, max_row=bottom),
             titles_from_data=named,
         )
         chart.set_categories(Reference(sums, min_col=label_col, min_row=top, max_row=bottom))
+        dress_chart(chart, str(op.get("title") or f"{value} by {label}"), str(label), str(value), labels=bottom - top < 16, look=self._palette())
         dest.add_chart(chart, at)
         return (
             f"Added a {kind} chart of {value} by {label} on {ws.title}{moved}. {label} repeats down "
             f"the rows, so the chart shows one total for each of the {bottom - top + 1}, drawn "
             f"from {where}"
         )
+
+    @staticmethod
+    def _head_of(ws, head: int, c: int) -> str:
+        """A column's heading, for a chart's axis: nothing when it has none in words."""
+        v = ws.cell(head, c).value
+        return v.strip() if isinstance(v, str) and not v.startswith("=") else ""
 
     def _totals_of(self, src, head: int, last: int, lc: int, vc: int, labels: set[Any]):
         """A summary that is already in the workbook of exactly these labels and this column
@@ -813,12 +822,31 @@ class Workbook(WorkbookExtras):
         if self.wb.calculation is None:
             self.wb.calculation = CalcProperties()
         self.wb.calculation.fullCalcOnLoad = True
+        if getattr(self, "fresh", False):
+            self._dress()
         self.wb.save(out)
         try:
             self._keep_results(out)
         except Exception:  # the file is saved; results in it are an extra, never a failure
             log.info("ledger: formula results not kept in %s", out.name, exc_info=True)
         return out
+
+    def _palette(self):
+        """Colours that suit what the workbook is about, going by its name and its headings."""
+        # Never past the sheet's own edge: openpyxl makes the cells it is asked for.
+        heads = " ".join(
+            v for ws in self.wb.worksheets
+            for row in ws.iter_rows(max_row=min(3, ws.max_row), max_col=min(12, ws.max_column), values_only=True) for v in row if isinstance(v, str)
+        )  # fmt: skip
+        return suits(self.path.stem, heads)
+
+    def _dress(self) -> None:
+        """A workbook Pyxi made gets Pyxi's look. Someone's own workbook never does."""
+        for ws in self.wb.worksheets:
+            try:
+                dress_sheet(ws, _header_row(ws), _last_row(ws), self._palette())
+            except Exception:  # only the look: the file is saved either way
+                log.warning("ledger: %s is saved without its look", ws.title, exc_info=True)
 
     def _untouched(self) -> bool:
         """Is every cell the file came with still what it was (same sheets, same formulas,
@@ -3197,7 +3225,7 @@ class LedgerResult:
     headline: str = ""
     built: dict[str, list[str]] = field(default_factory=dict)
     made: list[str] = field(default_factory=list)  # outputs that are new files, not copies
-    kind: str = ""  # "deck" for a new deck (deck_build.py): its problems are notes, not failed edits
+    kind: str = ""  # "deck" for a new deck (deck_build.py), "look" for a deck given a new look: problems are notes
     # Files they asked to have changed themselves, not as a copy (ledger_inplace.Saved): which
     # were, and for one that couldn't be, the copy the change is in and why.
     kept: list[Any] = field(default_factory=list)
@@ -3382,6 +3410,88 @@ async def _new_deck(
     )
 
 
+async def _new_look(
+    path: Path,
+    task: str,
+    asked: str,
+    *,
+    ask: Ask,
+    ask_quick: Ask | None,
+    progress: Callable[[str], Awaitable[None]] | None,
+    in_place: bool,
+    backups: Path | None,
+    **kw: Any,
+) -> LedgerResult:
+    """"Make this PowerPoint more beautiful": every slide drawn again in a designed look, with
+    their words, pictures, tables, charts and notes as they were (deck_restyle.py), or a Word
+    document or spreadsheet given the look a new one has (file_looks.py). Anything else they
+    asked for in the same breath is done first, the usual way."""
+    import shutil
+    import tempfile
+
+    from pyxi.agents import deck_restyle, file_looks, ledger_inplace
+
+    result = LedgerResult(kind="look")
+    ext = {".pptm": ".pptx"}.get(path.suffix.lower(), path.suffix.lower())
+    with tempfile.TemporaryDirectory(prefix="pyxi-look-") as tmp:
+        source = path
+        if deck_restyle.more_than_looks(asked or task):
+            first = Path(shutil.copy2(path, Path(tmp) / path.name))
+            words = (
+                f"{task}\n\nThe new look, layouts and colours are done by someone else after you: leave "
+                "them alone and make only the other changes asked for. None others: no edits."
+            )
+            edited = await _run_ledger(
+                words, files=[str(first)], live=[], ask=ask, ask_quick=ask_quick, progress=progress, restyle=False, **kw
+            )
+            result.cost_usd += edited.cost_usd
+            result.changes += edited.changes
+            result.problems += edited.problems
+            if edited.outputs:
+                source = Path(edited.outputs[0])
+        done = Path(tmp) / f"new look{ext}"
+        if ext == ".pptx":
+            look = await deck_restyle.restyle(source, asked or task, ask=ask_quick or ask, target=done, progress=progress)
+            photos = f" and {look.photos} new photo{'s' if look.photos != 1 else ''}" if look.photos else ""
+            said = f"{look.slides} slides drawn again with new layouts{photos}. All your words, pictures, tables, charts and notes are still there."
+            result.built = {"done": [c.split(": ", 1)[-1] for c in look.changes], "not_done": []}
+        else:
+            if progress:
+                await progress("choosing a look for it")
+            if ext == ".docx":
+                look = await file_looks.document(source, done, ask_quick or ask)
+                said = f"{look.what + ' redesigned, with ' if look.what else ''}new fonts, colours and spacing. Not a word has changed."
+            else:
+                book = await asyncio.to_thread(Workbook, source)
+                look = await asyncio.to_thread(file_looks.workbook, book)
+                await asyncio.to_thread(book.save, done)
+                said = f"{look.what} redesigned. Every number, word and formula is as it was."
+        result.cost_usd += look.cost_usd
+
+        class Dressed:
+            """The finished file, saved the ways any other edited file is."""
+
+            def __init__(self) -> None:
+                self.path = path
+
+            def save(self, to: Path | None = None) -> Path:
+                out = to or unique_path(out_dir_for(path), edited_name(path, ext))
+                shutil.copyfile(done, out)
+                return out
+
+        if in_place and backups is not None and path.suffix.lower() == ext:
+            saved = await asyncio.to_thread(ledger_inplace.save, Dressed(), path, backups)
+            result.kept.append(saved)
+            result.outputs.append(str(saved.path))
+        else:
+            result.outputs.append(str(await asyncio.to_thread(Dressed().save)))
+    other = f" Also done: {'; '.join(result.changes[:4])}." if result.changes else ""
+    result.headline = f"Gave {path.name} a new look: {said}{other}"
+    result.changes += look.changes
+    result.problems = list(dict.fromkeys([*result.problems, *look.problems]))
+    return result
+
+
 async def _google_deck(
     target: Any,
     task: str,
@@ -3444,6 +3554,7 @@ async def _run_ledger(
     in_place: bool = False,
     backups: Path | None = None,
     asked: str = "",
+    restyle: bool | None = None,
 ) -> LedgerResult:
     began = time.perf_counter()
     deck = next((n for n in new or [] if str(n.get("kind") or "") == "pptx"), None)
@@ -3454,6 +3565,21 @@ async def _run_ledger(
             task, str(deck.get("title") or "Presentation"), files, ask_quick or ask,
             name=name, context=context, progress=progress, new_dir=new_dir,
         )  # fmt: skip
+    if len(files) == 1 and not (new or google_refs or live) and Path(files[0]).suffix.lower() in (".pptx", ".pptm", ".docx", ".xlsx"):
+        from pyxi.agents import deck_restyle, file_looks
+
+        deck_file = Path(files[0]).suffix.lower().startswith(".ppt")
+        part = deck_restyle.one_slide(asked) if deck_file else file_looks.about_a_part(asked)
+        # ``restyle``: what the brain heard (True: a new look for the deck); None: go by the words.
+        if not part and (restyle or (restyle is None and deck_restyle.wanted(asked or task) and (deck_file or not file_looks.about_a_part(task)))):
+            try:
+                return await _new_look(
+                    Path(files[0]), task, asked, ask=ask, ask_quick=ask_quick, progress=progress,
+                    in_place=in_place, backups=backups, name=name, persona=persona, context=context,
+                )  # fmt: skip
+            except Exception:
+                # Never worse than before: the ordinary edits (fonts, colours, backgrounds).
+                log.warning("ledger: the new look failed; making ordinary edits instead", exc_info=True)
     targets: list[Any] = []
     # Local files by their place in ``targets``: the path, or for a workbook that is being
     # built from nothing, how to make an empty one again.

@@ -9,7 +9,7 @@ from pathlib import PureWindowsPath
 from typing import Any
 
 MOST = 20
-CARDS = {"booking": "places to book", "dining": "places to eat", "places": "places", "products": "products", "answer": "answer"}
+CARDS = {"booking": "places to book", "dining": "places to eat", "places": "places", "products": "products", "answer": "answer", "quiz": "quiz"}
 
 
 def _line(text: Any, limit: int) -> str:
@@ -23,6 +23,8 @@ def entry(type: str, data: dict[str, Any]) -> dict[str, Any] | None:
         card = data.get("card")
         if not isinstance(card, dict) or not card.get("id"):
             return None
+        if type == "quiz":
+            return {"id": str(card["id"]), "kind": "quiz", "title": _line(card.get("title"), 70) or "Quiz", "note": f"Quiz, {card.get('total')} question{'' if card.get('total') == 1 else 's'}", "files": [], "link": ""}
         items = card.get("items") or card.get("places") or []
         written = card.get("kind") == "written"
         title = _line(card.get("note") or card.get("title"), 70) if written else _line(card.get("title"), 70)

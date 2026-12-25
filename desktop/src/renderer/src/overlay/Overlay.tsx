@@ -31,6 +31,7 @@ import { PlacesCard } from "./PlacesCard";
 import { BookingCard } from "./BookingCard";
 import { DiningCard } from "./DiningCard";
 import { ProductsCard } from "./ProductsCard";
+import { QuizCard } from "./QuizCard";
 import { ResultSheet } from "./ResultSheet";
 import { useMood } from "../shared/mood";
 // Last, so the cards' own look wins over the older rules it replaces (overlay.css, notesCard.css).
@@ -374,6 +375,7 @@ export function Overlay() {
       <Safe name="AnswerCard" again={line}><AnswerCard /></Safe>
       <Safe name="PlacesCard" again={line}><PlacesCard /></Safe>
       <Safe name="ProductsCard" again={line}><ProductsCard /></Safe>
+      <Safe name="QuizCard" again={line}><QuizCard /></Safe>
       <Safe name="DiningCard" again={line}><DiningCard /></Safe>
       <Safe name="BookingCard" again={line}><BookingCard /></Safe>
       <Safe name="ResultSheet" again={line}><ResultSheet /></Safe>

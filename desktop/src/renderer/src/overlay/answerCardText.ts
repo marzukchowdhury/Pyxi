@@ -40,7 +40,8 @@ export function cardButton(card: AnswerCard): CardLink | null {
 
 /** The small line above the title: whose card this is. */
 export function cardKicker(card: AnswerCard): string {
-  if (card.kind === "answer") return "Pyxi's pick";
+  // Nothing to buy, open or look up on it: it explains something, so it isn't a pick.
+  if (card.kind === "answer") return card.button || card.figure || card.sources?.length ? "Pyxi's pick" : "Good to know";
   if (card.kind === "written") return "Copied, ready to paste";
   const who = card.agent?.trim() || "Pyxi";
   return card.ok ? `${who} finished` : `${who} couldn't finish`;

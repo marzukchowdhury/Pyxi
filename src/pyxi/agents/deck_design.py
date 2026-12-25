@@ -22,6 +22,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from pyxi.agents import vector
+from pyxi.agents.deck_layouts import MoreLayouts
+from pyxi.agents.palettes import Palette, contrast, mix
+
 log = logging.getLogger(__name__)
 
 W, H = 13.333, 7.5  # inches: a 16:9 slide
@@ -33,7 +37,7 @@ FOOT_Y = 6.92
 LINE = 1.0  # line spacing, in lines of the font
 LAYOUTS = (
     "title", "section", "statement", "bullets", "two_columns", "picture", "comparison",
-    "timeline", "big_number", "chart", "closing",
+    "timeline", "cycle", "big_number", "chart", "gallery", "table", "closing",
 )  # fmt: skip
 
 
@@ -54,13 +58,37 @@ class Theme:
     dark: bool = False
     words: tuple[str, ...] = ()  # words in a request that pick it
     head_bold: bool = False  # headings set in the bold of ``head`` (a Google theme's)
+    ink: str = ""  # the darkest colour, for the slides that are dark: the palette's
+    icon: str = ""  # the subject's own picture (a droplet, a crown), for the cover
+    split: bool = False  # the cover is half words and half photo, not words over a photo
+
+    @property
+    def deep(self) -> str:
+        return self.ink or (self.bg if self.dark else mix(self.text, self.accent, 0.12))
+
+    @property
+    def card(self) -> str:
+        return self.surface if self.dark else "FFFFFF"
+
+    @property
+    def glow(self) -> str:
+        """The accent as it reads on the dark slides."""
+        return next(c for n in range(11) if contrast(c := mix(self.accent, "FFFFFF", n / 10), self.deep) >= 4.5)
+
+    @property
+    def pale(self) -> str:
+        """Quiet words on the dark slides."""
+        return mix(self.glow, "FFFFFF", 0.62)
 
     @property
     def colours(self) -> set[str]:
         return {
             c.upper()
-            for c in (self.bg, self.surface, self.text, self.muted, self.accent, self.accent2, self.on_accent)
-        }
+            for c in (
+                self.bg, self.surface, self.text, self.muted, self.accent, self.accent2, self.on_accent,
+                self.deep, self.glow, self.pale, "FFFFFF",
+            )
+        }  # fmt: skip
 
     @property
     def fonts(self) -> set[str]:
@@ -85,6 +113,7 @@ THEMES: dict[str, Theme] = {
             "FAF7F2", "F0EAE0", "22201C", "6F6A62", "B4532A", "2F5D62", "FFFFFF",
             "Georgia", "Segoe UI", False,
             ("report", "research", "study", "history", "essay", "thesis", "literature", "editorial", "classic", "warm"),
+            head_bold=True,
         ),
         Theme(
             "signal", "Signal", "pitches, launches, marketing, sales",
@@ -97,6 +126,7 @@ THEMES: dict[str, Theme] = {
             "F3F7F2", "E2ECDF", "17301F", "5C7263", "2E7D4F", "C98A1B", "FFFFFF",
             "Trebuchet MS", "Segoe UI", False,
             ("health", "nature", "environment", "climate", "school", "class", "lesson", "garden", "food", "wellbeing", "green"),
+            head_bold=True,
         ),
         Theme(
             "dusk", "Dusk", "creative work, design, events, a talk on a stage",
@@ -107,6 +137,73 @@ THEMES: dict[str, Theme] = {
     )
 }
 DEFAULT_THEME = "paper"
+
+
+def tinted(theme: Theme, palette: Palette, icon: str = "") -> Theme:
+    """The theme's fonts and manner in the colours of what the deck is about."""
+    from dataclasses import replace
+
+    if theme.dark:
+        bg = mix(palette.ink, "000000", 0.18)
+        accent = next(c for n in range(11) if contrast(c := mix(palette.accent, "FFFFFF", n / 10), bg) >= 4.6)
+        return replace(
+            theme, bg=bg, surface=mix(palette.ink, "FFFFFF", 0.1), text="F7F9FD", muted=mix(palette.ink, "FFFFFF", 0.7),
+            accent=accent, accent2=mix(palette.accent2, "FFFFFF", 0.2), on_accent=bg, ink=bg, icon=icon,
+        )  # fmt: skip
+    return replace(
+        theme, bg=mix(palette.accent, "FFFFFF", 0.955), surface=mix(palette.accent, "FFFFFF", 0.88), text=palette.ink,
+        muted=mix(palette.ink, "FFFFFF", 0.28), accent=palette.accent, accent2=palette.accent2, on_accent="FFFFFF",
+        ink=palette.ink, icon=icon, split=theme.key in ("forest", "signal"),
+    )  # fmt: skip
+
+
+def names_theme(task: str) -> bool:
+    """Did they ask for a look themselves? Then its own colours are kept."""
+    t = task.lower()
+    keys = "|".join(THEMES)
+    return bool(re.search(rf"\b(?:{keys})\b\s+(?:theme|style|look)|\b(?:theme|style|look)\W+(?:{keys})\b", t))
+
+
+@dataclass(frozen=True)
+class Point:
+    head: str = ""
+    text: str = ""
+    icon: str = ""
+
+    @property
+    def whole(self) -> str:
+        return f"{self.head}: {self.text}" if self.head and self.text else self.head or self.text
+
+
+def _icon(name: Any) -> str:
+    """One of the pictures there are, or nothing."""
+    from pyxi.scenes.diagram import icon_named
+
+    return (icon_named(name) or "") if name else ""
+
+
+def as_point(value: Any) -> Point:
+    """A point as the model writes one: a line, or {"head", "text", "icon"}."""
+    if isinstance(value, dict):
+        head = _clean(value.get("head") or value.get("heading") or value.get("label"))
+        return Point(head, _clean(value.get("text") or value.get("body")), _icon(value.get("icon")))
+    return Point("", _clean(value))
+
+
+def iconed(points: list[Point]) -> list[Point]:
+    """Where most points have a picture, the one without gets the picture its own words name,
+    or a tick: a lone number among pictures looks like a mistake."""
+    used = {p.icon for p in points if p.icon}
+    if len(used) * 2 < len(points) or len(used) == len(points):
+        return points
+    out = []
+    for p in points:
+        if not p.icon:
+            named = (_icon(w) for w in re.findall(r"[a-z]{3,}", p.whole.lower()))
+            p = Point(p.head, p.text, next((i for i in named if i and i not in used), "check"))
+            used.add(p.icon)
+        out.append(p)
+    return out
 
 
 def pick_theme(task: str, said: str = "") -> Theme:
@@ -282,16 +379,17 @@ def _clean(text: Any) -> str:
     return t.strip().strip("`")
 
 
-class DeckWriter:
+class DeckWriter(MoreLayouts):
     """Draws slides into a new presentation. Every slide has a real title (PowerPoint's own
     title placeholder, so the outline and a screen reader have it), a background, a footer and
     speaker notes."""
 
-    def __init__(self, theme: Theme, title: str) -> None:
+    def __init__(self, theme: Theme, title: str, *, google: bool = False) -> None:
         from pptx import Presentation
         from pptx.util import Inches
 
         self.theme = theme
+        self.google = google  # drawn again in Google Slides, which takes only the plain shapes
         self.title = _clean(title)
         self.prs = Presentation()
         self.prs.slide_width, self.prs.slide_height = Inches(W), Inches(H)
@@ -301,6 +399,9 @@ class DeckWriter:
         self.charts: dict[int, dict[str, Any]] = {}  # slide number: the data its chart was given
         self.problems: list[str] = []
         self.n = 0
+        self.turn = 0  # slides of points drawn: each is arranged another way than the last
+        self.quiet = False  # someone's own deck: a slide without notes stays without
+        self._own_theme()
 
     # ------------------------------------------------------------------ pieces
     def _slide(self, bg: str | None = None) -> Any:
@@ -355,7 +456,7 @@ class DeckWriter:
         bullets: bool = False,
         gap: float = 0.0,
         frame: Any = None,
-        shrink_box: bool = False,
+        mark: str = "",
     ) -> float:
         """Text in a box at the largest size that fits. Returns the size used."""
         from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
@@ -380,6 +481,9 @@ class DeckWriter:
             shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
         else:
             shape = frame
+            # The title's place is made with the slide, so it lies under everything drawn since: a
+            # photo or a panel would hide it.
+            shape._element.getparent().append(shape._element)
             shape.left, shape.top, shape.width, shape.height = Inches(x), Inches(y), Inches(w), Inches(h)
         tf = shape.text_frame
         tf.word_wrap = True
@@ -395,7 +499,7 @@ class DeckWriter:
             p.space_before = Pt(0)
             p.space_after = Pt(size * LINE * line_height(font, bold) * gap) if i < len(paras) - 1 else Pt(0)
             if bullets:
-                self._bullet(p, size)
+                self._bullet(p, mark or self.theme.accent)
             else:
                 self._no_bullet(p)
             run = p.add_run()
@@ -407,7 +511,7 @@ class DeckWriter:
         self.placed.append(Placed(self.n, what, paras, font, size, inner, h, bold, gap, cut))
         return size
 
-    def _bullet(self, p: Any, size: float) -> None:
+    def _bullet(self, p: Any, colour: str) -> None:
         from pptx.oxml.xmlchemy import OxmlElement
         from pptx.util import Inches
 
@@ -422,7 +526,7 @@ class DeckWriter:
             el = OxmlElement(tag)
             if tag == "a:buClr":
                 clr = OxmlElement("a:srgbClr")
-                clr.set("val", self.theme.accent)
+                clr.set("val", colour)
                 el.append(clr)
             for k, v in (attrs or {}).items():
                 el.set(k, v)
@@ -443,17 +547,124 @@ class DeckWriter:
             frame=slide.shapes.title,
         )  # fmt: skip
 
-    def _chrome(self, slide: Any, *, on: str | None = None, rule: bool = True) -> None:
-        """What every content slide carries: a short accent rule over the title, and the deck's
-        name and the slide's number along the bottom."""
-        colour = on or self.theme.muted
-        if rule:
-            self._box(slide, MX, 0.42, 0.9, 0.07, self.theme.accent)
-        self._text(slide, "footer", [self.title], MX, FOOT_Y, CW - 1.2, 0.28, big=10, small=8, colour=colour)
-        self._text(slide, "slide number", [str(self.n)], W - MX - 1.0, FOOT_Y, 1.0, 0.28, big=10, small=8, colour=colour, align="right")
+    def _chrome(self, slide: Any, *, w: float = CW, x: float = MX) -> None:
+        """What every content slide carries, small: the deck's name and the slide's number."""
+        colour = self.theme.muted
+        self._text(slide, "footer", [self.title], x, FOOT_Y, w - 1.2, 0.28, big=10, small=8, colour=colour)
+        self._text(slide, "slide number", [str(self.n)], x + w - 1.0, FOOT_Y, 1.0, 0.28, big=10, small=8, colour=colour, align="right")
 
     def _notes(self, slide: Any, notes: str) -> None:
-        slide.notes_slide.notes_text_frame.text = _clean(notes) or "Notes for this slide."
+        if self.quiet and not _clean(notes):
+            return
+        slide.notes_slide.notes_text_frame.text = notes if self.quiet else _clean(notes) or "Notes for this slide."
+
+    # ------------------------------------------------------------------ finer pieces
+    def _soften(self, shape: Any, *, blur: float = 14, down: float = 4, strength: float = 0.13) -> None:
+        """A soft shadow under a card, so it sits on the slide rather than in it."""
+        from pptx.oxml import parse_xml
+        from pptx.oxml.ns import nsdecls
+
+        shape._element.spPr.append(
+            parse_xml(
+                f'<a:effectLst {nsdecls("a")}><a:outerShdw blurRad="{int(blur * 12700)}" dist="{int(down * 12700)}" dir="5400000" rotWithShape="0">'
+                f'<a:srgbClr val="{self.theme.deep}"><a:alpha val="{int(strength * 100000)}"/></a:srgbClr></a:outerShdw></a:effectLst>'
+            )
+        )
+
+    def _card(self, slide: Any, x: float, y: float, w: float, h: float, colour: str = "", *, radius: float = 0.16) -> Any:
+        """A card with corners of the same roundness (in inches) whatever its size."""
+        card = self._box(slide, x, y, w, h, colour or self.theme.card, shape="round", radius=min(0.5, radius / min(w, h)))
+        if not self.theme.dark and not self.google:
+            self._soften(card)
+        return card
+
+    def _ring(self, slide: Any, x: float, y: float, d: float, colour: str, *, weight: float = 1.5, alpha: float | None = None) -> Any:
+        from pptx.oxml.ns import qn
+        from pptx.oxml.xmlchemy import OxmlElement
+        from pptx.util import Pt
+
+        ring = self._box(slide, x, y, d, d, colour, shape="oval")
+        ring.fill.background()
+        ring.line.color.rgb = _rgb(colour)
+        ring.line.width = Pt(weight)
+        if alpha is not None:
+            a = OxmlElement("a:alpha")
+            a.set("val", str(int(alpha * 100000)))
+            ring._element.spPr.find(qn("a:ln")).find(qn("a:solidFill"))[0].append(a)
+        return ring
+
+    def _badge(self, slide: Any, icon: str, number: int, x: float, y: float, d: float, *, fill: str = "", ink: str = "") -> None:
+        """A disc with the point's own picture in it, or its number when it has none."""
+        fill, ink = fill or self.theme.accent, ink or self.theme.on_accent
+        self._box(slide, x, y, d, d, fill, shape="oval")
+        if icon and not self.google:
+            vector.shape(slide, icon, x + d * 0.23, y + d * 0.23, d * 0.54, ink, weight=1.4 + d * 0.9)
+        else:
+            self._text(slide, f"number {number}", [str(number)], x, y, d, d, big=round(d * 30), small=9, colour=ink, font=self.theme.head, align="center", anchor="middle")
+
+    def _photo(self, slide: Any, raw: Any, x: float, y: float, w: float, h: float, url: str = "") -> Any:
+        """A photo that fills its place, cropped to it (a tall one from nearer the top, where
+        faces are) and no bigger than a screen needs."""
+        import io
+
+        from PIL import Image, ImageOps
+        from pptx.util import Inches
+
+        with Image.open(io.BytesIO(raw if isinstance(raw, bytes) else Path(str(raw)).read_bytes())) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            want = w / h
+            if im.width / im.height > want:
+                cut = im.height * want
+                left = (im.width - cut) / 2
+                im = im.crop((round(left), 0, round(left + cut), im.height))
+            else:
+                cut = im.width / want
+                top = (im.height - cut) * 0.3
+                im = im.crop((0, round(top), im.width, round(top + cut)))
+            most = round(w * 150)
+            if im.width > most:
+                im = im.resize((most, round(most / want)), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            im.save(out, "JPEG", quality=88)
+        out.seek(0)
+        pic = slide.shapes.add_picture(out, Inches(x), Inches(y), Inches(w), Inches(h))
+        pic._element.nvPicPr.cNvPr.set("descr", str(url or "Photo"))
+        return pic
+
+    def _shade_over(self, slide: Any, x: float, y: float, w: float, h: float, *, start: float, end: float, angle: int = 0) -> None:
+        """The deck's darkest colour laid over a photo, from ``start`` to ``end`` strong, so that
+        white words on it are easy to read. ``angle``: 0 runs left to right, 90 top to bottom."""
+        from pptx.oxml import parse_xml
+        from pptx.oxml.ns import nsdecls, qn
+
+        veil = self._box(slide, x, y, w, h, self.theme.deep)
+        props = veil._element.spPr
+        stops = "".join(
+            f'<a:gs pos="{at}"><a:srgbClr val="{self.theme.deep}"><a:alpha val="{int(a * 100000)}"/></a:srgbClr></a:gs>'
+            for at, a in ((0, start), (45000, start + (end - start) * 0.35), (100000, end))
+        )
+        props.replace(
+            props.find(qn("a:solidFill")),
+            parse_xml(f'<a:gradFill {nsdecls("a")} rotWithShape="1"><a:gsLst>{stops}</a:gsLst><a:lin ang="{angle * 60000}" scaled="0"/></a:gradFill>'),
+        )
+
+    def _credit(self, slide: Any, s: dict[str, Any], x: float, y: float, w: float, *, colour: str = "FFFFFF", align: str = "right") -> None:
+        if s.get("credit"):  # a free photo's licence asks for its credit
+            said = str(s["credit"])
+            if not fit([said], self.theme.body, w, 0.15, 8, 6):  # a long list of makers: the first of them
+                who, _, rest = said.removeprefix("Photo: ").rpartition(", Wikimedia Commons")[0].rpartition(", ")
+                short = " ".join(re.split(r"[,;(]", who)[0].split()[:3])
+                said = next((c for c in (f"Photo: {short}, {rest}, Wikimedia Commons", f"{short}, {rest}, Commons") if fit([c], self.theme.body, w, 0.15, 8, 6)), said)
+            self._text(slide, "credit", [said], x, y, w, 0.22, big=8, small=6, colour=colour, align=align)
+
+    def _emblem(self, slide: Any, icon: str, x: float, y: float, size: float, colour: str, *, alpha: float = 1.0) -> None:
+        """The subject's own picture, very large, with rings round it: a cover without a photo."""
+        for grow, faint in ((1.0, 0.5), (1.32, 0.28), (1.68, 0.14)):
+            d = size * grow
+            self._ring(slide, x - d / 2, y - d / 2, d, colour, alpha=faint * alpha)
+        if icon and not self.google:
+            inner = size * 0.56
+            vector.shape(slide, icon, x - inner / 2, y - inner / 2, inner, colour, weight=5.5, alpha=alpha if alpha < 1 else None)
 
     # ------------------------------------------------------------------ layouts
     def add(self, s: dict[str, Any]) -> None:
@@ -467,8 +678,19 @@ class DeckWriter:
                 self._drop_last()
             log.warning("deck: the %s layout failed on slide %d: %s", layout, self.n + 1, exc)
             self.problems.append(f"Slide {self.n + 1}: the {layout.replace('_', ' ')} layout didn't fit what was on it, so it is a plain slide. Ask me to redo that slide if you want the layout.")
-            slide = self._draw_bullets({**s, "layout": "bullets", "bullets": s.get("bullets") or [s.get("point") or ""]})
+            slide = self._draw_bullets({**s, "layout": "bullets", "image": None, "bullets": s.get("bullets") or [s.get("point") or ""]})
         self._notes(slide, str(s.get("notes") or s.get("point") or s.get("title") or ""))
+        self._fade(slide)
+
+    def _fade(self, slide: Any) -> None:
+        """Each slide fades in, gently, when it is presented."""
+        from pptx.oxml import parse_xml
+        from pptx.oxml.ns import nsdecls, qn
+
+        fade = parse_xml(f'<p:transition {nsdecls("p")} spd="med"><p:fade/></p:transition>')
+        after = slide._element.find(qn("p:clrMapOvr"))
+        if after is not None:
+            after.addnext(fade)
 
     def _drop_last(self) -> None:
         ids = self.prs.slides._sldIdLst
@@ -481,142 +703,353 @@ class DeckWriter:
 
     def _draw_title(self, s: dict[str, Any]) -> Any:
         t = self.theme
-        slide = self._slide()
-        # A block of colour down the right, with two circles cut into it.
-        self._box(slide, W - 4.4, 0, 4.4, H, t.accent)
-        self._box(slide, W - 3.6, 1.2, 4.8, 4.8, t.on_accent, shape="oval", alpha=0.12)
-        self._box(slide, W - 5.3, 4.6, 2.4, 2.4, t.accent2, shape="oval")
-        self._box(slide, MX, 2.35, 1.3, 0.09, t.accent)
-        self._title(slide, s.get("title") or self.title, y=2.6, w=7.4, h=2.1, big=50, small=28, anchor="top")
+        self.cover = s
+        image = None if self.google else s.get("image")
+        slide = self._slide(t.deep)
+        if image and t.split:  # half words, half photo
+            self._box(slide, 0, 0, W * 0.52, H, t.bg)
+            self._photo(slide, image, W * 0.5, 0, W * 0.5, H, s.get("image_url") or "")
+            self._box(slide, MX, 1.35, 0.62, 0.62, t.accent, shape="oval")
+            if t.icon:
+                vector.shape(slide, t.icon, MX + 0.14, 1.49, 0.34, t.on_accent, weight=2.0)
+            w = W * 0.5 - MX - 0.6
+            size = self._title(slide, s.get("title") or self.title, y=2.25, w=w, h=2.75, big=66, small=30, colour=t.text, anchor="top")
+            if s.get("subtitle"):
+                y = 2.5 + measure([_clean(s.get("title")) or self.title], t.head, size, w, bold=t.head_bold)
+                self._text(slide, "subtitle", [s["subtitle"]], MX, min(5.25, y), w - 0.2, 1.3, big=24, small=14, colour=t.muted)
+            self._shade_over(slide, W * 0.5, H - 0.9, W * 0.5, 0.9, start=0.0, end=0.7, angle=90)
+            self._credit(slide, s, W * 0.5 + 0.3, H - 0.36, W * 0.5 - 0.6)
+            return slide
+        if image:
+            self._photo(slide, image, 0, 0, W, H, s.get("image_url") or "")
+            self._shade_over(slide, 0, 0, W, H, start=0.94, end=0.12)
+        else:
+            self._wash(slide)
+            self._orbit(slide, t.icon, s.get("icons") or [], W - 3.05, H / 2, 3.3)
+        wide = 8.3 if image else 6.1  # clear of what goes round the ring
+        self._title(slide, s.get("title") or self.title, y=1.55, w=wide, h=3.1, big=60, small=30, colour="FFFFFF", anchor="bottom")
         if s.get("subtitle"):
-            self._text(slide, "subtitle", [s["subtitle"]], MX, 4.9, 7.4, 1.0, big=20, small=14, colour=t.muted)
+            self._text(slide, "subtitle", [s["subtitle"]], MX, 4.95, wide - 0.6, 1.1, big=24, small=15, colour=t.pale)
+        self._credit(slide, s, W - 6.6, H - 0.36, 6.2)
         return slide
 
     def _draw_section(self, s: dict[str, Any]) -> Any:
         t = self.theme
         slide = self._slide(t.accent)
-        self._box(slide, W - 5.2, -1.4, 6.6, 6.6, t.on_accent, shape="oval", alpha=0.10)
+        if not self.google:
+            self._light(slide, W - 7.4, -0.8, 8.8, "FFFFFF", 0.26)
+        self._emblem(slide, _icon(s.get("icon")) or t.icon, W - 2.7, H / 2, 3.6, t.on_accent, alpha=0.45)
         if s.get("number"):
-            self._text(slide, "section number", [str(s["number"]).zfill(2)], MX, 1.5, 3.0, 1.3, big=66, small=40, colour=t.on_accent, font=t.head)
-        self._box(slide, MX, 3.05, 1.3, 0.09, t.on_accent)
-        self._title(slide, s.get("title") or "", y=3.3, w=9.0, h=1.6, big=44, small=26, colour=t.on_accent, anchor="top")
+            self._text(slide, "section number", [str(s["number"])], MX, 0.95, 3.0, 1.9, big=110, small=60, colour=t.on_accent, font=t.head)
+        size = self._title(slide, s.get("title") or "", y=3.05, w=8.2, h=1.7, big=50, small=28, colour=t.on_accent, anchor="top")
         if s.get("subtitle") or s.get("point"):
-            self._text(slide, "section line", [s.get("subtitle") or s.get("point")], MX, 5.0, 9.0, 0.9, big=18, small=13, colour=t.on_accent)
+            under = 3.3 + measure([_clean(s.get("title")) or self.title], t.head, size, 8.2, bold=t.head_bold)
+            self._text(slide, "section line", [s.get("subtitle") or s.get("point")], MX, min(5.0, under), 7.6, 1.1, big=21, small=14, colour=t.on_accent)
         return slide
 
     def _draw_statement(self, s: dict[str, Any]) -> Any:
         t = self.theme
-        slide = self._slide()
-        self._box(slide, MX, 1.7, 0.12, 3.2, t.accent)
-        self._title(slide, s.get("statement") or s.get("title") or "", x=MX + 0.5, y=1.7, w=CW - 1.6, h=3.2, big=44, small=24, anchor="middle")
+        slide = self._slide(t.deep)
+        image = None if self.google else s.get("image")
+        if image:
+            self._photo(slide, image, 0, 0, W, H, s.get("image_url") or "")
+            self._shade_over(slide, 0, 0, W, H, start=0.92, end=0.35)
+        else:
+            self._wash(slide)
+            self._emblem(slide, _icon(s.get("icon")) or t.icon, W - 1.8, H - 1.8, 3.4, t.glow, alpha=0.4)
+        wide = 9.6
+        self._title(slide, s.get("statement") or s.get("title") or "", x=MX, y=1.0, w=wide, h=3.7, big=50, small=26, colour="FFFFFF", anchor="bottom")
         if s.get("support"):
-            self._text(slide, "supporting line", [s["support"]], MX + 0.5, 5.15, CW - 1.6, 0.9, big=18, small=13, colour=t.muted)
-        self._chrome(slide, rule=False)
+            self._text(slide, "supporting line", [s["support"]], MX, 5.0, wide - 1.2, 1.1, big=22, small=15, colour=t.pale)
+        self._credit(slide, s, W - 6.6, H - 0.36, 6.2)
         return slide
 
     def _draw_bullets(self, s: dict[str, Any]) -> Any:
-        t = self.theme
+        points = iconed([p for p in map(as_point, s.get("bullets") or []) if p.text or p.head][:6]) or [Point("", _clean(s.get("point")))]
+        image = None if self.google else s.get("image")
         slide = self._slide()
+        self.turn += 1
+        if image:
+            left = 7.75
+            wide = W - left - 0.45
+            # The photo down one side, and on the next such slide down the other.
+            px, x = (left + 0.45, MX) if self.turn % 2 else (0.0, wide + 0.55)
+            self._photo(slide, image, px, 0, wide, H, s.get("image_url") or "")
+            self._shade_over(slide, px, H - 0.8, wide, 0.8, start=0.0, end=0.7, angle=90)
+            self._title(slide, s.get("title") or "", x=x, w=left - MX, h=1.35)
+            self._rows(slide, points, x, 2.2, left - MX, 4.35)
+            self._chrome(slide, w=left - MX, x=x)
+            self._credit(slide, s, px + 0.25, H - 0.34, wide - 0.5)
+            return slide
+        # Never the same arrangement on two slides of points in a row. Google's keep the plain one.
+        turn = 0 if self.google else self.turn % 3
+        if turn == 2 and 2 <= len(points) <= 5:
+            self._panel_points(slide, s, points)
+            return slide
         self._title(slide, s.get("title") or "")
-        items = [_clean(b) for b in (s.get("bullets") or []) if _clean(b)][:6]
-        if 2 <= len(items) <= 4 and all(len(b.split()) <= 16 for b in items):
-            # A few short points: a card each, numbered, side by side.
-            gap = 0.3
-            cw = (CW - gap * (len(items) - 1)) / len(items)
-            sizes = [fit([b], t.body, cw - 0.7, 2.3, 26, 13) or 13 for b in items]
-            for i, b in enumerate(items):
-                x = MX + i * (cw + gap)
-                self._box(slide, x, BODY_Y + 0.3, cw, 3.8, t.surface, shape="round")
-                self._box(slide, x + 0.35, BODY_Y + 0.3, 0.9, 0.09, t.accent if i % 2 == 0 else t.accent2)
-                self._text(slide, f"number of point {i + 1}", [f"{i + 1:02d}"], x + 0.35, BODY_Y + 0.6, cw - 0.7, 0.75, big=30, small=20, colour=t.accent, font=t.head)
-                self._text(slide, f"point {i + 1}", [b], x + 0.35, BODY_Y + 1.5, cw - 0.7, 2.3, big=min(sizes), small=13)
+        if turn == 0 and not self.google and len(points) == 3:
+            self._stairs(slide, points)
+        elif turn == 0 and not self.google and (len(points) == 4 or (len(points) == 5 and all(p.head and p.text for p in points))):
+            self._bento(slide, points)
+        elif len(points) == 1:
+            self._rows(slide, points, MX, BODY_Y + 0.5, CW - 2, 2.6)
+        elif len(points) <= 3:
+            self._tall_cards(slide, points)
         else:
-            self._box(slide, MX, BODY_Y + 0.15, 0.07, 4.2, t.accent)
-            self._text(slide, "points", items or [s.get("point") or ""], MX + 0.4, BODY_Y + 0.15, CW - 1.4, 4.2, big=26, small=14, bullets=True, gap=0.4, anchor="middle" if len(items) <= 3 else "top")
+            self._grid(slide, points)
         self._chrome(slide)
         return slide
 
-    def _column(self, slide: Any, side: str, col: dict[str, Any], x: float, w: float, colour: str) -> None:
+    def _rows(self, slide: Any, points: list[Point], x: float, y: float, w: float, h: float, *, on_dark: bool = False) -> None:
+        """Points one under another, each with its picture."""
         t = self.theme
-        heading = _clean(col.get("heading"))
-        items = [_clean(b) for b in (col.get("bullets") or col.get("points") or []) if _clean(b)][:5]
-        if heading:
-            self._text(slide, f"{side} heading", [heading], x, BODY_Y + 0.1, w, 0.8, big=26, small=15, colour=colour, font=t.head, anchor="bottom")
-            self._box(slide, x, BODY_Y + 1.02, 0.9, 0.06, colour)
-        self._text(slide, f"{side} points", items, x, BODY_Y + 1.35, w, 3.05, big=22, small=13, bullets=True, gap=0.4)
+        row = min(1.45, h / len(points))
+        d = min(0.72, row * 0.62)
+        words, tall = w - d - 0.35, row - 0.16
+        one = all(not p.head for p in points)
+        # The heading and the words under it keep to one size down the list.
+        big = min((fit([p.text or p.head], t.body, words, tall if one else tall * 0.62, 25 if one else 20, 13) or 13) for p in points)
+        head = min((fit([p.head], t.head, words, tall * 0.42, 25, 14, bold=t.head_bold) or 14) for p in points if p.head) if not one else 0
+        for i, p in enumerate(points):
+            top = y + i * row
+            self._badge(slide, p.icon, i + 1, x, top + (tall - d) / 2, d, fill=t.glow if on_dark else "", ink=t.deep if on_dark else "")
+            tx = x + d + 0.35
+            if p.head and p.text:
+                need = measure([p.head], t.head, head, words, bold=t.head_bold) + 0.04
+                rest = measure([p.text], t.body, big, words)
+                start = top + max(0.0, (tall - need - rest) / 2)
+                self._text(slide, f"heading of point {i + 1}", [p.head], tx, start, words, need, big=head, small=14, colour="FFFFFF" if on_dark else t.text, font=t.head)
+                self._text(slide, f"point {i + 1}", [p.text], tx, start + need, words, max(0.3, top + tall - start - need), big=big, small=13, colour=t.pale if on_dark else t.muted)
+            else:
+                self._text(slide, f"point {i + 1}", [p.text or p.head], tx, top, words, tall, big=big if one else head, small=13, anchor="middle", colour="FFFFFF" if on_dark else t.text)
+
+    def _in_card(self, slide: Any, p: Point, i: int, x: float, y: float, w: float, h: float, *, head: float, text: float, ink: str = "", soft: str = "") -> None:
+        t = self.theme
+        if p.head and p.text:
+            need = measure([p.head], t.head, head, w, bold=t.head_bold) + 0.1
+            self._text(slide, f"heading of point {i}", [p.head], x, y, w, need, big=head, small=13, font=t.head, colour=ink or t.text)
+            self._text(slide, f"point {i}", [p.text], x, y + need, w, h - need, big=text, small=12, colour=soft or ink or t.muted)
+        else:
+            self._text(slide, f"point {i}", [p.text or p.head], x, y, w, h, big=text, small=12, colour=ink or t.text)
+
+    def _sizes(self, points: list[Point], w: float, h: float, big_head: float, big_text: float) -> tuple[float, float]:
+        """One size of heading and one of words for all the cards of a slide."""
+        t = self.theme
+        heads = [p.head for p in points if p.head and p.text]
+        head = min((fit([x], t.head, w, h * 0.45, big_head, 14, bold=t.head_bold) or 14) for x in heads) if heads else 14
+        text = min(
+            (fit([p.text or p.head], t.body, w, h - (measure([p.head], t.head, head, w, bold=t.head_bold) + 0.1 if p.head and p.text else 0), big_text + (0 if p.head and p.text else 5), 12) or 12)
+            for p in points
+        )
+        return head, text
+
+    def _needs(self, points: list[Point], w: float, head: float, text: float) -> float:
+        """The height the fullest of these cards takes at these sizes."""
+        t = self.theme
+
+        def one(p: Point) -> float:
+            if p.head and p.text:
+                return measure([p.head], t.head, head, w, bold=t.head_bold) + 0.12 + measure([p.text], t.body, text, w)
+            return measure([p.text or p.head], t.body, text, w)
+
+        return max(map(one, points)) + 0.06
+
+    def _tall_cards(self, slide: Any, points: list[Point]) -> None:
+        gap, top, tall = 0.35, BODY_Y + 0.15, 4.45
+        w = (CW - gap * (len(points) - 1)) / len(points)
+        d, inner = 0.95, w - 0.8
+        head, text = self._sizes(points, inner, tall - d - 1.15, 30, 24)
+        # No taller than its words need, and then in the middle of the space there is.
+        need = min(tall, max(3.3, self._needs(points, inner, head, text) + d + 1.2))
+        top, tall = top + (tall - need) * 0.4, need
+        for i, p in enumerate(points):
+            x = MX + i * (w + gap)
+            self._card(slide, x, top, w, tall)
+            self._badge(slide, p.icon, i + 1, x + 0.4, top + 0.42, d)
+            self._in_card(slide, p, i + 1, x + 0.4, top + 0.42 + d + 0.35, inner, tall - d - 1.15, head=head, text=text)
+
+    def _grid(self, slide: Any, points: list[Point]) -> None:
+        cols = 2 if len(points) == 4 else 3
+        gap, top = 0.3, BODY_Y + 0.1
+        w, h = (CW - gap * (cols - 1)) / cols, (4.55 - gap) / 2
+        beside = cols == 2  # room for the picture beside the words
+        d = 0.85 if beside else 0.62
+        inner, tall = (w - d - 0.95, h - 0.5) if beside else (w - 0.7, h - d - 0.62)
+        if not beside and all(p.head and p.text for p in points):
+            self._small_cards(slide, points, w, h, gap, top)
+            return
+        head, text = self._sizes(points, inner, tall, 26 if beside else 21, 20 if beside else 17)
+        for i, p in enumerate(points):
+            line, place = divmod(i, cols)
+            x, y = MX + place * (w + gap), top + line * (h + gap)
+            if len(points) == 5 and line == 1:  # five: the two under the three, in the middle
+                x += (w + gap) / 2
+            self._card(slide, x, y, w, h)
+            if beside:
+                self._badge(slide, p.icon, i + 1, x + 0.35, y + 0.35, d)
+                self._in_card(slide, p, i + 1, x + d + 0.65, y + 0.3, inner, tall, head=head, text=text)
+            else:
+                self._badge(slide, p.icon, i + 1, x + 0.35, y + 0.28, d)
+                self._in_card(slide, p, i + 1, x + 0.35, y + d + 0.4, inner, tall, head=head, text=text)
+
+    def _small_cards(self, slide: Any, points: list[Point], w: float, h: float, gap: float, top: float, *, left: float = MX, cols: int = 3, start: int = 1) -> None:
+        """Five or six cards: the picture and the heading side by side, the words under both."""
+        t, d = self.theme, 0.66
+        beside, inner, words = w - d - 0.8, w - 0.6, h - d - 0.62
+        head = min((fit([p.head], t.head, beside, d, 22, 13, bold=t.head_bold) or 13) for p in points)
+        text = min((fit([p.text], t.body, inner, words, 19, 12) or 12) for p in points)
+        for i, p in enumerate(points):
+            line, place = divmod(i, cols)
+            x = left + place * (w + gap) + ((w + gap) / 2 if len(points) == 5 and line == 1 else 0)
+            y = top + line * (h + gap)
+            self._card(slide, x, y, w, h)
+            self._badge(slide, p.icon, i + start, x + 0.3, y + 0.28, d)
+            self._text(slide, f"heading of point {i + 1}", [p.head], x + d + 0.48, y + 0.28, beside, d, big=head, small=13, font=t.head, anchor="middle")
+            self._text(slide, f"point {i + 1}", [p.text], x + 0.3, y + d + 0.44, inner, words, big=text, small=12, colour=t.muted)
+
+    def _sides(self, s: dict[str, Any]) -> list[tuple[str, str, list[str], str]]:
+        out = []
+        for side in ("left", "right"):
+            col = s.get(side) or {}
+            items = [q for q in (as_point(b).whole for b in (col.get("points") or col.get("bullets") or [])) if q][:5]
+            out.append((side, _clean(col.get("heading")) or side.title(), items, _icon(col.get("icon"))))
+        return out
 
     def _draw_two_columns(self, s: dict[str, Any]) -> Any:
+        return self._draw_comparison(s, versus=False)
+
+    def _draw_comparison(self, s: dict[str, Any], versus: bool = True) -> Any:
+        """Two panels: the first in the deck's colour, the second light, so they read as two."""
         t = self.theme
         slide = self._slide()
         self._title(slide, s.get("title") or "")
-        half = (CW - 0.8) / 2
-        self._column(slide, "left", s.get("left") or {}, MX, half, t.accent)
-        self._box(slide, MX + half + 0.39, BODY_Y + 0.2, 0.02, 4.1, t.muted)
-        self._column(slide, "right", s.get("right") or {}, MX + half + 0.8, half, t.accent2)
+        verdict = _clean(s.get("verdict"))
+        gap, top = 0.4, BODY_Y + 0.1
+        w, h = (CW - gap) / 2, 3.65 if verdict else 4.5
+        sides = self._sides(s)
+        size = min((fit(items, t.body, w - 1.2, h - 1.65, 22, 13, gap=0.45) or 13) for _, _, items, _ in sides if items)
+        for i, (side, heading, items, icon) in enumerate(sides):
+            x = MX + i * (w + gap)
+            strong = i == 0
+            self._card(slide, x, top, w, h, t.accent if strong else "")
+            ink = t.on_accent if strong else t.text
+            left = x + (0.4 if strong or not versus else 0.62)
+            if icon and not self.google:
+                self._badge(slide, icon, i + 1, left, top + 0.32, 0.7, fill=t.on_accent if strong else t.accent, ink=t.accent if strong else t.on_accent)
+                left += 0.95
+            self._text(slide, f"{side} heading", [heading], left, top + 0.32, x + w - left - (0.7 if versus and strong else 0.35), 0.7, big=26, small=15, colour=ink, font=t.head, anchor="middle")
+            self._text(slide, f"{side} points", items, x + 0.4, top + 1.3, w - 0.9, h - 1.65, big=size, small=13, bullets=True, gap=0.45, colour=ink, mark=ink if strong else "")
+        if versus:
+            d = 0.86
+            self._box(slide, W / 2 - d / 2, top + 0.24, d, d, t.deep, shape="oval")
+            self._text(slide, "versus", ["vs"], W / 2 - d / 2, top + 0.24, d, d, big=18, small=12, colour="FFFFFF", font=t.head, align="center", anchor="middle")
+        if verdict:
+            self._box(slide, MX, top + h + 0.25, CW, 0.7, t.surface if t.dark else t.deep, shape="round", radius=0.5)
+            self._text(slide, "verdict", [verdict], MX + 0.5, top + h + 0.25, CW - 1.0, 0.7, big=20, small=13, anchor="middle", align="center", colour="FFFFFF", bold=True)
         self._chrome(slide)
         return slide
 
-    def _draw_comparison(self, s: dict[str, Any]) -> Any:
-        t = self.theme
-        slide = self._slide()
-        self._title(slide, s.get("title") or "")
-        gap = 0.4
-        cw = (CW - gap) / 2
-        verdict = _clean(s.get("verdict"))
-        card_h = 3.55 if verdict else 4.3
-        for i, (side, colour) in enumerate((("left", t.accent), ("right", t.accent2))):
-            col = s.get(side) or {}
-            x = MX + i * (cw + gap)
-            self._box(slide, x, BODY_Y + 0.1, cw, card_h, t.surface, shape="round", radius=0.04)
-            self._box(slide, x, BODY_Y + 0.1, cw, 0.75, colour, shape="round", radius=0.2)
-            on = t.on_accent if colour == t.accent else ("FFFFFF" if not t.dark else t.bg)
-            self._text(slide, f"{side} heading", [col.get("heading") or side.title()], x + 0.3, BODY_Y + 0.1, cw - 0.6, 0.75, big=22, small=14, colour=on, font=t.head, anchor="middle")
-            items = [_clean(b) for b in (col.get("points") or col.get("bullets") or []) if _clean(b)][:5]
-            self._text(slide, f"{side} points", items, x + 0.3, BODY_Y + 1.1, cw - 0.6, card_h - 1.3, big=22, small=12, bullets=True, gap=0.4, anchor="middle")
-        if verdict:
-            self._box(slide, MX, BODY_Y + 3.85, 0.07, 0.6, t.accent)
-            self._text(slide, "verdict", [verdict], MX + 0.3, BODY_Y + 3.85, CW - 0.3, 0.6, big=18, small=13, anchor="middle", bold=True)
-        self._chrome(slide)
-        return slide
+    def _steps(self, s: dict[str, Any], least: int) -> list[Point]:
+        steps = [
+            Point(_clean(st.get("label")), _clean(st.get("text")), _icon(st.get("icon")))
+            for st in (s.get("steps") or []) if isinstance(st, dict) and (_clean(st.get("label")) or _clean(st.get("text")))
+        ][:6]  # fmt: skip
+        if len(steps) < least:
+            raise ValueError(f"it needs {least} steps or more")
+        return steps
 
     def _draw_timeline(self, s: dict[str, Any]) -> Any:
+        """Steps or dates along a line, each a picture on the line and a card under it."""
         t = self.theme
         slide = self._slide()
         self._title(slide, s.get("title") or "")
-        steps = [st for st in (s.get("steps") or []) if isinstance(st, dict) and (_clean(st.get("label")) or _clean(st.get("text")))][:6]
-        if len(steps) < 2:
-            raise ValueError("a timeline needs two steps or more")
+        steps = self._steps(s, 2)
         n = len(steps)
-        cw = CW / n
-        y = BODY_Y + 1.75
-        self._box(slide, MX + cw / 2, y + 0.14, CW - cw, 0.04, t.muted)
-        texts = [[_clean(st.get("text"))] for st in steps]
-        size = min(fit(p, t.body, cw - 0.4, 2.0, 20, 11) or 11 for p in texts if p[0]) if any(p[0] for p in texts) else 14
-        label = min(fit([_clean(st.get("label")) or str(i + 1)], t.head, cw - 0.3, 1.0, 28, 13) or 13 for i, st in enumerate(steps))
-        for i, st in enumerate(steps):
-            x = MX + i * cw
-            self._box(slide, x + cw / 2 - 0.16, y, 0.32, 0.32, t.accent if i % 2 == 0 else t.accent2, shape="oval")
-            self._text(slide, f"step {i + 1} label", [_clean(st.get("label")) or str(i + 1)], x + 0.15, y - 1.2, cw - 0.3, 1.0, big=label, small=13, colour=t.accent, font=t.head, align="center", anchor="bottom")
-            if _clean(st.get("text")):
-                self._text(slide, f"step {i + 1}", [st.get("text")], x + 0.2, y + 0.6, cw - 0.4, 2.0, big=size, small=11, align="center")
+        gap = 0.28 if n <= 4 else 0.2
+        w = (CW - gap * (n - 1)) / n
+        d = 1.0 if n <= 4 else 0.86
+        line, top = BODY_Y + 0.1 + d / 2, BODY_Y + d + 0.42
+        tall = 6.5 - top
+        inner = w - (0.5 if n <= 4 else 0.36)
+        head, text = self._sizes(steps, inner, tall - 0.55, 28 if n <= 4 else 21, 22 if n <= 4 else 17)
+        need = min(tall, max(1.7, self._needs(steps, inner, head, text) + 0.6))
+        down = (tall - need) * 0.4
+        line, top, tall = line + down, top + down, need
+        self._box(slide, MX + w / 2, line - 0.025, CW - w, 0.05, t.accent, alpha=0.35)
+        for i, p in enumerate(steps):
+            x = MX + i * (w + gap)
+            self._badge(slide, p.icon, i + 1, x + (w - d) / 2, line - d / 2, d)
+            self._card(slide, x, top, w, tall)
+            self._centred(slide, p, i + 1, x + (w - inner) / 2, top + 0.28, inner, tall - 0.55, head, text)
+        self._chrome(slide)
+        return slide
+
+    def _centred(self, slide: Any, p: Point, i: int, x: float, y: float, w: float, h: float, head: float, text: float) -> None:
+        t = self.theme
+        need = 0.0
+        if p.head:
+            need = min(h, measure([p.head], t.head, head, w, bold=t.head_bold) + 0.12)
+            self._text(slide, f"step {i} label", [p.head], x, y, w, need, big=head, small=12, colour=t.accent, font=t.head, align="center")
+        if p.text:
+            self._text(slide, f"step {i}", [p.text], x, y + need, w, h - need, big=text, small=12, align="center")
+
+    def _draw_cycle(self, s: dict[str, Any]) -> Any:
+        """Something that goes round and starts again: its steps on a ring, with arrows, and what
+        each one is beside it."""
+        import math
+
+        from pptx.enum.shapes import MSO_SHAPE
+        from pptx.util import Inches
+
+        t = self.theme
+        slide = self._slide()
+        steps = self._steps(s, 3)
+        self._title(slide, s.get("title") or "")
+        n, cx, cy, r = len(steps), 3.35, 4.25, 1.72
+        self._ring(slide, cx - r, cy - r, 2 * r, t.accent, weight=5, alpha=0.35)
+        d = 1.16 if n <= 4 else 0.98
+        for i, p in enumerate(steps):
+            a = math.radians(-90 + 360 * i / n)
+            self._badge(slide, p.icon, i + 1, cx + r * math.cos(a) - d / 2, cy + r * math.sin(a) - d / 2, d)
+            m = math.radians(-90 + 360 * (i + 0.5) / n)
+            size = 0.34
+            arrow = slide.shapes.add_shape(MSO_SHAPE.ISOSCELES_TRIANGLE, Inches(cx + r * math.cos(m) - size / 2), Inches(cy + r * math.sin(m) - size / 2), Inches(size), Inches(size))
+            arrow.rotation = (math.degrees(m) + 180) % 360
+            arrow.fill.solid()
+            arrow.fill.fore_color.rgb = _rgb(t.accent2)
+            arrow.line.fill.background()
+            if (style := arrow._element.find("{http://schemas.openxmlformats.org/presentationml/2006/main}style")) is not None:
+                arrow._element.remove(style)
+        self._rows(slide, steps, 6.35, BODY_Y + 0.1, W - MX - 6.35, 4.6)
         self._chrome(slide)
         return slide
 
     def _draw_big_number(self, s: dict[str, Any]) -> Any:
         t = self.theme
-        slide = self._slide()
-        self._title(slide, s.get("title") or "")
         number = _clean(s.get("number"))
         if not number:
             raise ValueError("no number given")
-        self._box(slide, MX, BODY_Y + 0.25, 5.9, 3.9, t.surface, shape="round", radius=0.05)
-        self._text(slide, "big number", [number], MX + 0.3, BODY_Y + 0.25, 5.3, 3.9, big=110, small=40, colour=t.accent, font=t.head, align="center", anchor="middle")
-        x = MX + 6.5
-        self._box(slide, x, BODY_Y + 0.5, 0.9, 0.07, t.accent2)
-        self._text(slide, "what the number is", [s.get("label") or ""], x, BODY_Y + 0.8, CW - 6.5, 1.5, big=28, small=17, font=t.head)
+        slide = self._slide()
+        half = 6.35
+        image = None if self.google else s.get("image")
+        self._box(slide, 0, 0, half, H, t.deep)
+        if image:  # the figure over a photo of what it counts
+            self._photo(slide, image, 0, 0, half, H, s.get("image_url") or "")
+            self._shade_over(slide, 0, 0, half, H, start=0.72, end=0.72)
+            self._credit(slide, s, 0.3, H - 0.34, half - 0.6)
+        elif not self.google:
+            self._light(slide, half / 2 - 3.1, H / 2 - 3.1, 6.2, t.glow, 0.42)
+        for grow, faint in ((4.4, 0.45), (5.2, 0.25), (6.0, 0.12)):
+            self._ring(slide, half / 2 - grow / 2, H / 2 - grow / 2, grow, t.glow, alpha=faint)
+        self._text(slide, "big number", [number], 0.5, 2.0, half - 1.0, 3.5, big=120, small=44, colour="FFFFFF", font=t.head, align="center", anchor="middle")
+        x = half + 0.75
+        w = W - MX - x
+        self._title(slide, s.get("title") or "", x=x, y=0.95, w=w, h=1.75, big=36, small=22)
+        size = self._text(slide, "what the number is", [s.get("label") or ""], x, 3.05, w, 1.5, big=28, small=17, font=t.head, colour=t.accent)
         if s.get("context"):
-            self._text(slide, "context", [s["context"]], x, BODY_Y + 2.45, CW - 6.5, 1.7, big=18, small=12, colour=t.muted)
-        self._chrome(slide)
+            y = 3.05 + (measure([_clean(s.get("label"))], t.head, size, w, bold=t.head_bold) + 0.25 if size else 0)
+            self._text(slide, "context", [s["context"]], x, y, w, 6.4 - y, big=22, small=14, colour=t.muted)
+        self._text(slide, "slide number", [str(self.n)], W - MX - 1.0, FOOT_Y, 1.0, 0.28, big=10, small=8, colour=t.muted, align="right")
         return slide
 
     def _draw_chart(self, s: dict[str, Any]) -> Any:
@@ -632,7 +1065,7 @@ class DeckWriter:
             raise ValueError("no figures to chart")
         slide = self._slide()
         self._title(slide, s.get("title") or "")
-        side = [_clean(b) for b in (s.get("bullets") or []) if _clean(b)][:3]
+        side = [q for q in (as_point(b).whole for b in (s.get("bullets") or [])) if q][:3]
         takeaway = _clean(s.get("takeaway"))
         wide = not (side or takeaway)
         cw = CW if wide else 7.6
@@ -649,7 +1082,7 @@ class DeckWriter:
         cd.categories = cats
         for name, values in series:
             cd.add_series(name, values)
-        self._box(slide, MX, BODY_Y + 0.1, cw, 4.35, t.surface, shape="round", radius=0.03)
+        self._card(slide, MX, BODY_Y + 0.1, cw, 4.35)
         frame = slide.shapes.add_chart(xl, Inches(MX + 0.15), Inches(BODY_Y + 0.2), Inches(cw - 0.3), Inches(4.15), cd)
         chart = frame.chart
         chart.font.size = Pt(12)
@@ -671,7 +1104,7 @@ class DeckWriter:
                 colour = _rgb(t.series[i % len(t.series)])
                 if kind == "line":
                     ser.format.line.color.rgb = colour
-                    ser.format.line.width = Pt(2.5)
+                    ser.format.line.width = Pt(3)
                     ser.smooth = False
                     ser.marker.format.fill.solid()
                     ser.marker.format.fill.fore_color.rgb = colour
@@ -679,17 +1112,25 @@ class DeckWriter:
                     ser.format.fill.solid()
                     ser.format.fill.fore_color.rgb = colour
             if kind in ("bar", "column"):
-                plot.gap_width = 80
+                plot.gap_width = 55
             va, ca = chart.value_axis, chart.category_axis
             va.has_major_gridlines = True
-            va.major_gridlines.format.line.color.rgb = _rgb(t.muted)
-            va.major_gridlines.format.line.width = Pt(0.5)
+            va.major_gridlines.format.line.color.rgb = _rgb(mix(t.muted, t.card, 0.78))
+            va.major_gridlines.format.line.width = Pt(0.75)
             va.format.line.fill.background()
-            ca.format.line.color.rgb = _rgb(t.muted)
-            va.tick_labels.font.size = ca.tick_labels.font.size = Pt(11)
+            ca.format.line.color.rgb = _rgb(mix(t.muted, t.card, 0.5))
+            va.tick_labels.font.size, ca.tick_labels.font.size = Pt(11), Pt(14)
+            va.tick_labels.font.color.rgb = _rgb(t.muted)
+            for axis, name in ((ca, s.get("x_name")), (va, s.get("y_name"))):
+                if name := _clean(name):
+                    axis.has_title = True
+                    axis.axis_title.text_frame.text = name
+                    font = axis.axis_title.text_frame.paragraphs[0].runs[0].font
+                    font.size, font.bold, font.name = Pt(13), False, t.body
+                    font.color.rgb = _rgb(t.muted)
         if len(cats) * len(series) <= 12:
             plot.has_data_labels = True
-            plot.data_labels.font.size = Pt(11)
+            plot.data_labels.font.size, plot.data_labels.font.bold = Pt(14), True
             plot.data_labels.font.color.rgb = _rgb(t.text)
             plot.data_labels.number_format = s.get("number_format") or "General"
             plot.data_labels.number_format_is_linked = False
@@ -700,65 +1141,82 @@ class DeckWriter:
             y = BODY_Y + 0.2
             if takeaway and not side:
                 # The one line the chart is there to prove, large, beside it.
-                self._box(slide, x, BODY_Y + 1.1, 0.9, 0.07, t.accent)
-                self._text(slide, "takeaway", [takeaway], x, BODY_Y + 1.4, w, 2.6, big=30, small=15, font=t.head)
+                self._text(slide, "takeaway", [takeaway], x, BODY_Y + 0.3, w, 3.95, big=30, small=15, font=t.head, colour=t.accent, anchor="middle")
             elif takeaway:
-                self._box(slide, x, y, 0.9, 0.07, t.accent)
-                size = self._text(slide, "takeaway", [takeaway], x, y + 0.25, w, 1.7, big=22, small=14, font=t.head)
-                y += 0.25 + measure([takeaway], t.head, size, w) + 0.3
+                size = self._text(slide, "takeaway", [takeaway], x, y, w, 1.95, big=24, small=14, font=t.head, colour=t.accent)
+                y += measure([takeaway], t.head, size, w, bold=t.head_bold) + 0.3
             if side:
-                self._text(slide, "chart points", side, x, y, w, BODY_Y + 4.4 - y, big=16, small=11, bullets=True, gap=0.4, colour=t.muted)
+                self._text(slide, "chart points", side, x, y, w, BODY_Y + 4.4 - y, big=18, small=12, bullets=True, gap=0.4, colour=t.muted)
         self._chrome(slide)
         return slide
 
     def _draw_picture(self, s: dict[str, Any]) -> Any:
-        from pptx.util import Inches
+        import io
+
+        from PIL import Image
 
         t = self.theme
         image = s.get("image")
         if not image:
             raise ValueError("no picture to place")
-        slide = self._slide()
-        self._title(slide, s.get("title") or "")
-        import io
-
-        from PIL import Image
-
         raw = image if isinstance(image, bytes) else Path(str(image)).read_bytes()
         with Image.open(io.BytesIO(raw)) as im:
             ratio = im.width / max(1, im.height)
+        slide = self._slide()
+        words = s.get("caption") or s.get("point") or ""
+        if s.get("whole") or self.google or not 0.6 <= ratio <= 2.4:
+            # A chart or a diagram out of their own file, or a very long shape: shown whole.
+            return self._framed(slide, s, raw, ratio, words)
+        x = 5.35
+        self._photo(slide, raw, x, 0, W - x, H, s.get("image_url") or "")
+        self._shade_over(slide, x, H - 0.8, W - x, 0.8, start=0.0, end=0.7, angle=90)
+        self._title(slide, s.get("title") or "", y=0.95, w=x - MX - 0.55, h=2.55, big=38, small=22, anchor="bottom")
+        self._text(slide, "caption", [words], MX, 3.8, x - MX - 0.55, 2.7, big=21, small=13, colour=t.muted)
+        self._credit(slide, s, x + 0.4, H - 0.34, W - x - 0.7)
+        self._text(slide, "slide number", [str(self.n)], MX, FOOT_Y, 1.0, 0.28, big=10, small=8, colour=t.muted)
+        return slide
+
+    def _framed(self, slide: Any, s: dict[str, Any], raw: bytes, ratio: float, words: str) -> Any:
+        import io
+
+        from pptx.util import Inches
+
+        t = self.theme
+        self._title(slide, s.get("title") or "")
         box_w, box_h = 7.4, 4.35
         w, h = (box_w, box_w / ratio) if box_w / ratio <= box_h else (box_h * ratio, box_h)
-        self._box(slide, MX, BODY_Y + 0.1, box_w, box_h, t.surface, shape="round", radius=0.03)
+        self._card(slide, MX, BODY_Y + 0.1, box_w, box_h, t.surface)
         pic = slide.shapes.add_picture(io.BytesIO(raw), Inches(MX + (box_w - w) / 2), Inches(BODY_Y + 0.1 + (box_h - h) / 2), Inches(w), Inches(h))
         if s.get("image_url"):  # where a found photo is on the web: Google places it from there
             pic._element.nvPicPr.cNvPr.set("descr", str(s["image_url"]))
-        if s.get("credit"):  # a free photo's licence asks for its credit, under it
-            self._text(slide, "credit", [str(s["credit"])], MX, BODY_Y + 0.1 + box_h + 0.08, box_w, 0.35, big=9, small=8, colour=t.muted)
-        x = MX + box_w + 0.45
-        self._box(slide, x, BODY_Y + 0.3, 0.9, 0.07, t.accent)
-        self._text(slide, "caption", [s.get("caption") or s.get("point") or ""], x, BODY_Y + 0.55, CW - box_w - 0.45, 3.7, big=20, small=13)
+        self._credit(slide, s, MX, BODY_Y + 0.1 + box_h + 0.08, box_w, colour=t.muted, align="left")
+        self._text(slide, "caption", [words], MX + box_w + 0.45, BODY_Y + 0.4, CW - box_w - 0.45, 3.8, big=22, small=13)
         self._chrome(slide)
         return slide
 
     def _draw_closing(self, s: dict[str, Any]) -> Any:
         t = self.theme
-        slide = self._slide()
-        self._box(slide, 0, 0, 0.35, H, t.accent)
-        self._box(slide, W - 2.5, H - 2.5, 4.0, 4.0, t.accent if t.dark else t.accent2, shape="oval", alpha=0.18)
-        self._title(slide, s.get("title") or "Thank you", x=MX + 0.3, y=0.9, w=CW - 1.0, h=1.3, big=44, small=26, anchor="bottom")
-        items = [_clean(b) for b in (s.get("takeaways") or s.get("bullets") or []) if _clean(b)][:4]
-        y = 2.65
-        if items:
-            row = 0.95 if len(items) <= 3 else 0.8
-            size = min(fit([b], t.body, CW - 3.2, row - 0.1, 24, 13) or 13 for b in items)
-            for i, b in enumerate(items):
-                self._text(slide, f"number of takeaway {i + 1}", [f"{i + 1:02d}"], MX + 0.3, y, 0.9, row - 0.1, big=26, small=16, colour=t.accent, font=t.head, anchor="middle")
-                self._text(slide, f"takeaway {i + 1}", [b], MX + 1.3, y, CW - 3.2, row - 0.1, big=size, small=13, anchor="middle")
-                y += row
+        slide = self._slide(t.deep)
+        cover = getattr(self, "cover", None) or {}
+        wide = CW
+        if cover.get("image") and not self.google:  # the photo it opened with, to close the circle
+            x = W - 4.3
+            self._photo(slide, cover["image"], x, 0, 4.3, H, cover.get("image_url") or "")
+            self._shade_over(slide, x, 0, 4.3, H, start=0.75, end=0.05)
+            self._credit(slide, cover, x + 0.2, H - 0.34, 3.9)
+            wide = x - MX - 0.5
+        else:
+            self._wash(slide)
+            self._emblem(slide, t.icon, W - 1.5, 1.7, 3.0, t.glow, alpha=0.4)
+            wide = CW - 2.4
+        self._title(slide, s.get("title") or "Thank you", y=0.7, w=wide, h=1.35, big=44, small=26, colour="FFFFFF", anchor="bottom")
+        points = [p for p in map(as_point, s.get("takeaways") or s.get("bullets") or []) if p.whole][:4]
+        points = [Point("", p.whole, p.icon or "check") for p in points]
+        if points:
+            self._rows(slide, points, MX, 2.45, wide, min(3.4, 1.15 * len(points)), on_dark=True)
         if s.get("next"):
-            self._box(slide, MX + 0.3, y + 0.2, 1.3, 0.07, t.accent)
-            self._text(slide, "closing line", [s["next"]], MX + 0.3, y + 0.4, CW - 3.2, 0.8, big=20, small=14, colour=t.muted)
+            self._box(slide, MX, 6.05, wide, 0.78, t.accent, shape="round", radius=0.5)
+            self._text(slide, "closing line", [s["next"]], MX + 0.45, 6.05, wide - 0.9, 0.78, big=20, small=13, colour=t.on_accent, anchor="middle")
         return slide
 
     def save(self, path: Path) -> Path:

@@ -68,9 +68,12 @@ from pyxi.companion import (
     appnotes,  # what they told Pyxi about one app, brought up only there
     artist,  # a picture they ask for, drawn in Paint
     bookcards,  # where to book it, on cards with their own buttons
+    bookshop,  # a certain book in the right edition, for the least
+    coursework,  # a paper laid out the way its course wants it
     dining,  # somewhere to eat, found in the background with real menus
     fastpath,  # one-step commands by a control's name, with no model
     filework,
+    graphfile,  # a graph of their numbers, in Excel too
     guidemode,  # Pyxi shows and never does, until they say so
     instant,
     listening,  # meeting notes with no bot, and live captions
@@ -81,6 +84,7 @@ from pyxi.companion import (
     places,  # where to go and what to get there, on one card
     pricecheck,
     prompts,
+    quizcard,  # the quiz on screen
     sheetsource,  # a sheet question's rows, wherever the sheet is open
     shell,  # one command in PowerShell, cmd or Python, after a card
     shopper,  # something to buy, researched in the background
@@ -151,7 +155,7 @@ from pyxi.mailwatch import MailWatchStore
 from pyxi.memory import SpatialMemory
 from pyxi.palace import ActivityLog, causal_scene, parse_when, snapshot_scene, strip_when
 from pyxi.partial_json import complete_items, first_chunk, partial_string, picture_head
-from pyxi.routines import Routine, RoutineStore
+from pyxi.routines import Routine, RoutineStore, asked_once, names_a_day, right_weekdays
 from pyxi.scenes import SceneSpec, asked_for, build_exploded_scene, get_scene, parse_scene
 from pyxi.scenes import library as model_library
 from pyxi.scenes.builder import build_model, explain_library_model
@@ -159,7 +163,7 @@ from pyxi.scenes.check import asked_apart
 from pyxi.scenes.diagram import Diagram, DiagramError, parse_diagram
 from pyxi.scenes.object_gallery import OBJECT_GALLERY
 from pyxi.scenes.objects import ObjectEdit, ObjectScene, apply_edit, object_summary
-from pyxi.scenes.sketch import Sketchboard, steps_from_speech
+from pyxi.scenes.sketch import Sketchboard, only_boxes, steps_from_speech
 from pyxi.scenes.spec import SceneAnchor
 from pyxi.screen import ScreenContext, ScreenReader, uia
 from pyxi.screen.press import PRESSABLE
@@ -670,7 +674,7 @@ class Brain:
         async def wait_and_ring() -> None:
             await asyncio.sleep(timer.seconds)
             # "Remind me in two minutes to stretch" ended as "Timer done: 2 minutes."
-            done = f"Reminder: {timer.label}." if timer.label else f"Timer done: {span}."
+            done = f"Reminder: {timer.label}." if timer.reminder else f"Timer done: {timer.label}, {span}." if timer.label else f"Timer done: {span}."
             await self.jobs.settle(job, ok=True, summary=done)
             await self.ring(timer.label or f"{span} timer", alarm=False, reminder=timer.reminder)
 
@@ -1786,6 +1790,10 @@ class Brain:
             from pyxi.companion import claims
 
             value = await claims.only_given(self, value)
+        if action == "copy" and not getattr(self, "_synthetic", False) and only_a_question(self._user_text):
+            # Live, 24 December: "how do you say it in French" was answered, and copied over
+            # whatever they had on their clipboard. They asked to know it, not to have it.
+            return "copy: not copied, they only asked a question. Say the answer; don't say it was copied."
         if action == "copy":
             await self.hub.emit("action", kind="copy", value=value)
             if len(value) >= WRITTEN_CHARS:
@@ -2803,7 +2811,9 @@ class Brain:
         an errand: background, checked, approved, and reported in the notch."""
         if connector_tools is None:
             connector_tools = self.connectors.tools()
-        return [*self._companion_tools(), *(t.spec for t in connector_tools if t.info)]
+        mine = self._companion_tools()
+        self._offered = frozenset(t.name for t in mine)
+        return [*mine, *(t.spec for t in connector_tools if t.info)]
 
     async def _warm_model(self) -> None:
         """They have started to ask (talk pressed, or typing) and the model has not been asked
@@ -2871,7 +2881,8 @@ class Brain:
             window = f"{ctx.window.title} {ctx.window.process}"
         earlier = " ".join(u for u, _ in (getattr(self, "history", None) or [])[-2:])
         groups = toolgroups.wanted(
-            self._user_text or "", window, earlier, getattr(self, "_more_groups", set())
+            self._user_text or "", window, earlier,
+            {*getattr(self, "_more_groups", set()), *(["study"] if getattr(self, "study_quiz", None) else [])},
         )
         return toolgroups.keep(tools, groups)
 
@@ -4826,6 +4837,7 @@ class Brain:
             self._told: list[str] = []  # what was said this turn outside a lookup's opener
             self._shops_read: list[str] = []  # shop result pages read as text this turn
             self._refused = False  # a tool that can refuse did, this turn
+            self._letter_back = False
             self._end_turn = False  # a tool told them itself why it can't: nothing more is said
             self._unsaid_pick = None  # an answer card shown this round, until its pick is said
             self._cut_short = False  # a round was dropped because they spoke again
@@ -4887,8 +4899,10 @@ class Brain:
             if synthetic:
                 self._last_keys, last_keys = last_keys, None
             try:
-                hit = None if synthetic else instant.match(user_text)
-                asked = None if synthetic or hit else weather.simple_question(user_text)
+                # A quiz on screen hears its own answers first: "B", "the second one", "next".
+                quizzed = None if synthetic else await quizcard.heard(self, user_text)
+                hit = None if synthetic or quizzed else instant.match(user_text)
+                asked = None if synthetic or quizzed or hit else weather.simple_question(user_text)
                 song = None if synthetic or hit or asked else instant.play_request(user_text)
                 # (Not while a card is waiting for an answer or Ditto is watching: "okay" and
                 # "done" mean something then.)
@@ -4898,7 +4912,9 @@ class Brain:
                 if voice_back:
                     self._quiet_until = 0.0  # from this turn on, whatever else it asks for
                 sorting = None if synthetic else triage.parse(user_text)
-                if sorting is not None:
+                if quizzed is not None:
+                    self._calls.append({"round": 1, "tool": "quiz", "arguments": quizzed, "instant": True})
+                elif sorting is not None:
                     # Quiet hours and "tell me right away when ...": kept, said back, no model.
                     self._calls.append(
                         {"round": 1, "tool": "triage", "arguments": {"kind": sorting.kind, "words": sorting.words}, "instant": True}
@@ -5361,6 +5377,7 @@ class Brain:
                     *([self._carried] if getattr(self, "_carried", "") else []),
                     *([guidemode.NOTE] if self.guide_mode.on else []),
                     *self._app_notes(),
+                    *([w] if not state.get("round") and (quiz := getattr(self, "study_quiz", None)) and (w := quiz.waiting()) else []),
                     *state.get("notes", []),
                 ],
                 manner=(
@@ -5878,6 +5895,18 @@ class Brain:
                     # not when this request ends (a job can run for a minute with a step
                     # pill for another site still on screen).
                     await self._end_guide()
+                if group := toolgroups.on_a_guess(
+                    call.name, args, COMPANION_TOOLS, getattr(self, "_offered", toolgroups.GATED)
+                ):
+                    self._more_groups.add(group)
+                    entry["outcome"] = "failed"  # it never ran
+                    notes.append(
+                        f"{call.name}: not run, those arguments aren't its own. Its description is "
+                        "here now: call it again with the right ones."
+                    )
+                    needs_more = True
+                    unsaid = unsaid or call.name in CAN_REFUSE
+                    continue
                 try:
                     note = await self._act(call.name, args)
                     pages.note_read(self, call.name, args, note)
@@ -6653,6 +6682,13 @@ class Brain:
                 return (
                     f"SKETCH_INVALID: fix these and call sketch_diagram again: {exc.errors()[:6]}"
                 )
+            if only_boxes(board) and not self._scene_retry:
+                self._scene_retry = True
+                return (
+                    "SKETCH_INVALID: that is words in boxes with arrows, which is what draw_diagram is for. "
+                    "Call draw_diagram now with the same content: the fitting type, every input, stage and "
+                    "result as an item, and an icon on each."
+                )
             # Only once it's really on screen does the drawing take over the reply.
             self._say_in_board = bool(spoken)
             await self.show_sketch(board)
@@ -6684,7 +6720,10 @@ class Brain:
                     + "; ".join(exc.problems[:5])
                 )
             self._say_in_board = bool(spoken)
+            graphfile.name_axes(diagram, self._user_text or "")
             await self.show_sketch(diagram)
+            if graphfile.wanted(self._user_text, diagram):
+                self._spawn(graphfile.give(self, diagram))
             note = (
                 f"Drawing '{diagram.title}' ({diagram.type}, {len(diagram.items)} items, "
                 f"{len(diagram.steps)} steps)."
@@ -6787,6 +6826,20 @@ class Brain:
                     "delegate: Ditto repeats what it has watched them do once. Use watch_me so "
                     "they can show it, or do the task another way."
                 )
+            if (
+                str(args["agent"]).strip().lower() == "quill"
+                and not given
+                and not getattr(self, "_letter_back", False)
+                and not getattr(self, "_synthetic", False)
+                and short_letter(self._user_text)
+            ):
+                # Live, 24 December: an email to a professor came back as a Word file with
+                # "[Assignment Name]" in it, though they had said which assignment.
+                self._letter_back = True
+                return (
+                    "delegate: not started. A short email or message is yours to write: call quick_action copy now "
+                    "with the whole of it, from what they said, 'Subject: ...' first if it is an email."
+                )
             # The teammate after this one (then_agent), or the call sent back once when the
             # line being said promises one and the call names none (companion/filework.py).
             starting = self.registry.get(str(args["agent"]))
@@ -6810,6 +6863,7 @@ class Brain:
             task = str(args["task"])
             if starting is not None and starting.role == "writer" and not files:
                 task, then = await filework.writer_with_google(self, task, then)
+                task, then = filework.writer_alone(self, task, then)
             job = await self.jobs.start(
                 str(args["agent"]),
                 task,
@@ -7002,10 +7056,36 @@ class Brain:
                 return f"Waiting for the user to approve: {result.action}. Tell them it's ready to check; don't say it's done."
             return result
         if name == "schedule_routine":
+            args = {**args, "task": right_weekdays(str(args.get("task") or ""))}
             days = [str(d) for d in args.get("days", []) or []] or None
-            alarm = bool(args.get("alarm"))
-            once = None
-            if alarm and not days:
+            alarm = str(args.get("alarm") or "").lower() in ("true", "1", "yes")
+            # The day itself. Live, 24 December: "two days before it's due" came as when =
+            # "2027-01-14T09:00", which nothing here read, so Pyxi said 14 January and the
+            # reminder was saved for the next morning.
+            from pyxi.routines import split_when
+
+            if not args["task"].strip():
+                return "schedule_routine: nothing was saved. Give task: what it is for."
+            try:
+                once, clock = split_when(args.get("date") or args.get("when"), args.get("time"))
+            except ValueError:
+                return "schedule_routine: nothing was saved. Give date as YYYY-MM-DD and time as HH:MM."
+            if clock:
+                args = {**args, "time": clock}
+            if once and once < datetime.now().date().isoformat():
+                return f"schedule_routine: nothing was saved, {once} has already gone. Check the day with them."
+            words = f"{self._user_text or ''} {args['task']}"
+            # (An alarm for tomorrow needs no date: it rings the next time it is that hour.)
+            soon = alarm and re.search(r"(?i)\btomorrow\b", words)
+            if not once and not days and not args.get("every_minutes") and not soon and names_a_day(words):
+                return (
+                    "schedule_routine: nothing was saved yet. It is for one day: call it again with "
+                    f"date as YYYY-MM-DD, worked out from today, {datetime.now():%A %Y-%m-%d}."
+                )
+            single = alarm or asked_once(self._user_text or "")
+            if once:
+                days = None
+            elif single and not days and not args.get("every_minutes"):
                 # "Set an alarm for 7 tomorrow" said to the model: once, at the next 7:00, not
                 # every day. A repeating alarm names its days ("every day", "weekdays").
                 from pyxi.routines import parse_time
@@ -7024,7 +7104,7 @@ class Brain:
                 id=rid,
                 days=days,
                 time=args.get("time"),
-                every_minutes=None if alarm else args.get("every_minutes"),
+                every_minutes=None if alarm or once else args.get("every_minutes"),
                 on=once,
                 kind="alarm" if alarm else "turn",
                 # A label that only says it's an alarm ("Alarm: tomorrow, Monday 9 November")
@@ -7034,7 +7114,8 @@ class Brain:
                 else None,
             )
             await self.hub.emit("routines", routines=self.routines.public())
-            when = datetime.fromtimestamp(r.next_run).strftime("%a %H:%M")
+            first = datetime.fromtimestamp(r.next_run)
+            when = f"{first:%A} {first.day} {first:%B %Y} at {first:%H:%M}"
             return f"Routine saved ({r.describe()}); first run {when}. It runs while Pyxi is open."
         if name == "list_routines":
             items = self.routines.public()
@@ -7044,13 +7125,21 @@ class Brain:
                 f"- {i['id']}: {i['when']}: {i['task']}" for i in items
             )
         if name == "cancel_routine":
-            gone = self.routines.remove(str(args["routine"]))
+            ref = str(next((args[k] for k in ("routine", "id", "label", "task", "name", "query") if args.get(k)), ""))
+            hits = self.routines.matching(ref)
+            if not hits:
+                there = "; ".join(f"{i['id']}: {i['when']}: {i['task'][:80]}" for i in self.routines.public())
+                return f"cancel_routine: nothing saved matches {ref!r}. " + (f"Saved: {there}" if there else "None are saved.")
+            if len(hits) > 1 and not args.get("all"):
+                there = "; ".join(f"{r.id}: {r.describe()}: {r.task[:80]}" for r in hits)
+                return (
+                    f"cancel_routine: {len(hits)} match, nothing deleted yet: {there}. If they meant all of "
+                    "them, or these are the same thing saved twice, call it again with all=true; else ask which."
+                )
+            for r in hits:
+                self.routines.remove(r.id)
             await self.hub.emit("routines", routines=self.routines.public())
-            return (
-                f"Deleted the routine '{gone.task[:60]}'."
-                if gone
-                else "cancel_routine: no routine like that."
-            )
+            return "Deleted: " + "; ".join(f"'{r.task[:60]}'" for r in hits) + "."
         if name == "errand":
             task = str(args.get("task", "")).strip()
             if not task:
@@ -7261,6 +7350,8 @@ class Brain:
             return await listening.handle(self, name, args)
         if name in shell.TOOLS:  # a command in PowerShell, cmd or Python: companion/shell.py
             return await shell.handle(self, name, args)
+        if name == "format_assignment":  # a paper in APA, MLA or tidied up: companion/coursework.py
+            return await coursework.handle(self, name, args)
         if name in FILE_TOOLS:  # Pixel, Ledger and file search: companion/filework.py
             return await filework.handle(self, name, args)
         if name in PAPER_TOOLS:  # forms, flight check-in, showing a bill: companion/paperwork.py
@@ -7273,6 +7364,8 @@ class Brain:
             return await pricecheck.handle(self, name, args)
         if name in shopper.TOOLS:  # something to buy, found in the background: companion/shopper.py
             return await shopper.handle(self, name, args)
+        if name in bookshop.TOOLS:  # one certain book, the cheapest: companion/bookshop.py
+            return await bookshop.handle(self, name, args)
         if name in dining.TOOLS:  # somewhere to eat, found in the background: companion/dining.py
             return await dining.handle(self, name, args)
         if name in answers.TOOLS:  # the answer, on a card: companion/answers.py
@@ -7933,6 +8026,12 @@ class Brain:
             # is not supported for this document..." was on the card and read out. The
             # provider's own words go to the log (plainwords.for_person).
             job.summary = plainwords.for_person(job.summary)
+        before = self.jobs.jobs.get(job.parent) if job.parent and job.status == "failed" else None
+        if before is not None and before.then is not None and before.outputs and before.status == "done":
+            # The second step failed, the first one's work is there: they get that, after this
+            # card. Live, 24 December: an essay was written and nobody was given it.
+            before.then = None
+            self._spawn(self._job_done(before))
         # Background work never talks over you, but it is never missed either: a notification
         # with the result and the files, one short spoken line once nobody is talking, and the
         # whole result on a card when the notification can't hold it (_announce).
@@ -8051,6 +8150,13 @@ class Brain:
                 # A PDF comes back as Word: said, so the new file's type is no surprise.
                 copy = ", a Word copy of your PDF" if data.get("from_pdf") else ""
                 body = f"{n} fix{'es' if n != 1 else ''} in {names}{copy}. The original is untouched."
+                if added := [str(c)[7:] for c in data.get("changes") or [] if str(c).startswith("Added: ")]:
+                    # Live: an answer written into an assignment was told as "1 fix".
+                    more = f" and {n - len(added)} fix{'es' if n - len(added) != 1 else ''}" if n > len(added) else ""
+                    title = "Written in for you"
+                    body = f"Added {', '.join(added)[:140]}{more}, in {names}{copy}. The original is untouched."
+                if data.get("title"):  # a paper laid out (agents/papers.py)
+                    title, body = str(data["title"]), str(data.get("body") or body)
             actions = ["open", "folder", "send_back"]
         elif job.status == "done":
             title = f"{job.agent_name} finished"
@@ -8063,6 +8169,8 @@ class Brain:
                 title, body = "Your draft is ready", clip(job.summary or "", 220)
                 if draft_doc:
                     body = clip(f"It's a new Google Doc in your Drive. {job.summary or ''}", 220)
+            elif job.role == "documents" and data.get("new_look"):
+                title = "Your deck has a new look" if data.get("slides") else "Your file has a new look"
             elif job.role == "documents" and data.get("slides"):
                 title = "Your deck is ready"  # a deck Ledger built (agents/deck_build.py)
             actions = (["open"] if files else []) + (
@@ -8676,6 +8784,7 @@ _DICTATION_S = 330.0
 _DICTATION_WRITING_S = 90.0
 _BACKGROUND_TOOLS = {
     "edit_document",
+    "format_assignment",
     "convert_files",
     "delegate",
     "errand",
@@ -8833,6 +8942,24 @@ def _no_made_up_account(url: str, user_text: str, own: set[str]) -> str:
     return (url[: m.start()] + cut + url[m.end() :]).rstrip("?&")
 
 
+_QUESTION = re.compile(r"(?i)^\W*(?:(?:hey|ok(?:ay)?|so|pyxi|and)\W+)*(?:how (?:do|does|would|to|many|much|is|are)|what(?:'s| is| are| does| was)|who|when|where|why|which)\b")
+_TO_HAVE = re.compile(r"(?i)\b(?:cop(?:y|ied)|paste|clipboard|write|draft|make|give me|send|post|reply|respond|caption|message|email|say (?:to|back)|pass ?word|code|command|formula|link|type)\b")
+
+
+def only_a_question(user_text: str) -> bool:
+    """Asked to know something, with nothing in it about having the words to use."""
+    return bool(_QUESTION.match(user_text or "")) and not _TO_HAVE.search(user_text)
+
+
+_LETTER = re.compile(r"(?i)\b(?:write|draft|compose|make|prepare)\b[^.?!]{0,40}\b(?:e-?mail|message|text|dm|note)\b")
+_AS_FILE = re.compile(r"(?i)\b(?:word|docx?|document|file|pdf|google|save|template|newsletter|campaign|sequence)\b")
+
+
+def short_letter(user_text: str) -> bool:
+    """An email or message to be written and not as a file."""
+    return bool(_LETTER.search(user_text or "")) and not _AS_FILE.search(user_text)
+
+
 _SECRET_ASK = re.compile(r"(?i)\b(pass ?word|pass ?phrase|passcode|pin\b|secret)")
 
 
@@ -8874,6 +9001,7 @@ _HANDS_OFF = re.compile(
 )
 CAN_REFUSE = {
     "edit_document",
+    "format_assignment",
     "convert_files",
     "delegate",
     "book",
@@ -8883,6 +9011,7 @@ CAN_REFUSE = {
     "quick_action",
     "draw_picture",
     "find_products",
+    "find_book",
     "find_food",
     # "Opening a blank sheet on the left" waits for the windows too: a pane that would not
     # open is said as that, not as done and then taken back.

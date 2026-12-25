@@ -38,7 +38,15 @@ from pyxi.agents.draft_copy import the_piece
 from pyxi.agents.registry import AgentProfile, AgentRegistry
 from pyxi.booking import CHECKIN_PATTERNS, CHECKIN_SAFE, CONFIRM_PATTERNS, HANDOVER
 from pyxi.config import PyxiSettings
-from pyxi.docs import SUMMARY_EXTS, SUPPORTED, document_mode, fix_document, summarize_document
+from pyxi.docs import (
+    SUMMARY_EXTS,
+    SUPPORTED,
+    add_asked,
+    asks_to_add,
+    document_mode,
+    fix_document,
+    summarize_document,
+)
 from pyxi.hub import Hub
 from pyxi.llm import otto_settings
 from pyxi.plainwords import own_tab_hint, plain_failure
@@ -971,6 +979,9 @@ class JobManager:
 
     async def _run_writer(self, job: Job, agent: AgentProfile) -> None:
         llm = self.llm_factory(agent)
+        if isinstance(job.params.get("paper"), dict) and job.files:
+            await self._lay_out(job, Path(job.files[0]), llm)
+            return
         mode = document_mode(job.task)  # fix, translate, rewrite or summarize
         exts = SUMMARY_EXTS if mode == "summarize" else SUPPORTED
         docs = [Path(f) for f in job.files if Path(f).suffix.lower() in exts]
@@ -1005,7 +1016,12 @@ class JobManager:
             "You write the words; Pyxi makes the Word file (or whatever file was asked for) out of exactly "
             "what you answer, gives it its name and saves it in the right folder. So never say that you can't "
             "make or save a file, never tell them to copy or paste it, and put nothing before or after the "
-            "piece itself. A detail you weren't given goes in square brackets where it belongs, once."
+            "piece itself. When they give a length, keep the piece within a tenth of it, not counting the title and the "
+            "references, and don't mention the count. A plan, guide, report, handout or set of notes is written to be "
+            "taken in at a glance, in Markdown, which Pyxi lays out: a # title, one short line in *italics* under it that says what it "
+            "is, a sentence or two to open, ## parts, a table where things have times, prices or sides to compare, "
+            "- [ ] for things to tick off, and > Tip: or > Important: for the one or two things not to miss. A letter, "
+            "an email, an essay, a speech or a story gets none of that beyond what its own kind has. A detail you weren't given goes in square brackets where it belongs, once."
             + UNTRUSTED_RULE,
             messages=[Message.user(prompt)],
             max_tokens=4000,
@@ -1036,6 +1052,62 @@ class JobManager:
         job.data = {"draft": job.summary, "outputs": outputs}
         job.outputs, job.cost_usd, job.status = outputs, cost, "done"
 
+    async def _lay_out(self, job: Job, path: Path, llm: LLMProvider) -> None:
+        """A paper in the style its course wants (papers.py), its writing corrected first when
+        they asked for that as well: one copy with both."""
+        import shutil
+        import tempfile
+
+        from pyxi.agents import papers
+
+        paper = job.params["paper"]
+        asked = str(paper.get("asked") or "")
+        quick = _answers_at_once(llm) or llm
+
+        async def ask(system: str, prompt: str) -> tuple[str, float]:
+            response = await quick.complete(
+                system=system + UNTRUSTED_RULE, messages=[Message.user(prompt)], max_tokens=6000
+            )
+            return response.text, float(response.usage.cost_usd or 0.0)
+
+        if not path.is_file():
+            raise ValueError(f"I can't find {path.name}. Where is it?")
+        tmp = Path(tempfile.mkdtemp(prefix="pyxi_paper_"))
+        source, cost, fixes = path, 0.0, []
+        notes: list[str] = []
+        try:
+            if paper.get("fix"):
+                await self._status(job, f"Correcting {path.name}")
+                source = Path(shutil.copy2(path, tmp / path.name))
+                fixed = await fix_document(source, f"Fix the spelling and grammar. {asked}", llm, mode="fix")
+                source, cost, fixes, notes = fixed.path, fixed.cost_usd, list(fixed.changes), list(fixed.notes)
+                if asks_to_add(asked):
+                    wrote, spent = await add_asked(source, asked, llm)
+                    cost += spent
+                    fixes[:0] = [f"Added: {w}" for w in wrote]
+            await self._status(job, f"Laying out {path.name}")
+            laid = await papers.lay_out(
+                source, str(paper["style"]), dict(paper.get("details") or {}), ask,
+                organise=bool(paper.get("organise")), task=asked, beside=path,
+            )
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        style = str(paper["style"])
+        job.data = {
+            "fixed": [str(laid.path)],
+            "changes": [*laid.changes, *fixes][:12],
+            "notes": [*laid.notes, *notes][:5],
+            "title": {"clean": "Your assignment, tidied up"}.get(style, f"Your paper, in {papers.STYLES[style]}"),
+            "body": f"{laid.path.name}, ready to open. The original is untouched.",
+        }
+        job.summary = (
+            f"Laid out {path.name} in {papers.STYLES[style]}, saved as {laid.path}. "
+            + "; ".join(laid.changes) + "."
+            + (f" Corrected: {'; '.join(fixes[:6])}." if fixes else "")
+            + (f" Still theirs to do: {' '.join(laid.notes)}" if laid.notes else "")
+        )
+        job.outputs, job.cost_usd, job.status = [str(laid.path)], cost + laid.cost_usd, "done"
+
     async def _fix_documents(
         self, job: Job, docs: list[Path], llm: LLMProvider, mode: str = "fix"
     ) -> None:
@@ -1062,6 +1134,18 @@ class JobManager:
                 last = exc
                 continue
             cost += result.cost_usd
+            wrote: list[str] = []
+            if mode != "translate" and asks_to_add(job.task):
+                await self._status(job, f"Writing what you asked for in {doc.name}")
+                try:
+                    wrote, spent = await add_asked(result.path, job.task, llm)
+                    cost += spent
+                except Exception as exc:
+                    log.warning("job %s: couldn't add to %s: %s", job.id, doc.name, describe_failure(exc))
+                if not wrote:
+                    failed.append(f"I couldn't write the part you asked me to add to {doc.name}")
+                result.changes[:0] = [f"Added: {w}" for w in wrote]
+                result.changed += len(wrote)
             count += result.changed
             converted = bool(getattr(result, "converted", False))
             from_pdf = from_pdf or converted
@@ -1443,6 +1527,7 @@ class JobManager:
                 in_place=bool(same_file),
                 backups=ledger_inplace.backup_dir(self.settings.data_dir),
                 asked=str(job.params.get("asked") or ""),
+                restyle=job.params.get("new_look"),
             )
         except ledger_live.Unreachable as exc:
             # The app went away or got busy between the look and the job. Nothing was changed,
@@ -1480,10 +1565,12 @@ class JobManager:
             n = len(result.problems)
             first += f", but {n} edit{'s' if n != 1 else ''} didn't work"
         parts = [first.rstrip(".") + "."]
-        if result.headline and result.kind == "deck":
+        if result.headline and result.kind in ("deck", "look"):
             # A deck built from a plan: what it is, and anything that was left out of it.
             parts = [result.headline]
-            job.data["slides"] = result.built.get("done", [])
+            if result.built.get("done"):
+                job.data["slides"] = result.built["done"]
+            job.data["new_look"] = result.kind == "look"
             if result.problems:
                 n = len(result.problems)
                 parts.append(

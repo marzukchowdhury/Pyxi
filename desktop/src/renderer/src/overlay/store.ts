@@ -4,7 +4,7 @@ import { type PlanStep, planSteps } from "./jobPlan";
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
 import { bridge, currentDisplay, onThisDisplay, toLocal } from "../shared/bridge";
-import type { Annotation, AnswerCard, BookingCard, BrainEvent, BrainState, DiningCard, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
+import type { Annotation, AnswerCard, BookingCard, BrainEvent, BrainState, DiningCard, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, QuizCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
 import { detailOf, isWorked } from "./resultText";
 import { startChime } from "../shared/chime";
 import { brain } from "../shared/socket";
@@ -58,6 +58,7 @@ function answerClosed(card: AnswerCard | null): void {
 // The same for the places card: its pictures can arrive after it, as the card sent again.
 const closedPlaces = new Set<string>();
 const closedProducts = new Set<string>();
+const closedQuizzes = new Set<string>();
 const closedDining = new Set<string>();
 const closedBooking = new Set<string>();
 
@@ -163,6 +164,7 @@ interface OverlayState {
   places: { card: PlacesCard; said: number[]; tied: boolean; at: number } | null;
   /** Things to buy that Pyxi found in the background, on small picture cards at the side. */
   products: ProductsCard | null;
+  quiz: QuizCard | null;
   dining: DiningCard | null;
   /** Where to book what they asked for: the places to choose from (BookingCard.tsx). */
   booking: BookingCard | null;
@@ -194,6 +196,7 @@ interface OverlayState {
   closeAnswer(): void;
   closePlaces(): void;
   closeProducts(): void;
+  closeQuiz(): void;
   closeDining(): void;
   closeBooking: () => void;
   closeWorked(): void;
@@ -245,6 +248,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   answerCard: null,
   places: null,
   products: null,
+  quiz: null,
   dining: null,
   booking: null,
   worked: null,
@@ -279,6 +283,13 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     const p = get().products;
     if (p) closedProducts.add(p.id);
     set({ products: null });
+  },
+  closeQuiz: () => {
+    const q = get().quiz;
+    if (!q) return;
+    closedQuizzes.add(q.id);
+    brain.send({ type: "quiz", id: q.id, action: "close" });
+    set({ quiz: null });
   },
   closePlaces: () => {
     const p = get().places;
@@ -332,6 +343,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     const p = get().places;
     if (p) closedPlaces.add(p.card.id);
     get().closeProducts();
+    get().closeQuiz();
     get().closeDining();
     get().closeBooking();
     set({ annotations: [], scene: null, palace: null, object: null, sketch: null, notes: null, answerCard: null, places: null, worked: null, guide: null, walkthrough: null, caption: null, flyTo: null, pins: [] });
@@ -665,6 +677,14 @@ brain.on((e: BrainEvent) => {
       if (e.again) closedProducts.delete(e.card.id);
       // On the main screen, whatever they are doing there; it stays through "clear" of marks.
       if (isPrimary && !closedProducts.has(e.card.id)) useOverlay.setState({ products: e.card });
+      break;
+    case "quiz":
+      if (e.again) closedQuizzes.delete(e.card.id);
+      if (isPrimary && !closedQuizzes.has(e.card.id)) useOverlay.setState({ quiz: e.card });
+      break;
+    case "quiz_gone":
+      closedQuizzes.add(e.id);
+      if (useOverlay.getState().quiz?.id === e.id) useOverlay.setState({ quiz: null });
       break;
     case "booking":
       if (e.again) closedBooking.delete(e.card.id);

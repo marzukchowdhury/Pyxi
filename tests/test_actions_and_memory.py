@@ -18,6 +18,16 @@ def test_only_web_addresses_and_known_apps():
     assert app_target("rm -rf") is None
 
 
+def test_a_plain_question_leaves_the_clipboard_alone():
+    """Live, 24 December: an answer to "how do you say ... in French" went over what they had copied."""
+    from pyxi.companion.brain import only_a_question
+
+    for asked in ("how do you say 'the library closes at nine' in french", "What's the capital of Peru?"):
+        assert only_a_question(asked)
+    for wanted in ("translate this to French", "what should I reply to Sam?", "how do I write a caption for this", "what's the formula for a sum", "copy that", ""):
+        assert not only_a_question(wanted)
+
+
 async def test_open_copy_and_insert_go_to_the_desktop_app(settings):
     llm = Scripted(
         [

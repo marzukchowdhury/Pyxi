@@ -30,6 +30,56 @@ def new_id() -> str:
     return "rt_" + secrets.token_hex(3)
 
 
+_FILLER = frozenset(
+    ("a", "an", "the", "my", "to", "for", "about", "of", "on", "at", *tuple(f"{w}{s}" for w in ("reminder", "alarm", "routine") for s in ("", "s")))
+)
+
+_MONTHS = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+_A_DAY = re.compile(
+    r"(?i)\b(tomorrow|(?:day|days|week|weeks) before|the (?:day|night|week) before|in (?:a|\w+) (?:days?|weeks?|months?)|"
+    r"(?:next|this) (?:week|month|mon|tue|wed|thu|fri|sat|sun)\w*|on (?:the )?\d{1,2}(?:st|nd|rd|th)?\b|"
+    rf"\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{_MONTHS}\b|{_MONTHS} \d{{1,2}}\b|\d{{4}}-\d\d-\d\d)"
+)
+_REPEATS = re.compile(
+    r"(?i)\b(every|each|daily|weekly|weekdays?|weekends?|mornings|evenings|nights|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)days)\b"
+)
+
+
+def names_a_day(words: str) -> bool:
+    """Does it name one day ("two days before", "tomorrow", "14 January")?"""
+    return bool(_A_DAY.search(words)) and not _REPEATS.search(words)
+
+
+_DATED_DAY = re.compile(
+    rf"(?i)\b((?:mon|tues|wednes|thurs|fri|satur|sun)day)(,? (?:the )?)(\d{{1,2}})((?:st|nd|rd|th)? (?:of )?)({_MONTHS})\b(,? \d{{4}}\b)?"
+)
+
+
+def right_weekdays(text: str, now: datetime | None = None) -> str:
+    """ "Wednesday 14 January" as the calendar has it. Live, 24 December: a reminder was saved
+    and read out with the wrong day, for a date that was right."""
+    now = now or datetime.now()
+
+    def fix(m: re.Match[str]) -> str:
+        month = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec").index(m.group(5)[:3].lower()) + 1
+        try:
+            year = int(m.group(6).strip(" ,")) if m.group(6) else now.year
+            day = datetime(year, month, int(m.group(3)))
+            if not m.group(6) and day.date() < now.date():
+                day = day.replace(year=year + 1)
+        except ValueError:
+            return m.group(0)
+        return f"{day:%A}" + m.group(0)[len(m.group(1)) :]
+
+    return _DATED_DAY.sub(fix, text)
+
+
+def asked_once(words: str) -> bool:
+    """ "Remind me at 6 to call mum" is one reminder, not one every day."""
+    return bool(re.search(r"(?i)\bremind", words)) and not _REPEATS.search(words)
+
+
 class Routine(BaseModel):
     id: str = Field(default_factory=new_id)
     task: str
@@ -65,7 +115,8 @@ class Routine(BaseModel):
     def describe(self) -> str:
         if self.on:
             day = datetime.fromisoformat(self.on)
-            return f"on {day:%a} {day.day} {day:%b} at {self.time or '09:00'}"
+            year = f" {day.year}" if day.year != datetime.now().year else ""
+            return f"on {day:%a} {day.day} {day:%b}{year} at {self.time or '09:00'}"
         if self.every_minutes:
             m = self.every_minutes
             when = (
@@ -97,6 +148,19 @@ class Routine(BaseModel):
             if day.weekday() in days and day > now:
                 return day.timestamp()
         return (now + timedelta(days=1)).timestamp()
+
+
+def split_when(date: object, time: object) -> tuple[str | None, str | None]:
+    """The one day something is for and its time, however they were written: a date of its own,
+    or both in one ("2027-01-14T09:00"). Raises ValueError for a date that isn't one."""
+    day, clock = str(date or "").strip(), str(time or "").strip()
+    for text in (day, clock):
+        if m := re.match(r"^(\d{4}-\d{2}-\d{2})(?:[T ]+(\d{1,2}:\d{2})(?::\d{2})?.*)?$", text):
+            on = datetime.fromisoformat(m.group(1)).date().isoformat()
+            return on, m.group(2) or (clock if clock != text else None)
+    if day:
+        raise ValueError(day)
+    return None, clock or None
 
 
 def parse_time(text: str) -> str | None:
@@ -182,6 +246,21 @@ class RoutineStore:
             self.items.remove(hit)
             self.save()
         return hit
+
+    def matching(self, ref: str) -> list[Routine]:
+        """The ones a person means: by id, by a run of words in it, else by all of their words in
+        any order ("my biology reminder" is "Reminder: Biology 101 assignment due...")."""
+        ref = " ".join(ref.lower().split())
+        if not ref:
+            return []
+        if hit := [r for r in self.items if r.id == ref]:
+            return hit
+        if hit := [r for r in self.items if ref in r.task.lower()]:
+            return hit
+        words = set(re.findall(r"\w+", ref)) - _FILLER
+        if not words:  # "cancel my reminder": all there are
+            return list(self.items)
+        return [r for r in self.items if words <= set(re.findall(r"\w+", f"{r.task} {r.describe()}".lower()))]
 
     def due(self, now: datetime | None = None) -> list[Routine]:
         ts = (now or datetime.now()).timestamp()

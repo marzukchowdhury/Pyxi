@@ -151,6 +151,36 @@ export interface Product {
   photo?: string;
 }
 
+/** One way to have the book: a copy at a shop, with what it costs to get it here. */
+export interface BookRung {
+  /** "New", "Used, very good". */
+  label: string;
+  price: string;
+  store: string;
+  url: string;
+  /** "with postage", "free postage", "postage extra". */
+  ship?: string;
+  seller?: string;
+  /** "international edition, no access code". */
+  note?: string;
+}
+
+/** One certain book and the cheapest ways to have it (companion/bookshop.py). */
+export interface BookFound {
+  title: string;
+  author?: string;
+  /** "12th edition". */
+  edition?: string;
+  /** Matched by its ISBN, not only by its name. */
+  exact?: boolean;
+  isbn?: string;
+  rungs: BookRung[];
+  /** What the cheapest saves against a new one. */
+  saves?: string;
+  free?: { text: string; url: string };
+  photo?: string;
+}
+
 /** The two or three things to buy that Pyxi picked in the background (overlay/ProductsCard.tsx). */
 export interface ProductsCard {
   id: string;
@@ -161,6 +191,8 @@ export interface ProductsCard {
   reviews?: number;
   items: Product[];
   sources?: { name: string; url: string }[];
+  /** Set for a book: the card is a price ladder. */
+  book?: BookFound;
 }
 
 /** One thing to order, named and priced exactly as that restaurant's menu has it. */
@@ -237,13 +269,38 @@ export interface BookingCard {
 /** A card or a file Pyxi gave lately, to open again from Chat. */
 export interface RecentItem {
   id: string;
-  kind: "booking" | "dining" | "places" | "products" | "answer" | "written" | "file" | "link";
+  kind: "booking" | "dining" | "places" | "products" | "answer" | "written" | "quiz" | "file" | "link";
   title: string;
   note: string;
   files: { name: string; path: string }[];
   link: string;
   /** Seconds since 1970. */
   at: number;
+}
+
+/** A quiz to play (overlay/QuizCard.tsx). The right answer is in it only once the question is marked. */
+export interface QuizCard {
+  id: string;
+  title: string;
+  note?: string;
+  n: number;
+  total: number;
+  right: number;
+  /** How each question so far went. */
+  marks: boolean[];
+  missed: number;
+  state: "ask" | "flipped" | "marked" | "done";
+  /** The file being made now: "slides", "word" or "". */
+  saving: string;
+  files: { slides?: string; word?: string };
+  q?: string;
+  /** Empty for a flashcard, which turns over instead. */
+  choices?: string[];
+  a?: string;
+  why?: string;
+  where?: string;
+  picked?: number | null;
+  answer?: number;
 }
 
 /** Two or three places for dinner, found in the background (overlay/DiningCard.tsx). */
@@ -441,7 +498,7 @@ export interface Sketchboard {
   diagram?: DiagramSpec | null;
 }
 
-export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop" | "bars";
+export type DiagramType = "steps" | "flowchart" | "timeline" | "comparison" | "tree" | "loop" | "bars" | "line";
 export interface DiagramItem {
   id: string;
   label: string;
@@ -456,6 +513,8 @@ export interface DiagramItem {
   y?: number | null;
   /** bars: how tall (0 or more); `when` is the figure as it reads over the bar */
   value?: number | null;
+  /** a small picture of the thing (overlay/diagramIcons.ts) */
+  icon?: string | null;
 }
 export interface DiagramLink {
   from: string;
@@ -469,6 +528,9 @@ export interface DiagramSpec {
   columns?: [string, string] | null;
   axes?: { x: [string, string]; y: [string, string] } | null;
   center?: string | null;
+  /** line: what each axis measures; every item has its `x` and `value` as they are */
+  x_name?: string | null;
+  y_name?: string | null;
 }
 
 export interface ObjectScene {
@@ -916,6 +978,8 @@ export type BrainEvent =
   | { type: "answer_gone"; id: string }
   | { type: "places"; card: PlacesCard; again?: boolean }
   | { type: "products"; card: ProductsCard; again?: boolean }
+  | { type: "quiz"; card: QuizCard; again?: boolean }
+  | { type: "quiz_gone"; id: string }
   | { type: "dining"; card: DiningCard; again?: boolean }
   | { type: "booking"; card: BookingCard; again?: boolean }
   /** Cards and files Pyxi gave lately, newest first (pyxi/recent.py). */
@@ -1046,6 +1110,8 @@ export type ClientMessage =
   | { type: "stop_everything" }
   /** Put a card from "Recent" back up. */
   | { type: "show_again"; id: string }
+  /** A press on the quiz card. */
+  | { type: "quiz"; id: string; action: "pick" | "flip" | "knew" | "next" | "again" | "save" | "close"; choice?: number; right?: boolean; form?: "slides" | "word" }
   // The meeting sign's Stop and the caption bar's own buttons (their own press, never Pyxi's).
   | { type: "listen"; what: "meeting" | "captions"; action: "start" | "stop" | "toggle" | "set" | "size" | "move"; translate?: string; both?: boolean; delta?: number }
   | { type: "memories_get" }

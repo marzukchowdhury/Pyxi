@@ -24,6 +24,8 @@ from typing import Any
 
 from otto.llm.base import LLMProvider, Message
 
+from pyxi.safety import RULE as UNTRUSTED_RULE
+
 SUPPORTED = {".docx", ".txt", ".md", ".pdf"}
 
 EDITOR = (
@@ -1051,3 +1053,78 @@ async def summarize_document(path: Path, instructions: str, llm: LLMProvider) ->
     out = unique_path(out_dir_for(path), f"{path.stem} (summary).md")
     out.write_text(summary, encoding="utf-8")
     return SummaryResult(out, summary, response.usage.cost_usd)
+
+
+# ------------------------------------------------------------------ writing a new part into it
+_ADDS = re.compile(
+    r"(?i)\b(?:answer(?:s|ing)?|add(?:s|ing)?|append(?:ing)?|insert(?:ing)?|include|including|write|writing|finish(?:ing)?|"
+    r"complete|completing)\b[^.\n]{0,60}?\b(?:questions?|answers?|introduction|intro|conclusion|paragraphs?|section|sentences?|"
+    r"summary|abstract|references?|bibliography|title|heading|essay|exercises?|problems?)\b"
+)
+
+
+def asks_to_add(task: str) -> bool:
+    """Is something to be written into the document, beside what is there being corrected?"""
+    return _asked(_ADDS.pattern, _without_names(task))
+
+
+async def add_asked(path: Path, task: str, llm: LLMProvider) -> tuple[list[str], float]:
+    """Write the parts they asked for into the copy: (what each one is, what it cost).
+
+    Live, 24 December: "proofread my assignment and answer the question at the end" came back
+    with two fixes and no answer, and nothing said so."""
+    if path.suffix.lower() not in (".docx", ".txt", ".md"):
+        return [], 0.0
+    texts, word = _read(path)
+    listing = "\n".join(f"[{i}] {t}" for i, t in enumerate(texts) if t.strip())[:40000]
+    response = await llm.complete(
+        system=(
+            "Someone's document is below, each paragraph with its number. It has been corrected already. Write only the "
+            "NEW parts their request asks for (an answer to a question in it, an introduction, a conclusion), "
+            "using what the document says and what is well established; never invent a source, a number or a "
+            "fact about them. Match the document's level and voice. Answer with JSON only: "
+            '{"add": [{"after": <paragraph number it goes after>, "what": "<3 to 6 words naming it>", '
+            '"paragraphs": ["..."]}]}. Plain text in the paragraphs, no Markdown. Nothing asked for: {"add": []}.'
+            + UNTRUSTED_RULE
+        ),
+        messages=[Message.user(f"Their request: {task}\n\nThe document:\n{listing}")],
+        max_tokens=3000,
+    )
+    cost = float(getattr(response.usage, "cost_usd", 0.0) or 0.0)
+    did: list[str] = []
+    puts: list[tuple[int, list[str]]] = []
+    for item in (_parse(response.text) or {}).get("add") or []:
+        if not isinstance(item, dict):
+            continue
+        lines = [str(t).strip() for t in item.get("paragraphs") or [] if str(t).strip()]
+        try:
+            after = min(max(int(item.get("after")), -1), len(texts) - 1)
+        except (TypeError, ValueError):
+            after = len(texts) - 1
+        if lines:
+            puts.append((after, lines))
+            did.append(str(item.get("what") or "the part you asked for").strip()[:80])
+    if not puts:
+        return [], cost
+    if word is None:
+        for after, lines in sorted(puts, key=lambda x: -x[0]):
+            texts[after + 1 : after + 1] = ["", *lines]
+        path.write_text("\n".join(texts), encoding="utf-8")
+        return did, cost
+    import copy
+
+    from docx.text.paragraph import Paragraph
+
+    doc, paras = word
+    for after, lines in sorted(puts, key=lambda x: -x[0]):
+        near = paras[max(after, 0)]
+        for line in reversed(lines):
+            new = copy.deepcopy(near)
+            fresh = Paragraph(new, None)
+            for child in list(new):
+                if not child.tag.endswith("}pPr"):
+                    new.remove(child)
+            fresh.add_run(line)
+            (near.addprevious if after < 0 else near.addnext)(new)
+    doc.save(str(path))
+    return did, cost
