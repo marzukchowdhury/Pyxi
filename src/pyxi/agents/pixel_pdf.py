@@ -1067,11 +1067,19 @@ def document_lines(path: Path) -> list[str]:
     return [ln.strip() for ln in read_any_text(path).splitlines() if ln.strip()]
 
 
+def _word_steps(wa: list[str], wb: list[str]) -> list[tuple[str, int, int, int, int]]:
+    """The steps from one line's words to the other's; a line written anew is one step, never a
+    red and green word at a time."""
+    if difflib.SequenceMatcher(a=" ".join(wa), b=" ".join(wb), autojunk=False).ratio() < 0.5:
+        return [("replace", 0, len(wa), 0, len(wb))]
+    return difflib.SequenceMatcher(a=wa, b=wb, autojunk=False).get_opcodes()
+
+
 def _word_diff(a: str, b: str) -> str:
     """'pay $1,200 by June' vs 'pay $1,300 by July' -> '$1,200 -> $1,300; June -> July'."""
     wa, wb = a.split(), b.split()
     parts = []
-    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=wa, b=wb, autojunk=False).get_opcodes():
+    for op, i1, i2, j1, j2 in _word_steps(wa, wb):
         if op == "equal":
             continue
         old, new = " ".join(wa[i1:i2]), " ".join(wb[j1:j2])
@@ -1102,7 +1110,8 @@ def changes_between(files: list[Path]) -> list[tuple[str, str, str]]:
         old, new = la[i1:i2], lb[j1:j2]
         if op == "replace":
             # Pair up similar lines as "changed"; the rest are removed or added.
-            used = set()
+            used: set[int] = set()
+            at = len(changes)
             for o in old:
                 best, score = None, 0.0
                 for k, n in enumerate(new):
@@ -1116,7 +1125,15 @@ def changes_between(files: list[Path]) -> list[tuple[str, str, str]]:
                     changes.append(("changed", o, new[best]))
                 else:
                     changes.append(("removed", o, ""))
-            changes += [("added", "", n) for k, n in enumerate(new) if k not in used]
+            put_in = [n for k, n in enumerate(new) if k not in used]
+            gone = [i for i in range(at, len(changes)) if changes[i][0] == "removed"]
+            if len(gone) == len(put_in):
+                # As many lines came in as went, in the same place: each was written anew, which is
+                # one change. Live, 25 December: five clauses of a lease that differ were "7 changes".
+                for i, n in zip(gone, put_in, strict=True):
+                    changes[i] = ("changed", changes[i][1], n)
+            else:
+                changes += [("added", "", n) for n in put_in]
         elif op == "delete":
             changes += [("removed", o, "") for o in old]
         else:
@@ -1156,9 +1173,8 @@ def compare_documents(files: list[Path], out: Path | None = None, matters: list[
         p.add_run(kind.title() + ": ").bold = True
         if kind == "changed":
             lines.append(_word_diff(old, new) or f"'{old}' -> '{new}'")
-            sm = difflib.SequenceMatcher(a=old.split(), b=new.split(), autojunk=False)
             wa, wb = old.split(), new.split()
-            for op, i1, i2, j1, j2 in sm.get_opcodes():
+            for op, i1, i2, j1, j2 in _word_steps(wa, wb):
                 if op == "equal":
                     p.add_run(" ".join(wa[i1:i2]) + " ")
                     continue

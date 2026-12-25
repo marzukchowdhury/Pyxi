@@ -28,6 +28,7 @@ card that asks before cells are replaced says so.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import logging
 import queue
@@ -340,6 +341,22 @@ def _bgr(color: Any, what: str = "color") -> int:
     return int(h[4:6] + h[2:4] + h[0:2], 16)
 
 
+def _legible(rng: Any, fill: int) -> None:
+    """Words that can't be read on the new fill (white on a pale band) get a colour that can."""
+    from pyxi.agents.ledger_office import readable_on
+
+    rgb = lambda n: f"{n & 255:02X}{n >> 8 & 255:02X}{n >> 16 & 255:02X}"  # noqa: E731
+    with contextlib.suppress(Exception):  # only the look
+        ink = rng.Font.Color
+        if ink is not None:  # one colour in the whole range
+            if new := readable_on(rgb(fill), rgb(int(ink))):
+                rng.Font.Color = _bgr(f"#{new}")
+        elif rng.Count <= 300:
+            for cell in rng.Cells:
+                if (ink := cell.Font.Color) is not None and (new := readable_on(rgb(fill), rgb(int(ink)))):
+                    cell.Font.Color = _bgr(f"#{new}")
+
+
 def _number(value: Any, what: str) -> float:
     try:
         return float(value)
@@ -636,7 +653,8 @@ EXCEL_MENU = """The workbook open in Excel on their PC. You change it live, in t
 - {"op": "sort", "by": column, "descending"?: true, "then_by"?: column, "range"?: "A2:D20"}  (the rows under the header unless a range is given)
 - {"op": "filter", "range"?: "A1:D20", "off"?: true}  (filter buttons on the header row)
 - {"op": "freeze", "rows"?: 1, "columns"?: 0}
-- {"op": "insert_rows", "at": 5, "count"?: 1}  and  {"op": "insert_columns", "at": "C", "count"?: 1}
+- {"op": "insert_rows", "at": 5, "rows"?: [["Phone", 65]], "count"?: 1}  (a new line in the middle of a list: "rows" is what the new rows hold, from column A, and it always goes in this edit, never in a set_cells of its own. They take the look of the lines beside them, and a total or chart of those lines counts them by itself, so don't write the total again. "at" is the outline row they go in front of: the total's own row, for a new last line above a total. No "rows": blank ones)
+- {"op": "insert_columns", "at": "C", "count"?: 1}
 - {"op": "delete_rows", "from": 5, "to"?: 7}  and  {"op": "delete_columns", "from": "C", "to"?: "D"}  (only when they asked for rows or columns to go)
 - {"op": "resize", "columns"?: "A:D", "width"?: pixels, "rows"?: "1:5", "height"?: pixels}  (no width or height: fit what's in them)
 - {"op": "clear", "range": "A2:D9", "what"?: "values"|"formats"|"all"}
@@ -1077,6 +1095,7 @@ class ExcelLive(Live):
         if op.get("fill"):
             fill = _bgr(op["fill"], "fill")
             todo.append(lambda rng: setattr(rng.Interior, "Color", fill))
+            todo.append(lambda rng: _legible(rng, fill))
             did.append(f"{op['fill']} fill")
         if op.get("number_format"):
             fmt = str(op["number_format"])[:120]
@@ -1179,7 +1198,11 @@ class ExcelLive(Live):
         n = int(_number(op.get("count") or 1, "count"))
         if at < 1 or not 1 <= n <= 1000:
             raise LedgerError("insert_rows needs at (a row number) and a count up to 1000.")
-        ws.Range(f"{at}:{at + n - 1}").EntireRow.Insert()
+        rows = ws.Range(f"{at}:{at + n - 1}").EntireRow
+        if op.get("like") == "below":  # under a heading: the look of the lines, not the heading's
+            rows.Insert(-4121, 1)
+        else:
+            rows.Insert()
         return f"Inserted {_plural(n, 'row')} at row {at} on {ws.Name}"
 
     def op_insert_columns(self, op: dict[str, Any]) -> str:

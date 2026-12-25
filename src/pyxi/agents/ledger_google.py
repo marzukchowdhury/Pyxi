@@ -529,7 +529,7 @@ class SheetExtras:
         count = max(1, int(op.get("count") or 1))
         span["endIndex"] = span["startIndex"] + count
         await self._batch(
-            {"insertDimension": {"range": span, "inheritFromBefore": span["startIndex"] > 0}}
+            {"insertDimension": {"range": span, "inheritFromBefore": span["startIndex"] > 0 and op.get("like") != "below"}}
         )
         what = "row" if dimension == "ROWS" else "column"
         return f"Inserted {_plural(count, what)} at {op.get('at')}"
@@ -827,6 +827,8 @@ class SheetExtras:
             .get("deleteDuplicates", {})
             .get("duplicatesRemovedCount", 0)
         )
+        if not n:
+            self.rows_gone = []  # which ones went, Google doesn't say; none did
         return f"Removed {_plural(int(n), 'duplicate row')} on {title}"
 
     async def x_clean_table(self, op: dict[str, Any]) -> str:
@@ -874,6 +876,7 @@ class SheetExtras:
         ]
         if reqs:
             await self._batch(*reqs)
+        self.rows_gone = [top + 1 + i for i in done.gone]
         return done.said(title)
 
     async def x_trim(self, op: dict[str, Any]) -> str:

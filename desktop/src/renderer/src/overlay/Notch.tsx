@@ -95,10 +95,6 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
   // Pyxi is waiting for their answer: a finished job's card would hang over the question, so it
   // waits its turn and comes up, with its full time, once they have answered.
   const asking = useOverlay((s) => s.requests.length > 0);
-  const result = asking ? undefined : toasts[0];
-  // A new file gets its own card: the file itself, Open file, Open file location, drag it out.
-  const fileResult = !!result && result.ok && result.files.length > 0 && !result.link && !result.actions.includes("update");
-  const accountButton = result ? cardButton(result.actions) : null;
   const [left, setLeft] = useState(1); // share of the result's 10 seconds still to go
   const hold = useHoldKeys();
 
@@ -120,6 +116,16 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
   const [pinned, setPinned] = useState(false);
   const [focused, setFocused] = useState(false);
   const [text, setText] = useState("");
+  // The small chat is open only when asked for (double-tap Ctrl) or while you're typing in
+  // it, never because the pointer wandered over the top edge. Status states (Listening,
+  // Thinking, captions, notices) never catch the mouse.
+  const open = pinned || (focused && text.trim() !== "");
+  // A finished job's card waits for that box too: with one up, double-tapping Ctrl opened nothing
+  // for the twenty seconds it stays, and one that came in took the box from under their typing.
+  const result = asking || open ? undefined : toasts[0];
+  // A new file gets its own card: the file itself, Open file, Open file location, drag it out.
+  const fileResult = !!result && result.ok && result.files.length > 0 && !result.link && !result.actions.includes("update");
+  const accountButton = result ? cardButton(result.actions) : null;
   const chatPicture = useChatPicture(); // a picture pasted or dropped into the chat box
   const [now, setNow] = useState(() => performance.now());
   const [hintUntil, setHintUntil] = useState(0);
@@ -158,10 +164,6 @@ export function Notch({ micLevel }: { micLevel: () => number }) {
 
   // (A timer counting down is on its own pill beside the notch: it isn't Pyxi at work.)
   const running = Object.values(jobs).filter((j) => (j.status === "running" || j.status === "queued") && !timerOf(j));
-  // The small chat is open only when asked for (double-tap Ctrl) or while you're typing in
-  // it, never because the pointer wandered over the top edge. Status states (Listening,
-  // Thinking, captions, notices) never catch the mouse.
-  const open = pinned || (focused && text.trim() !== "");
   const resting: Mode = full ? "full"
     : result ? "result"
     : open ? "open"

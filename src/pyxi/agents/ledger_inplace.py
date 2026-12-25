@@ -288,6 +288,14 @@ def _where(copy: Path, original: Path) -> str:
     return "beside it" if _is(copy.parent, original.parent) else f"in {copy.parent}"
 
 
+def open_in_genoffice(saved: list[Saved]) -> bool:
+    """Is a file that was changed itself open in GenOffice, by its own list? It shows the file as it
+    was until it is opened again."""
+    from pyxi.companion.opendoc import genoffice_open
+
+    return any(s.in_place and any(_is(s.original, p) for p in genoffice_open()) for s in saved)
+
+
 def sentences(outputs: list[str], saved: list[Saved], shown: bool | None = None) -> list[str]:
     """Where a job's changes are, for its result: which file was changed itself, which
     change is in a copy and why. ``shown``: the file is open in an app right now (True), or
@@ -301,16 +309,17 @@ def sentences(outputs: list[str], saved: list[Saved], shown: bool | None = None)
     if done:
         names = " and ".join(s.original.name for s in done)
         kept = "a copy of how it was is" if len(done) == 1 else "copies of how they were are"
-        out.append(f"Changed {names} itself ({kept} kept in Pyxi's backups).")
+        changed = f"Changed {names} itself ({kept} kept in Pyxi's backups)."
         it = "it" if len(done) == 1 else "them"
         # An app that has the file open still shows it as it was, and saving from there
         # would put the old contents back over the change.
         if shown:
-            out.append(f"Close {it} without saving and open {it} again to see the change.")
+            # First, so that the card shows it: what is on their screen is the file as it was.
+            out += [f"Close {names} without saving and open {it} again to see the change.", changed]
         elif len(done) == 1:
-            out.append("If it is open, close it without saving and open it again to see the change.")
+            out += [changed, "If it is open, close it without saving and open it again to see the change."]
         else:
-            out.append("If they are open, close them without saving and open them again to see the change.")
+            out += [changed, "If they are open, close them without saving and open them again to see the change."]
     for s in saved:
         if s.in_place:
             continue

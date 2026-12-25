@@ -50,6 +50,7 @@ class Axis:
     adds: list[tuple[int, int]] = field(default_factory=list)  # (after which outline place, how many)
     gone: set[int] = field(default_factory=set)  # outline places taken away
     lost: bool = False  # moved in a way that can't be followed: numbers go through as they came
+    shuffled: bool = False  # and so that a row's number is another row's now (a sort)
     fresh: int | None = None  # where the newest added thing is now (slides: "new")
 
     def item(self, n: int, what: str = "That") -> int:
@@ -427,7 +428,18 @@ class Places:
                     for k in range(min(lo, hi), max(lo, hi) + 1):
                         ax.took(k - 1)
             elif name in ("sort", "remove_duplicates", "clean_table"):
-                self.axis(index, "row", tab).lost = True  # rows took new places
+                ax = self.axis(index, "row", tab)
+                gone = getattr(target, "rows_gone", None) if name != "sort" else None
+                if gone is not None and not ax.moved and not ax.lost:
+                    # Which rows went is known, so what is said of the ones after them is still
+                    # about them. Live, 25 December: a cleaned export had one customer's date and
+                    # amount put on another's line, two rows further up.
+                    for n in gone:
+                        ax.took(n - 1)
+                else:
+                    ax.lost = ax.shuffled = True  # rows took new places
+                if gone is not None:
+                    target.rows_gone = None
         if kind in DECKS:
             ax = self.axis(index, "slide")
             if name == "add_slide":

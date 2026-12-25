@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from otto.llm.base import ToolSpec
 
 from pyxi import plainwords
+from pyxi.companion.noted import Worked
 from pyxi.connectors.google import GoogleExpired
 from pyxi.listen import captions as cap_mod
 from pyxi.listen import meeting as meet_mod
@@ -480,7 +481,7 @@ class Listening:
             self._cut_short.add(id(self.writing))
             if self._writing_task is not None and not self._writing_task.done():
                 self._writing_task.cancel()
-            return "live_notes: stopped writing the notes; what there is so far is being saved."
+            return Worked("live_notes: stopped writing the notes; what there is so far is being saved.")
         # From here nothing more is heard for it; a new meeting can be noted straight away.
         self.meeting, self.writing, self.meeting_note = None, meeting, ""
         subs, self._meeting_subs = self._meeting_subs, []

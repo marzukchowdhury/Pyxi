@@ -116,7 +116,11 @@ FORM_RULES = """You're filling in this form for the user, in a browser they can 
 - Right after Submit, read the page before anything else, and believe what it says: a thank-you
   or confirmation means it went in, so finish at once and quote it. Never reload or leave the
   page after Submit, and never submit again unless the page shows an error.
-- Finish with success=true only when the site confirms it went in, and data:
+- If they said not to send it (only fill it in, "don't submit", they want to check it first): fill
+  and check every field, never click Submit, and finish with success=true, data {"submitted":
+  false, "filled": true, "left_for_you": [..]} and one or two plain sentences: it is filled in, not
+  sent, and what is left for them. Don't list what you typed.
+- Otherwise finish with success=true only when the site confirms it went in, and data:
   {"submitted": true, "what": ..., "where": ..., "confirmation": ..., "left_for_you": [fields
   you left empty that they may want to fill]} (leave out what you don't know). If it couldn't
   be sent, success=false and say exactly why."""
@@ -219,6 +223,14 @@ def form_brief(
     for key, label in (("where", "Where"), ("notes", "Also")):
         if str(args.get(key) or "").strip():
             want.append(f"{label}: {str(args[key]).strip()}")
+    if said := " ".join(str(args.get("said") or "").split())[:600]:
+        # Live, 25 December: "Saturday" came as "Sat 26 Dec", which the form didn't have, and they
+        # were asked about a date they never gave.
+        want.append(
+            f'Their own words: "{redact_secrets(said)}" These win over the lines above where those say '
+            "more (a date for a day they only named): take what the form offers that fits their words, "
+            "and ask only when two of its choices fit."
+        )
     details = "\n".join(f"- {FIELDS[k].split(' (')[0]}: {v}" for k, v in profile.items())
     docs = "".join(
         f"\n\n--- {Path(name).name} ---\n{redact_secrets(text)[:6000]}"

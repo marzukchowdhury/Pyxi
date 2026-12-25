@@ -127,6 +127,22 @@ def test_a_no_or_silence_changes_nothing(name, answer, says):
     assert b.logged[0][0] == "refused" and b._pc_case.lines[-1].kind == "declined"
 
 
+@pytest.mark.parametrize(("asked", "answer", "line"), [
+    ("Paper Planner is frozen. Can you close it?", False, "OK, I've left Excel as it is."),
+    ("Close Excel please", None, "You didn't answer the card, so I've left Excel as it is."),
+    ("এক্সেল বন্ধ করে দাও", False, "ঠিক আছে, Excel যেমন ছিল তেমনই আছে।"),
+    ("Close Excel and then open my budget", False, ""),
+])  # fmt: skip
+def test_after_a_no_pyxi_says_so_itself_and_the_turn_ends(asked, answer, line):
+    """Live: Don't was pressed, and what they heard was "so I'll end it for you now"."""
+    b = desk(asked, answer)
+    b.spoken = []
+    b._speak = lambda text, result=False: b.spoken.append(text)
+    said = fix(b, "end_app", "excel")
+    assert b.did == [] and "NOTHING was changed" in said
+    assert b.spoken == ([line] if line else []) and bool(getattr(b, "_end_turn", False)) is bool(line)
+
+
 def test_a_repair_that_does_not_help_is_said_so_and_put_back():
     b = desk(out={"name": "S", "muted": True, "level": 12}, stubborn=("unmute",))
     said = fix(b, "unmute_sound")
@@ -156,6 +172,9 @@ def test_the_last_repair_can_be_taken_back_once():
     b._turn_id = "t2"  # they say it afterwards
     undo = lambda: asyncio.run(pc_fix.handle(b, "undo_pc_fix", {}))  # noqa: E731
     assert "put back and checked" in undo() and b._pc_hands.state["out"] == {"name": "S", "muted": True, "level": 12}
+    check = b.cards[-1]["check"]  # the card says how it stands now, not how it was mended
+    assert (check["title"], check["verdict"]) == ("Put back as it was", "Put back, and checked")
+    assert [r["value"] for r in check["rows"][:2]] == ["Sound: 30%", "Sound: muted"]
     assert "nothing of Pyxi's to take back" in undo()
 
 
@@ -499,6 +518,19 @@ async def test_a_repair_through_the_whole_loop_and_a_command_that_is_turned_away
     assert kinds == ["check", "fix"]
 
 
+async def test_after_a_no_the_turn_is_over_and_pyxi_says_only_that(settings, monkeypatch):
+    model = Scripted([call("fix_pc", "f", fix="end_app", target="Excel"), say("Force closing Excel now.")], [say("It will lose anything not saved, so I'll end it for you now.", "s2")])
+    brain, rec = make_brain(settings, model)
+    did: list[str] = []
+    brain._pc_hands = pc_fix.Pretend(did)
+    asked = at_the_pc(brain, monkeypatch, [], answer=False)
+    await brain.turn("excel is not responding, force close it please")
+    await asyncio.sleep(0.3)
+    said = " ".join(e["text"] for e in rec.of("say"))
+    assert len(asked) == 1 and not did and len(model.tools) == 1, "nothing more is asked of the model"
+    assert "left Excel as it is" in said and "end it for you" not in said and "closing Excel now" not in said
+
+
 async def test_after_a_no_nothing_is_claimed_and_nothing_tried_again(settings, monkeypatch):
     """Live, 24 December: Don't was pressed on "Force Photoshop to close?", and Pyxi said "I'm doing that now"."""
     model = Scripted([call("fix_pc", "f", fix="end_app", target="Excel"), say("Force closing Excel now.")], [call("fix_pc", "g", fix="end_app", target="Excel"), say("I'm doing that now.", "s2")], [say("Okay, I left Excel as it is.", "s3")])
@@ -506,7 +538,7 @@ async def test_after_a_no_nothing_is_claimed_and_nothing_tried_again(settings, m
     did: list[str] = []
     brain._pc_hands = pc_fix.Pretend(did)
     asked = at_the_pc(brain, monkeypatch, [], answer=False)
-    await brain.turn("excel is not responding, force close it please")
+    await brain.turn("excel is not responding, force close it please and then tell me why it froze")
     await asyncio.sleep(0.3)
     said = " ".join(e["text"] for e in rec.of("say"))
     assert len(asked) == 1 and not did and set(model.tools[1]) <= {"say", "it_ticket"}
@@ -661,3 +693,16 @@ def test_a_full_recycle_bin_is_no_failing_drive():
     assert "has to name this one: Drive C" in pc_check.told(["storage"], rows, 0)
     assert pc_check.p_disk in pc_check.AREAS["storage"][1]
     assert "Recycle Bin (empty)" in pc_check.told(["deleted"], [Row("Recycle Bin", "empty", "look")], 0)  # there it is the answer
+
+
+def test_put_back_how_it_was_is_the_repairs_own_way_back():
+    """Live, 25 December: "put the sound back how it was" went to the volume keys."""
+    b = desk(out={"name": "S", "muted": True, "level": 12})
+    fix(b, "unmute_sound")
+    b._user_text = "Actually, put the sound back how it was."
+    assert pc_fix.takes_back(b, "quick_action", {"action": "volume", "value": "mute"})
+    assert not pc_fix.takes_back(b, "quick_action", {"action": "open_app", "value": "Spotify"})
+    b._user_text = "turn it up a bit"
+    assert not pc_fix.takes_back(b, "quick_action", {"action": "volume", "value": "60"})
+    b._pc_undo, b._user_text = None, "put it back"
+    assert not pc_fix.takes_back(b, "quick_action", {"action": "volume", "value": "mute"})

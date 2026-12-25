@@ -54,6 +54,69 @@ _TIMER = re.compile(
 )
 
 
+# A length of time as people say it: "10 minutes", "ten-minute", "1 hour and 30 minutes", "an hour
+# and a half", "1h 20m", "half an hour", "three quarters of an hour".
+_AMOUNT = (
+    r"(?:(?:three\s+)?quarters?\s+of\s+an?|half\s+an?|(?:(?:twenty|thirty|forty|fifty)[\s-]+(?:one|two|three|four|five|six|seven|eight|nine)|\d+(?:\.\d+)?|an?|couple of|a couple of|" + _NUMS + r")(?:\s+and\s+a\s+half)?)"
+    r"[\s-]*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|(?<=\d)[hms]|(?<=\d )[hms])(?![A-Za-z])(?:\s+and\s+a\s+half)?"
+)
+_LENGTH = re.compile(rf"(?<![\w.:]){_AMOUNT}(?:\s*(?:,\s*and|and|,)?\s*{_AMOUNT})*", re.I)
+
+
+def _one_amount(text: str) -> float:
+    t = text.lower().replace("-", " ")
+    unit = re.search(r"(seconds?|secs?|minutes?|mins?|hours?|hrs?|[hms])(?:\s+and\s+a\s+half)?$", t)
+    assert unit is not None
+    scale = {"s": 1, "m": 60, "h": 3600}[unit[1][0]]
+    if "quarter" in t:
+        n = 0.75 if "three" in t else 0.25
+    elif t.startswith("half"):
+        n = 0.5
+    else:
+        word = re.match(r"a couple of|couple of|[\d.]+|(?:twenty|thirty|forty|fifty) [a-z]+|[a-z]+", t)[0]  # type: ignore[index]
+        tens, _, ones = word.partition(" ")
+        if "couple" in word:
+            n = 2.0
+        elif word in ("a", "an"):
+            n = 1.0
+        else:
+            n = float(_NUM_WORDS.get(tens, tens)) + _NUM_WORDS.get(ones, 0)
+        if "and a half" in t:
+            n += 0.5
+    return n * scale
+
+
+def lengths(text: str) -> list[tuple[int, int, int]]:
+    """Every length of time in ``text``: (where it starts, where it ends, its seconds)."""
+    out = []
+    for m in _LENGTH.finditer(text):
+        try:
+            seconds = sum(_one_amount(p[0]) for p in re.finditer(_AMOUNT, m[0], re.I))
+        except (ValueError, AssertionError):
+            continue
+        out.append((m.start(), m.end(), round(seconds)))
+    return out
+
+
+def seconds_from_now(value: object) -> int | None:
+    """"in 10 minutes", "10m", "+90 seconds" -> how long from now; None for a time of day."""
+    text = " ".join(str(value or "").split())
+    m = re.match(r"(?i)^(?:in|after|\+)?\s*(.+?)(?:\s+(?:from now|time|later))?[.!]?$", text)
+    found = lengths(m[1]) if m else []
+    return found[0][2] if m and len(found) == 1 and found[0][:2] == (0, len(m[1])) else None
+
+
+_NAMED_TIMER = re.compile(
+    _LEAD
+    + r"(?:(?:set|start|make|put on|run|begin|create|give me)\s+)?(?:(?:me\s+)?(?:a|an|the|my)\s+)?(?:new\s+)?(?:\x00[\s-]+)?"
+    + r"(?P<pre>[A-Za-z][\w' -]{1,30}?\s+)??timer(?:\s+(?:for|of|at)\s+\x00)?"
+    + r"(?:\s*,?\s*(?:and\s+)?(?:called|named|labell?ed|call it|name it|for|to)\s+(?:the\s+|my\s+)?(?P<label>[^.?!,\x00]{2,60}?))?"
+    + r"(?:\s*,?\s*(?:for|of)?\s*\x00)?(?:\s*,?\s*(?:please|for me|now))*[\s.!?]*$",
+    re.I,
+)
+_THEN_MORE = re.compile(r"(?i)\b(?:and|then)\s+(?:then\s+)?(?:open|play|tell|start|set|remind|send|write|make|turn|close|show|find|check|read|go)\b")
+
+
 @dataclass(frozen=True)
 class Alarm:
     at: datetime
@@ -216,13 +279,34 @@ def cancel_request(text: str) -> str | None:
     return f"{h:02d}:{mins:02d}" if ampm or h > 12 else f"{h}:{mins:02d}"
 
 
+def _named_timer(said: str) -> Timer | None:
+    """"Set a ten minute timer called pasta", "start a pasta timer for 1 hour and 20 minutes".
+    Live, 25 December: the first went to the model, which said "Setting a 10 minute timer" and
+    saved an alarm for nine in the morning."""
+    found = lengths(said)
+    if len(found) != 1:
+        return None
+    at, end, seconds = found[0]
+    # ("set a ten minute timer": the "a" is the timer's, not the length's)
+    m = _NAMED_TIMER.match(said[:at] + "\x00" + said[end:])
+    if not m or not 1 <= seconds <= 24 * 3600:
+        return None
+    pre = (m["pre"] or "").strip()
+    if re.fullmatch(r"(?i)(?:good|better|best|what|which|how|is|does|long|other|count\w*)(?:\s.*)?", pre):
+        pre = ""
+    label = (m["label"] or "").strip(" '\"") or pre
+    return Timer(seconds=seconds, label=label[:1].upper() + label[1:])
+
+
 def timer_request(text: str) -> Timer | None:
     said = " ".join(text.split())
     if _POMODORO.match(said):
         return Timer(seconds=25 * 60, label="Pomodoro, take a 5 minute break")
+    if _THEN_MORE.search(said):
+        return None  # a timer and something else: the model does both
     m = _TIMER.match(said)
     if not m:
-        return None
+        return _named_timer(said)
     raw = (m.group("n") or m.group("n2") or "").lower()
     unit = (m.group("unit") or m.group("unit2") or "").lower()
     n = 0.5 if raw.startswith("half") else 1.0 if raw in ("a", "an") else float(_NUM_WORDS.get(raw, raw))

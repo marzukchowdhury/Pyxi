@@ -852,7 +852,7 @@ COMPANION_TOOLS += [
         {
             "what": {
                 "type": "string",
-                "description": "e.g. 'job application for Junior Analyst at Northwind'.",
+                "description": "The form's name only, e.g. 'job application for Junior Analyst at Northwind'. What goes in it is for notes.",
             },
             "url": {
                 "type": "string",
@@ -866,7 +866,7 @@ COMPANION_TOOLS += [
             "where": {"type": "string", "description": "The organisation, if known."},
             "notes": {
                 "type": "string",
-                "description": "Anything they asked for: 'say I can start in January', 'salary 60k'.",
+                "description": "Every detail and wish they gave, as they said it ('Saturday' stays Saturday, never a date you worked out): 'say I can start in January', 'salary 60k', 'don't send it'.",
             },
         },
         ["what", "url"],
@@ -1109,6 +1109,11 @@ COMPANION_TOOLS += [
                 "'two days before it is due'): it happens once, that day. Always give it for any one-off that isn't today.",
             },
             "time": {"type": "string", "description": "Local time like '09:00' or '6pm'."},
+            "in_minutes": {
+                "type": "number",
+                "description": "Instead of date and time: this many minutes from now, once. Always this for a timer "
+                "('a ten minute timer called pasta': 10, task 'Pasta', alarm true) and for 'in an hour and a half' (90).",
+            },
             "every_minutes": {
                 "type": "integer",
                 "description": "Instead of a time: repeat every N minutes (15 or more).",
@@ -1327,6 +1332,9 @@ COMPANION_TOOLS += [
         "photos and colours (or lays out the document or sheet the same way) and keeps every "
         "word and figure, so don't list colours, fonts or rules of your own. "
         "If they haven't said what the deck is about and gave no file, ask that first. "
+        "A NEW DOCUMENT to write ('a one page report for my manager from my sales spreadsheet', 'a letter from "
+        "these figures'): files ['new docx: <title>'] with the path of the file it is made from beside it. "
+        "Quill writes it, every figure from the file. "
         "For fixing the grammar of a "
         "document, delegate to Quill instead. A second teammate on the result (Ledger builds "
         "it, then Pixel makes it a PDF) is then_agent and then_task in this same call. Say one "
@@ -1345,7 +1353,8 @@ COMPANION_TOOLS += [
                 "build a new Excel workbook that doesn't exist yet, the one entry 'new xlsx: "
                 "<title>' (it is saved in Documents\\Pyxi and opened for them). Or, to make a "
                 "new deck, 'new pptx: <title>', alone for a deck on a subject or with the "
-                "paths of the files to make it from (saved beside them and opened).",
+                "paths of the files to make it from (saved beside them and opened). A new Word document "
+                "is 'new docx: <title>', the same way.",
             },
             "google": {
                 "type": "array",

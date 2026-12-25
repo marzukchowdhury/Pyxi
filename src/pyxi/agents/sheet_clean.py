@@ -158,6 +158,29 @@ class Cleaned:
         return f"Cleaned {where}: {done}. {self.kept} rows kept" + "".join(f". {n}" for n in self.notes)
 
 
+def one_way(header: list[Any]) -> list[Any]:
+    """"Name", "email", "CITY", "signed up": headings each written another way, made alike, with
+    one capital at the start. Headings already alike (all small, all capitals) and short capitals
+    (ID, VAT, SKU) are how their owner writes them. Live, 25 December, on a tidied export."""
+    names = [h for h in header if isinstance(h, str) and any(ch.isalpha() for ch in h) and not _formula(h)]
+    long = [h for h in names if not h.isupper() or (sum(ch.isalpha() for ch in h) > 3 and h not in ("IBAN", "ISBN", "UUID", "GTIN", "HTTP"))]
+
+    def kind(h: str) -> str:
+        return "small" if h == h.lower() else "capitals" if h == h.upper() else "written"
+
+    if len({kind(h) for h in long}) < 2 or any("_" in h for h in names):
+        return list(header)
+
+    def made(h: Any) -> Any:
+        if h not in long:
+            return h
+        words = [w if w.isupper() and len(w) <= 3 and kind(h) != "capitals" else w.lower() if kind(h) == "capitals" else w for w in h.split()]
+        text = " ".join(words)
+        return text[:1].upper() + text[1:]
+
+    return [made(h) if isinstance(h, str) else h for h in header]
+
+
 def clean(header: list[Any], rows: list[list[Any]], *, dates: str = "", keep_repeats: bool = False) -> Cleaned:
     """``dates``: "day first" or "month first", when they said which."""
     width = max([len(header), *(len(r) for r in rows)], default=0)
@@ -174,6 +197,7 @@ def clean(header: list[Any], rows: list[list[Any]], *, dates: str = "", keep_rep
         if words and _make_amounts(out, grid, c, filled, words):
             continue
         _make_names(out, grid, c, words, head[c])
+        _one_address(out, grid, c, words)
     seen: dict[tuple[Any, ...], int] = {}
     for i, row in enumerate(grid):
         if all(v in (None, "") for v in row):
@@ -187,7 +211,45 @@ def clean(header: list[Any], rows: list[list[Any]], *, dates: str = "", keep_rep
             out.gone.append(i)
             out.repeats += 1
         seen.setdefault(key, i)
+    _nearly_the_same(out, grid, head)
     return out
+
+
+def _one_address(out: Cleaned, grid: list[list[Any]], c: int, words: list[tuple[int, str]]) -> None:
+    """MAYA@example.com beside maya@example.com: one address, written small as addresses are. Before
+    the repeats are looked for, so that the same person twice is seen."""
+    mails = {i: v for i, v in words if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", v)}
+    forms: dict[str, set[str]] = {}
+    for v in mails.values():
+        forms.setdefault(v.casefold(), set()).add(v)
+    for i, v in mails.items():
+        if len(forms[v.casefold()]) > 1 and v != v.lower():
+            grid[i][c] = v.lower()
+            out.names += 1
+
+
+def _nearly_the_same(out: Cleaned, grid: list[list[Any]], head: list[str]) -> None:
+    """Two rows alike in all but one cell: a slip or two real rows, theirs to say. Live, 25 December:
+    one customer on two rows, with two dates, and not a word about it. More than three such pairs is
+    how the table is (one customer, many orders), and nothing is said."""
+    rows = [(i, [v.casefold() if isinstance(v, str) else v for v in r]) for i, r in enumerate(grid) if i not in set(out.gone)]
+    if not rows or len(head) < 4 or len(rows) > 2000:
+        return
+    pairs: list[tuple[int, int, int]] = []
+    for c in range(len(head)):
+        seen: dict[tuple[Any, ...], int] = {}
+        for i, r in rows:
+            rest = tuple(r[:c] + r[c + 1 :])
+            if sum(v not in (None, "") for v in rest) < 3 or any(_formula(v) for v in r) or r[c] in (None, ""):
+                continue
+            if rest in seen and grid[seen[rest]][c] not in (None, ""):
+                pairs.append((seen[rest], i, c))
+            seen.setdefault(rest, i)
+    if 0 < len(pairs) <= 3:
+        for a, b, c in pairs[:2]:
+            who = next((str(v) for v in grid[a] if isinstance(v, str) and v), "One")
+            say = lambda v: f"{v.day} {v:%B %Y}" if isinstance(v, (date, datetime)) else str(v)  # noqa: E731
+            out.notes.append(f"{who} is on two rows that differ only in {head[c] or 'one column'} ({say(grid[a][c])} and {say(grid[b][c])}): I kept both")
 
 
 def _make_dates(out: Cleaned, grid: list[list[Any]], c: int, filled: list[tuple[int, Any]], words: list[tuple[int, str]], name: str, dates: str) -> bool:
@@ -198,9 +260,10 @@ def _make_dates(out: Cleaned, grid: list[list[Any]], c: int, filled: list[tuple[
     # The column's own evidence first, over what was said: the one who says it (the model) has
     # seen a few rows. Live, 24 December: "month first" turned 10 September into 9 October.
     first = _day_first([good[i] for i in sorted(good)])
-    if first is None:
-        first = True if dates.startswith("day") else False if dates.startswith("month") else None
-    either, wrong = 0, 0
+    told = first is None and dates.startswith(("day", "month"))  # the column doesn't settle it
+    if told:
+        first = dates.startswith("day")
+    either, wrong, read_so = 0, 0, 0
     for i, _ in words:
         f = found[i]
         if isinstance(f, tuple):
@@ -212,6 +275,7 @@ def _make_dates(out: Cleaned, grid: list[list[Any]], c: int, filled: list[tuple[
                 continue
             else:
                 f = _date(y, b, a) if first else _date(y, a, b)
+                read_so += told
         if f is None:
             wrong += 1
             continue
@@ -219,6 +283,9 @@ def _make_dates(out: Cleaned, grid: list[list[Any]], c: int, filled: list[tuple[
         out.dates += 1
     out.formats[c] = "yyyy-mm-dd"
     what = name or "the dates"
+    if read_so:
+        # Live, 25 December: 3/4/2026 was 4 March in one try and 3 April in the next, unsaid.
+        out.notes.insert(0, f"{read_so} in {what} could be day or month first: I read {'it' if read_so == 1 else 'them'} as {'day' if first else 'month'} first, so tell me if that's the wrong way round")
     if either:
         out.notes.append(f"{either} in {what} could be day or month first, so they are left as they were: say which and I'll finish them")
     if wrong:
@@ -254,6 +321,15 @@ def _make_names(out: Cleaned, grid: list[list[Any]], c: int, words: list[tuple[i
         if len(v) <= 60 and not _CODE.fullmatch(v):
             groups.setdefault(v.casefold().rstrip("."), Counter())[v] += 1
     best = {k: _best_spelling(forms) for k, forms in groups.items() if len(forms) > 1}
+    # "LENA PARK" alone in a column of "Omar Reyes" and "Tom Avery": written as the others are. Two
+    # words at least in capitals, so that IBM and USA stay.
+    each = [best.get(k) or next(iter(forms)) for k, forms in groups.items()]
+    like_names = sum(all(w[:1].isupper() and w[1:] == w[1:].lower() for w in f.split()) for f in each)
+    if like_names >= 2 and like_names >= MOST * (len(each) - 1):  # of the others
+        for k, forms in groups.items():
+            f = next(iter(forms))
+            if len(forms) == 1 and re.fullmatch(r"[^\W\d_]+(?:[ '.-]+[^\W\d_]+)*", f) and ((f == f.upper() and len(f.split()) >= 2) or (f == f.lower() and len(f) > 4)):
+                best[k] = re.sub(r"[^\W\d_]+", lambda m: m[0][:1].upper() + m[0][1:].lower(), f)
     for i, v in words:
         to = best.get(v.casefold().rstrip("."))
         if to is not None and to != v:

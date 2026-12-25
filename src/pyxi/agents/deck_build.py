@@ -466,7 +466,181 @@ def has_topic(task: str, title: str = "") -> bool:
     return len(re.findall(r"[A-Za-z]{3,}", left)) >= 1
 
 
-_WENT = re.compile(r"(?i)\bfrom\s+(?P<a>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)\b.{0,40}?\bto\s+(?P<b>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)|\bto\s+(?P<b2>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)\b.{0,40}?\bfrom\s+(?P<a2>[A-Z$\u20ac\u00a3]{0,4}\d[\d,.]*\d%?)")
+_WENT = re.compile(r"(?i)\bfrom\s+(?P<a>[A-Z$\u20ac\u00a3]{0,4}\d(?:[\d,.]*\d)?(?:%|\b)).{0,40}?\bto\s+(?P<b>[A-Z$\u20ac\u00a3]{0,4}\d(?:[\d,.]*\d)?%?)|\bto\s+(?P<b2>[A-Z$\u20ac\u00a3]{0,4}\d(?:[\d,.]*\d)?(?:%|\b)).{0,40}?\bfrom\s+(?P<a2>[A-Z$\u20ac\u00a3]{0,4}\d(?:[\d,.]*\d)?%?)")
+
+
+_MOVED = re.compile(
+    r"(?i)\b(?:r[io]se[ns]?|rising|gr[eo]w(?:n|s|ing|th)?|up|down|f[ae]ll(?:en|s|ing)?|dropp?(?:ed|s|ing)?|climb(?:ed|s)?|went|gone|"
+    r"increas(?:ed?|es|ing)|decreas(?:ed?|es|ing)|cut|moved|jump(?:ed|s)?|improv(?:ed?|es|ement)|doubled|tripled|halved|shr[aiu]nk|"
+    r"slid|slipped|reduced|raised|lowered|changed?|gain(?:ed)?|lost|reached|soared|surged|before)\b"
+)
+
+
+def _kind(text: str) -> str:
+    """What a figure is counted in: "$" for $34,169, "%" for 12%, "year" for 2024, else ""."""
+    m = re.search(r"([$\u20ac\u00a3\u09f3])?\s?\d[\d,.]*\s?(%)?", text)
+    if m and (m[1] or m[2]):
+        return m[1] or "%"
+    return "year" if re.fullmatch(r"(?:19|20)\d\d", text.strip(" .")) else ""
+
+
+def _same_kind(a: str, b: str) -> bool:
+    """May one be the other's before? $18,200 and $21,000, never 180 sales and $34,169. Live, 25
+    December: "Before 180, Now $34,169" was a slide, from "$34,169 from 180 sales"."""
+    ka, kb = _kind(a), _kind(b)
+    if "year" in (ka, kb):
+        return False
+    if ka == kb:
+        return True
+    if "%" in (ka, kb) or (ka and kb):
+        return False
+    # Money against a number with no sign: one of them was written short, when they are of a size.
+    x, y = (float((_figures_in(t) or ["0"])[0] or 0) for t in (a, b))
+    return min(x, y) > 0 and max(x, y) / min(x, y) < 5
+
+
+def _said_large(base: dict[str, Any], was: str, now: str) -> dict[str, Any]:
+    """Two figures that are no before and after: the one the title is about, large, with what the
+    slide says of it under it."""
+    title, point = str(base.get("title") or ""), str(base.get("point") or "")
+    one = next((f for f in (now, was) if _figures_in(f) and set(_figures_in(f)) <= set(_figures_in(title))), now)
+    number = (re.search(r"[$\u20ac\u00a3\u09f3]?\s?\d[\d,.]*\d%?|\d%?", one) or [one])[0]
+    return {**base, "layout": "big_number", "number": number, "label": "" if point.strip(".") == title.strip(".") else point, "context": ""}
+
+
+def _figures_in(text: str) -> list[str]:
+    return [m.rstrip(".,").replace(",", "").removesuffix(".00") for m in re.findall(r"\d[\d,.]*", text)]
+
+
+_RANKED = re.compile(r"(?i)\b(?:lead(?:s|ing)?|led|top(?:ped|s)?|best|most|biggest|highest|strongest|largest|busiest)\b")
+_NOT_RANKED = re.compile(r"(?i)\b(?:gr[eo]w\w*|rose|risen|fell|fastest|change[ds]?|least|lowest|fewest|smallest|weakest|quietest|not|than|behind|after|but|while|except|per)\b")
+
+
+# Advice names what did best: "build on", "focus on", "the products to push". Not when it says it
+# is there to help what did badly, or gives a reason of its own.
+_ADVISES = re.compile(
+    r"(?i)\b(?:build(?:ing)? on|focus(?:ing)? on|lean(?:ing)? (?:on|into)|doubl(?:e|ing) down|invest(?:ing)? in|priorit\w+|promot(?:e|ing)|push(?:ing)?|"
+    r"feature|back|bet on|protect|keep .{0,30}\b(?:front|stocked|first)|stock(?:ing)? (?:up|more|plenty)|make more|more of|expand(?:ing)?|"
+    r"stars?|heroes|core|winners?|favou?rites?|best ?sellers?)\b"
+)
+_FOR_THE_WEAK = re.compile(r"(?i)\b(?:lift|raise|improve|boost|help|fix|revive|turn around|catch(?:ing)? up|slow(?:er|est)?|quiet(?:er|est)?|weak(?:er|est)?|low(?:er|est)?|least|under\w*|behind|grow\w*|margins?|cheap\w*|because|since|instead|not|don't|less|cut|drop|stop|work(?:ing)? on|needs?)\b")
+
+
+@dataclass
+class Ranking:
+    """What a table's rows come to, in order, for each thing it measures."""
+
+    by: str
+    names: list[str]
+    measures: dict[str, list[float]]
+
+    @property
+    def main(self) -> str:
+        return next((m for m in self.measures if not re.fullmatch(r"(?i)count|rows|orders|sales count|number.*", m)), next(iter(self.measures)))
+
+    def order(self, measure: str) -> list[int]:
+        figures = self.measures[measure]
+        return sorted(range(len(self.names)), key=lambda i: -figures[i])
+
+    def line(self) -> str:
+        return f"{self.by}, by {self.main}: " + ", ".join(f"{n + 1}. {self.names[i]} {_shown(self.measures[self.main][i])}" for n, i in enumerate(self.order(self.main)[:8]))
+
+    def named(self, text: str) -> set[int]:
+        firsts = [n.split()[0].casefold() for n in self.names]
+        found = set()
+        for i, name in enumerate(self.names):
+            short = name.split()[0]
+            words = [name, *([short] if len(short) > 3 and firsts.count(short.casefold()) == 1 else [])]
+            if any(re.search(rf"(?i)(?<!\w){re.escape(w)}s?(?!\w)", text) for w in words):
+                found.add(i)
+        return found
+
+
+def rankings(tables: list[SrcTable]) -> list[Ranking]:
+    """Every table of the source that puts a figure against each of three or more names."""
+    out = []
+    for t in tables:
+        rows = [r for r in t.rows if not _is_total(r)]
+        if not 3 <= len(rows) <= 40 or not t.header:
+            continue
+        names = [_shown(r[0]) for r in rows]
+        if not all(re.search(r"[^\W\d_]", n) for n in names) or len({n.casefold() for n in names}) != len(names):
+            continue
+        measures = {}
+        for c in range(1, len(t.header)):
+            figures = [_number(r[c]) if c < len(r) else None for r in rows]
+            if all(f is not None for f in figures) and not not_added(t.header[c]):
+                measures[t.header[c]] = [float(f) for f in figures if f is not None]
+        if measures:
+            out.append(Ranking(t.header[0], names, measures))
+    return out
+
+
+_CLAUSES = re.compile(r"(\s*[;:]\s*|,?\s+(?:but|while|then)\s+|,\s+(?:and\s+)?(?=(?:work|look|bring|give|try|find|use|plan|keep|make|push|promote|focus|build|cut|drop|stop|review|test)\b))", re.I)
+
+
+def advice_off(text: str, ranks: list[Ranking]) -> tuple[Ranking, str] | None:
+    """Advice that passes over what did better, in any of its clauses (see _clause_off)."""
+    return next((off for c in _CLAUSES.split(text)[::2] if (off := _clause_off(c, ranks))), None)
+
+
+def _clause_off(text: str, ranks: list[Ranking]) -> tuple[Ranking, str] | None:
+    """Advice that passes over what did better, with the order it should have followed. Live, 25
+    December: "Rye loaf and sourdough are the products to build on", with birthday cake second in
+    the deck's own chart."""
+    if not _ADVISES.search(text) or _FOR_THE_WEAK.search(text):
+        return None
+    named = [(r, r.named(text)) for r in ranks]
+    named = [(r, n) for r, n in named if n]
+    if len(named) != 1:
+        return None  # a product in one month, or in one region: the whole's order says nothing of it
+    r, said = named[0]
+    if len(said) >= len(r.names) or len(said) > 4:
+        return None
+    for m, figures in r.measures.items():
+        order = r.order(m)
+        if said == set(order[: len(said)]) or figures[order[len(said) - 1]] == figures[order[len(said)]]:
+            return None
+    return r, f"{r.line()}"
+
+
+def advice_put_right(text: str, ranks: list[Ranking]) -> str:
+    """The same line with the names that came first; '' when a figure in it belongs to the name
+    that would go, so the line can only be left out."""
+    bits = _CLAUSES.split(text)
+    for i in range(0, len(bits), 2):
+        if (off := _clause_off(bits[i], ranks)) is None:
+            continue
+        if re.search(r"\d", bits[i]):
+            return ""
+        bits[i] = _names_the_top(bits[i], off[0].names, off[0].measures[off[0].main], advice=True)
+    return "".join(bits)
+
+
+def _names_the_top(title: str, names: list[str], figures: list[float], advice: bool = False) -> str:
+    """A title that says which came out on top, held to the chart under it. Live, 25 December: "Rye
+    loaf and sourdough led the best sellers" stood over a chart with birthday cake second."""
+    if (not advice and (not _RANKED.search(title) or _NOT_RANKED.search(title))) or len(names) != len(figures) or len(names) < 3:
+        return title
+    firsts = [n.split()[0].casefold() for n in names if n.split()]
+    said: list[tuple[int, str, int]] = []  # where in the title, as written there, which name
+    for i, name in enumerate(names):
+        short = name.split()[0] if name.split() and len(name.split()[0]) > 3 and firsts.count(name.split()[0].casefold()) == 1 else name
+        m = re.search(rf"(?i)(?<!\w){re.escape(name)}s?(?!\w)", title) or re.search(rf"(?i)(?<!\w){re.escape(short)}(?!\w)", title)
+        if m:
+            said.append((m.start(), m[0], i))
+    order = sorted(range(len(names)), key=lambda i: -figures[i])
+    top = order[: len(said)]
+    if not said or len(said) >= len(names) or figures[order[len(said) - 1]] == figures[order[len(said)]]:
+        return title
+    missing = [i for i in top if i not in [k for _, _, k in said]]
+    for at, words, i in sorted(said, reverse=True):
+        if i in top or not missing:
+            continue
+        new = names[missing.pop()]
+        new = new if at == 0 or words[:1].isupper() else new[:1].lower() + new[1:]
+        title = title[:at] + (new[:1].upper() + new[1:] if at == 0 else new) + title[at + len(words):]
+    return title
 
 
 def _from_the_plan(s: Slide) -> dict[str, Any] | None:
@@ -480,6 +654,11 @@ def _from_the_plan(s: Slide) -> dict[str, Any] | None:
     base = {"title": title, "point": point, "notes": design._clean(s.spec.get("notes")) or point or title}
     if m := _WENT.search(point) or _WENT.search(title):
         was, now = m["a"] or m["a2"], m["b"] or m["b2"]
+        if not _same_kind(was, now):
+            return _said_large(base, was, now)
+    else:
+        was = now = ""
+    if was and _MOVED.search(f"{title} {point}"):
         return {**base, "layout": "comparison", "left": {"heading": "Before", "points": [was]}, "right": {"heading": "Now", "points": [now]}, "verdict": ""}
     return {**base, "layout": "statement", "statement": title, "support": "" if point.strip(".").casefold() == title.strip(".").casefold() else point}
 
@@ -716,6 +895,13 @@ class Builder:
         if self.src.kind == "topic":
             return text
         shown = self.src.text[:chars]
+        if ranks := rankings(self.src.tables):
+            text += (
+                "\n\nIn order, worked out from the source:\n" + "\n".join(f"- {r.line()}" for r in ranks[:6])
+                + "\nAdvice rests on these: a line that says what to build on, push or stock names the ones that come first, in "
+                "order, with none passed over; one that says what needs work names the ones that come last. Give no reason, "
+                "cause or plan the source doesn't hold."
+            )
         cut = f"\n... (the source goes on: {self.src.chars:,} characters in all)" if self.src.chars > chars else ""
         text += f"\n\nThe source ({', '.join(self.src.names)}):\n{shown}{cut}"
         if self.src.pictures:
@@ -976,6 +1162,11 @@ class Builder:
                 s.notes.append("its chart was already on an earlier slide")
                 return None
             self.charted.append(drawn)
+            if len(found["data"]["series"]) == 1:
+                fixed = _names_the_top(out["title"], found["data"]["categories"], found["data"]["series"][0][1])
+                if fixed != out["title"]:
+                    log.info("deck build: slide %d's title put right against its chart", s.n)
+                    out["title"] = fixed
             return {**out, **found, "takeaway": spec.get("takeaway"), "bullets": spec.get("bullets") or []}
         if s.layout == "picture":
             found = spec.get("_image")
@@ -1019,6 +1210,9 @@ class Builder:
                 return {**out, "layout": "bullets", "bullets": texts} if any(texts) else None
             if len(steps) == 2 and all(design._figure_of([design._clean(st.get("text"))]) for st in steps):
                 # A before and an after with a figure each is no timeline: the figures are the slide.
+                was, now = (design._clean(st.get("text")) for st in steps)
+                if not _same_kind(was, now):
+                    return _said_large(out, was, now)
                 left, right = ({"heading": st.get("label"), "icon": st.get("icon"), "points": [st.get("text")]} for st in steps)
                 return {**out, "layout": "comparison", "left": left, "right": right, "verdict": ""}
             return {**out, "steps": steps, "layout": "timeline" if len(steps) < 3 else s.layout}
@@ -1030,6 +1224,10 @@ class Builder:
                 return {**out, "layout": "bullets", "bullets": both} if both else None
             if s.layout == "comparison":
                 left, right = _told_apart(left, items(left), items(right)), _told_apart(right, items(right), items(left))
+                a, b = ([design.as_point(p).whole for p in col["points"]] for col in (left, right))
+                times = re.compile(r"(?i)^(?:before|then|was|now|after|today|last|this)\b")
+                if len(a) == len(b) == 1 and times.match(str(left.get("heading") or "")) and times.match(str(right.get("heading") or "")) and design._figure_of(a) and design._figure_of(b) and not _same_kind(a[0], b[0]):
+                    return _said_large(out, a[0], b[0])
             return {**out, "left": left, "right": right, "verdict": spec.get("verdict")}
         if s.layout == "closing":
             takeaways = [b for b in (spec.get("takeaways") or spec.get("bullets") or []) if design.as_point(b).whole]
@@ -1105,6 +1303,23 @@ class Builder:
         # A figure the source doesn't have goes back once, then comes out.
         await self.say("checking every figure against the source")
         wrong = {s.n: bad for s in todo if s.state == "written" and (bad := self.strays(s))}
+        ranks = rankings(self.src.tables)
+        astray = {s.n: off for s in todo if s.state == "written" and s.n not in wrong for t in _texts(s.spec) if (off := advice_off(t, ranks))}
+        if astray:
+            log.info("deck build: %d slides give advice that passes over what did better", len(astray))
+            await asyncio.gather(
+                *(
+                    self.write(
+                        slides,
+                        [s],
+                        f"Slide {s.n} as you wrote it gives advice that passes over what did better. The order is: "
+                        f"{astray[s.n][1]}. Write it again with advice that follows that order.",
+                    )
+                    for s in todo
+                    if s.n in astray
+                )
+            )
+            wrong |= {s.n: bad for s in todo if s.n in astray and (bad := self.strays(s))}
         if wrong:
             log.info("deck build: %d slides hold figures not in the source: %s", len(wrong), wrong)
             await asyncio.gather(
@@ -1123,6 +1338,9 @@ class Builder:
             for s in todo:
                 if s.n in wrong and (bad := self.strays(s)):
                     self.strip(s, bad)
+        for s in todo:  # whatever was written the second time
+            s.title, s.point = advice_put_right(s.title, ranks) or s.title, advice_put_right(s.point, ranks)
+            s.spec = _each_text(s.spec, lambda t: " ".join(p for p in (advice_put_right(x, ranks) for x in re.split(r"(?<=[.!?])\s+", t)) if p))
         await self.find_pictures([slides[0], *todo])
         deck = Deck(title=title, theme=theme.key, slides=slides, asked=slides_asked(self.task), look=theme)
         deck.source = ", ".join(self.src.names)
@@ -1200,6 +1418,17 @@ def _texts(value: Any) -> list[str]:
     if isinstance(value, dict):
         return [t for k, v in value.items() if k not in _NOT_TEXT for t in _texts(v)]
     return []
+
+
+def _each_text(value: Any, change: Callable[[str], str]) -> Any:
+    """The same slide with every piece of its text changed; a list's line that comes to nothing goes."""
+    if isinstance(value, str):
+        return change(value) if value else value
+    if isinstance(value, list):
+        return [c for v in value if (c := _each_text(v, change)) not in ("", {}, []) or v in ("", {}, [])]
+    if isinstance(value, dict):
+        return {k: (v if k in _NOT_TEXT else _each_text(v, change)) for k, v in value.items()}
+    return value
 
 
 def _has(text: str, raw: str) -> bool:

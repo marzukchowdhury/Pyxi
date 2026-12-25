@@ -37,6 +37,7 @@ from otto.llm.base import ToolSpec
 
 from pyxi import safety
 from pyxi.companion import pc_case, pc_check
+from pyxi.companion.noted import Worked
 
 if TYPE_CHECKING:
     from pyxi.companion.brain import Brain
@@ -404,9 +405,12 @@ def _card(fix: Fix, it: str, before: Reading, after: Reading | None, how: str) -
     label = fix.label.format(it=it)
     good = after is not None and after.ok
     rows = [pc_check.Row("Before", f"{label}: {before.value}", "good" if before.ok else "bad"), pc_check.Row("Now", f"{label}: {after.value if after else 'not known'}", "good" if good else "look", how)]
-    title = fix.ask.format(it=it).rstrip("?")
+    return _shown(fix.ask.format(it=it).rstrip("?"), "Mended, and checked" if good else "Not mended", rows)
+
+
+def _shown(title: str, verdict: str, rows: list[pc_check.Row], back: bool = False) -> dict[str, Any]:
     return {"id": "products_" + secrets.token_hex(3), "title": title, "items": [], "check": {
-        "title": title, "verdict": "Mended, and checked" if good else "Not mended", "kind": "fix", "rows": [r.__dict__ for r in rows], "more": 0}}  # fmt: skip
+        "title": title, "verdict": verdict, "kind": "fix", "rows": [r.__dict__ for r in rows], "more": 0, **({"back": True} if back else {})}}  # fmt: skip
 
 
 async def _settled(hands: Hands, fix: Fix, it: Any) -> Reading | None:
@@ -498,6 +502,8 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         brain._pc_no = getattr(brain, "_turn_id", None) or ""  # type: ignore[attr-defined]
         _log(brain, "refused", f"They said no: {title}")
         _note(brain, key, "declined", f"{title}: offered, not wanted, nothing changed")
+        if line := _left_alone(brain, label if fix.of == "app" else "", ok is False):
+            return f"fix_pc: they {'chose Don' + chr(39) + 't' if ok is False else 'gave no answer'}, so NOTHING was changed, and they have been told so in these words: \"{line}\" Say nothing more and call no tool."
         return (
             f"fix_pc: they {'chose Don' + chr(39) + 't' if ok is False else 'gave no answer'}, so NOTHING was changed: {f(fix.label)} is still {before.value}. Say that's fine in a few words, never that it "
             "is done, offer the way they can do it themselves, and don't try it another way."
@@ -524,7 +530,7 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     _note(brain, key, "changed" if good else "failed", f"{title}. Before: {before.value}. Looked at again after: {stands}" + (f". {how}" if how else ""))
     await brain.hub.emit("products", card=pc_case.dressed(brain, _card(fix, label, before, after, how)))
     if good:
-        return (
+        return Worked(
             f"fix_pc: done AND checked: {f(fix.label)} was {before.value}, and is now {stands}. Say that in one sentence, then ask if what they "
             "came for works now: only they can see that. If it doesn't, the next likely cause."
         )
@@ -545,6 +551,29 @@ def _note(brain: Brain, key: str, kind: str, text: str) -> None:
     pc_case.note(brain, kind, text, [_AREA[key]] if key in _AREA else None)
 
 
+_ENGLISH = re.compile(r"(?i)\b(?:the|is|my|it|its|please|can|could|you|this|that|not|won'?t|close|sound|fix)\b")
+_MORE_ASKED = re.compile(r"(?i)\b(?:and|then|also|plus)\b[^.?!]{0,30}\b(?:open|look|find|show|tell|explain|add|check|make|write|play|set|start|search|remind|turn|restart|clear|send|book)\b")
+
+
+def _left_alone(brain: Brain, what: str, said_no: bool) -> str:
+    """The turn ends on Pyxi's own words after a no; "" when the model has to say it (they asked for
+    something else too, or in a language there is no line for here). Live, 25 December: they pressed
+    Don't, and heard "it will lose anything not saved, so I'll end it for you now". Nothing was ended."""
+    asked, speak = str(getattr(brain, "_user_text", "") or ""), getattr(brain, "_speak", None)
+    if speak is None or _MORE_ASKED.search(asked):
+        return ""
+    if re.search(r"[\u0980-\u09ff]", asked):
+        line = f"ঠিক আছে, {what or 'সব'} যেমন ছিল তেমনই আছে।"
+    elif _ENGLISH.search(asked):
+        it = f"{what} as it is" if what else "everything as it was"
+        line = f"OK, I've left {it}." if said_no else f"You didn't answer the card, so I've left {it}."
+    else:
+        return ""
+    speak(line, result=True)
+    brain._end_turn = True  # type: ignore[attr-defined]
+    return line
+
+
 def said_no(brain: Brain) -> bool:
     """They pressed Don't (or nothing) in this turn: nothing on the PC is changed in it any more."""
     return getattr(brain, "_pc_no", None) == (getattr(brain, "_turn_id", None) or "")
@@ -560,14 +589,19 @@ async def _put_back(brain: Brain) -> str:
     fix, it, before, _ = last
     hands = _hands(brain)
     try:
+        mended = await asyncio.wait_for(asyncio.to_thread(fix.look, hands, it), DO_S)
         await asyncio.wait_for(asyncio.to_thread(fix.undo, hands, it, before), DO_S)
         now = await asyncio.wait_for(asyncio.to_thread(fix.look, hands, it), DO_S)
     except Exception as exc:
         return f"undo_pc_fix: it couldn't be put back ({type(exc).__name__}). Say so, and give the step to do it themselves."
     brain._pc_undo = None  # type: ignore[attr-defined]
     _log(brain, "undid", f"Put back: {fix.ask.format(it=it or '').rstrip('?')}")
-    _note(brain, "", "undone", f"{fix.label.format(it=it or '')}: put back to {now.value}")
-    return f"undo_pc_fix: put back and checked: {fix.label.format(it=it or '')} is {now.value} again. Say so in a few words."
+    label = fix.label.format(it=it or "")
+    _note(brain, "", "undone", f"{label}: put back to {now.value}")
+    # Live, 25 December: "putting it back", and the card beside it still said "Now: 30%".
+    rows = [pc_check.Row("Before", f"{label}: {mended.value}", "good"), pc_check.Row("Now", f"{label}: {now.value}", "look", "As it was before Pyxi changed it")]
+    await brain.hub.emit("products", card=pc_case.dressed(brain, _shown("Put back as it was", "Put back, and checked", rows, back=True)))
+    return Worked(f"undo_pc_fix: put back and checked: {fix.label.format(it=it or '')} is {now.value} again. Say so in a few words.")
 
 
 # ------------------------------------------------------------------------------ no way round it
@@ -576,6 +610,20 @@ _BY_HAND = re.compile(
     r"queue|flush|ipconfig|netsh|device manager|gpedit|msconfig|uninstall|defender|firewall|antivirus)\b"
 )
 _ASKED_COMMAND = re.compile(r"(?i)\b(?:command|cmd|powershell|terminal|script|sfc|dism|chkdsk|ipconfig|ping|tracert|winget|pip|npm|git|python|run)\b")
+
+
+_BACK = re.compile(r"(?i)\b(?:undo|revert|reverse)\b|\b(?:put|turn|set|change|bring|switch)\b.{0,40}\bback\b|\b(?:how|as|like|the way) it was\b|\bback to (?:how|what|the way)\b|আগের মত")
+
+
+def takes_back(brain: Brain, name: str, args: dict[str, Any]) -> bool:
+    """"Put the sound back how it was" is the way back a repair's card promised, whichever tool the
+    model reached for. Live, 25 December: it went to the volume keys, which know nothing of how it
+    was (a level of 20 comes back as muted, or not at all)."""
+    last = getattr(brain, "_pc_undo", None)
+    if name != "quick_action" or not last or time.monotonic() - last[3] > 3600:
+        return False
+    about = {"volume", "mute", "unmute", "microphone", "mic"}
+    return bool(_BACK.search(str(getattr(brain, "_user_text", "") or ""))) and str(args.get("action") or "").casefold() in about
 
 
 def instead(brain: Brain, name: str, args: dict[str, Any]) -> str | None:

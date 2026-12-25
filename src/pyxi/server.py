@@ -357,6 +357,7 @@ def create_app(
             await brain.listening.ears.close()
         except Exception:
             log.exception("closing the listening failed")
+        await brain.jobs.close_left_open()
         hub.cancel_all()
         if demo_site:
             demo_site.stop()

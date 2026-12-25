@@ -183,7 +183,12 @@ def unique(folder: Path, name: str) -> Path:
 
 def as_name(words: str) -> str:
     """Words as part of a file's name."""
-    return " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", words).split())[:60].strip(" .")
+    name = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", words).split())
+    if len(name) > 60:  # live: "The water cycle, for ages ten and eleven (Monday's lesson pl quiz.pptx"
+        name = name[:61].rsplit(" ", 1)[0][:60]
+    if name.count("(") > name.count(")"):
+        name = name[: name.rindex("(")]
+    return name.strip(" .,;-")
 
 
 _ASKS = re.compile(

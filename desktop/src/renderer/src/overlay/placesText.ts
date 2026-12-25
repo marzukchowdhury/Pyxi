@@ -99,6 +99,15 @@ export interface Hours {
   arc: { from: number; to: number } | null;
 }
 
+/** The hours of the day they asked about, in place of today's: "Saturday 9 am to 5 pm". */
+export function dayHours(day: Place["day"]): Hours | null {
+  const name = (day?.name ?? "").trim();
+  if (!name) return null;
+  const hours = (day?.hours ?? "").trim();
+  if (!hours) return { text: `${name} hours not checked`, state: "closing", arc: null };
+  return { text: `${name}: ${hours}`, state: hours === "closed" ? "closed" : "open", arc: null };
+}
+
 /** How a place's opening reads at `now` (minutes into the day). null when nothing is known. */
 export function hoursOf(open: Place["open"], now: number): Hours | null {
   if (!open || typeof open.now !== "boolean") return null;

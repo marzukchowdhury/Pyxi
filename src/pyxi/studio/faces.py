@@ -19,6 +19,9 @@ def find(photo: Image.Image) -> list[Box]:
     if sys.platform != "win32":
         return []
     try:
+        from pyxi.screen.ocr import keep_com
+
+        keep_com()  # the same Windows runtime, and the same crash on the way out without it
         from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
         from winrt.windows.media.faceanalysis import FaceDetector
         from winrt.windows.storage.streams import DataWriter

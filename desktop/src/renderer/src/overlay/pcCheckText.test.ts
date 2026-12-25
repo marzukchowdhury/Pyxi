@@ -29,6 +29,7 @@ describe("the PC check card", () => {
     const before = row("Before", { state: "bad" });
     expect(footer({ ...card, kind: "fix" }, [before, row("Now")])).toContain("looked again");
     expect(footer({ ...card, kind: "fix" }, [before, row("Now", { state: "look" })])).toContain("isn't mended");
+    expect(footer({ ...card, kind: "fix", back: true }, [before, row("Now", { state: "look" })])).not.toContain("isn't mended");
     for (const kind of ["fix", "aid", "ticket"] as const) expect(footer({ ...card, kind }, [before])).not.toContain("Nothing was changed");
   });
   it("shows how far it is, the last five lines, without empty ones", () => {

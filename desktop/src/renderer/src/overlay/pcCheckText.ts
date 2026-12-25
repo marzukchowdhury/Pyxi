@@ -38,8 +38,9 @@ export function soFar(check: PcCheckup): PcStep[] {
 
 /** The last line of the card: what Pyxi did and didn't do, true for that card. */
 export function footer(check: PcCheckup, rows: PcFinding[]): string {
-  if (check.kind === "aid") return "In this order. Ask Pyxi about any step.";
+  if (check.kind === "aid") return check.lang === "bn" ? "এই ক্রমে করুন। কোনো ধাপ না বুঝলে Pyxi-কে জিজ্ঞেস করুন।" : "In this order. Ask Pyxi about any step.";
   if (check.kind === "ticket") return "Your Windows name, addresses and keys were taken out. Read it over: nothing was sent to anyone.";
+  if (check.back) return "Put back because you asked. Pyxi looked again afterwards.";
   if (check.kind === "fix") return mood(rows.slice(-1)) === "good" ? "Pyxi looked again afterwards, the same way as before." : "Pyxi looked again afterwards: it isn't mended yet.";
   return `${check.more ? `${check.more} more checked. ` : ""}Pyxi only looked. Nothing was changed.`;
 }

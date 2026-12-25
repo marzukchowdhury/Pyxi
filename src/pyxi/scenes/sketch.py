@@ -102,6 +102,40 @@ class SketchAnchor(BaseModel):
     rect: list[int] | None = None  # filled in by Pyxi: what the thread points at, screen px
 
 
+def _written(s: Shape) -> tuple[float, float, float, float]:
+    """About where a label's words lie on the grid (the hand it is set in is 1.3 wide a letter),
+    pulled in from the right edge the way the board does it."""
+    wide = len(s.text or "") * 1.3
+    x, y = s.at or [0.0, 0.0]
+    x = max(0.0, min(x, GRID_W - 2 - wide))
+    return x, y - 3.4, x + wide, y + 1.0
+
+
+def keep_labels_apart(shapes: list[Shape]) -> int:
+    """Labels written over each other can't be read (live, 25 December: "Condensation" across
+    "Precipitation"). The later one moves up or down to the nearest free line. How many moved."""
+    placed: list[tuple[float, float, float, float]] = []
+    moved = 0
+
+    def free(b: tuple[float, float, float, float]) -> bool:
+        return not any(b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3] for o in placed)
+
+    for s in shapes:
+        if s.kind != "text" or not s.at or not s.text:
+            continue
+        box = _written(s)
+        if not free(box):
+            for by in (4.5, -4.5, 9.0, -9.0):
+                y = s.at[1] + by
+                if 4 <= y <= GRID_H - 1 and free((box[0], box[1] + by, box[2], box[3] + by)):
+                    s.at = [s.at[0], round(y, 2)]
+                    box = _written(s)
+                    moved += 1
+                    break
+        placed.append(box)
+    return moved
+
+
 class Sketchboard(BaseModel):
     id: str = Field(default_factory=lambda: "sketch_" + uuid.uuid4().hex[:8])
     title: str
@@ -174,6 +208,8 @@ class Sketchboard(BaseModel):
         if len(shapes) > MAX_SHAPES:
             notes.append(f"trimmed to {MAX_SHAPES} shapes")
             shapes = shapes[:MAX_SHAPES]
+        if moved := keep_labels_apart(shapes):
+            notes.append(f"moved {moved} labels that lay on each other")
         if not shapes:
             raise ValueError("no drawable shapes: give points/at/size on the 100x64 grid")
         self.shapes = shapes
@@ -211,21 +247,24 @@ def steps_from_speech(sentences: list[str], shapes: list[Any], title: str) -> li
 def only_boxes(board: Sketchboard) -> bool:
     """Words in boxes joined by arrows, with nothing drawn: an idea, which ``draw_diagram`` lays
     out far better than a model placing each box by hand."""
-    boxes = [s for s in board.shapes if s.kind == "rect"]
+    boxes = [s for s in board.shapes if s.kind in ("rect", "ellipse")]
     names = [s for s in board.shapes if s.kind == "text" and s.at]
-    if any(s.kind not in ("rect", "arrow", "text", "equation") for s in board.shapes):
+    if any(s.kind not in ("rect", "ellipse", "arrow", "text", "equation") for s in board.shapes):
         return False
+    arrows = sum(1 for s in board.shapes if s.kind == "arrow")
+    if any(b.kind == "ellipse" for b in boxes) and (len(boxes) < 3 or arrows < 3):
+        return False  # a ball, a planet, the forces on it: that is a drawing
     named = [
         b
         for b in boxes
         if b.at and b.size
         and any(
-            b.at[0] <= t.at[0] <= b.at[0] + b.size[0] and b.at[1] <= t.at[1] <= b.at[1] + b.size[1]
+            # in it, or written just over or under it
+            b.at[0] - 4 <= t.at[0] <= b.at[0] + b.size[0] and b.at[1] - 5 <= t.at[1] <= b.at[1] + b.size[1] + 5
             for t in names
             if t.at
         )
     ]
-    arrows = sum(1 for s in board.shapes if s.kind == "arrow")
     return bool(named) and len(named) == len(boxes) and len(names) >= 3 and arrows >= 2
 
 

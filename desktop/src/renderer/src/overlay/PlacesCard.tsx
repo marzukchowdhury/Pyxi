@@ -23,7 +23,7 @@ import { CardTab, Stamp, VoiceBars } from "./cardKit";
 import { useCardLife } from "./cardLife";
 import { settleCard, SIDE_WIDTHS, TOP_STRIP, topEdge } from "./cardPlace";
 import { Interactive } from "./Interactive";
-import { budgetFit, budgetLine, fitLine, hoursOf, initials, openTicket, phoneDigits, photoSrc, pickSource, placeTones, type PlaceTone, reviewCount, saidCount, TAX_TIP, tidyPlaces } from "./placesText";
+import { budgetFit, budgetLine, dayHours, fitLine, hoursOf, initials, openTicket, phoneDigits, photoSrc, pickSource, placeTones, type PlaceTone, reviewCount, saidCount, TAX_TIP, tidyPlaces } from "./placesText";
 import { useOverlay } from "./store";
 
 const LINGER_MS = 60_000; // long enough to reach for a button
@@ -165,7 +165,7 @@ function minutesNow(): number {
 }
 
 function Ticket({ place, n, tone, budget, minute, open, onOpen, hook }: { place: Place; n: number; tone: PlaceTone; budget: Card["budget"]; minute: number; open: boolean; onOpen: () => void; hook: (el: HTMLElement | null) => void }) {
-  const hours = hoursOf(place.open, minute);
+  const hours = dayHours(place.day) ?? hoursOf(place.open, minute);
   const meta = [place.kind, place.price, place.distance].map((x) => (x ?? "").trim()).filter(Boolean);
   const maps = webLink(place.maps_url);
   const menu = webLink(place.menu_url);

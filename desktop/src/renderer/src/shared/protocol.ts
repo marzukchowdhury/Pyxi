@@ -94,6 +94,8 @@ export interface Place {
   reviews?: number;
   price?: string;
   open?: { now: boolean; until?: string; opens?: string };
+  /** They asked about a day: its hours, "closed", or "" when they couldn't be checked. */
+  day?: { name: string; hours: string };
   distance?: string;
   address?: string;
   phone?: string;
@@ -226,6 +228,10 @@ export interface PcCheckup {
   more?: number;
   /** A look (none), a repair with how it stood before and after, steps to take now, or a write-up for a person. */
   kind?: "fix" | "aid" | "ticket";
+  /** A repair that was put back as it was, because they asked. */
+  back?: boolean;
+  /** "bn": the card is in Bangla, so its own last line is too. */
+  lang?: string;
   steps?: PcStep[];
   /** "aid": the steps, first one first. */
   todo?: string[];

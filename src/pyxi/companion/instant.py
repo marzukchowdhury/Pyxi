@@ -187,6 +187,17 @@ _CLEAR = re.compile(
 )
 
 
+_BARE = re.compile(r"(?i)\b(?:close|get rid of|remove)\s+(?:it|that|this)(?:\s+(?:please|now))?[\s.!?]*$")
+_CLOSING = re.compile(r"(?i)\b(?:clos(?:e|es|ed|ing)|quit|end(?:ing)? (?:it|the app|the task)|shut(?:ting)? (?:it )?down|frozen|froze|not responding|stuck|uninstall|remove)\b")
+
+
+def means_an_app(text: str, last: str) -> bool:
+    """"Close it", when Pyxi's last words were about closing something, or asked them: the answer to
+    that, not a wish to have Pyxi's own cards gone. Live, 25 December: "OK, go ahead and close it",
+    of an app that had frozen, cleared the card about it and left the app as it was."""
+    return bool(_BARE.search(text)) and (bool(_CLOSING.search(last or "")) or (last or "").rstrip().endswith("?"))
+
+
 def match(text: str) -> Instant | None:
     """The instant route for this request, or None when it needs the model."""
     hit = _match(text)

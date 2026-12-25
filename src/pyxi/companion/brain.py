@@ -70,10 +70,12 @@ from pyxi.companion import (
     bookcards,  # where to book it, on cards with their own buttons
     bookshop,  # a certain book in the right edition, for the least
     coursework,  # a paper laid out the way its course wants it
+    dayhours,  # hours for the day they asked about
     dining,  # somewhere to eat, found in the background with real menus
     fastpath,  # one-step commands by a control's name, with no model
     filework,
     graphfile,  # a graph of their numbers, in Excel too
+    grounded,  # a page is said to say only what it says
     guidemode,  # Pyxi shows and never does, until they say so
     instant,
     listening,  # meeting notes with no bot, and live captions
@@ -120,6 +122,7 @@ from pyxi.companion.errands import run_errand
 from pyxi.companion.filework import FILE_TOOLS
 from pyxi.companion.follow import Follower
 from pyxi.companion.layout import Placed
+from pyxi.companion.noted import Looked, Worked
 from pyxi.companion.notes import (
     BOARD_SIZES,
     EMPTY_CARD,
@@ -306,6 +309,7 @@ class Brain:
         self._user_text = ""  # the user's own words this turn (errands check addresses against it)
         self._visual_turn = False  # a 3D model or scene was shown this turn
         self._talking_until = 0.0  # monotonic time the queued speech finishes playing
+        self._cut_at = -60.0  # monotonic time its voice was last cut off in the middle
         self._dictating_until = 0.0  # they are holding the dictation keys (lapses by itself)
         self._dictation_gen = 0  # goes up when a dictation is cancelled: its words are dropped
         self._dictation_held = False  # the keys are down (or it was started by a press) right now
@@ -669,7 +673,40 @@ class Brain:
             return
         self._speak(f"Done, your {when} alarm is cancelled." if len(gone) == 1 else f"Done, I cancelled {len(gone)} alarms at {when}.")
 
-    async def _set_timer(self, timer: alarms.Timer) -> None:
+    def _from_now(self, args: dict[str, Any], asked: str, alarm: bool) -> int | None:
+        """How long from now schedule_routine was asked for, in seconds, however it was written:
+        in_minutes, "in 10 minutes" where a time goes, or only in their own words."""
+        try:
+            if args.get("in_minutes") not in (None, ""):
+                return max(1, round(float(args["in_minutes"]) * 60))
+        except (TypeError, ValueError):
+            pass
+        for key in ("in_minutes", "time", "when", "date"):
+            if (wait := alarms.seconds_from_now(args.get(key))) is not None:
+                return wait
+        if alarm and not any(args.get(k) for k in ("time", "when", "date", "days", "every_minutes")):
+            said = alarms.lengths(asked)
+            return said[0][2] if len(said) == 1 else None
+        return None
+
+    def _timers(self) -> list[Job]:
+        return [j for j in self.jobs.jobs.values() if j.role == "reminder" and j.status == "running" and isinstance(j.data, dict) and j.data.get("due")]
+
+    async def _stop_timers(self, ref: str, every: bool = False) -> str:
+        """"Cancel my pasta timer": a running timer is no routine, so it was "nothing matches"."""
+        words = set(re.findall(r"\w+", ref.lower())) - {"my", "the", "a", "an", "timer", "timers", "reminder", "all", "minute", "minutes", "for"}
+        hits = [j for j in self._timers() if words <= set(re.findall(r"\w+", j.task.lower()))]
+        if not hits:
+            return ""
+        if len(hits) > 1 and not every:
+            return f"cancel_routine: {len(hits)} timers match, none stopped yet: " + "; ".join(j.task for j in hits) + ". Ask which, or call it again with all=true."
+        for j in hits:
+            self.jobs.control(j.id, "stop")
+            j.status, j.summary, j.ended_at = "stopped", "Cancelled.", time.time()
+            await self.jobs._update(j)
+        return "Stopped: " + "; ".join(j.task for j in hits) + "."
+
+    async def _set_timer(self, timer: alarms.Timer, *, say: bool = True) -> None:
         """'Set a timer for 10 minutes': shows in the task tray, rings when it's up, and Stop
         everything cancels it."""
         span = alarms.spoken_span(timer.seconds)
@@ -688,7 +725,8 @@ class Brain:
         self._calls.append(
             {"round": 1, "tool": "timer", "arguments": {"seconds": timer.seconds}, "instant": True}
         )
-        self._speak(timer.line())
+        if say:
+            self._speak(timer.line())
 
     async def ring(self, label: str, *, alarm: bool, reminder: bool = False) -> None:
         """Time's up: a chime that repeats until it's dismissed (a click, talking, or the dismiss
@@ -1435,6 +1473,41 @@ class Brain:
 
         self._spawn(go())
         return None
+
+    async def _shown_exactly(self, address: str) -> bool:
+        """Is this, letter for letter, the address of the browser window they are looking at?
+        Live, 25 December: "quiz me on this article" stopped to ask whether Pyxi may open it."""
+        window = getattr(self._ctx, "window", None)
+        if window is None:
+            return False
+        try:
+            from pyxi.companion import pricecheck
+
+            shown = await asyncio.wait_for(asyncio.to_thread(pricecheck.browser_url, window.hwnd or None), 1.5)
+        except Exception:
+            return False
+        plain = lambda a: re.sub(r"^https?://", "", a.strip()).rstrip("/")  # noqa: E731
+        return bool(shown) and plain(shown) == plain(address)
+
+    async def _whole_address(self, address: str) -> str:
+        """The page they are on, when the model gave only its site ("https://example.com" for
+        "summarise this page" on example.com/news/3): what the screen shows of an address is
+        often just that. Any other address is as it was."""
+        bare = re.fullmatch(r"(?:https?://)?([^/?#\s]+)/?", address.strip())
+        ctx = self._ctx
+        window = getattr(ctx, "window", None)
+        said = str(self._user_text or "")
+        if not bare or window is None or bare[1].lower().removeprefix("www.") in said.lower() or re.search(r"(?i)\b(?:home\s?page|main page|website|the site)\b", said):
+            return address
+        try:
+            from pyxi.companion import pricecheck
+
+            shown = await asyncio.wait_for(asyncio.to_thread(pricecheck.browser_url, window.hwnd or None), 1.5)
+        except Exception:
+            return address
+        there = re.match(r"https?://([^/?#\s]+)[/?#]\S", shown or "")
+        same = there and there[1].lower().removeprefix("www.") == bare[1].lower().removeprefix("www.")
+        return shown if same else address
 
     async def _page_in_front(self, address: str) -> bool:
         """Is this address the page in the browser window they are looking at? One that Pyxi
@@ -2772,6 +2845,8 @@ class Brain:
         # Or when they asked to be told: live, 17 December, "tell me what I have on my
         # screen, what this video is about" got its card, "I'll explain it on screen", and
         # then silence, the points never said ("tell me what" was not an explanation).
+        if (getattr(self, "_spoken", None) or {}).get("one"):
+            return False  # "in one line": the line is the answer, the card is there to read
         return bool(getattr(self, "_long_form", True) or getattr(self, "_wants_told", False))
 
     def _card_talks(self, items: Any) -> bool:
@@ -3441,6 +3516,19 @@ class Brain:
         ]
         await self._notify(job.id, ok=True, title=title, body=body, changes=lines)
 
+    async def _will_open(self, files: list[str] | None) -> None:
+        """Before a card with files on it: they go on the list of files the app opens. A draft
+        that became a Word file beside what it was made from was never on it, and "Open file"
+        said it couldn't find a file that was there (live, 25 December)."""
+        if not files:
+            return
+        from pyxi import made
+
+        try:
+            await asyncio.to_thread(made.record, self.settings.data_dir, files)
+        except OSError:
+            log.warning("couldn't note the files on a card", exc_info=True)
+
     async def _notify(
         self,
         job_id: str,
@@ -3463,6 +3551,7 @@ class Brain:
         files renamed, the fix applied, the follow-up sent): live, such a result was a ten
         second notice and nothing else, and "I didn't see anything". ``retry``: what Try
         again on this card runs again, in words for the card (from :meth:`offer_retry`)."""
+        await self._will_open(files)
         if say and title:
             line = title if title[-1:] in ".!?" else f"{title}."
             self._spawn(self._say_when_free(hide_secrets(line)))
@@ -4399,6 +4488,9 @@ class Brain:
         if in_tab:
             parts.append("the work in your browser tab")
         parts += heard
+        if not parts and not queued and time.monotonic() - self._cut_at < 15:
+            # Live, 25 December: a whole article being read aloud, "Stop", and "Nothing was running."
+            parts.append("what I was saying")
         if queued:
             parts.append(f"{queued} waiting action{'s' if queued != 1 else ''}")
         message = "Stopped everything" + (
@@ -4412,6 +4504,9 @@ class Brain:
         """``hold``: talk was pressed. Pyxi's voice stops, and her hands wait for the words
         (see _release_hands); without it (the stop button) the hands stop for good."""
         self._speech_gen += 1
+        now = time.monotonic()
+        if self._talking_until > now:  # quiet from here: nothing waits for the words not said
+            self._talking_until, self._cut_at = now, now
         if self._operator is not None:
             if hold:
                 self._operator.held = True
@@ -4520,6 +4615,9 @@ class Brain:
         if not self._synthetic and (gap := unmet_part(self._user_text or "", self._calls, self._said)):
             # A part they asked for that only opening something did not do (Live, 3 December:
             # "open Facebook on Chrome" opened Chrome only, and was reported as done).
+            self._promise_nudged = True
+            return gap
+        if not self._synthetic and not self.guide_mode.on and (gap := unpressed(self._user_text or "", self._calls, self._said)):
             self._promise_nudged = True
             return gap
         if who := filework.nobody_started(self):
@@ -4841,7 +4939,11 @@ class Brain:
             if not synthetic:
                 self._guide_fresh = True  # a new request: a guide in it counts from step 1
             self._pending_say = ""  # an answer held back during a lookup round
-            self._spoken = {"all": 0, "answer": 0}  # sentences said this turn (fit_to_say)
+            self._spoken = {"all": 0, "answer": 0, "one": int(bool(_ONE_LINE.search(user_text)))}  # sentences said this turn (fit_to_say)
+            self._day_asked = None  # the later day they want a place for (dayhours.py)
+            self._day_hours = {}
+            self._day_notes: list[str] = []
+            self._day_told = False
             self._price_sent_back = False  # a pick's price was sent to be checked at a shop
             self._price_nudged = False  # ... and it was told once more to go and look
             self._claim_nudged = False  # said it was on it with nothing started: told once
@@ -4855,6 +4957,8 @@ class Brain:
 
             # The tour's first question is answered in two sentences, whatever its words.
             self._long_form = asks_long(user_text) and _tour.FIRST_ANSWER not in user_text
+            if _ALOUD.search(user_text or ""):
+                self._long_form = "aloud"
             self._more_rounds = 0
             self._promise_nudged = False  # "you said you'd do it, so do it": once a turn at most
             self._cant_nudged = False  # said it can't open an app, which it can: told once
@@ -4927,10 +5031,13 @@ class Brain:
             last_keys, self._last_keys = getattr(self, "_last_keys", None), None
             if synthetic:
                 self._last_keys, last_keys = last_keys, None
+            last_said = without_did_note(self.history[-1][1]) if self.history else ""
             try:
                 # A quiz on screen hears its own answers first: "B", "the second one", "next".
                 quizzed = None if synthetic else await quizcard.heard(self, user_text)
                 hit = None if synthetic or quizzed else instant.match(user_text)
+                if hit and hit.action == "clear" and instant.means_an_app(user_text, last_said):
+                    hit = None  # "ok, go ahead and close it", about the app they were talking of
                 asked = None if synthetic or quizzed or hit else weather.simple_question(user_text)
                 song = None if synthetic or hit or asked else instant.play_request(user_text)
                 # (Not while a card is waiting for an answer or Ditto is watching: "okay" and
@@ -5357,6 +5464,8 @@ class Brain:
             self._say_in_board = False  # a board only takes over the reply of its own round
             if not state.get("round"):
                 await pc_case.aid_card(self, cfg["user_text"])  # coffee in the laptop: the steps first, then the model
+                if dayhours.day_asked(cfg["user_text"], datetime.now()) is not None:  # "a haircut on Saturday"
+                    self._day_notes = await dayhours.for_turn(self, cfg["user_text"], await self._home_city())
             self._lap("did the round's work" if state.get("round", 0) else "told the screen")
             system = self._system()
             self._lap("rules")
@@ -5369,7 +5478,7 @@ class Brain:
             # Files made or edited a while ago are still "the file" to them: their paths
             # stay in view for half an hour after the job's own line has gone.
             earlier = [
-                str(j.outputs[0])
+                str(j.finished()[0])
                 for j in reversed(self.jobs.recent(12))
                 if j.role != "model" and j.outputs and j.ended_at and 120 <= now_t - j.ended_at < 1800
             ]
@@ -5405,6 +5514,7 @@ class Brain:
                 memories=memories,
                 notes=[
                     *([self._whole_page] if getattr(self, "_whole_page", "") else []),
+                    *getattr(self, "_day_notes", []),
                     *([self._carried] if getattr(self, "_carried", "") else []),
                     *([guidemode.NOTE] if self.guide_mode.on else []),
                     *self._app_notes(),
@@ -5519,7 +5629,9 @@ class Brain:
                     elif name not in stream_refuse:
                         await speak_early(waiting, wait=False)  # nothing here says no: say it now
                 if rest["say"] is not None and name != "say":
-                    if name in ("show_answer", "show_places"):
+                    if name in ("show_answer", "show_places") or (
+                        name in WORKS_OUT and pages.live(str(rest["say"].arguments.get("text", "")))
+                    ):
                         pass  # the pick's line waits for its card: an unread figure is sent back
                     elif name not in ("explain_on_screen", "explain_on_picture"):
                         waiting, rest["say"] = rest["say"], None
@@ -5752,7 +5864,7 @@ class Brain:
             # routine the plan refuses is said as that, in the server's sentence.)
             can_refuse = stream_refuse | {
                 c.name for c in calls if c.name == "show_answer" and pages.live_in(c.arguments)
-            }
+            } | WORKS_OUT
             gate = max((i for i, c in enumerate(calls) if c.name in can_refuse), default=-1)
             waits = [c for c in calls[: max(gate, 0)] if c.name == "say" and c.id not in early]
             if waits:
@@ -5816,6 +5928,16 @@ class Brain:
                     str(call.arguments.get("text", "")), self._said
                 ):
                     continue  # the same thing again, in the same or other words: said once
+                if (
+                    call.name == "say"
+                    and any(c.name in WORKS_OUT for c in calls)
+                    and round_no < self.settings.budget.max_tool_rounds
+                    and pages.unread_figures(str(call.arguments.get("text", "")), [self._user_text or "", *notes])
+                ):
+                    # A sum said before it was worked out. Live, 25 December: "Each person pays
+                    # $43.58", over a card that said $43.57. The model speaks next, from the answer.
+                    needs_more = True
+                    continue
                 if call.name == "say" and unsaid:
                     continue  # it would claim the job is under way; the model speaks next, knowing
                 if (
@@ -6233,6 +6355,8 @@ class Brain:
                     "needs their password), say that one part plainly at the end of the line. "
                     "Call no other tool."
                 )
+            if needs_more and (day := await dayhours.for_round(self)):
+                notes.append(day)  # "on Saturday", over a map that shows today's hours
             looking = all(c.name in INFO_TOOLS for c in calls)
             if (needs_more or looking) and round_no == self.settings.budget.max_tool_rounds and self._left_undone():
                 # Live, 24 December: "I'll build the sheet", six rounds of price searches, and
@@ -6272,6 +6396,9 @@ class Brain:
                 if held:
                     self._speak(held)  # the latest answer from a lookup round
                 self._pending_say = ""
+            if not state.get("stop") and (line := dayhours.left_unsaid(self, " ".join(self._said))):
+                self._spoken = {"all": 0, "answer": 0}  # it is part of the answer, however long that was
+                self._speak(line)
             if undone and self._said and not re.search(r"(?i)\b(?:can'?t|cannot|couldn'?t)\b", self._said[-1]):
                 self._speak("I couldn't finish that one: I didn't find what I needed for it.")
             if not self._said and not state.get("stop"):
@@ -6408,6 +6535,8 @@ class Brain:
             # the best one" opened the headset picked three questions before.
             self._pick = None
             await answers.take_down(self)  # and its card leaves the screen
+        if name == "read_page" and args.get("url"):
+            args = {**args, "url": await self._whole_address(str(args["url"])[:500])}
         if name in tabwork.FETCHES and (no := await tabwork.before_fetch(self, name, args)):
             return no  # an address the model wrote after reading something: they're asked first
         if name != "say" and (no := await addresscheck.before(self, name, args)):
@@ -6490,6 +6619,7 @@ class Brain:
                 self._start_survey(args)
                 found = await self._survey_result()
             keep = self._turn_card if self._narrated_items else None
+            args = grounded.card_args(self, args)
             card = build_card(ctx, args, self._placed.others("card"), found, keep)
             if not card.items:
                 # Nothing is drawn, and nothing already drawn is touched: a card shown
@@ -7160,12 +7290,35 @@ class Brain:
 
             if not args["task"].strip():
                 return "schedule_routine: nothing was saved. Give task: what it is for."
+            asked = str(self._user_text or "")
+            wait = self._from_now(args, asked, alarm)
+            if wait is not None and not days and not args.get("every_minutes"):
+                kind = f"{asked} {args['task']}"
+                if 1 <= wait <= 24 * 3600 and (alarm or re.search(r"(?i)\b(?:remind|timer|countdown)", kind)):
+                    label = re.sub(r"(?i)^(?:(?:my|the|a)\s+)?(?:timer|alarm|reminder)\b\W*|\W*\b(?:timer|alarm)\W*$", "", args["task"]).strip()
+                    timer = alarms.Timer(seconds=wait, label=label, reminder=bool(re.search(r"(?i)\bremind", asked)))
+                    await self._set_timer(timer, say=False)
+                    return f"Timer started: {alarms.spoken_span(wait)}{f' ({label})' if label else ''}. It is counting down now. Say so in one line."
+                at = datetime.now() + timedelta(seconds=wait + 59)  # to the minute, never early
+                args = {**args, "date": at.date().isoformat(), "time": f"{at:%H:%M}"}
             try:
                 once, clock = split_when(args.get("date") or args.get("when"), args.get("time"))
             except ValueError:
                 return "schedule_routine: nothing was saved. Give date as YYYY-MM-DD and time as HH:MM."
+            from pyxi.routines import parse_time
+
+            if clock and parse_time(clock) is None:
+                # It was saved for 09:00 without a word, whatever they had asked for.
+                return f"schedule_routine: nothing was saved. {clock!r} is no time of day: give time as HH:MM, or in_minutes for so long from now."
             if clock:
                 args = {**args, "time": clock}
+            elif not once and not args.get("every_minutes") and (alarm or (not days and asked_once(asked))):
+                # Live, 25 December: "a ten minute timer called pasta" came with no time at all, was
+                # said to be set, and was saved for nine in the morning.
+                return (
+                    "schedule_routine: nothing was saved: no time was given. For a timer or 'in 20 minutes' call it "
+                    "again with in_minutes; for a time of day with time as HH:MM. If they never said when, ask them."
+                )
             if once and once < datetime.now().date().isoformat():
                 return f"schedule_routine: nothing was saved, {once} has already gone. Check the day with them."
             words = f"{self._user_text or ''} {args['task']}"
@@ -7182,8 +7335,6 @@ class Brain:
             elif single and not days and not args.get("every_minutes"):
                 # "Set an alarm for 7 tomorrow" said to the model: once, at the next 7:00, not
                 # every day. A repeating alarm names its days ("every day", "weekdays").
-                from pyxi.routines import parse_time
-
                 hhmm = parse_time(str(args.get("time") or "")) or "07:00"
                 now = datetime.now()
                 at = now.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
@@ -7213,14 +7364,16 @@ class Brain:
             return f"Routine saved ({r.describe()}); first run {when}. It runs while Pyxi is open."
         if name == "list_routines":
             items = self.routines.public()
-            if not items:
-                return "No routines yet."
-            return "Routines:\n" + "\n".join(
-                f"- {i['id']}: {i['when']}: {i['task']}" for i in items
-            )
+            rows = [f"- {i['id']}: {i['when']}: {i['task']}" for i in items]
+            for j in self._timers():
+                left = max(1, round(float((j.data or {}).get("due") or 0) - time.time()))
+                rows.append(f"- {j.task}, running now, {alarms.spoken_span(left)} left")
+            return "Routines:\n" + "\n".join(rows) if rows else "No routines yet."
         if name == "cancel_routine":
             ref = str(next((args[k] for k in ("routine", "id", "label", "task", "name", "query") if args.get(k)), ""))
             hits = self.routines.matching(ref)
+            if not hits and (gone := await self._stop_timers(ref, every=bool(args.get("all")))):
+                return gone
             if not hits:
                 there = "; ".join(f"{i['id']}: {i['when']}: {i['task'][:80]}" for i in self.routines.public())
                 return f"cancel_routine: nothing saved matches {ref!r}. " + (f"Saved: {there}" if there else "None are saved.")
@@ -7379,6 +7532,8 @@ class Brain:
                 listed = await answers.places_listed(self)
             return f"look_again: this is the screen now ({ctx.window.title[:80]!r}).{listed}"
         if name == "quick_action":
+            if pc_fix.takes_back(self, name, args):
+                return await pc_fix.handle(self, "undo_pc_fix", {})
             note = await self._quick_action(str(args.get("action", "")), str(args.get("value", "")))
             # Whatever it has to say is that the thing was not done as asked (not opened, not
             # typed, done another way). Marked as the tool's own "no", so the line that claimed
@@ -7489,7 +7644,8 @@ class Brain:
         lines (a finished build, an error) that aren't part of the current turn. ``result``:
         what came of a job, which is never dropped as a repeat of the line that started it."""
         if agent == "Pyxi" and not result:
-            text = answers.as_they_wrote(self, text)
+            text = in_their_tongue(answers.as_they_wrote(self, text), self._user_text or "")
+            text = grounded.as_the_page_says(self, text)
         if agent == "Pyxi":
             text = drop_self_talk(text)
         if record and agent == "Pyxi":
@@ -8186,6 +8342,7 @@ class Brain:
                 name = "Draft"
             files, draft_doc = await hand_over(md, name, getattr(self.connectors, "google", None), one_page=bool(ONE_PAGE.search(job.task)))
             files = await asyncio.to_thread(put_where_asked, files, job.task, str(data.get("beside") or ""))
+            job.theirs = [draft_doc] if draft_doc else list(files)
         else:
             draft_doc = ""
         retry = ""  # what Try again on the card would run (only for a job that did nothing)
@@ -8254,7 +8411,9 @@ class Brain:
                 title = "Your document is fixed"
                 # A PDF comes back as Word: said, so the new file's type is no surprise.
                 copy = ", a Word copy of your PDF" if data.get("from_pdf") else ""
-                body = f"{n} fix{'es' if n != 1 else ''} in {names}{copy}. The original is untouched."
+                # (Counted by paragraph: live, 25 December, a letter with twelve mistakes put
+                # right in three paragraphs was told as "3 fixes".)
+                body = f"{n} paragraph{'s' if n != 1 else ''} corrected in {names}{copy}. The original is untouched."
                 if added := [str(c)[7:] for c in data.get("changes") or [] if str(c).startswith("Added: ")]:
                     # Live: an answer written into an assignment was told as "1 fix".
                     more = f" and {n - len(added)} fix{'es' if n - len(added) != 1 else ''}" if n > len(added) else ""
@@ -8262,7 +8421,9 @@ class Brain:
                     body = f"Added {', '.join(added)[:140]}{more}, in {names}{copy}. The original is untouched."
                 if data.get("title"):  # a paper laid out (agents/papers.py)
                     title, body = str(data["title"]), str(data.get("body") or body)
-            actions = ["open", "folder", "send_back"]
+            actions = ["open", "folder"]
+            if any(came_by_mail(f) for f in job.files):
+                actions.append("send_back")
         elif job.status == "done":
             title = f"{job.agent_name} finished"
             # Two whole sentences (a line of a list is one), or as much of them as the notice
@@ -8313,6 +8474,8 @@ class Brain:
         if job.role in specialists.ROLES and data.get("title"):  # a specialist's own card
             title, body = str(data["title"])[:70], str(data.get("body") or body)[:300]
             actions = [str(a) for a in data.get("actions") or actions]
+        if job.status == "done" and (also := str(job.params.get("also") or "")):
+            body = f"{body} {also}"  # a figure remembered from before is in it: never without a word
         own_card = booked or bool(files) or (job.role in specialists.ROLES and bool(data.get("title")))
         # One place for the words. When the whole result goes up on a card (_announce), the
         # notice beside it is the title and the first sentence, not the same paragraph again.
@@ -8328,6 +8491,7 @@ class Brain:
         noticed, listed = said_once(
             title, clip(first, 160) if on_card and first else body, (data.get("changes") or [])[:8]
         )
+        await self._will_open(files)
         await self.hub.emit(
             "job_ready",
             job_id=job.id,
@@ -8724,6 +8888,10 @@ class Brain:
         task.add_done_callback(done)
 
     def _reply_language(self) -> str:
+        # Their own words first: typed, there is no voice to go by, and the ear can be wrong (live, 25
+        # December: Bangla was heard as Bangla, and answered out loud in English).
+        if written := language_of(getattr(self, "_user_text", "") or ""):
+            return written
         studio = self.studio
         if not studio:
             return ""
@@ -9413,6 +9581,61 @@ def _content(sentence: str) -> set[str]:
     return {w for w in words if w and w not in _PLAIN}
 
 
+_LOOKING = re.compile(r"(?i)^\W*(?:(?:okay|ok|sure|alright)\W+)?(?:let me (?:look|check|see|take a look|have a look)|(?:looking|checking)(?: now)?|one (?:moment|second|sec)|just a (?:moment|second))\W*$")
+
+
+# Letters that belong to one language here. Han, Arabic, Cyrillic and Devanagari serve several.
+_LETTERS = {"Bengali": "\u0980-\u09ff", "Tamil": "\u0b80-\u0bff", "Telugu": "\u0c00-\u0c7f", "Gujarati": "\u0a80-\u0aff", "Punjabi": "\u0a00-\u0a7f", "Thai": "\u0e00-\u0e7f", "Korean": "\uac00-\ud7af", "Japanese": "\u3040-\u30ff", "Greek": "\u0370-\u03ff", "Hebrew": "\u0590-\u05ff"}
+
+
+def language_of(text: str) -> str:
+    """The language their words are written in, where the letters alone settle it: most of the
+    letters, so that a name or a quoted word in another script doesn't turn the whole reply."""
+    letters = sum(c.isalpha() for c in text)
+    for name, span in _LETTERS.items():
+        if letters and 2 * len(re.findall(f"[{span}]", text)) > letters:
+            return name
+    return ""
+
+
+def in_their_tongue(text: str, asked: str) -> str:
+    """The line said while Pyxi looks, in Bangla to someone who asked in Bangla. Live, 25 December:
+    "Let me look." and then the whole answer in Bangla."""
+    if re.search(r"[\u0980-\u09ff]", asked) and _LOOKING.match(text or ""):
+        return "\u09a6\u09c7\u0996\u099b\u09bf\u0964"
+    return text
+
+
+# Tools that work a sum out: an amount said beside one is a guess until it has answered.
+WORKS_OUT = frozenset({"split_bill", "money", "subscriptions", "ask_sheet"})
+
+_FIGURE = re.compile(r"(?i)(\d[\d,.]*\d|\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|million)\b)[\s-]*([a-z]{3,})?")
+
+
+def _figures_said(sentence: str, earlier: list[str]) -> bool:
+    """A card's point about figures the line before it gave already, in other words. Live, 25
+    December: "... 600 saplings, now over five metres tall, with 214 species" and then "Six years on,
+    the trees are already over five metres tall. The council counted 214 plant and insect kinds
+    there." The point is on the card to be read all the same. A figure of one digit counts as said
+    only with the same word after it ("five metres")."""
+    if "[note:" not in sentence or not earlier or _TURNS.search(sentence):
+        return False
+    body = split_markers(sentence)[0]
+    lead, comma, rest = body.partition(",")
+    if comma and len(lead.split()) <= 4:  # "Six years on, ..."
+        body = rest
+
+    def figures(text: str) -> set[tuple[str, str]]:
+        found = set()
+        for n, unit in _FIGURE.findall(text.lower()):
+            n = n.replace(",", "")
+            found.add((n, "") if len(re.sub(r"\D", "", n)) >= 2 else (n, unit))
+        return found
+
+    mine = figures(body)
+    return bool(mine) and mine <= figures(" ".join(earlier))
+
+
 def drop_repeats(text: str, earlier: list[str]) -> str:
     """Say each thing once. A model sometimes writes its line in the reply and again in `say`,
     reworded ("I'll fill the blank sheet..." then "I'll fill the open sheet..."), says it again in
@@ -9444,6 +9667,7 @@ def drop_repeats(text: str, earlier: list[str]) -> str:
             and bool(_UNDERWAY.search(sentence))
             and not _SETTLED.search(sentence)
         ) or (bool(words) and words in seen)  # the same line, word for word, however short
+        again = again or _figures_said(sentence, earlier)
         if again and words not in seen and _reports(sentence, content - said_words, said_words):
             again = False  # what came of it: "Lowered the brightness..." after "Lowering the..."
         if again:
@@ -9509,6 +9733,10 @@ def without_restated(sentence: str, said: list[set[str]]) -> str:
     if not dropped or len(left) < 2:
         return sentence
     body = "".join(keep).strip()
+    if re.match(r"(?i)(?:which|who|whose|where)\b", split_markers(body)[0].strip()):
+        # Live, 25 December: "Critics say it takes from old woodland, which stores far more carbon"
+        # lost its first part, and "Which stores far more carbon." was said by itself.
+        return sentence
     end = sentence.rstrip()[-1:] if sentence.rstrip()[-1:] in ".!?" else "."
     body = body.rstrip(",;: ")
     body = body if body[-1:] in ".!?" else body + end
@@ -9824,7 +10052,14 @@ SPEAK_AHEAD = 3 # sentences voiced at once: the one to say now and the two after
 ZONE_KEPT_S = 600 # the calendar's time zone is asked of Google once in ten minutes (_now)
 WARM_AFTER_S = 55 * 60 # the model's cache lasts an hour from its last read (stream_llm.cache_for)
 EARLY_WORDS = 12# a first sentence this short is spoken as it arrives; a longer one waits
-SAY_LIMIT = {False: (3, 2), True: (6, 5)}  # sentences a turn, and of them the answer's
+_ONE_LINE = re.compile(r"(?i)\bin (?:just )?(?:one|a|a single) (?:short |quick )?(?:line|sentence)\b")  # "what's this about, in one line?"
+SAY_LIMIT = {False: (3, 2), True: (6, 5), "aloud": (150, 150)}  # sentences a turn, and of them the answer's
+# "Read this whole article out loud to me": the reading is the answer. Live, 25 December: it stopped
+# after five sentences with nothing said, and once was told that 223 words were too many.
+_ALOUD = re.compile(
+    r"(?i)\bread\b.{0,60}\b(?:out loud|aloud|word for word|to me|for me)\b|\bread (?:me|out)\b.{0,30}\b(?:whole|entire|all|full|page|article|chapter|story|letter|essay|text|paragraphs?|poem|recipe)\b|"
+    r"\bread (?:the |this )?(?:whole|entire|full)\b.{0,30}\bout\b|পড়ে শোনাও|পড়ে শোনান"
+)
 _ASKS_LONG = re.compile(
     r"(?i)\b(?:explain|describe|summar(?:y|ise|ize|ies)|tell me (?:more|about|everything|a story|"
     r"how|why|what happened)|(?:walk|talk) me through|read (?:it|this|that|them|me|out)|"
@@ -9919,7 +10154,7 @@ _WHERE_IT_WENT = re.compile(
 )
 
 
-def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool) -> tuple[str, int]:
+def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool | str) -> tuple[str, int]:
     """What of ``text`` is said, and how many of its sentences that is.
 
     ``kind`` is what the model is doing in the round the line came in: "lookup" (it is about
@@ -9932,7 +10167,7 @@ def fit_to_say(text: str, kind: str, spoken: dict[str, int], long_form: bool) ->
     plain = [i for i, part in enumerate(parts) if not MARKER.search(part)]
     if not plain:
         return text, 0
-    most, of_answer = SAY_LIMIT[long_form]
+    most, of_answer = SAY_LIMIT[long_form] if not spoken.get("one") else (1, 1)
     room = most - spoken.get("all", 0)
     if kind == "lookup":
         if spoken.get("all", 0) or room <= 0:
@@ -10298,15 +10533,6 @@ def without_numbers(task: str) -> str:
     return _CONTROL_NUMBER.sub("", task)
 
 
-class Worked(str):
-    """A tool's note about something it did. Plain "tool: ..." notes are refusals; live, 24
-    December, an undo that had put nine files back was kept as "refused" for the next turn."""
-
-
-class Looked(Worked):
-    """A tool's note that only gives the model something to go on: nothing done, nothing refused."""
-
-
 def _did_one(call: dict[str, Any]) -> str:
     """One tool call in a few words: its name and its key values ("quick_action open_app Firefox")."""
     args = call.get("arguments") or {}
@@ -10329,6 +10555,21 @@ def did_note(calls: list[dict[str, Any]]) -> str:
         return ""
     note = " | ".join(parts)
     return f"({note[: DID_NOTE_CHARS - 5].rstrip()}...)" if len(note) > DID_NOTE_CHARS - 2 else f"({note})"
+
+
+def came_by_mail(path: Any) -> bool:
+    """Was this file an email's attachment? One Pyxi took out of an email, or one the browser saved
+    from a mail site (Windows notes where a download came from). Live, 25 December: "Send it back" was
+    offered on a letter they had written themselves."""
+    from pyxi.connectors import google
+
+    try:
+        if str(Path(path).resolve()).lower() in google.FROM_MAIL:
+            return True
+        with open(f"{path}:Zone.Identifier", encoding="utf-8", errors="replace") as f:
+            return bool(re.search(r"(?i)^(?:HostUrl|ReferrerUrl)=https?://[^/\s]*(?:mail|outlook)", f.read(4000), re.M))
+    except (OSError, ValueError):
+        return False
 
 
 def without_did_note(answer: str) -> str:
@@ -10411,6 +10652,34 @@ def _in_urls(words: str, urls: list[str]) -> bool:
         if keys and keys[0] and keys[0] in flat:
             return True
     return False
+
+
+# "Press play on my recording, then set a timer": what presses nothing, however many of them ran.
+_NO_HANDS = QUIET_NOTES | {"timer", "schedule_routine", "cancel_routine", "draw_diagram", "sketch_diagram"}
+_ASKED_PRESS = re.compile(
+    r"(?i)(?:^\W*|\b(?:and|then|please|can you|could you|just)\s+|[,.;]\s*)(?:press|click|tap|hit|push)\s+(?:on\s+)?(?:the\s+)?(?P<what>[^,.;!?]{2,60})"
+)
+
+
+def unpressed(words: str, calls: list[dict[str, Any]], said: list[str]) -> str:
+    """The note when they asked for a button to be pressed and nothing this turn could press one.
+    Live, 25 December: "press play on my rain recording, then set a 25 minute timer" set the timer,
+    pointed at Play, and said "Pressing Play"; the next time it said "Done." A timer that ran took
+    the turn past every check that asks whether anything was done."""
+    m = _ASKED_PRESS.search(" ".join(words.split()))
+    if not m or (_ASKS_A_QUESTION.match(words.strip()) and not re.match(r"(?i)\W*(?:can|could) you\b", words)):
+        return ""
+    if any(c.get("tool") not in _NO_HANDS and c.get("tool") not in INFO_TOOLS for c in calls if not c.get("outcome")):
+        return ""
+    lines = [s for text in said for s in split_sentences(text or "")]
+    if any(s.rstrip().endswith("?") or _SAYS_CANT.search(s) for s in lines):
+        return ""
+    what = re.sub(r"(?i)\s+(?:and|then)\b.*$", "", m.group("what")).strip()
+    return (
+        f'They asked you to press "{what}", and nothing was pressed: pointing at a button only shows it. '
+        "Press it now with use_computer (only that one step; the rest is done, don't do it again), with no line before it, "
+        "or tell them plainly that it isn't pressed."
+    )
 
 
 def unmet_part(user_text: str, calls: list[dict[str, Any]], said: list[str]) -> str:

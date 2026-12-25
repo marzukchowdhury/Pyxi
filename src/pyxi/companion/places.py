@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from otto.llm.base import ToolSpec
 
-from pyxi.companion import answers, pages
+from pyxi.companion import answers, dayhours, pages
 
 if TYPE_CHECKING:
     from pyxi.companion.brain import Brain
@@ -319,6 +319,9 @@ def build(brain: Any, args: dict[str, Any], said: str = "") -> tuple[dict[str, A
                 place[key] = value
         if opening and isinstance(opening.get("now"), bool):
             place["open"] = {"now": opening["now"], **{k: _line(opening[k], 16) for k in ("until", "opens") if opening.get(k)}}
+        if day := dayhours.on_card(brain, name):  # the day they asked about, never today's in its place
+            place["day"] = day
+            place.pop("open", None)
         for key in ("maps_url", "menu_url", "site_url"):
             if url := _web(p.get(key)):
                 place[key] = url

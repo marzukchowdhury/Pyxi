@@ -161,6 +161,16 @@ _CANT_SAVE = re.compile(
 )
 
 
+# Where the file goes was the writer's order, not a line of the document. Live, 25 December, under an
+# action list's title: "Filed as a new Word document beside the original notes." Only a whole
+# sentence, near the top or the end, that is about nothing else.
+_FILED = re.compile(
+    r"(?i)(?:(?<=[.!?:] )|(?<=^)|(?<=^[*_(]))(?:this (?:is|was) )?(?:filed|saved|delivered|created|provided|written) (?:as|in|to) (?:a |an |the )?(?:new |separate |single |one-page )*"
+    r"(?:word |docx |pdf |\.docx )?(?:document|file|copy|docx)\b[^.\n|\"\u201c]{0,80}(?:\.(?=\s|$|[*_)])|(?=$))",
+    re.M,
+)
+
+
 def the_piece(text: str) -> str:
     """The draft without what was said to the person around it, when a line across the page
     sets that apart. Only a short opening or closing goes, and never all there is."""
@@ -175,6 +185,9 @@ def the_piece(text: str) -> str:
         after = text[last.end() :].strip()
         if not after or (len(after) <= 400 and _OFFER.search(after)):
             text = text[: last.start()].strip() or text
+    for m in reversed(list(_FILED.finditer(text))):
+        if (m.start() < 500 or len(text) - m.end() < 200) and len(text) > 200:
+            text = text[: m.start()].rstrip(" ") + text[m.end() :]
     return _COUNT.sub("", text).strip() or text
 
 

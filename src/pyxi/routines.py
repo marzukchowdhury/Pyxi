@@ -164,8 +164,10 @@ def split_when(date: object, time: object) -> tuple[str | None, str | None]:
 
 
 def parse_time(text: str) -> str | None:
-    """'9', '9:30', '9am', '6:15 pm', '18:00' -> 'HH:MM'."""
-    m = re.match(r"^\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*$", text.lower())
+    """'9', '9:30', '9am', '6:15 pm', '6 p.m.', '18:00:00', 'noon' -> 'HH:MM'."""
+    said = re.sub(r"^\s*at\s+", "", re.sub(r"\b([ap])\.\s?m\b\.?", r"\1m", text.lower()))
+    said = {"noon": "12:00", "midday": "12:00", "midnight": "0:00"}.get(said.strip(), said)
+    m = re.match(r"^\s*(\d{1,2})(?::(\d{2})(?::\d{2})?)?\s*(am|pm)?\s*$", said)
     if not m:
         return None
     h, mins, ampm = int(m.group(1)), int(m.group(2) or 0), m.group(3)

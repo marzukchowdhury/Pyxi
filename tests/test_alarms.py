@@ -6,6 +6,8 @@ import asyncio
 import json
 from datetime import datetime
 
+import pytest
+
 from conftest import FakeScreen
 from pyxi.alarms import alarm_request, timer_request
 from pyxi.companion.brain import Brain
@@ -117,13 +119,19 @@ async def test_a_label_that_only_says_alarm_rings_as_time_to_get_up(settings) ->
 
 async def test_media_keys_still_work_next_to_screen_playpause(settings, monkeypatch) -> None:
     """Night run: 'Pause the music' crashed with UnboundLocalError ('hands')."""
-    from pyxi.companion import brain as brain_mod
+    from pyxi import hands
 
-    pressed: list[str] = []
-    monkeypatch.setattr(brain_mod.media, "press", lambda key: pressed.append(key), raising=False)
+    sent: list[int] = []
+    monkeypatch.setattr(hands, "available", lambda: True)
+    monkeypatch.setattr(hands.Hands, "check", lambda self: None)
+    monkeypatch.setattr(hands.Hands, "_send", lambda self, *keys: sent.append(len(keys)))  # nothing on this PC is played or paused
+    monkeypatch.setattr(hands, "is_own", lambda window: True)  # asked in Pyxi's own Chat
     b = Brain(settings, Hub(), llm=DemoLLM(), screen=FakeScreen())
-    note = await b._quick_action("media", "playpause")
-    assert note is None or "UnboundLocal" not in str(note)
+    assert await b._quick_action("media", "playpause") is None and sent == [2]
+    for typed in ("enter", "ctrl+v", "alt+volumeup"):
+        with pytest.raises(hands.OwnWindow):
+            hands.Hands().press(typed)
+    assert sent == [2], "a key that could answer a card still never reaches Pyxi's own windows"
 
 
 def test_today_when_that_time_has_gone_says_so() -> None:
@@ -233,3 +241,58 @@ def test_a_volume_change_that_changes_nothing_says_so(monkeypatch):
     assert media.set_volume("+15") == "Volume 50% -> 65%." and set_to == [0.65]
     for said in ("increase", "raise it", "decrease", "reduce it a bit"):
         assert media.parse_volume(said, 0.5) is not None, said
+
+
+def test_a_timer_with_a_name_or_a_longer_length_is_set_at_once() -> None:
+    for said, seconds, label in (
+        ("Set a ten minute timer called pasta.", 600, "Pasta"),
+        ("set a timer called pasta for ten minutes", 600, "Pasta"),
+        ("start a pasta timer for 1 hour and 20 minutes", 4800, "Pasta"),
+        ("set a timer for an hour and a half", 5400, ""),
+        ("set a twenty five minute timer named deep work", 1500, "Deep work"),
+        ("Can you set a 1h 20m timer please", 4800, ""),
+        ("set a two and a half minute timer", 150, ""),
+    ):
+        timer = timer_request(said)
+        assert timer is not None and (timer.seconds, timer.label) == (seconds, label), said
+    for said in (
+        "set a 10 minute timer and open spotify", "how long is a 10 minute timer", "write a 10 minute timer in python",
+        "the egg timer for 3 minutes is broken", "cancel my 10 minute timer", "set a ten minute timer for pasta and then play music",
+    ):
+        assert timer_request(said) is None, said
+
+
+def _brain(settings):
+    return Brain(settings, Hub(), llm=DemoLLM(), screen=FakeScreen())
+
+
+async def test_the_model_can_set_a_timer_and_never_an_hour_nobody_named(settings) -> None:
+    """Live, 25 December: "Set a ten minute timer called pasta" was said to be set, and was saved
+    as an alarm for nine in the morning."""
+    brain = _brain(settings)
+    brain._user_text = "Set a ten minute timer called pasta, love."
+    said = await brain._act("schedule_routine", {"task": "Pasta timer", "alarm": "true"})  # as it came
+    (job,) = brain._timers()
+    assert "10 minutes" in said and "10 minutes: Pasta" in job.task and not brain.routines.items
+    assert "Pasta" in await brain._act("list_routines", {})
+    assert (await brain._act("cancel_routine", {"routine": "pasta timer"})).startswith("Stopped") and not brain._timers()
+
+    brain._user_text = "\u09a6\u09b6 \u09ae\u09bf\u09a8\u09bf\u099f\u09c7\u09b0 \u099f\u09be\u0987\u09ae\u09be\u09b0 \u09a6\u09be\u0993"
+    await brain._act("schedule_routine", {"task": "Tea", "in_minutes": 10, "alarm": True})
+    assert "Tea" in brain._timers()[0].task
+
+    for words, args in (
+        ("set an alarm", {"task": "Alarm", "alarm": True}),
+        ("remind me to buy milk", {"task": "Buy milk"}),
+        ("wake me at half sixish", {"task": "Alarm", "alarm": True, "time": "sixish"}),
+    ):
+        brain._user_text = words
+        assert "nothing was saved" in await brain._act("schedule_routine", args), words
+    assert not brain.routines.items
+    brain._user_text = "remind me at 6 p.m. to call the dentist"
+    await brain._act("schedule_routine", {"task": "Call the dentist", "time": "6 p.m."})
+    assert brain.routines.items[0].time == "18:00"
+    brain._user_text = "in two hours check the news and tell me"
+    await brain._act("schedule_routine", {"task": "Check the news", "in_minutes": 120})
+    assert abs(brain.routines.items[1].next_run - datetime.now().timestamp() - 7200) < 70
+    await brain.jobs.stop_all()

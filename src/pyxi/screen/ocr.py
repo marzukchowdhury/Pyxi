@@ -32,10 +32,21 @@ _engine = None
 _failed = False
 
 
+def keep_com() -> None:
+    """Windows' own runtime (COM) stays up for as long as Pyxi runs. comtypes closes it when Python
+    ends, and the text reader's runtime then lets go of things in it: found 25 December, an access
+    violation on the way out, every time, once both had been used."""
+    import ctypes
+
+    held = ctypes.c_void_p()  # never given back: it ends with the program
+    ctypes.windll.ole32.CoIncrementMTAUsage(ctypes.byref(held))
+
+
 def _get_engine():
     global _engine, _failed
     if _engine is None and not _failed:
         try:
+            keep_com()
             from winrt.windows.media.ocr import OcrEngine
 
             _engine = OcrEngine.try_create_from_user_profile_languages()

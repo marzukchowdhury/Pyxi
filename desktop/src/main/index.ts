@@ -16,7 +16,7 @@ import { dictationAccelerator, dictationPrefs, type DictationPrefs } from "./dic
 import { earlyBuildsPref } from "./earlyBuilds";
 import { madeFiles } from "./madeFiles";
 import { coveredOn, FrontWindow, titleOf } from "./frontWindow";
-import { dictationState, pasteText, startHoldToTalk, stopHoldToTalk } from "./holdToTalk";
+import { dictationState, pasteText, startHoldToTalk, stopHoldToTalk, takeKeyboard } from "./holdToTalk";
 import { OpenOnce } from "./openOnce";
 import { tableClip } from "./tableClip";
 import { TRAY_PNG_16, TRAY_PNG_32, TRAY_PNG_64 } from "./trayImage";
@@ -671,7 +671,7 @@ app.whenReady().then(async () => {
       const win = overlays.get(primaryId);
       if (!win || win.isDestroyed()) return;
       win.setFocusable(true);
-      win.focus();
+      takeKeyboard(win);
       win.webContents.send("quick-type");
     },
     // To every screen's overlay: each one holds only the marks on its own screen, so a guide
@@ -1099,7 +1099,7 @@ ipcMain.on("focus-overlay", (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   if (!win) return;
   win.setFocusable(true);
-  win.focus();
+  takeKeyboard(win);
 });
 
 app.on("before-quit", () => {

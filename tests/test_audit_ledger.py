@@ -385,7 +385,7 @@ async def test_every_tab_is_read_in_one_round_trip_and_only_when_an_edit_needs_i
             [
                 {"file": 0, "op": "format", "range": "A1:C1", "bold": True},
                 {"file": 0, "op": "set_cells", "cells": {"E1": "Checked"}},
-                {"file": 0, "op": "note", "cell": "A1", "text": "From the till"},
+                {"file": 0, "op": "format", "range": "A2:A3", "italic": True},
             ],
         )
     assert len(r.changes) == 3

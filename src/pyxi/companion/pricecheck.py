@@ -111,14 +111,18 @@ def browser_url(hwnd: int | None = None) -> str:
                 searchDepth=14, RegexName=r"(?i)address|search with|enter address|search or enter"
             )
             if not bar.Exists(0.4, 0.1):
-                return ""
+                from pyxi.screen import uia
+
+                return uia.document_address(top)
             value = str(bar.GetValuePattern().Value or "").strip()
     except Exception as exc:  # UIA can throw on a window that's closing
         log.debug("address bar read failed: %s", exc)
         return ""
     if not value or " " in value:
         return ""
-    return value if re.match(r"https?://", value) else "https://" + value
+    from pyxi.screen import uia
+
+    return uia.with_scheme(value)
 
 
 class Reader:

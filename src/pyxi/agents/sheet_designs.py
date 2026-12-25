@@ -25,6 +25,13 @@ _SUMMED = re.compile(r"(?i)\b(?:total|average|avg|mean)\b")
 _TOTAL = re.compile(r"(?i)\b(?:total|sub ?total|left ?over|remaining|balance|net|what'?s left|surplus)\b")
 
 
+def _twin(wb: Any, ws: Any) -> bool:
+    """Is there a filled sheet whose name says all of this one's and more?"""
+    words = lambda t: set(re.findall(r"\w+", t.casefold()))  # noqa: E731
+    mine = words(ws.title)
+    return bool(mine) and any(mine < words(o.title) and any(c.value not in (None, "") for c in o._cells.values()) for o in wb.worksheets if o is not ws)
+
+
 def tidy_away(wb: Any) -> None:
     """The blank sheet a new workbook starts with, when what was made went on another. Live, 24
     December: a budget opened, and printed, with an empty page first."""
@@ -32,7 +39,10 @@ def tidy_away(wb: Any) -> None:
         return
     for ws in list(wb.worksheets):
         # (A tab with a name of its own was left empty for a reason: other sheets may read it.)
-        if len(wb.worksheets) > 1 and re.fullmatch(r"(?i)sheet\s?\d*", ws.title) and not ws._charts and not ws._images and all(c.value in (None, "") for c in ws._cells.values()):
+        # Unless its name is only another's said short: live, 25 December, "Monthly budget" with a blank
+        # "Budget" behind it, one started and then written on under a fuller name.
+        spare = re.fullmatch(r"(?i)sheet\s?\d*", ws.title) or (_twin(wb, ws) and not _read_elsewhere(ws))
+        if len(wb.worksheets) > 1 and spare and not ws._charts and not ws._images and all(c.value in (None, "") for c in ws._cells.values()):
             wb.remove(ws)
     wb.active = 0
 
@@ -533,8 +543,24 @@ _COLUMN = re.compile(r"(?i)^\W*(?:categor(?:y|ies)|items?|description|name|type|
 _PART_ONLY = re.compile(r"(?i)^\W*(?:(?:my|your|monthly|weekly|money)\s+)?(?:income|expenses?|spending|money in|money out|coming in|going out|outgoings?|bills)\W*$")
 
 
+# "Savings rate" =B5/B2: the drawn budget says every line's share of the income already.
+_SHARE = re.compile(r"(?i)\b(?:rate|share|percent(?:age)?|ratio|portion)\b|%")
+
+
 def _figure(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _rows_added(formula: str, letter: str) -> set[int] | None:
+    """The rows of one column a formula only adds and takes away, or None when it does more."""
+    f = re.sub(r"\s|\$", "", formula).lstrip("=").upper()
+    cell = rf"{letter}\d+(?::{letter}\d+)?"
+    if not re.fullmatch(rf"[-+]?\(*(?:SUM\({cell}(?:,{cell})*\)|{cell})\)*(?:[-+]\(*(?:SUM\({cell}(?:,{cell})*\)|{cell})\)*)*", f):
+        return None
+    out: set[int] = set()
+    for a, b in re.findall(rf"{letter}(\d+)(?::{letter}(\d+))?", f):
+        out |= set(range(int(a), int(b or a) + 1))
+    return out
 
 
 def _money_rows(ws: Any, last: int) -> dict[str, Any] | None:
@@ -550,6 +576,8 @@ def _money_rows(ws: Any, last: int) -> dict[str, Any] | None:
     went: list[tuple[str, Any, str]] = []
     words: list[str] = []
     title, part, shape, signs, kind, note = "", "", "", "", 0, 0
+    out_rows: set[int] = set()
+    other: list[str] = []  # sums under a name of their own ("Unassigned", "Free to spend")
     for r in range(1, last + 1):
         label, amount, row = ws.cell(r, 1).value, ws.cell(r, col).value, _filled(ws, r)
         if not row:
@@ -567,10 +595,12 @@ def _money_rows(ws: Any, last: int) -> dict[str, Any] | None:
                 return None  # a total typed in as a number: whose sum it is can't be told
             is_in = bool(_IN.search(which)) if which else part == "in" or (not part and bool(_IN.search(label)))
             (came if is_in else went).append((label, amount, says))
+            if not is_in:
+                out_rows.add(r)
             shape = shape or (f if (f := ws.cell(r, col).number_format) != "General" else "")
         elif sums(amount):
-            if not (_TOTAL.search(label) or _IN.search(label)):
-                return None  # a sum of its own that would be lost
+            if not (_TOTAL.search(label) or _IN.search(label) or (_SHARE.search(label) and "/" in amount)):
+                other.append(amount)
         elif len(row) == 1:
             if not title and not came and not went and not _PART_ONLY.match(label):
                 title = label
@@ -590,6 +620,13 @@ def _money_rows(ws: Any, last: int) -> dict[str, Any] | None:
             if not kind:
                 part = "in" if _IN.search(label) else "out" if _OUT.search(label) and part else part
     if not came or len(went) < 3 or len(went) > 40:
+        return None
+    from openpyxl.utils import get_column_letter
+
+    # Whatever it is called, a sum over everything that goes out is the total, or what is left. Any
+    # other is one of its own that would be lost (tax to set aside), and the sheet stays as it is.
+    letter = get_column_letter(col)
+    if any((rows := _rows_added(f, letter)) is None or not out_rows <= rows for f in other):
         return None
     cents = any(not float(v).is_integer() for _, v, _ in (*came, *went))
     sign = next((x for x in ("$", "\u20ac", "\u00a3") if x in shape + signs), "")

@@ -49,6 +49,7 @@ SHEETS = (".xlsx", ".xlsm", ".csv")
 DOCS = (".docx",)
 DECKS = (".pptx",)
 ALL = SHEETS + DOCS + DECKS + (".xls", ".ods", ".odt", ".odp", ".doc", ".ppt")
+BY_APP = {"excel": (*SHEETS, ".xls", ".ods"), "word": (*DOCS, ".doc", ".odt"), "powerpoint": (*DECKS, ".ppt", ".odp")}
 LATELY_S = 1800  # a file a teammate saved this recently is still "the file"
 _EXT = r"(?:xlsx|xlsm|xls|csv|docx|doc|pptx|ppt|ods|odt|odp)"
 _NAME = re.compile(r"([^\\/:*?\"<>|\r\n]+?\." + _EXT + r")(?=$|[\s\]\)\-–—|*])", re.I)
@@ -169,7 +170,7 @@ def saved_lately(brain: Any, kinds: tuple[str, ...] = ALL, now: float | None = N
     for job in sorted(jobs.values(), key=lambda j: -(j.ended_at or j.created_at)):
         if not job.ended_at or now - job.ended_at > LATELY_S:
             continue
-        for o in job.outputs or []:
+        for o in [*(getattr(job, "theirs", None) or []), *(job.outputs or [])]:
             p = Path(str(o))
             if p.suffix.lower() in kinds and p not in out and p.is_file():
                 out.append(p)

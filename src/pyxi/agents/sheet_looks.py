@@ -5,6 +5,7 @@ was given a look on purpose keeps it."""
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 
 from pyxi.agents.palettes import PALETTES, Palette
@@ -134,12 +135,14 @@ def dress_table(ws: Any, head: int, last: int, first_col: int, last_col: int, *,
     if last - head > MOST_ROWS:
         return
     plain = not any(ws.cell(r, c).fill.fill_type for r in range(head + 1, last + 1) for c in columns)
+    parts = _totals(ws, head, last, columns) - {last}
     for r in range(head + 1, last + 1):
         lines = 1
         summed = total and r == last
+        part = plain and r in parts  # a total on its way: the only soft band there is
         for c in columns:
             cell = ws.cell(r, c)
-            if plain and (r - head) % 2 == 0 and not summed:
+            if part or (plain and not parts and (r - head) % 2 == 0 and not summed):
                 cell.fill = fill(look.soft)
             if not cell.border.bottom or not cell.border.bottom.style:
                 cell.border = Border(top=Side(style="medium", color=look.ink), bottom=Side(style="thin", color=look.rule)) if summed else under
@@ -149,7 +152,7 @@ def dress_table(ws: Any, head: int, last: int, first_col: int, last_col: int, *,
                     horizontal="right" if number else "left", vertical=cell.alignment.vertical or "center", indent=1,
                     wrap_text=cell.alignment.wrap_text or (isinstance(cell.value, str) and not number),
                 )  # fmt: skip
-            if summed:
+            if summed or part:
                 cell.font = Font(bold=True, color=look.ink, size=11)
             if isinstance(cell.value, str) and not cell.value.startswith("="):  # a formula shows its result
                 width = max(8.0, (ws.column_dimensions[cell.column_letter].width or 13) - 3)
@@ -199,6 +202,25 @@ def _tags(ws: Any, head: int, last: int, c: int) -> None:
         ws.add_data_validation(pick)
 
 
+def _said_alone(ws: Any, r: int) -> str:
+    """The words of a row that is one long line in its first cell and nothing else."""
+    said = [c for c in range(1, ws.max_column + 1) if ws.cell(r, c).value not in (None, "")]
+    text = ws.cell(r, 1).value if said == [1] else None
+    return text if isinstance(text, str) and not text.startswith("=") and (len(text) > 34 or re.match(r"(?i)\s*(?:notes?|sources?)\b\s*:", text)) else ""
+
+
+_A_TOTAL = re.compile(r"(?i)^\s*(?:[\w'’]+\s+){0,3}(?:sub-?)?totals?\s*:?\s*$")
+
+
+def _totals(ws: Any, head: int, last: int, columns: range) -> set[int]:
+    """Rows inside a table that add up the ones above them ("Daily total" after each day)."""
+    return {
+        r for r in range(head + 1, last + 1)
+        if any(isinstance(v := ws.cell(r, c).value, str) and _A_TOTAL.match(v) for c in columns)
+        and any(isinstance(v := ws.cell(r, c).value, str) and v.startswith("=") and "SUM" in v.upper() for c in columns)
+    }
+
+
 def dress_sheet(ws: Any, head: int, last: int, look: Palette = PLAIN) -> None:
     """A sheet Pyxi made from nothing: its table, the title above it if there is one, and the
     widths. A sheet with nothing that reads as a table is left alone."""
@@ -214,13 +236,24 @@ def dress_sheet(ws: Any, head: int, last: int, look: Palette = PLAIN) -> None:
         final += 1
     if final - first < 1:
         return
+    foot = []  # "Note: all calories are estimates", under the table: not a row of it
+    while last - head > 2 and _said_alone(ws, last):
+        foot.append(last)
+        last -= 1
+        while last > head + 2 and not any(ws.cell(last, c).value not in (None, "") for c in range(1, ws.max_column + 1)):
+            last -= 1
+    for r in foot:
+        cell = ws.cell(r, 1)
+        cell.font, cell.alignment = Font(italic=True, size=10, color=look.muted), Alignment(vertical="center", wrap_text=False)
     for c in range(first, final + 1):
         cells = [ws.cell(r, c).value for r in range(head, min(last, head + 300) + 1)]
         want = max((_shown(v) for v in cells if v not in (None, "")), default=8) + 5
         letter = get_column_letter(c)
-        ws.column_dimensions[letter].width = max(13, min(52, max(want, min(52, ws.column_dimensions[letter].width or 0))))
+        # (A width it came with is kept while it is near what the words need: a column of "Day 1" as
+        # wide as the dishes beside it pushed the figures off the screen, live, 25 December.)
+        ws.column_dimensions[letter].width = max(13, min(52, max(want, min(want + 6, ws.column_dimensions[letter].width or 0))))
     label = str(ws.cell(last, first).value or "").strip().casefold()
-    dress_table(ws, head, last, first, final, total=label in ("total", "totals", "grand total", "sum", "average", "overall"), look=look)
+    dress_table(ws, head, last, first, final, total=label in ("total", "totals", "grand total", "sum", "average", "overall") or last in _totals(ws, head, last, range(first, final + 1)), look=look)
     for c in range(first, final + 1):
         _tags(ws, head, last, c)
     for r in range(1, head):  # a title above the table
