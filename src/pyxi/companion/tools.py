@@ -740,7 +740,7 @@ COMPANION_TOOLS += [
         "you wrote shows on a card, so `say` that it's copied, not that you are writing it), or insert (type a drafted message into the text field they're in, e.g. 'write a reply "
         "to this'), media (the music or video that's playing, in any app: value playpause, next, "
         "previous; instant, no mouse), or volume (Windows' volume, instant: a number like 30, a change "
-        "like -15, or lower, a bit lower, higher, low, mute), or tabs (the tabs of the browser in "
+        "like -15, or lower, a bit lower, higher, low, mute, unmute), or tabs (the tabs of the browser in "
         "front, by its own keys, instant, no mouse: value close (the tab they're on), "
         "'close last 4' (that many tabs counted from the right end), new, reopen (the tab "
         "just closed), next, previous), or keys (an everyday shortcut pressed in the window in "
@@ -1454,6 +1454,14 @@ from pyxi.companion.pc_check import SPEC as CHECK_PC  # noqa: E402
 
 COMPANION_TOOLS.append(CHECK_PC)
 INFO_TOOLS.add(CHECK_PC.name)
+
+# The few repairs Pyxi may do itself, from a list, and the write-up for a person (pc_fix.py, pc_case.py).
+from pyxi.companion.pc_case import SPEC as IT_TICKET  # noqa: E402
+from pyxi.companion.pc_fix import SPEC as FIX_PC  # noqa: E402
+from pyxi.companion.pc_fix import UNDO as UNDO_PC_FIX  # noqa: E402
+
+COMPANION_TOOLS += [FIX_PC, UNDO_PC_FIX, IT_TICKET]
+INFO_TOOLS.update({FIX_PC.name, UNDO_PC_FIX.name, IT_TICKET.name})  # each answers with what really came of it
 
 # Somewhere to eat, found in the background and shown as dish cards (companion/dining.py).
 from pyxi.companion.dining import SPEC as FIND_FOOD  # noqa: E402

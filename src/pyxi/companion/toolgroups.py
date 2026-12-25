@@ -65,17 +65,18 @@ GROUPS: dict[str, Group] = {
         ),
         "code: run a command, fix code",
     ),
-    # check_pc looks and is always there; these words bring what mends the PC along with it.
+    # check_pc looks and is always there; these words bring what mends the PC along with it, and so
+    # does a trouble that is still open (pc_case.open_now), whatever words or language it goes on in.
     "support": Group(
-        frozenset({"run_command"}),
+        frozenset({"fix_pc", "undo_pc_fix", "it_ticket"}),
         re.compile(
             r"\b(slow\w*|lag\w*|laptop|computer|my pc|this pc|frozen|freez\w*|not responding|hang(s|ing)|stuck|crash\w*|blue ?screens?|restart\w*|"
             r"reboot\w*|disk|storage|(no|out of|low on|more|free( up)?) space|no sound|sound|audio|speakers?|headset|microphone|mic|camera|webcam|"
             r"wi-?fi|internet|network|router|vpn|bluetooth|print(er|ers|ing)|driver\w*|windows updates?|virus\w*|malware|scam\w*|hacked|recycle bin|deleted|undelete|"
-            r"battery|startup|start up|troubleshoot\w*|not working|isn'?t working|won'?t (open|start|connect|turn on|print|work))\b",
+            r"battery|startup|start up|troubleshoot\w*|not working|isn'?t working|won'?t (open|start|connect|turn on|print|work|respond)|force (close|quit)|task ?bar|start (menu|button)|mute\w*|outlook|teams|onedrive|websites?|it (help ?desk|support|department)|help ?desk|tickets?|0x[0-9a-f]+|cholche na|hocche na|kaj korche na|ashche na|khulche na)\b|ল্যাপটপ|কম্পিউটার|পিসি|স্লো|ধীর|হ্যাং|ওয়াইফাই|ওয়াই-ফাই|ইন্টারনেট|নেট|প্রিন্টার|প্রিন্ট|সাউন্ড|শব্দ|মাইক|ক্যামেরা|ব্লুটুথ|কিবোর্ড|মাউস|আপডেট|ভাইরাস|চলছে না|খুলছে না|কাজ করছে না|বন্ধ হয়ে",
             _W,
         ),
-        "support: mend the PC itself with a command (after check_pc has looked)",
+        "support: mend the PC itself (close a stuck app, printing, sound, finding websites) and write a trouble up for IT",
     ),
     "study": Group(
         frozenset({"quiz", "make_flashcards", "format_assignment"}),

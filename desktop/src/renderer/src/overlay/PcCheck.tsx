@@ -1,16 +1,20 @@
 /**
  * How their PC is doing: a little computer with a face, then what was found, worst first. A
  * finding that has a Windows page of its own has a button that opens it, and changes nothing.
+ * The same card shows a repair before and after, steps to take right now, and the write-up for
+ * a help desk; under it, how far the trouble is once there is a way behind it.
  */
+import { useState } from "react";
 import { bridge } from "../shared/bridge";
 import { Close } from "../shared/icons";
 import type { PcCheckup } from "../shared/protocol";
 import { trusted } from "../shared/trusted";
-import { type Finding, mood, share, tidyFindings } from "./pcCheckText";
+import { type Finding, footer, mood, share, soFar, tidyFindings } from "./pcCheckText";
 
 export function PcCheck({ check, live, close }: { check: PcCheckup; live: boolean; close: () => void }) {
   const rows = tidyFindings(check);
-  const feels = mood(rows);
+  const feels = check.kind === "aid" ? "bad" : check.kind === "ticket" ? "look" : mood(check.kind === "fix" ? rows.slice(-1) : rows);
+  const steps = soFar(check);
   return (
     <div className="pc-card ck-card">
       <button className="pc-close" onClick={close} aria-label="Close"><Close /></button>
@@ -21,9 +25,30 @@ export function PcCheck({ check, live, close }: { check: PcCheckup; live: boolea
           {check.verdict && <span className={`ck-verdict ${feels}`}>{check.verdict}</span>}
         </div>
       </div>
-      <div className="ck-rows">{rows.map((r, i) => <Row key={`${r.label} ${i}`} row={r} n={i} />)}</div>
-      <div className="ck-foot">{check.more ? `${check.more} more checked. ` : ""}Pyxi only looked. Nothing was changed.</div>
+      {!!check.todo?.length && <ol className="ck-todo">{check.todo.map((s) => <li key={s}>{s}</li>)}</ol>}
+      {!!rows.length && <div className="ck-rows">{rows.map((r, i) => <Row key={`${r.label} ${i}`} row={r} n={i} />)}</div>}
+      {check.ticket && <Ticket text={check.ticket} file={check.file ?? ""} />}
+      {!!steps.length && (
+        <div className="ck-sofar">
+          <b>So far</b>
+          <ol>{steps.map((s, i) => <li key={i} className={s.kind}><time>{s.at}</time><span><i>{s.says}</i> {s.text}</span></li>)}</ol>
+        </div>
+      )}
+      <div className="ck-foot">{footer(check, rows)}</div>
     </div>
+  );
+}
+
+function Ticket({ text, file }: { text: string; file: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <pre className="ck-ticket" tabIndex={0}>{text}</pre>
+      <div className="ck-buttons">
+        <button className="main" onClick={trusted(() => { bridge.runAction("copy", text); setCopied(true); })}>{copied ? "Copied" : "Copy it all"}</button>
+        {file && <button onClick={trusted(() => void bridge.openFile(file))}>Open the file</button>}
+      </div>
+    </>
   );
 }
 

@@ -655,6 +655,28 @@
 .overlay .ck-row.look .ck-mark { background: #ffd84d; color: #17140a; }
 .overlay .ck-row.bad .ck-mark { background: var(--pc-bad); }
 .overlay .ck-row.info .ck-mark { background: var(--pc-line); color: var(--pc-soft); }
+.overlay .ck-todo { display: grid; gap: 9px; margin: 13px 0 0; padding: 0; list-style: none; counter-reset: ck; }
+.overlay .ck-todo li { position: relative; min-height: 24px; padding: 2px 0 0 34px; counter-increment: ck; color: var(--pc-ink); font: 600 14.5px/1.38 var(--pc-font); }
+.overlay .ck-todo li::before { content: counter(ck); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--pc-ink); color: var(--pc-paper); font: 700 13px/1 var(--pc-font); }
+.overlay .ck-todo li:first-child::before { background: var(--pc-bad); }
+.overlay .ck-ticket { max-height: 300px; overflow: auto; margin: 13px 0 0; padding: 11px 12px; border: 1.5px solid var(--pc-line); border-radius: 10px; color: var(--pc-body); font: 500 12.5px/1.5 var(--pc-font); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; pointer-events: auto; scrollbar-width: thin; scrollbar-color: var(--pc-line) transparent; }
+.overlay .ck-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.overlay .ck-buttons button { min-height: 34px; padding: 6px 14px; border: 1.5px solid var(--pc-edge); border-radius: 9px; background: var(--pc-paper); color: var(--pc-ink); font: 700 13.5px/1.1 var(--pc-font); cursor: pointer; pointer-events: auto; }
+.overlay .ck-buttons button.main, .overlay .ck-buttons button:hover, .overlay .ck-buttons button:focus-visible { background: var(--pc-fill); color: var(--pc-on-fill); }
+.overlay .ck-sofar { margin-top: 13px; padding-top: 10px; border-top: 1.5px solid var(--pc-line); }
+.overlay .ck-sofar b { color: var(--pc-ink); font: 700 12.5px/1.2 var(--pc-font); }
+.overlay .ck-sofar ol { display: grid; gap: 5px; margin: 7px 0 0; padding: 0; list-style: none; }
+.overlay .ck-sofar li { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 6px; color: var(--pc-soft); font: 500 12.5px/1.36 var(--pc-font); }
+.overlay .ck-sofar li span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.overlay .ck-sofar time { font-variant-numeric: tabular-nums; }
+.overlay .ck-sofar i { color: var(--pc-ink); font-style: normal; font-weight: 700; }
+.overlay .ck-sofar li.changed i { color: var(--pc-ok); }
+.overlay .ck-sofar li.failed i { color: var(--pc-bad); }
+.overlay .pc-card .req-plan { display: grid; gap: 9px; margin: 12px 0 0; padding: 12px 13px; border-radius: 12px; background: var(--pc-hover); }
+.overlay .pc-card .req-plan div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.overlay .pc-card .req-plan dt { color: var(--pc-soft); font: 600 13.5px/1.45 var(--pc-font); }
+.overlay .pc-card .req-plan dd { margin: 0; color: var(--pc-ink); font: 500 14.5px/1.42 var(--pc-font); overflow-wrap: anywhere; }
+.overlay .pc-card .req-after { margin-top: 9px; color: var(--pc-soft); font: 500 13px/1.4 var(--pc-font); }
 .overlay .ck-foot { margin-top: 11px; padding-top: 9px; border-top: 1.5px dashed var(--pc-line); font: 500 12px/1.3 var(--pc-font); color: var(--pc-soft); }
 .overlay .pd-side.short .ck-rows { gap: 5px; }
 .overlay .pd-side.short .ck-row small { -webkit-line-clamp: 2; }

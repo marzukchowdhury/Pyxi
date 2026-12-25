@@ -80,7 +80,9 @@ from pyxi.companion import (
     numbers,  # "show numbers", then "click 3"
     pages,  # if the answer lives on a page, Pyxi reads the page
     paperwork,
+    pc_case,  # one trouble with their PC from start to end, and its write-up
     pc_check,  # what is wrong with their PC, looked up without asking
+    pc_fix,  # the few repairs Pyxi may do itself, from a list
     photomodel,  # a photo made into a 3D model
     places,  # where to go and what to get there, on one card
     pricecheck,
@@ -2885,10 +2887,13 @@ class Brain:
             # page behind it, around nothing, and the model was gone. It is answered in
             # words or in the model, never on the screen behind.
             tools = [t for t in tools if t.name not in _SCREEN_MARKS]
-        if (getattr(self, "_lookups", None) or {}).get(pc_check.SPEC.name):
+        if set(getattr(self, "_lookups", None) or {}) & {pc_check.SPEC.name, pc_case.SPEC.name} or ((aid := getattr(self, "_aid_turn", "")) and aid == getattr(self, "_turn_id", None)):
             # What the PC check found is on its own card already. Live, 24 December: a second
             # card with the same figures was drawn half over it.
             tools = [t for t in tools if t.name not in ("explain_on_screen", "explain_on_picture", "show_answer")]
+        if pc_fix.said_no(self):  # they pressed Don't: all that is left to do is to say so
+            tools = [t for t in tools if t.name in ("say", "it_ticket")]
+            return tools
         tools += tabwork.tools(self)  # read_tab and use_tab, only while a browser is connected
         # Less everyday tools (money, travel, code...) only when the request is about them
         # (toolgroups.py): every round reads every tool it is sent.
@@ -2898,7 +2903,7 @@ class Brain:
         earlier = " ".join(u for u, _ in (getattr(self, "history", None) or [])[-2:])
         groups = toolgroups.wanted(
             self._user_text or "", window, earlier,
-            {*getattr(self, "_more_groups", set()), *(["study"] if getattr(self, "study_quiz", None) else [])},
+            {*getattr(self, "_more_groups", set()), *(["study"] if getattr(self, "study_quiz", None) else []), *(["support"] if pc_case.open_now(self) else [])},
         )
         return toolgroups.keep(tools, groups)
 
@@ -5350,6 +5355,8 @@ class Brain:
                 return {"stop": "interrupted", "needs_more": False}
             await self.set_state("thinking")
             self._say_in_board = False  # a board only takes over the reply of its own round
+            if not state.get("round"):
+                await pc_case.aid_card(self, cfg["user_text"])  # coffee in the laptop: the steps first, then the model
             self._lap("did the round's work" if state.get("round", 0) else "told the screen")
             system = self._system()
             self._lap("rules")
@@ -5401,6 +5408,7 @@ class Brain:
                     *([self._carried] if getattr(self, "_carried", "") else []),
                     *([guidemode.NOTE] if self.guide_mode.on else []),
                     *self._app_notes(),
+                    *pc_case.for_turn(self, cfg["user_text"]),
                     *([w] if not state.get("round") and (quiz := getattr(self, "study_quiz", None)) and (w := quiz.waiting()) else []),
                     *state.get("notes", []),
                 ],
@@ -5879,11 +5887,12 @@ class Brain:
                 looks = self._lookups.setdefault(call.name, 0) + 1 if lookup else 0
                 if lookup:
                     self._lookups[call.name] = looks
-                if lookup and call.name not in shell.TOOLS and (key in self._looked or looks > 3):
+                if lookup and call.name not in shell.TOOLS | pc_fix.TOOLS and (key in self._looked or looks > 3):
                     # The same lookup again (an empty memory, a calendar that said nothing new):
                     # looping on it only makes them wait. Answer with what's known. (Never a
                     # command: the same probe again after a change is how the change is checked,
-                    # each one has its own card, and shell.PER_TURN caps them.)
+                    # each one has its own card, and shell.PER_TURN caps them. Nor a repair: it
+                    # answers a second try itself, so the claim made with it is held back too.)
                     seen = self._looked.get(key) or "nothing new"
                     notes.append(
                         f"{call.name}: you already looked this turn and got: {seen[:300]}. Don't "
@@ -5942,6 +5951,13 @@ class Brain:
                         f"quick_action: {args.get('value')} not opened: the check just found that part right. Don't say it "
                         "is opening; the next step is one the check can't see for itself."
                     )
+                    continue
+                if refused := pc_fix.instead(self, call.name, args):
+                    entry["outcome"] = "failed"  # it never ran
+                    self._more_groups.add("support")
+                    notes.append(refused)
+                    needs_more = True
+                    unsaid = unsaid or call.name in CAN_REFUSE
                     continue
                 try:
                     note = await self._act(call.name, args)
@@ -6188,6 +6204,9 @@ class Brain:
                 # "Download it, tell me what it's about...": downloaded, and nothing told.
                 needs_more = True
                 notes.append(nudge)
+            if not needs_more and round_no < self.settings.budget.max_tool_rounds and (nudge := pc_check.untold(self)):
+                needs_more = True
+                notes.append(nudge)
             if (
                 not needs_more
                 and not self._silent_nudged
@@ -6306,6 +6325,11 @@ class Brain:
         was = getattr(self, "_round_kind", "answer")
         if name in INFO_TOOLS or name in lookups:
             self._round_kind = "lookup"
+        elif name == "quick_action" and (pc_check.looked(self) or (getattr(self, "_lookups", None) and _QUESTION_IN.search(self._user_text or ""))):
+            # The Settings page beside the step that says what to press there: the step is said too. And
+            # a question that was looked up is answered, not only opened. Tickets, 25 December: "im
+            # still on windows 10, is that a problem" got "it's a problem for security", and no why.
+            pass
         elif name in ACTS and was != "lookup":
             self._round_kind = "action"
         if was == "answer" and self._round_kind != "answer" and getattr(self, "_spoken", None):
@@ -7436,6 +7460,10 @@ class Brain:
             return await shopper.handle(self, name, args)
         if name in pc_check.TOOLS:  # what is wrong with their PC: companion/pc_check.py
             return await pc_check.handle(self, name, args)
+        if name in pc_fix.TOOLS:  # mending it, from a list, asked and looked at again: companion/pc_fix.py
+            return await pc_fix.handle(self, name, args)
+        if name in pc_case.TOOLS:  # written up for a person: companion/pc_case.py
+            return await pc_case.handle(self, name, args)
         if name in bookshop.TOOLS:  # one certain book, the cheapest: companion/bookshop.py
             return await bookshop.handle(self, name, args)
         if name in dining.TOOLS:  # somewhere to eat, found in the background: companion/dining.py
@@ -8848,6 +8876,8 @@ _ONLY_POLITE = frozenset(
 _A_QUESTION = re.compile(
     r"(?i)\?\s*$|^\W*(?:what|who|where|when|why|how|which|can|could|would|will|do|does|did|is|are|should)\b"
 )
+# The same after a comma too: "im still on windows 10, is that a problem".
+_QUESTION_IN = re.compile(r"(?i)\?\s*$|(?:^|[,.;:!]\s*)\W*(?:what|who|where|when|why|how|which|do|does|did|is|are|should)\b")
 # The words the 3D panel sends when a part of the model is clicked (ObjectPanel.tsx).
 _PART_CLICKED = re.compile(r"(?i)^in the .+ model, tell me more about the .+")
 
@@ -9136,6 +9166,9 @@ CAN_REFUSE = {
     # "Checking your disk now." waits for the command's card: it may be refused (a command
     # Pyxi never runs, a routine asking for a change) or declined, and then nothing ran.
     "run_command",
+    # "Clearing it now." waits for their yes, and for the second look that says it helped.
+    "fix_pc",
+    "undo_pc_fix",
 }
 LONG_BRIEF_WORDS = 25  # a request this long, started in silence, gets its one line asked for
 # The drawing tools of which one request gets one: see the turn loop.

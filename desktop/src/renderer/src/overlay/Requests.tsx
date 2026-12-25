@@ -8,7 +8,9 @@ import { askWords } from "./askWords";
 import { CardTab } from "./cardKit";
 import { FormAsk } from "./FormAsk";
 import { Interactive } from "./Interactive";
+import type { RepairPlan } from "../shared/protocol";
 import { trusted } from "../shared/trusted";
+import { planLines } from "./pcCheckText";
 import { useOverlay } from "./store";
 
 export function Requests() {
@@ -26,7 +28,7 @@ export function Requests() {
           ) : r.kind === "confirm" ? (
             <>
               <CardTab label={`${r.agent} needs your OK`} />
-              <AskWords action={r.action ?? ""} reason={r.reason ?? ""} />
+              {r.plan ? <Repair action={r.action ?? ""} plan={r.plan} /> : <AskWords action={r.action ?? ""} reason={r.reason ?? ""} />}
               <div className="req-buttons">
                 <button className="yes" onClick={trusted(() => answer(r.request_id, true))}>Allow</button>
                 {r.always && <button onClick={trusted(() => answer(r.request_id, "always"))}>{r.always}</button>}
@@ -59,6 +61,19 @@ function AskWords({ action, reason }: { action: string; reason: string }) {
       <div className="req-action">{head}</div>
       {detail && <div className="req-detail">{detail}</div>}
       {reason && <div className="req-reason">{reason}</div>}
+    </>
+  );
+}
+
+/** A repair, laid out before it is allowed: how it stands, what is done, the cost, the way back. */
+function Repair({ action, plan }: { action: string; plan: RepairPlan }) {
+  return (
+    <>
+      <div className="req-action">{action}</div>
+      <dl className="req-plan">
+        {planLines(plan).map(([name, words]) => <div key={name}><dt>{name}</dt><dd>{words}</dd></div>)}
+      </dl>
+      <div className="req-after">Pyxi looks again afterwards and tells you if it helped.</div>
     </>
   );
 }

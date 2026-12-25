@@ -215,6 +215,9 @@ def test_a_volume_change_that_changes_nothing_says_so(monkeypatch):
     set_to = []
 
     class Speakers:
+        def GetMute(self):
+            return 0
+
         def SetMute(self, *a):
             pass
 

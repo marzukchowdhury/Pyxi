@@ -17,6 +17,7 @@ import { initials } from "./placesText";
 import { countWords, lookedLine, tidyProducts } from "./productsText";
 import { BookLadder } from "./BookLadder";
 import { PcCheck } from "./PcCheck";
+import { hasCheck } from "./pcCheckText";
 import { useOverlay } from "./store";
 
 const LINGER_MS = 180_000; // they are busy with something else: time to come to it
@@ -40,7 +41,7 @@ export function ProductsCard() {
   }, [card?.id]);
   if (!card) return null;
   const items = tidyProducts(card);
-  if (!items.length && !card.check?.rows?.length && !card.book?.rungs?.length) return null;
+  if (!items.length && !hasCheck(card.check) && !card.book?.rungs?.length) return null;
   const view = { w: innerWidth, h: innerHeight };
   const up: SideCard[] = placesUp ? ["places"] : [];
   const top = topEdge(tall + 12, view);
@@ -53,7 +54,7 @@ export function ProductsCard() {
       onLeave={life.onLeave}
     >
       <div ref={inner} className="pd-stack">
-      {card.check?.rows?.length ? <PcCheck check={card.check} live={life.talking} close={close} /> : card.book?.rungs?.length ? <BookLadder book={card.book} live={life.talking} close={close} /> : <>
+      {hasCheck(card.check) ? <PcCheck check={card.check} live={life.talking} close={close} /> : card.book?.rungs?.length ? <BookLadder book={card.book} live={life.talking} close={close} /> : <>
       <div className="pc-card pd-head">
         <button className="pc-close" onClick={close} aria-label="Close"><Close /></button>
         <div className="pc-title">

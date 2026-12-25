@@ -124,7 +124,11 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = None
+NEXT = ("0.1.29", "IT support that looks first, asks, and checks its work.", [
+    ("New", ["Pyxi can mend a few PC troubles itself: a stuck app or print job, a muted speaker or microphone, a vanished taskbar, websites that won't open. A card says what it does, what it can cost and the way back. You press Allow, and Pyxi looks again to see if it helped.", "Ask for a write-up for your IT help desk: what was wrong, what was seen and what was tried, with your Windows name, addresses and passwords taken out. It is saved on your PC and sent nowhere.", "Coffee on the laptop, a swollen battery, a caller who got into your computer: the first steps are on your screen at once, in English or Bangla.", "Pyxi now also looks at browsers, Outlook and other Microsoft 365 apps, OneDrive, sign-in, the clock, and what changed on your PC lately."]),
+    ("Better", ["Paste an error code and Pyxi says what it means, or that it doesn't know. It never makes one up.", "Pyxi remembers what you already tried on a trouble, and doesn't suggest it again.", "It looks at your PC before it guesses."]),
+    ("Fixed", ["The step to take after the cause was sometimes shown but not said.", "Say no to a repair and Pyxi leaves it, and says so."]),
+])
 
 CHANGES = [
     ("0.1.28", "24 December 2026", "Spreadsheets you'd want to keep open.", [

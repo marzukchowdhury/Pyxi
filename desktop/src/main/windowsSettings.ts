@@ -28,6 +28,8 @@ export const WINDOWS_PAGES = {
   bluetooth: "ms-settings:bluetooth",
   security: "ms-settings:windowsdefender",
   about: "ms-settings:about",
+  clock: "ms-settings:dateandtime",
+  work: "ms-settings:workplace",
 } as const;
 
 export type WindowsPage = keyof typeof WINDOWS_PAGES;

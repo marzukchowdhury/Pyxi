@@ -4,7 +4,7 @@ import { type PlanStep, planSteps } from "./jobPlan";
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
 import { bridge, currentDisplay, onThisDisplay, toLocal } from "../shared/bridge";
-import type { Annotation, AnswerCard, BookingCard, BrainEvent, BrainState, DiningCard, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, QuizCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough } from "../shared/protocol";
+import type { Annotation, AnswerCard, BookingCard, BrainEvent, BrainState, DiningCard, FormField, Job, NoteCard, ObjectScene, Pin, PlacesCard, ProductsCard, QuizCard, SceneSpec, Sketchboard, TimelineMoment, Walkthrough, RepairPlan } from "../shared/protocol";
 import { detailOf, isWorked } from "./resultText";
 import { startChime } from "../shared/chime";
 import { brain } from "../shared/socket";
@@ -106,6 +106,8 @@ interface Request {
   question?: string;
   /** A third button, e.g. "Always allow" (answers "always"). */
   always?: string;
+  /** A repair on their PC, laid out: how it stands, what it does, what it can cost, the way back. */
+  plan?: RepairPlan;
   /** A PDF form's questions: answered together on one card (FormAsk). */
   fields?: FormField[];
   /** "facts": what Pyxi picked up about them, to tick or leave out. */

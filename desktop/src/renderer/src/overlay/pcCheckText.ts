@@ -1,13 +1,13 @@
 // The PC check card (PcCheck.tsx), the parts that are words: which findings to show in full,
 // the name of the settings page beside each, and how the little computer looks about it.
-import type { PcCheckup, PcFinding } from "../shared/protocol";
+import type { PcCheckup, PcFinding, PcStep, RepairPlan } from "../shared/protocol";
 
 const PAGES: Record<string, string> = {
   sound: "Sound settings", mixer: "Volume mixer", microphone: "Microphone settings", camera: "Camera settings",
   storage: "Storage settings", cleanup: "Clear them in Settings", apps: "Installed apps", startup: "Startup apps",
   update: "Windows Update", network: "Network settings", wifi: "Wi-Fi settings", vpn: "VPN settings", proxy: "Proxy settings",
   power: "Power settings", battery: "Battery settings", printers: "Printers", display: "Display settings",
-  bluetooth: "Bluetooth settings", security: "Windows Security", about: "About this PC",
+  bluetooth: "Bluetooth settings", security: "Windows Security", about: "About this PC", clock: "Date and time settings", work: "Work account settings",
 };
 
 export interface Finding extends PcFinding {
@@ -23,6 +23,31 @@ export function tidyFindings(check: PcCheckup): Finding[] {
     if (name) seen.add(r.page!);
     return { ...r, opens: name };
   });
+}
+
+/** Is there a card in it at all: findings, steps to take, or a write-up. */
+export function hasCheck(check: PcCheckup | undefined): check is PcCheckup {
+  return !!check && (!!check.rows?.length || !!check.todo?.length || !!check.ticket);
+}
+
+/** How far a trouble is, for under the findings (pc_case.dressed leaves out what the card shows itself). */
+export function soFar(check: PcCheckup): PcStep[] {
+  const steps = (Array.isArray(check.steps) ? check.steps : []).filter((s) => s && s.text?.trim() && s.says?.trim());
+  return steps.slice(-5);
+}
+
+/** The last line of the card: what Pyxi did and didn't do, true for that card. */
+export function footer(check: PcCheckup, rows: PcFinding[]): string {
+  if (check.kind === "aid") return "In this order. Ask Pyxi about any step.";
+  if (check.kind === "ticket") return "Your Windows name, addresses and keys were taken out. Read it over: nothing was sent to anyone.";
+  if (check.kind === "fix") return mood(rows.slice(-1)) === "good" ? "Pyxi looked again afterwards, the same way as before." : "Pyxi looked again afterwards: it isn't mended yet.";
+  return `${check.more ? `${check.more} more checked. ` : ""}Pyxi only looked. Nothing was changed.`;
+}
+
+/** A repair's card before it is allowed, line by line. */
+export function planLines(plan: RepairPlan): [string, string][] {
+  const all: [string, string][] = [["Now", plan.now], ["What it does", plan.does], ["Can cost", plan.costs], ["The way back", plan.back]];
+  return all.filter(([, words]) => typeof words === "string" && words.trim());
 }
 
 /** How it feels: something is likely wrong, something is worth a look, or all is well. */

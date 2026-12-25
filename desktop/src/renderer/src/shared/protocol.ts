@@ -209,11 +209,37 @@ export interface PcFinding {
   fill?: number | null;
 }
 
+/** One line of a trouble with their PC so far (companion/pc_case.py): seen, changed, not wanted. */
+export interface PcStep {
+  kind: string;
+  /** What kind of line it is, in words: "Seen", "Changed", "Didn't help". */
+  says: string;
+  text: string;
+  /** "14:05". */
+  at: string;
+}
+
 export interface PcCheckup {
   title: string;
   verdict: string;
   rows: PcFinding[];
   more?: number;
+  /** A look (none), a repair with how it stood before and after, steps to take now, or a write-up for a person. */
+  kind?: "fix" | "aid" | "ticket";
+  steps?: PcStep[];
+  /** "aid": the steps, first one first. */
+  todo?: string[];
+  /** "ticket": the write-up, names and keys taken out, and the file it was saved in ("": not saved). */
+  ticket?: string;
+  file?: string;
+}
+
+/** What a repair would do, in plain words, before it is allowed (companion/pc_fix.py). */
+export interface RepairPlan {
+  now: string;
+  does: string;
+  costs: string;
+  back: string;
 }
 
 /** One thing to order, named and priced exactly as that restaurant's menu has it. */
@@ -1037,7 +1063,7 @@ export type BrainEvent =
   | { type: "job_event"; job_id: string; agent: string; event: string; data: Record<string, unknown> }
   | { type: "job_frame"; job_id: string; image: string }
   | { type: "handoff"; source: string; target: string; task: string }
-  | { type: "confirm"; request_id: string; job_id: string; agent: string; action: string; reason: string; always?: string }
+  | { type: "confirm"; request_id: string; job_id: string; agent: string; action: string; reason: string; always?: string; plan?: RepairPlan }
   | { type: "ask"; request_id: string; job_id: string; agent: string; question: string; handover?: boolean; secret?: boolean; fields?: FormField[]; style?: "facts" }
   | { type: "request_closed"; request_id: string }
   // "Is this the address you meant?" (src/pyxi/companion/addresscheck.py): answered with

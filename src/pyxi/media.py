@@ -112,9 +112,24 @@ def parse_volume(value: str, now: float) -> float | None:
 def set_volume(value: str) -> str:
     """Set the master volume from words or a number; says what it did."""
     now = volume()
+    word = value.strip().lower()
+    if word in ("mute", "silent", "off"):
+        # Windows' own mute, so the level is still there afterwards. Live, 25 December: "mute it" put
+        # the level to 0, and what it had been was gone.
+        _speakers().SetMute(1, None)
+        return f"Volume muted. It comes back at {round(now * 100)}%."
+    if word in ("unmute", "on"):
+        spk, back = _speakers(), now if now > 0.05 else 0.3
+        spk.SetMute(0, None)
+        if back != now:
+            spk.SetMasterVolumeLevelScalar(back, None)
+        return f"Volume back on at {round(back * 100)}%."
     level = parse_volume(value, now)
     if level is None:
-        return f"volume: I can set a number (30%), or lower, higher, low, mute; not {value!r}."
+        return f"volume: I can set a number (30%), or lower, higher, low, mute, unmute; not {value!r}."
+    if level > 0 and round(level * 100) == round(now * 100) and _speakers().GetMute():
+        _speakers().SetMute(0, None)
+        return f"Volume back on at {round(now * 100)}%."
     if round(level * 100) == round(now * 100):
         # Live: "increase the volume", three times, with Windows already near the top and
         # the video's own slider low. "Nothing happened", and Pyxi said it had forgotten to.
