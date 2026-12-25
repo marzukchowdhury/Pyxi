@@ -380,9 +380,18 @@ def figures_as(s: dict[str, Any], values: list[float]) -> str:
         return "0"  # years
     said = " ".join(str(x) for x in [s.get("title"), s.get("takeaway"), *(as_point(b).whole for b in (s.get("bullets") or []))] if x)
     for v in values:
-        if m := re.search(rf"([$£€])\s?{re.escape(f'{v:,.0f}')}(?![\d,])", said):
-            return f'"{m.group(1)}"{plain}'
+        for written in dict.fromkeys((f"{v:,.2f}", f"{v:,.0f}")):
+            if m := re.search(rf"([$£€])\s?{re.escape(written)}(?!\d|[.,]\d)", said):
+                # Money with cents has both of them: $13,321.90, never 13321.9 (live, 25 December).
+                return f'"{m.group(1)}"' + ("#,##0.00" if "." in plain else plain)
     return plain
+
+
+def not_a_label(point: str) -> str:
+    """A point beside a chart without the plan's own word for it: "Product chart: Rye loaf first" is
+    "Rye loaf first", on a slide with no product chart (live, 25 December)."""
+    said = re.sub(r"(?i)^\W*(?:[\w-]+ ){0,3}(?:chart|graph)\s*:\s*", "", point or "")
+    return said[:1].upper() + said[1:] if said != point else point
 
 
 def _rgb(hex6: str) -> Any:
@@ -1097,7 +1106,7 @@ class DeckWriter(MoreLayouts):
             raise ValueError("no figures to chart")
         slide = self._slide()
         self._title(slide, s.get("title") or "")
-        side = [q for q in (as_point(b).whole for b in (s.get("bullets") or [])) if q][:3]
+        side = [q for q in (not_a_label(as_point(b).whole) for b in (s.get("bullets") or [])) if q][:3]
         takeaway = _clean(s.get("takeaway"))
         wide = not (side or takeaway)
         cw = CW if wide else 7.6
@@ -1110,7 +1119,9 @@ class DeckWriter(MoreLayouts):
             "line": XL_CHART_TYPE.LINE_MARKERS,
             "pie": XL_CHART_TYPE.PIE,
         }.get(kind, XL_CHART_TYPE.COLUMN_CLUSTERED)
-        cd = CategoryChartData()
+        written = s.get("number_format") or figures_as(s, [v for _, vs in series for v in vs])
+        # On the figures themselves too: some apps read it there and not on the labels.
+        cd = CategoryChartData(number_format=written)
         cd.categories = cats
         for name, values in series:
             cd.add_series(name, values)
@@ -1164,7 +1175,7 @@ class DeckWriter(MoreLayouts):
             plot.has_data_labels = True
             plot.data_labels.font.size, plot.data_labels.font.bold = Pt(14), True
             plot.data_labels.font.color.rgb = _rgb(t.text)
-            plot.data_labels.number_format = s.get("number_format") or figures_as(s, [v for _, vs in series for v in vs])
+            plot.data_labels.number_format = written
             plot.data_labels.number_format_is_linked = False
             if kind == "bar" and t.dark and all(v >= 0.16 * max(vs) for _, vs in series for v in vs):
                 # GenOffice draws the figures of a sideways bar in dark grey whatever colour the

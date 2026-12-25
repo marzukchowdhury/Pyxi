@@ -287,7 +287,9 @@ def where_line() -> str:
         f"Every price you give, on a card or in a task you write for a teammate (a sheet, a "
         f"document, an email), is in {money} and says so: {sign}, never US$ and never a bare $ "
         "in a heading. That is for prices you looked up. An amount they gave you, or one in "
-        "their own file, stays written the way they wrote it ($65 an hour is $65)."
+        "their own file, stays written the way they wrote it ($65 an hour is $65). So does one on "
+        "the page or document in front of them that isn't a shop: \"18,400 dollars\" in an article "
+        "is said as 18,400 dollars, with no remark on whose dollars they are."
     )
 
 
@@ -325,7 +327,31 @@ def in_their_money(brain: Brain, name: str, args: dict[str, Any]) -> dict[str, A
     return {**args, "task": task if note in task else task + note}
 
 
-_AMOUNTS = re.compile(r"[$£€]\s?(\d[\d,]*(?:\.\d+)?)")
+_AMOUNT = re.compile(r"(?i)[$£€]\s?(\d[\d,]*(?:\.\d+)?)|\b(\d[\d,]*(?:\.\d+)?)\s?(?:dollars|bucks|pounds|quid|euros)\b")
+
+
+def amounts(text: str) -> set[str]:
+    """The sums of money in some words, bare: "$1,400.00" and "1400 dollars" are both "1400"."""
+    return {(a or b).replace(",", "").removesuffix(".00") for a, b in _AMOUNT.findall(text or "")}
+
+
+def _bare(text: str) -> set[str]:
+    """The numbers of two digits and more in some words, whatever they count."""
+    return {n.replace(",", "").removesuffix(".00") for n in re.findall(r"(?<![\w.])\d[\d,]*\d(?:\.\d+)?(?![\w%])", text or "")}
+
+
+def as_on_the_page(brain: Brain, text: str) -> bool:
+    """Is every sum in these words one from the page in front of them, which names no country's
+    money and isn't a shop of their own country? Live, 25 December: an article's "18,400 dollars" was
+    said, and put in a Word document, as CA$18,400."""
+    page = pages._screen(brain)
+    if not page or not (sums := amounts(text)) or looked_up(brain):
+        return False
+    own = MONEY.get(country(), ("", ""))[1]
+    if own in page.text or re.search(r"(?i)\b(?:CAD|AUD|NZD|USD|canadian|australian|us dollars)\b|US\s?\$", page.text) or re.search(rf"\w\.{_TLDS.get(country(), 'com')}\b", page.text):
+        return False
+    there = {n.replace(",", "").removesuffix(".00") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", page.text)}
+    return sums <= there
 
 
 def _their_own_amounts(brain: Brain, name: str, args: dict[str, Any], task: str) -> bool:
@@ -336,16 +362,19 @@ def _their_own_amounts(brain: Brain, name: str, args: dict[str, Any], task: str)
     if not words or _US_LABEL.search(task) or read_their_shop(brain):
         return False
     if looked_up(brain):  # prices read somewhere are that place's; only theirs alone stay bare
-        figures_said = {m.replace(",", "").removesuffix(".00") for m in _AMOUNTS.findall(words)}
-        in_task = {m.replace(",", "").removesuffix(".00") for m in _AMOUNTS.findall(task)}
+        figures_said, in_task = amounts(words), amounts(task)
         return bool(in_task) and in_task <= figures_said
-    if (_AMOUNTS.search(words) and budget_in(words) is None) or _THEIR_FILE.search(words):
+    if (amounts(words) and budget_in(words) is None) or _THEIR_FILE.search(words):
         # What theirs come to is theirs too. Live, 24 December: "6 hours at $65 and a $210 setup"
         # became an invoice in CA$, for CA$600.
         return True
-    figures = lambda t: {m.replace(",", "").removesuffix(".00") for m in _AMOUNTS.findall(t)}  # noqa: E731
-    if amounts := figures(task):
-        return amounts <= figures(words)
+    if in_task := amounts(task) or _bare(task):
+        # Said without a sign too, as money mostly is: "rent 1400, groceries 450 ... I bring home 3200"
+        # came back as CA$1,400 (live, 25 December). What they add up to may be in the task as well.
+        if len(in_task & _bare(words)) * 2 > len(in_task):
+            return True
+        if amounts(task):
+            return in_task <= amounts(words) or as_on_the_page(brain, task)
     return name == "edit_document" and bool(args.get("files"))
 
 
@@ -395,7 +424,9 @@ def as_they_wrote(brain: Brain, text: str) -> str:
     """"CA$600" said as "$600" to someone who gave every amount in plain dollars themselves."""
     sign = MONEY.get(country(), ("", ""))[1]
     words = str(getattr(brain, "_user_text", "") or "")
-    if not sign.endswith("$") or sign == "$" or sign not in (text or "") or sign in words or not _AMOUNTS.search(words) or budget_in(words) is not None or looked_up(brain):
+    if not sign.endswith("$") or sign == "$" or sign not in (text or "") or sign in words or looked_up(brain):
+        return text
+    if not (amounts(words) and budget_in(words) is None) and not as_on_the_page(brain, text):
         return text
     return text.replace(sign, "$")
 
@@ -730,7 +761,12 @@ def shop_url_for(brain: Brain, args: dict[str, Any]) -> str:
     query = " ".join(str(args.get("query") or args.get("title") or "").split())[:120]
     if not query or from_their_files(brain):
         return ""
-    budget = budget_in(getattr(brain, "_user_text", "") or "")
+    said = getattr(brain, "_user_text", "") or ""
+    if str(args.get("shop") or "").strip().lower() == "none" and not price_bound(said) and not args.get("query"):
+        # Nothing that is sold: live, 25 December, "how much did that forest cost?", about the
+        # article they were reading, was looked up on Amazon.
+        return ""
+    budget = budget_in(said)
     return shop_filter_url(country(), budget).replace("{q}", quote_plus(query))
 
 

@@ -34,6 +34,10 @@ def read(hwnd: int, window_title: str, most: int = MOST) -> str:
     """The active tab's text, or '' when it can't be read (not Windows, no document)."""
     if sys.platform != "win32" or not hwnd:
         return ""
+    from pyxi.screen.uia import frozen_window
+
+    if frozen_window(hwnd):
+        return ""
     try:
         import uiautomation as auto
 

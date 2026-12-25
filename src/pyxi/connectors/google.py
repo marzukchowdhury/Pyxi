@@ -476,6 +476,9 @@ def _text_links(text: str) -> list[tuple[str, str]]:
     return out
 
 
+FROM_MAIL: set[str] = set()  # attachments saved since Pyxi started: a fixed one can go back to its sender
+
+
 class GoogleConnector(Connector):
     id = "google"
     name = "Google (Gmail, Calendar, Docs, Sheets)"
@@ -1178,6 +1181,7 @@ class GoogleConnector(Connector):
             data = await self._api("GET", f"{GMAIL}/messages/{args['id']}/attachments/{a['id']}")
             path = self.downloads / _safe_name(a["filename"])
             path.write_bytes(_unb64url(data["data"]))
+            FROM_MAIL.add(str(path.resolve()).lower())
             saved.append(str(path))
         return "Saved to this PC:\n" + "\n".join(f"- {p}" for p in saved)
 

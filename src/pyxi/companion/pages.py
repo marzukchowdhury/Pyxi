@@ -99,7 +99,7 @@ def note_read(brain: Any, name: str, args: dict[str, Any], note: str | None) -> 
     elif name in ("read_tab", "use_tab"):
         address = re.search(r"(?m)^Address: (\S+)", note)
         record(brain, address.group(1) if address else "", note, "tab")
-    elif name not in _NOT_A_READ and not note.startswith(f"{name}:"):
+    elif name not in _NOT_A_READ and not note.startswith(f"{name}:") and not _OUR_WORK.match(note):
         # What a tool worked out or looked up from their own things (a sum over their
         # spreadsheet, a file, their calendar) is read as surely as a page is. Live, 1
         # December: "which month had the lowest revenue?" was summed from the sheet, the card
@@ -108,6 +108,10 @@ def note_read(brain: Any, name: str, args: dict[str, Any], note: str | None) -> 
         # own name and is not a read.
         record(brain, "", note, "data")
 
+
+# "Started job_fc2622: Ledger is building Meal plan.xlsx in the background": what Pyxi is doing, not
+# something it read. Live, 25 December: kept as a source, it was written into the next Word document.
+_OUR_WORK = re.compile(r"\W*(?:\w+\W+){0,3}?job_[0-9a-f]{4,}\b(?!-)")
 
 # Tools whose answer is not a source for a figure: search snippets (the very thing a figure
 # must not come from), and the cards and words themselves.
@@ -161,6 +165,12 @@ def _numbers(text: str) -> set[str]:
         n = m.group(0).replace(",", "")
         out.add(n.rstrip("0").rstrip(".") if "." in n else n)
     return out
+
+
+def unread_figures(text: str, sources: list[str]) -> list[str]:
+    """The amounts in ``text`` that none of ``sources`` has."""
+    known = _numbers(" ".join(sources))
+    return [f for f in live(text) if not _numbers(f) <= known]
 
 
 def holds(read: Read, figure: str) -> bool:

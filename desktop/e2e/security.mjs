@@ -191,10 +191,13 @@ try {
   const probe = (pt) => {
     const code =
       "import ctypes, sys; ctypes.windll.shcore.SetProcessDpiAwareness(2); from pyxi import hands; " +
-      "w = hands.window_at(int(sys.argv[1]), int(sys.argv[2])); print(hands._pid_of(w), hands.is_own(w))";
+      "w = hands.window_at(int(sys.argv[1]), int(sys.argv[2])); b = ctypes.create_unicode_buffer(99); " +
+      "ctypes.windll.user32.GetClassNameW(ctypes.c_void_p(w), b, 99); " +
+      "print(hands._pid_of(w), hands.is_own(w), b.value.replace(' ', '_'))";
     const out = execFileSync(PY, ["-c", code, String(pt.x), String(pt.y)], { env: { ...process.env, PYXI_APP_PID: String(appPid) } });
-    const [pid, own] = out.toString().trim().split(" ");
-    return { ours: Number(pid) === appPid, own: own === "True" };
+    const [pid, own, kind] = out.toString().trim().split(" ");
+    // The kind of window there, so a failure says what was in the way.
+    return { ours: Number(pid) === appPid, own: own === "True", kind };
   };
   const spots = await app.evaluate(({ BrowserWindow, screen }) => {
     const all = BrowserWindow.getAllWindows();

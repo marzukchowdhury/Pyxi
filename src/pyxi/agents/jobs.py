@@ -190,6 +190,9 @@ class Job(BaseModel):
     summary: str = ""
     data: Any = None
     outputs: list[str] = Field(default_factory=list)
+    # The copies they were given of a writer's draft (a Word file, or its Google Doc's address),
+    # when those aren't the outputs themselves: a change asked for next is a change to these.
+    theirs: list[str] = Field(default_factory=list)
     run_id: str | None = None
     cost_usd: float = 0.0
     steps: int = 0
@@ -225,15 +228,40 @@ class Job(BaseModel):
         ) + (
             # Where it was saved, in full: "what's the total?" a minute later is about this
             # file, and its name alone sent Pyxi searching for it (and not finding it).
-            f" (saved as {self.outputs[0]})" if self.outputs else ""
+            f" (saved as {self.finished()[0]})" if self.finished() else ""
         )
+
+    def finished(self) -> list[str]:
+        """The files as they have them: the Word copy of a draft, not the draft in Pyxi's own
+        folder. Live, 25 December: "add a last line" was done to the draft, and the document open
+        in front of them stayed as it was."""
+        return self.theirs or self.outputs
+
+
+_SET_CELLS = re.compile(r"(Set|Formatted) (\d+) cells? on (.+)")
 
 
 def _tally(changes: list[str]) -> list[str]:
-    """'Added a paragraph' three times reads as 'Added 3 paragraphs'."""
+    """'Added a paragraph' three times reads as 'Added 3 paragraphs', and cells changed on one
+    sheet in several edits are counted together, after whatever else was done. (Live, 25 December: "Inserted 1 row at
+    14 on Sheet; set 4 cells on Sheet; set 1 cell on Sheet (x2)", for a phone bill.)"""
     out: list[str] = []
     counts: dict[str, int] = {}
+    cells: dict[tuple[str, str], int] = {}
+    others: list[str] = []
+    new = {c.removeprefix("Added sheet ") for c in changes if c.startswith("Added sheet ")}
     for c in changes:
+        if re.search(r"\b0 (?:cells|duplicate rows)\b", c) and len(changes) > 1:
+            continue  # there was nothing to do: not a thing that was done
+        if m := _SET_CELLS.fullmatch(c):
+            did, tab = m.group(1), m.group(3)
+            if tab not in new:  # "Added sheet Summary" says it: what went into it needs no count
+                cells[did, tab] = cells.get((did, tab), 0) + int(m.group(2))
+        else:
+            others.append(c)
+    say = {"Set": "Filled in", "Formatted": "Formatted"}
+    changed = [f"{say[did]} {n} cell{'s' if n != 1 else ''} on {tab}" for (did, tab), n in sorted(cells.items(), key=lambda kv: kv[0][0] != "Set")]
+    for c in [*others, *changed]:
         counts[c] = counts.get(c, 0) + 1
     for c, n in counts.items():
         if n == 1:
@@ -738,6 +766,22 @@ class JobManager:
         )()
         return True
 
+    async def _keep_open(self, browser: Any) -> None:
+        """A window left to them stays until they close it: the last three, and until Pyxi quits."""
+        if browser is None:
+            return
+        self._left_open = [b for b in getattr(self, "_left_open", []) if b.open] + [browser]
+        while len(self._left_open) > 3:
+            await self._left_open.pop(0).close()
+
+    async def close_left_open(self) -> None:
+        for browser in getattr(self, "_left_open", []):
+            try:
+                await browser.close()
+            except Exception:
+                log.exception("closing a browser left open")
+        self._left_open = []
+
     async def stop_all(self) -> int:
         """Stop every teammate at once (the "Stop everything" hotkey): Otto's browsers are told to
         stop and their tasks cancelled, and every unfinished job shows as stopped."""
@@ -1065,6 +1109,12 @@ class JobManager:
             )
 
         controls.subscribe(relay)
+        if booking:
+            # What was filled in and not sent stays on their screen to check. Live, 25 December: "I left
+            # it open in the browser for you to check", and the window closed as it was said.
+            controls.leave_open = lambda r: (
+                not after["approved"] and r.status.value != "stopped" and bool(r.success or job.params.get("form")) and job.steps > 1
+            )
         self._controls[job.id] = controls
         # Bookings, forms and check-ins carry their own rules.
         rules = "" if booking or checkin else "\n\n" + BROWSER_RULES
@@ -1075,6 +1125,7 @@ class JobManager:
             result = await self._run_otto_again_once(job, agent, s, controls, task, after)
         finally:
             self._controls.pop(job.id, None)
+            await self._keep_open(controls.left_open)
         # Bookings and check-ins answer for themselves (a confirmation, a card to approve).
         summary, found = (
             (result.summary, result.success)
@@ -1082,6 +1133,8 @@ class JobManager:
             else honest_result(result.summary, result.success)
         )
         data = as_details(result.data)
+        if controls.left_open is not None:
+            data["left_open"] = True
         if not found and after["approved"] and result.status.value != "stopped":
             from pyxi.agents.sent_check import went_in
 
@@ -1858,7 +1911,7 @@ class JobManager:
             # Asked for in the file itself: say which it was, the file or a copy, and never
             # the one for the other (live, 1 December: "I'll edit this open sheet directly,
             # not save a copy", and a second copy was what was saved).
-            shown = True if job.params.get("open") else None
+            shown = True if job.params.get("open") or await asyncio.to_thread(ledger_inplace.open_in_genoffice, result.kept) else None
             parts.extend(ledger_inplace.sentences(result.outputs, result.kept, shown))
         elif result.outputs:
             names = ", ".join(Path(o).name for o in result.outputs)

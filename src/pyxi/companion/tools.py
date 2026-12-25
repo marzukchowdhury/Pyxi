@@ -852,7 +852,7 @@ COMPANION_TOOLS += [
         {
             "what": {
                 "type": "string",
-                "description": "e.g. 'job application for Junior Analyst at Northwind'.",
+                "description": "The form's name only, e.g. 'job application for Junior Analyst at Northwind'. What goes in it is for notes.",
             },
             "url": {
                 "type": "string",
@@ -866,7 +866,7 @@ COMPANION_TOOLS += [
             "where": {"type": "string", "description": "The organisation, if known."},
             "notes": {
                 "type": "string",
-                "description": "Anything they asked for: 'say I can start in January', 'salary 60k'.",
+                "description": "Every detail and wish they gave, as they said it ('Saturday' stays Saturday, never a date you worked out): 'say I can start in January', 'salary 60k', 'don't send it'.",
             },
         },
         ["what", "url"],
@@ -1109,6 +1109,11 @@ COMPANION_TOOLS += [
                 "'two days before it is due'): it happens once, that day. Always give it for any one-off that isn't today.",
             },
             "time": {"type": "string", "description": "Local time like '09:00' or '6pm'."},
+            "in_minutes": {
+                "type": "number",
+                "description": "Instead of date and time: this many minutes from now, once. Always this for a timer "
+                "('a ten minute timer called pasta': 10, task 'Pasta', alarm true) and for 'in an hour and a half' (90).",
+            },
             "every_minutes": {
                 "type": "integer",
                 "description": "Instead of a time: repeat every N minutes (15 or more).",

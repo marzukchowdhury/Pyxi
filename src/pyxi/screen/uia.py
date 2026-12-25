@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes
 import logging
+import re
 import sys
 import threading
 import time
@@ -148,6 +149,25 @@ class RawWindow:
 
 def available() -> bool:
     return sys.platform == "win32"
+
+
+def frozen_window(hwnd: int) -> int:
+    """The window itself, when it has stopped answering (0 when it hasn't): asking it for its
+    controls then only waits, 8 to 13 s of a turn live on 25 December, with "it's frozen" just said.
+    Over a stuck window Windows puts a picture of it, a window of its own; this is the one behind."""
+    if sys.platform != "win32" or not hwnd:
+        return 0
+    user32 = ctypes.windll.user32
+    try:
+        name = ctypes.create_unicode_buffer(16)
+        user32.GetClassNameW(ctypes.c_void_p(hwnd), name, 16)
+        if name.value == "Ghost":
+            behind = user32.HungWindowFromGhostWindow
+            behind.restype = ctypes.c_void_p
+            return int(behind(ctypes.c_void_p(hwnd)) or hwnd)
+        return int(hwnd) if user32.IsHungAppWindow(ctypes.c_void_p(hwnd)) else 0
+    except Exception:
+        return 0
 
 
 def cursor_pos() -> tuple[int, int] | None:
@@ -315,7 +335,7 @@ def read_window(
     came back within ``budget_s``, else the window alone, marked as not read. It is never
     walked the slow way: the look as a whole has to stay quick. Never raises."""
     window = named_window(hwnd)
-    if not available() or budget_s <= 0:
+    if not available() or budget_s <= 0 or frozen_window(hwnd):
         window.tree = "failed"
         return window, []
     try:
@@ -695,6 +715,10 @@ def _walk(
     # foreground window is often somewhere else entirely), else the foreground window.
     top = None
     hwnd, screen = window_to_read(follow_mouse, named)
+    if stuck := frozen_window(hwnd or int(ctypes.windll.user32.GetForegroundWindow() or 0)):
+        window = named_window(stuck)
+        window.tree = "failed"
+        return window, []
     if hwnd:
         try:
             top = auto.ControlFromHandle(hwnd)
@@ -879,10 +903,33 @@ def read_focus() -> RawFocus | None:
 _ADDRESS_BARS = ("enter address", "address and search bar", "address bar", "search or enter")
 
 
+def with_scheme(address: str) -> str:
+    """An address bar leaves "https://" off, and "http://" too: that is what a page on this PC or
+    on the home network has (a router's own page, a site someone is building)."""
+    if "://" in address:
+        return address
+    home = re.match(r"(?i)(?:localhost|[\w-]+\.local(?:host)?|127\.[\d.]+|10\.[\d.]+|192\.168\.[\d.]+|172\.(?:1[6-9]|2\d|3[01])\.[\d.]+|\[::1\])(?=[:/]|$)", address)
+    return ("http://" if home else "https://") + address
+
+
+def document_address(top: Any) -> str:
+    """The address the page itself gives, for a window with no address bar (a web app in a window
+    of its own, a pop-up, full screen). Live, 25 December: "summarise this page" in one got the
+    site's bare address, read that instead, and called the page blank."""
+    try:
+        page = top.DocumentControl(searchDepth=16)
+        if not page.Exists(0.3, 0.1):
+            return ""
+        value = str(page.GetValuePattern().Value or "").strip()
+    except Exception:
+        return ""
+    return value if re.match(r"https?://\S+$", value) else ""
+
+
 def browser_url(hwnd: int, budget_s: float = 0.5) -> str | None:
     """The full address in a browser window's address bar (Firefox, Chrome, Edge, Brave), read
     from the bar itself: the screen shows it cut short, and OCR garbles a long id. Never raises."""
-    if not available():
+    if not available() or frozen_window(hwnd):
         return None
     try:
         auto = _auto()
@@ -906,8 +953,8 @@ def browser_url(hwnd: int, budget_s: float = 0.5) -> str | None:
                         continue
                     if value and "." in value and " " not in value.strip():
                         v = value.strip()
-                        return v if "://" in v else "https://" + v
-            return None
+                        return with_scheme(v)
+            return document_address(top) or None
     except Exception as exc:
         log.debug("address bar read failed: %s", exc)
         return None

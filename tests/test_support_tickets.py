@@ -156,6 +156,9 @@ def test_the_last_repair_can_be_taken_back_once():
     b._turn_id = "t2"  # they say it afterwards
     undo = lambda: asyncio.run(pc_fix.handle(b, "undo_pc_fix", {}))  # noqa: E731
     assert "put back and checked" in undo() and b._pc_hands.state["out"] == {"name": "S", "muted": True, "level": 12}
+    check = b.cards[-1]["check"]  # the card says how it stands now, not how it was mended
+    assert (check["title"], check["verdict"]) == ("Put back as it was", "Put back, and checked")
+    assert [r["value"] for r in check["rows"][:2]] == ["Sound: 30%", "Sound: muted"]
     assert "nothing of Pyxi's to take back" in undo()
 
 
@@ -661,3 +664,16 @@ def test_a_full_recycle_bin_is_no_failing_drive():
     assert "has to name this one: Drive C" in pc_check.told(["storage"], rows, 0)
     assert pc_check.p_disk in pc_check.AREAS["storage"][1]
     assert "Recycle Bin (empty)" in pc_check.told(["deleted"], [Row("Recycle Bin", "empty", "look")], 0)  # there it is the answer
+
+
+def test_put_back_how_it_was_is_the_repairs_own_way_back():
+    """Live, 25 December: "put the sound back how it was" went to the volume keys."""
+    b = desk(out={"name": "S", "muted": True, "level": 12})
+    fix(b, "unmute_sound")
+    b._user_text = "Actually, put the sound back how it was."
+    assert pc_fix.takes_back(b, "quick_action", {"action": "volume", "value": "mute"})
+    assert not pc_fix.takes_back(b, "quick_action", {"action": "open_app", "value": "Spotify"})
+    b._user_text = "turn it up a bit"
+    assert not pc_fix.takes_back(b, "quick_action", {"action": "volume", "value": "60"})
+    b._pc_undo, b._user_text = None, "put it back"
+    assert not pc_fix.takes_back(b, "quick_action", {"action": "volume", "value": "mute"})

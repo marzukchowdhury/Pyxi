@@ -117,7 +117,8 @@ async def test_quill_returns_a_fixed_word_file_for_a_pdf(settings, tmp_path):
     assert any("describe" in c and "describes" in c for c in job.data["changes"])
     [ready] = rec.of("job_ready")
     assert ready["title"] == "Your document is fixed" and ready["files"] == [out]
-    assert "a Word copy of your PDF" in ready["body"] and "send_back" in ready["actions"]
+    assert "a Word copy of your PDF" in ready["body"]
+    assert "send_back" not in ready["actions"]  # nobody mailed it
     # The model was shown the PDF's own paragraphs, numbered as the Word copy has them.
     assert "[1] This proposal describe a study" in llm.prompts[0]
     assert any("Word" in e["data"]["message"] for e in rec.of("job_event") if e["event"] == "status")

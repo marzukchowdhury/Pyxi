@@ -27,6 +27,9 @@ export function Team() {
   const frames = useOverlay((s) => s.jobFrames);
   const plans = useOverlay((s) => s.jobPlans);
   const results = useOverlay((s) => [...s.toasts.map((t) => t.job_id), s.worked?.job_id ?? ""].join("|"));
+  // A question or a result hangs from the notch, wider than it: the plan steps aside, or it
+  // covers the end of every line of the card (live, 25 December: the form's "shall I send it?").
+  const cardUp = useOverlay((s) => s.requests.length > 0 || s.toasts.length > 0);
   const edges = useNotchEdges();
   // The clock is read at each draw: one kept from the last tick is up to a second old, and a new
   // one-minute timer began at 1:01.
@@ -69,7 +72,7 @@ export function Team() {
           );
         })}
       </div>
-      {!shown && (() => {
+      {!shown && !cardUp && (() => {
         const working = visible.filter((j) => (j.status === "running" || j.status === "queued") && plans[j.id]?.length);
         const newest = working[working.length - 1];
         return newest ? <PlanList steps={plans[newest.id]} label={`${newest.agent_name}'s plan`} /> : null;

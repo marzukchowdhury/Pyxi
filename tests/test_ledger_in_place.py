@@ -131,8 +131,8 @@ async def test_the_original_is_changed_and_a_copy_of_how_it_was_is_kept(tmp_path
     assert saved.in_place and saved.backup == kept and saved.why == ""
     said = ledger_inplace.sentences(r.outputs, r.kept, True)
     assert said == [
+        "Close sales 2026.xlsx without saving and open it again to see the change.",
         "Changed sales 2026.xlsx itself (a copy of how it was is kept in Pyxi's backups).",
-        "Close it without saving and open it again to see the change.",
     ]
     assert ledger_inplace.sentences(r.outputs, r.kept)[1] == (
         "If it is open, close it without saving and open it again to see the change."

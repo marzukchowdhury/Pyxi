@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -165,6 +166,8 @@ async def _read_documents(brain: Brain, paths: list[str]) -> dict[str, str] | st
 async def _fill_form(brain: Brain, args: dict[str, Any]) -> str | None:
     what = str(args.get("what") or "").strip() or "the form"
     url = str(args.get("url") or "").strip()
+    if url:
+        url = await brain._whole_address(url)  # the page they are on, not only its site
     if not url.startswith(("http://", "https://")):
         return (
             "fill_form: which page is the form on? Use the address from their browser's address "
@@ -197,7 +200,7 @@ async def _fill_form(brain: Brain, args: dict[str, Any]) -> str | None:
         return "fill_form: they said no, so nothing was filled in. Say that's fine, briefly."
     job = await brain.jobs.start(
         "scout",
-        booking.form_brief(args, profile, docs, await brain._now()),
+        booking.form_brief({**args, "said": getattr(brain, "_user_text", "") or ""}, profile, docs, await brain._now()),
         start_url=url,
         kind="booking",
         files=list(docs),
@@ -318,6 +321,8 @@ def notice(job: Job, data: dict[str, Any]) -> dict[str, Any] | None:
         }
     if job.kind == "booking" and job.params.get("form"):
         what = job.task.splitlines()[0].removeprefix("Fill: ").strip()
+        if len(what) > 45:  # "the sign-up form: full name .., email ..": its name, not their details
+            what = re.split(r"[:;(]|, | with ", what)[0].strip() or what
         if job.status == "done" and data.get("submitted"):
             left = [str(x) for x in data.get("left_for_you") or []][:4]
             code = str(data.get("confirmation") or "")
@@ -335,10 +340,17 @@ def notice(job: Job, data: dict[str, Any]) -> dict[str, Any] | None:
                 "body": body or (job.summary or "Done.")[:220],
                 "actions": [],
             }
+        if job.status == "done" and data.get("left_open"):
+            return {
+                "ok": True,
+                "title": f"Filled in, not sent: {what if len(what) <= 48 else what[:48].rsplit(' ', 1)[0]}",
+                "body": "It is open in the browser for you to check and send. " + (job.summary or "")[:170],
+                "actions": [],
+            }
         return {
             "ok": False,
             "title": f"Not sent: {what}"[:70],
-            "body": (job.summary or job.status)[:220],
+            "body": ("What was filled in is still open in the browser. " if data.get("left_open") else "") + (job.summary or job.status)[:220],
             "actions": [],
         }
     return None

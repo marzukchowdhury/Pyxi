@@ -65,7 +65,7 @@ _FAMILIES = [
     {"network", "browser", "clock", "office", "sync", "access", "error"}, {"sound", "microphone", "camera", "bluetooth"}, {"printer", "devices", "network"}, {"keyboard", "bluetooth", "devices"},
     {"slow", "hot", "frozen_app", "startup", "app", "office", "history", "crashes", "updates", "battery", "storage", "error"}, {"display", "devices", "updates", "crashes"}, {"deleted", "sync", "storage"}, {"security", "browser", "app"},
 ]  # fmt: skip
-_GOES_ON = re.compile(r"(?i)^\W*(?:and|also|still|yes|no\b|ok|now|then|it\b|that|again|same|plus)\b|\b(?:still|as well|too|again|since (?:then|that))\b|এখনো|আবার|তারপরও")
+_GOES_ON = re.compile(r"(?i)^\W*(?:and|also|still|yes|no\b|ok|now|then|it\b|that|again|same|plus)\b|\b(?:still|as well|again|since (?:then|that))\b|\btoo\s*(?:[.!?,;]|$)|এখনো|আবার|তারপরও")
 
 
 def _another(case: Case, areas: list[str], said: str) -> bool:
@@ -122,7 +122,7 @@ def dressed(brain: Brain, card: dict[str, Any]) -> dict[str, Any]:
     case = open_now(brain)
     check, turn = card.get("check"), getattr(brain, "_turn_id", None)
     if check and not check.get("kind") and (aid := getattr(brain, "_aid", None)) and aid[0] == turn:
-        check |= {"title": aid[1], "verdict": "", "kind": "aid", "todo": aid[2], "rows": [r for r in check["rows"] if r["state"] in ("bad", "look")][:2], "more": 0}
+        check |= {"title": aid[1], "verdict": "", "kind": "aid", **({"lang": "bn"} if _BANGLA.search(aid[1]) else {}), "todo": aid[2], "rows": [r for r in check["rows"] if r["state"] in ("bad", "look")][:2], "more": 0}
         card["title"] = aid[1]
         return card
     if case and check:
@@ -210,7 +210,7 @@ SPEC = ToolSpec(
     {
         "type": "object",
         "properties": {
-            "title": {"type": "string", "description": "The trouble in under ten words."},
+            "title": {"type": "string", "description": "The trouble as they have it, in under ten words. Not what was or should be done about it."},
             "to": {"type": "string", "enum": list(TO)},
             "likely": {"type": "string", "description": "Your best guess at the cause, one sentence. It is marked as a guess."},
             "or_else": {"type": "array", "items": {"type": "string"}, "description": "Up to three other causes it could still be."},
@@ -233,14 +233,27 @@ def _list(x: Any, most: int) -> list[str]:
     return [" ".join(str(v).split())[:240] for v in x if str(v).strip()][:most]
 
 
-def _theirs(items: list[str], said: list[str]) -> list[str]:
+_TRIED = re.compile(r"(?i)\b(?:i|we|i've|we've|he|she|they)\b(?!\s+(?:want|need|would|can't|cannot|think|like)\b)|\b(?:tried|already|restarted|rebooted|reinstalled|updated|unplugged|turned|switched|checked|waited|nothing helped|still)\b")
+_FILL = {"tried", "trying", "about", "with", "that", "this", "them", "they", "their", "from", "again", "also", "recover", "help", "didn", "user", "said", "twice", "once", "times"}
+
+
+def _theirs(items: list[str], said: list[str], other_script: bool = False) -> list[str]:
     """What the model says they tried, kept only where their own words say something of the sort.
     Live, 25 December: "Nothing yet; asked what changed around those dates" went to the help desk as
-    theirs. Words in another script than the write-up can't be compared, and are let through."""
-    words = " ".join(said).casefold()
-    if any(ord(c) > 0x2FF for c in words):
+    theirs. Words in another script than the write-up can't be compared: where they told of the
+    trouble in one, what is said of it is let through (an earlier Bangla question about
+    something else let anything through, live the same day)."""
+    if other_script:
         return items
-    return [x for x in items if not re.match(r"(?i)(?:nothing|none|not )", x) and any(w[:5] in words for w in re.findall(r"[a-z]{4,}", x.casefold()))]
+    # Only where they told of doing something: "can you close it?" is not "closed the app" (live, 25
+    # December, with "waited about half a minute", which nobody had said at all).
+    told = [t.casefold() for s in said for t in re.split(r"(?<=[.!?;])\s+", s) if _TRIED.search(t)]
+
+    def in_their_words(x: str) -> bool:
+        words = [w[:5] for w in re.findall(r"[a-z]{4,}", x.casefold()) if w not in _FILL]
+        return bool(words) and any(2 * sum(w in t for w in words) >= len(words) for t in told)
+
+    return [x for x in items if not re.match(r"(?i)(?:nothing|none|not )", x) and in_their_words(x)]
 
 
 def ticket(case: Case, args: dict[str, Any], about: list[Any] = (), turn: Any = None, before: list[str] = ()) -> str:  # type: ignore[assignment]
@@ -255,7 +268,9 @@ def ticket(case: Case, args: dict[str, Any], about: list[Any] = (), turn: Any = 
     if about:
         out += ["", "THE PC", *bullets([f"{r.label}: {r.value}" for r in about])]
     said = of("said")
-    said = [ln for ln in said if turn is None or ln.turn != turn or not _WANTS_IT.search(ln.text)] or said  # not "write me a ticket"
+    # Not "write that up for my IT help desk", this time or an earlier one; and each thing once.
+    asks = lambda t: bool(_WANTS_IT.search(t)) and len(t.split()) <= 12  # noqa: E731
+    said = list({ln.text.casefold(): ln for ln in reversed(said) if not asks(ln.text)}.values())[::-1] or [ln for ln in said if ln.turn != turn or turn is None]
     out += ["", "IN THE USER'S WORDS", *(bullets([f'"{ln.text}"' for ln in said]) or ["- (nothing written down)"])]
     if when := _list(args.get("started"), 1):
         out += ["", f"BEGAN / HOW OFTEN (as Pyxi understood it): {when[0]}"]
@@ -263,7 +278,7 @@ def ticket(case: Case, args: dict[str, Any], about: list[Any] = (), turn: Any = 
     out += ["", "SEEN ON THE PC (read by Pyxi, nothing changed)", *(bullets(seen) or ["- Nothing was looked at on this PC"])]
     did = [f"{at(ln.at)[11:]}  {KINDS[ln.kind]}: {ln.text}" for ln in of("changed", "failed", "declined", "undone")]
     out += ["", "DONE BY PYXI, EACH AFTER ASKING", *(bullets(did) or ["- Nothing was changed"])]
-    if tried := _theirs(_list(args.get("they_tried"), 8), [*before, *(ln.text for ln in of("said"))]):
+    if tried := _theirs(_list(args.get("they_tried"), 8), [*before, *(ln.text for ln in of("said"))], any(c.isalpha() and ord(c) > 0x2FF for ln in of("said") for c in ln.text)):
         out += ["", "TRIED BY THE USER (as they told it)", *bullets(tried)]
     out += ["", "BEST GUESS, NOT CONFIRMED", *bullets(_list(args.get("likely"), 1) or ["None"])]
     if other := _list(args.get("or_else"), 3):
@@ -393,6 +408,7 @@ FIRST_AID: dict[str, Aid] = {
 }  # fmt: skip
 
 
+_BANGLA = re.compile(r"[\u0980-\u09ff]")
 _ONLY_ASKS = re.compile(r"(?i)^\W*(?:explain|define|tell me about|what(?:'s| is| are| does)\b|why (?:do|does|are)\b|how (?:do|does)\b)")
 
 
@@ -407,8 +423,9 @@ def aids(said: str) -> list[str]:
 def first_aid(said: str) -> str:
     """For the model: what is on the card, so that it says the first step and leaves out no other."""
     out = []
+    bangla = bool(_BANGLA.search(said or ""))
     for a in (FIRST_AID[k] for k in aids(said)):
-        steps = f"These steps are on a card on their screen now: {'; '.join(f'{i}. {x}' for i, x in enumerate(a.steps, 1))}. Say the first one or two in your own calm words, in their language, and that the rest is on the card. Draw no other card. " if a.steps else ""
+        steps = f"These steps are on a card on their screen now: {'; '.join(f'{i}. {x}' for i, x in enumerate(a.steps_bn if bangla else a.steps, 1))}. Say the first one or two in your own calm words, in {'Bangla' if bangla else 'their language'}, and that the rest is on the card. Draw no other card. " if a.steps else ""
         out.append(steps + a.note)
     return "FIRST AID for what they said. It comes before any check, any question and any other rule. " + " ".join(out) if out else ""
 
@@ -418,7 +435,7 @@ async def aid_card(brain: Brain, said: str) -> None:
     if getattr(brain, "_synthetic", False):
         return
     shown: dict[str, float] = getattr(brain, "_aided", {})
-    bangla = bool(re.search(r"[\u0980-\u09ff]", said))
+    bangla = bool(_BANGLA.search(said))
     for key in aids(said):
         a = FIRST_AID[key]
         if not a.steps or time.time() - shown.get(key, 0.0) < 3600:
@@ -429,7 +446,7 @@ async def aid_card(brain: Brain, said: str) -> None:
         title, steps = (a.title_bn, a.steps_bn) if bangla else (a.title, a.steps)
         brain._aid = (getattr(brain, "_turn_id", None), title, list(steps))  # type: ignore[attr-defined]
         await brain.hub.emit("products", card={"id": "products_" + secrets.token_hex(3), "title": title, "items": [], "check": {
-            "title": title, "verdict": "", "kind": "aid", "rows": [], "more": 0, "todo": list(steps)}})  # fmt: skip
+            "title": title, "verdict": "", "kind": "aid", "rows": [], "more": 0, "todo": list(steps), **({"lang": "bn"} if bangla else {})}})  # fmt: skip
 
 
 # ------------------------------------------------------------------------------ which look comes first

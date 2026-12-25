@@ -1078,7 +1078,7 @@ async def summarize_document(path: Path, instructions: str, llm: LLMProvider) ->
 _ADDS = re.compile(
     r"(?i)\b(?:answer(?:s|ing)?|add(?:s|ing)?|append(?:ing)?|insert(?:ing)?|include|including|write|writing|finish(?:ing)?|"
     r"complete|completing)\b[^.\n]{0,60}?\b(?:questions?|answers?|introduction|intro|conclusion|paragraphs?|section|sentences?|"
-    r"summary|abstract|references?|bibliography|title|heading|essay|exercises?|problems?)\b"
+    r"summary|abstract|references?|bibliography|title|heading|essay|exercises?|problems?|(?:(?:new|last|first|final|closing|opening|extra) )+line)\b"
 )
 
 

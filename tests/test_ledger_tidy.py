@@ -125,3 +125,28 @@ def test_a_reply_with_line_breaks_typed_inside_a_text_is_still_read():
     reply = '{"edits": [{"op": "insert_text", "text": "First paragraph.\n\nSecond one."}], "summary": "Added it"}'
     got = parse_edits(reply)
     assert got["edits"][0]["text"] == "First paragraph.\n\nSecond one."
+
+
+def test_a_table_that_was_there_keeps_its_look() -> None:
+    """Live, 25 December: a phone bill added to a drawn budget (eight cells), and the heading over
+    another part of it came out white on pale, its big figures small and without their $."""
+    from openpyxl import Workbook
+
+    from pyxi.agents import ledger_tidy
+
+    wb = Workbook()
+    ws = wb.active
+    for row in (["Going out", "Amount"], ["Rent", 1400], ["Groceries", 450], ["Savings", 300]):
+        ws.append(row)
+    before = ledger_tidy.texts(ws.iter_rows(values_only=True))
+    ws.insert_rows(5)
+    ws["A5"], ws["B5"] = "Phone bill", 65  # one line more: still theirs
+    for r, row in enumerate((["City", "People"], ["Vancouver", 662248], ["Victoria", 249125]), 8):
+        ws.cell(r, 4, row[0]), ws.cell(r, 5, row[1])  # a table of the job's own, further down
+    values = [["" if v is None else str(v) for v in r] for r in ws.iter_rows(values_only=True)]
+    reqs = ledger_tidy.plan(values, 0, before=before)
+    rows = {r["repeatCell"]["range"]["startRowIndex"] for r in reqs if "repeatCell" in r}
+    assert rows and min(rows) >= 7
+    columns = {r["updateDimensionProperties"]["range"]["startIndex"] for r in reqs if "updateDimensionProperties" in r}
+    assert columns == {3, 4}
+    assert min(r["repeatCell"]["range"]["startRowIndex"] for r in ledger_tidy.plan(values, 0) if "repeatCell" in r) == 0  # a new tab: all of it

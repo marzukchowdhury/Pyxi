@@ -230,6 +230,23 @@ export function startHoldToTalk(events: HoldToTalkEvents, dictation: () => Dicta
   }
 }
 
+/** Give a window of Pyxi's the keyboard. Windows leaves it with the app they were in when the last
+ * key wasn't Pyxi's own, and the text box then opens with their typing going into that app. A press
+ * of a key no app uses, sent by Pyxi, makes it Pyxi's turn. */
+export function takeKeyboard(win: { focus(): void; isFocused(): boolean; isDestroyed(): boolean }, again = 3): void {
+  win.focus();
+  if (again <= 0 || process.platform !== "win32") return;
+  setTimeout(() => {
+    if (win.isDestroyed() || win.isFocused()) return;
+    try {
+      uIOhook.keyTap(QUIET_KEY);
+    } catch {
+      /* no key hook on this PC: a click in the box still works */
+    }
+    takeKeyboard(win, again - 1);
+  }, 40);
+}
+
 /** Press Ctrl+V in whatever window has focus (used to drop a drafted message in). */
 export function pasteText(): void {
   try {

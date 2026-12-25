@@ -311,6 +311,9 @@ class Workbook(WorkbookExtras):
         self.grown = False  # a column was added to a table of theirs
         self.sign = ""  # the money in what they asked ("at $65 an hour")
         self.undressed = _undressed(self.wb)  # nobody has given it a look: Pyxi may
+        from pyxi.agents.ledger_tidy import texts
+
+        self._said = {ws.title: texts(ws.iter_rows(max_row=min(ws.max_row, 300), max_col=min(ws.max_column, 26), values_only=True)) for ws in self.wb.worksheets}
 
     def sheet(self, name: str | None):
         if not name:
@@ -538,7 +541,7 @@ class Workbook(WorkbookExtras):
             if title not in self.unplaced:
                 styled.discard("format")
             try:
-                ledger_tidy.lay_out(self.wb[title], styled=styled, formatted=self.formatted.get(title))
+                ledger_tidy.lay_out(self.wb[title], styled=styled, formatted=self.formatted.get(title), before=None if self.undressed else self._said.get(title))
                 done.append(title)
             except Exception as exc:
                 log.info("ledger: laying out %s failed: %s", title, type(exc).__name__)
@@ -1041,6 +1044,12 @@ class Workbook(WorkbookExtras):
         self.wb.calculation.fullCalcOnLoad = True
         if getattr(self, "fresh", False):
             self._dress()
+        elif made := [ws for ws in self.wb.worksheets if id(ws) not in self._origin and ws.sheet_state == "visible"]:
+            # A sheet they asked for is the one the file opens on. Live, 25 December: "add a
+            # summary" opened on the 180 rows it was made from, with nothing to show for it.
+            self.wb.active = made[0]
+            for ws in self.wb.worksheets:
+                ws.sheet_view.tabSelected = ws is made[0]
         self.wb.save(out)
         try:
             self._keep_results(out)
@@ -1816,6 +1825,7 @@ class GoogleSheet(SheetExtras):
         self.charts_moved = False
         # For the layout after a job (ledger_tidy.py): the tabs it wrote a table into, and
         # the kinds of styling the model gave each tab itself, which the layout leaves be.
+        self.said: dict[str, Any] | None = None
         self.filled: dict[str, int] = {}
         self.styled: dict[str, set[str]] = {}
         self.formatted: dict[str, list[tuple[int, int, int, int]]] = {}  # the cells it styled
@@ -1872,7 +1882,8 @@ class GoogleSheet(SheetExtras):
                 if title not in self.unplaced:
                     styled.discard("format")  # where it was is known: only those cells are kept
                 reqs = ledger_tidy.plan(
-                    values, props["sheetId"], styled=styled, formatted=self.formatted.get(title), frozen=frozen
+                    values, props["sheetId"], styled=styled, formatted=self.formatted.get(title), frozen=frozen,
+                    before=(self.said or {}).get(title),
                 )
                 if reqs:
                     await self.google.sheets_batch(self.id, reqs)
@@ -1899,6 +1910,10 @@ class GoogleSheet(SheetExtras):
         self.reshown = set()
         self.drawn, self.charts_moved = {}, False
         await self._read(titles, _OUTLINE_ROWS)
+        if self.said is None:  # what was there when the job began, for the layout after it
+            from pyxi.agents.ledger_tidy import texts
+
+            self.said = {t: texts(rows) for t, rows in self.shown.items()}
         self.tabs_stale = self.sizes_stale = self.reread = self.stale = False
 
     async def _tabs(self) -> None:
@@ -3275,7 +3290,8 @@ _SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a 
 - {"op": "sort", "by": column, "descending"?: true, "then_by"?: column, "range"?: "A2:D20"}  (the rows under the header unless a range is given)
 - {"op": "filter", "range"?: "A1:D20", "off"?: true}  (filter buttons on the header row)
 - {"op": "freeze", "rows"?: 1, "columns"?: 0}
-- {"op": "insert_rows", "at": 5, "count"?: 1}  and  {"op": "insert_columns", "at": "C", "count"?: 1}  (blank ones starting there; formulas follow the cells that move)
+- {"op": "insert_rows", "at": 5, "rows"?: [["Phone", 65]], "count"?: 1}  (a new line in the middle of a list: "rows" is what the new rows hold, from column A, and it always goes in this edit, never in a set_cells of its own. They take the look of the lines beside them, and a total or chart of those lines counts them by itself, so don't write the total again. "at" is the outline row they go in front of: the total's own row, for a new last line above a total. No "rows": blank ones)
+- {"op": "insert_columns", "at": "C", "count"?: 1}  (blank; formulas follow the cells that move)
 - {"op": "delete_rows", "from": 5, "to"?: 7}  and  {"op": "delete_columns", "from": "C", "to"?: "D"}
 - {"op": "resize", "columns"?: "A:D", "width"?: pixels, "rows"?: "1:5", "height"?: pixels}  (no width or height: fit what's in them)
 - {"op": "merge", "range": "A1:D1", "unmerge"?: true}
@@ -3284,7 +3300,7 @@ _SHEET_EDITS = """Spreadsheets (Excel .xlsx and Google Sheets). "sheet" names a 
 - {"op": "find_replace", "find": "..", "replace": "..", "sheet"?: name, "match_case"?: true, "whole_cell"?: true}
 - {"op": "copy", "from": "A1:C5", "to": "E1", "cut"?: true, "values_only"?: true, "format_only"?: true}  ("cut" moves it; "format_only" copies how the cells look and nothing in them, repeated over the whole "to" range: "give B2:D2 the same background, font and colour as A2" is {"op": "copy", "from": "A2", "to": "B2:D2", "format_only": true}. You never need to know a cell's colour to match it)
 - {"op": "note", "cell": "B2", "text": ".."}
-- {"op": "clean_table", "sheet"?: name, "dates"?: "day first"|"month first", "keep_repeats"?: true}  (THE edit for "clean this up", "fix the dates", "make the names consistent", "remove blanks and repeats": on every row, seen here or not, it turns dates and amounts typed as text into real ones, spells a name one way, takes out stray spaces, and removes only blank rows and exact repeats. Put it FIRST and never do any of that by hand with set_cells, delete_rows or find_replace: you see only some of the rows. It says what it couldn't settle)
+- {"op": "clean_table", "sheet"?: name, "dates"?: "day first"|"month first", "keep_repeats"?: true}  (THE edit for "clean this up", "fix the dates", "make the names consistent", "remove blanks and repeats": on every row, seen here or not, it turns dates and amounts typed as text into real ones, spells a name one way, takes out stray spaces, and removes only blank rows and exact repeats. Put it FIRST and never do any of that by hand with set_cells, delete_rows or find_replace: you see only some of the rows. Send nothing after it that it does already: no cells written again. It says what it couldn't settle)
 - {"op": "remove_duplicates", "columns"?: [..]}  and  {"op": "trim"}  (strips stray spaces)
 - {"op": "add_sheet", "name": "Summary", "rows"?: [[..], [..]]}  (only when they ask for a new tab; sample or new data for an empty sheet is set_cells on it from A1. A name is never a cell: for a tab they asked to be called something that reads as one, like Q1 or H2, add "cell_like_name": true)
 - {"op": "rename_sheet", "sheet": name, "name": ".."}, {"op": "delete_sheet", "sheet": name}, {"op": "duplicate_sheet", "sheet": name, "name"?: ".."}, {"op": "hide_sheet", "sheet": name, "show"?: true}"""
@@ -3484,6 +3500,10 @@ async def _apply(target: Any, op: dict[str, Any]) -> str:
 
         op = {**op, "cells": sheet_cells(op["cells"])}  # the asked figures, as they were read
     if asyncio.iscoroutinefunction(target.apply):
+        if op.get("op") == "insert_rows" and op.get("rows") and target.kind in ("gsheet", "xlsx_live"):
+            from pyxi.agents.ledger_rows import fill
+
+            return await fill(op, target)
         return await target.apply(op)
     return await asyncio.to_thread(target.apply, op)
 
@@ -3493,7 +3513,7 @@ async def _apply(target: Any, op: dict[str, Any]) -> str:
 # again; after any other LedgerError nothing was written, so there's nothing to undo. Every
 # PowerPoint edit counts: several place a thing on the slide before they check its look.
 _WRITES_FIRST = {
-    "xlsx": {"resize", "move_chart"},
+    "xlsx": {"resize", "move_chart", "insert_rows"},
     "docx": {
         "set_table_cells",
         "add_table_row",
@@ -3913,6 +3933,7 @@ async def _run_ledger(
     done_keys: set[str] = set()
     half_done: set[int] = set()  # local files an edit died on: reopened before they're used again
     from pyxi.agents.ledger_places import Places
+    from pyxi.agents.ledger_rows import not_twice, same_rows, settle
 
     places = Places()
     first: list[tuple[int, dict[str, Any], str]] = []  # the first pass's failures: file, edit, why
@@ -4035,6 +4056,12 @@ async def _run_ledger(
         # ``done`` keeps this order, and a file opened again replays it the same way.
         edits = bottom_up([e for e in data.get("edits") or [] if isinstance(e, dict)])
         places.reset()  # this reply's numbers are the outline it was just shown
+        # A new row's cells go in with the row, and numbers that count it already stay as they
+        # came: "Phone, 65" for a row put in at 14 went over the total there (ledger_rows.py).
+        edits = [e for e in edits if not uninvited_chart(task, e, targets) and not uninvited_note(task, e)]
+        edits, counted_on = await settle(edits, targets)
+        for index, tab in counted_on:
+            places.axis(index, "row", tab).lost = True
         if attempt == 1 and not edits:
             break  # nothing more it can do: keep the first round's problems
         if data.get("summary") and attempt == 0:
@@ -4074,7 +4101,9 @@ async def _run_ledger(
                     target = targets[index]
                 # Its numbers are the outline's; these are where those things are now, after
                 # what the edits before it added or took away (ledger_places.py).
+                await same_rows(e, target, index, places)
                 placed = places.place(index, target, e)
+                await not_twice(placed, target, index, places)
                 count_before = await places.count(target)
                 said = credited(e, await _apply(target, placed))
                 places.noted(index, target, e, count_before, await places.count(target))
@@ -4245,6 +4274,33 @@ _CHART_AFTER = " Ask me again for the chart, or use Insert > Chart in the docume
 
 
 _NO_CHART = re.compile(r"(?i)\b(?:no|without(?: any| a)?|don['’]?t (?:add|make|need|want|include)(?: any| a)?|not? a|remove|delete|move|resize|recolou?r|change|fix|update|from the|in the|on the) (?:\w+ )?(?:chart|graph|plot)s?\b")
+
+
+_CHART_THERE = re.compile(r"(?i)\b(?:keep|leave|extend|existing|current|same|its|grow|stretch|include|update|the)\b[^.;]{0,40}\b(?:chart|graph|plot)s?\b")
+_CHART_NEW = re.compile(r"(?i)\b(?:add|make|insert|draw|create|build|put|give|want|need|plus|and|with)\s+(?:me\s+|in\s+)?(?:an?|another|new|one more|two|some)\s+(?:[\w-]+\s+){0,3}(?:chart|graph|plot)s?\b|\b(?:another|new|second)\s+(?:[\w-]+\s+){0,2}(?:chart|graph|plot)\b")
+
+
+_NOTE_ASKED = re.compile(r"(?i)\b(?:notes?(?! column)|comment\w*|annotat\w*|remark\w*|memo|explain\w*|explanation\w*|flag\w*|highlight\w*|mention\w*|why|check\w*|review\w*|audit\w*|proof\w*|point out|call out)\b|[^\x00-\x7f]{3}")
+
+
+def uninvited_note(task: str, edit: dict[str, Any]) -> bool:
+    """A note left on a cell of theirs, when nothing they said was about one. Live, 25 December:
+    "add a phone bill of 65" also pinned "Amounts in CA$" to the row beside it."""
+    said = re.sub(r"\(The user is in [^)]*\)", "", task or "")  # ours, about their money (answers.py)
+    return edit.get("op") == "note" and not _NOTE_ASKED.search(said)
+
+
+def uninvited_chart(task: str, edit: dict[str, Any], targets: list[Any]) -> bool:
+    """A second chart in a workbook that has one, when all that was said is to keep or extend it.
+    Live, 25 December: "add a phone bill" put a pie of a single figure beside the budget's chart,
+    which had taken the new row in by itself."""
+    if edit.get("op") != "chart" or not _CHART_THERE.search(task or "") or _CHART_NEW.search(task or ""):
+        return False
+    try:
+        target = targets[int(edit.get("file") or 0)]
+    except (ValueError, IndexError):
+        return False
+    return isinstance(target, Workbook) and any(ws._charts for ws in target.wb.worksheets)
 
 
 def no_chart_yet(task: str, targets: list[Any], done: list[dict[str, Any]]) -> list[str]:

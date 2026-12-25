@@ -21,6 +21,7 @@ What the model already styled itself in this job (a format, a width, a freeze) i
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -75,6 +76,23 @@ def blocks(values: list[list[Any]]) -> list[Block]:
     return out
 
 
+def texts(rows: Any) -> Counter[str]:
+    """What a tab says, cell by cell, wherever on it: a formula counts as a figure. Taken before
+    a job, for telling its tables from those that were there."""
+    said = (_text("0" if isinstance(v, str) and v.startswith("=") else v) for row in rows for v in row)
+    return Counter(s for s in said if s)
+
+
+def was_there(b: Block, before: Counter[str] | None) -> bool:
+    """Is this table mostly what the tab held before the job? Then it has the look its owner gave
+    it. Live, 25 December: one line added to a drawn budget, and its dark heading came out pale with
+    white words, its big figures small and without their $."""
+    if not before:
+        return False
+    now = texts(b.rows)
+    return sum((now & before).values()) * 2 > sum(now.values())
+
+
 def _range(sheet: int, top: int, bottom: int, left: int, right: int) -> dict[str, int]:
     return {"sheetId": sheet, "startRowIndex": top, "endRowIndex": bottom, "startColumnIndex": left, "endColumnIndex": right}
 
@@ -116,10 +134,13 @@ def plan(
     styled: set[str] | None = None,
     formatted: list[tuple[int, int, int, int]] | None = None,
     frozen: int = 0,
+    before: Counter[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The requests that lay out this tab's tables. ``styled`` holds the kinds of edit the
     model already made on it in this job ("resize", "freeze", "banding"), and ``formatted``
-    the cells its own format edits covered: those keep the look the model gave them."""
+    the cells its own format edits covered: those keep the look the model gave them.
+    ``before`` is what the tab said when the job began (`texts`): a table that was there is
+    left as it is, and so are the widths of the columns it stands in."""
     styled = styled or set()
     marked = list(formatted or [])
     look = not ({"banding", "make_table"} & styled)
@@ -129,7 +150,11 @@ def plan(
     fit: dict[int, int] = {}  # column: the characters its widest cell needs
     first_header = False
     rows_fit: list[dict[str, Any]] = []
+    theirs: set[int] = set()  # columns of tables that were there
     for b in blocks(values):
+        if was_there(b, before):
+            theirs |= set(range(b.left, b.right))
+            continue
         rows = [r + [""] * (b.right - len(r)) for r in b.rows]
         # One-cell lines: a title above a table, or a sources line under one.
         feet = {i for i, r in enumerate(rows) if _only(r) is not None and _FOOT.match(r[_only(r)])}
@@ -194,7 +219,7 @@ def plan(
         # Measured last, once the columns have their widths: a row as tall as its words.
         rows_fit.append({"autoResizeDimensions": {"dimensions": {"sheetId": sheet, "dimension": "ROWS", "startIndex": top, "endIndex": bottom}}})
     if "resize" not in styled:
-        for j, chars in sorted(fit.items()):
+        for j, chars in sorted((j, n) for j, n in fit.items() if j not in theirs):
             px = max(56, min(LONG_PX, chars * 7 + 22))
             reqs.append({"updateDimensionProperties": {"range": {"sheetId": sheet, "dimension": "COLUMNS", "startIndex": j, "endIndex": j + 1}, "properties": {"pixelSize": px}, "fields": "pixelSize"}})
     if first_header and not frozen and "freeze" not in styled:
@@ -207,7 +232,7 @@ def _hex(colour: dict[str, float]) -> str:
     return "".join(f"{round(colour.get(k, 0) * 255):02X}" for k in ("red", "green", "blue"))
 
 
-def lay_out(ws: Any, *, styled: set[str] | None = None, formatted: list[tuple[int, int, int, int]] | None = None) -> int:
+def lay_out(ws: Any, *, styled: set[str] | None = None, formatted: list[tuple[int, int, int, int]] | None = None, before: Counter[str] | None = None) -> int:
     """The layout ``plan`` gives a Google tab, put on an openpyxl worksheet. A formula's result
     isn't known until Excel opens the file, so a formula counts as a figure. Returns how many
     requests were applied."""
@@ -221,7 +246,7 @@ def lay_out(ws: Any, *, styled: set[str] | None = None, formatted: list[tuple[in
         for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 300), max_col=min(ws.max_column, 26), values_only=True)
     ]
     frozen = 1 if ws.freeze_panes else 0
-    reqs = plan(values, 0, styled=styled, formatted=formatted, frozen=frozen)
+    reqs = plan(values, 0, styled=styled, formatted=formatted, frozen=frozen, before=before)
     for r in reqs:
         if "repeatCell" in r:
             rng, fmt = r["repeatCell"]["range"], r["repeatCell"]["cell"]["userEnteredFormat"]

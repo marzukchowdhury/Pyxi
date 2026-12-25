@@ -55,6 +55,18 @@ async def test_nothing_running_says_so(settings):
     assert await _brain(settings).stop_everything() == "Stopped everything. Nothing was running."
 
 
+async def test_stop_while_it_reads_aloud_says_what_stopped(settings):
+    import time
+
+    brain = _brain(settings)
+    brain._talking_until = time.monotonic() + 40  # an article, read out
+    assert await brain.stop_everything() == "Stopped everything: what I was saying."
+    assert brain._talking_until <= time.monotonic()  # a result ready now isn't kept waiting for it
+    brain._cut_at = time.monotonic() - 60
+    await asyncio.sleep(0.05)
+    assert await brain.stop_everything() == "Stopped everything. Nothing was running."
+
+
 def test_the_desktop_app_stops_it_with_the_launch_key(settings):
     from pyxi.server import create_app
 

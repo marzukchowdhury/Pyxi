@@ -1687,6 +1687,8 @@ async def before_fetch(brain: Brain, name: str, args: dict[str, Any]) -> str | N
     for url in urls:
         if not url or spoken_address(url, said) or _was_read(url, reads):
             continue
+        if name == "read_page" and await brain._shown_exactly(url):
+            continue  # the page they have open: to the letter, so nothing can ride along in it
         ok = await brain.hub.request(
             "confirm",
             timeout=300,

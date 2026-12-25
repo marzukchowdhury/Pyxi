@@ -221,13 +221,26 @@ def set_budget(data_dir: Path, amount: float, category: str = "") -> str:
     key = cat or "total"
     if amount <= 0:
         budgets.pop(key, None)
+        prefs.get("budget_parts", {}).pop(key, None)
         save(data_dir, prefs)
         return f"Removed the {cat or 'monthly'} budget."
-    budgets[key] = round(float(amount), 2)
+    cur = prefs.get("currency") or "$"
+    # What they called it. Rent and the phone are both "Bills and utilities" here: live, 25 December,
+    # a $65 phone bill took the place of the $1,400 rent. Each of their words keeps its own amount,
+    # and the category's limit is what they come to.
+    word = " ".join(category.lower().split())
+    parts = prefs.setdefault("budget_parts", {}).setdefault(key, {})
+    whole = not cat or word == cat.lower() or word in {"bills", "bill", "utilities"} or cat in ("Groceries", "Eating out")
+    if whole:
+        parts.clear()
+    elif key in budgets and not parts:
+        whole = True  # a limit of theirs for all of it, from before: the new one takes its place
+    if not whole or not parts:
+        parts[word or key] = round(float(amount), 2)
+    budgets[key] = round(sum(parts.values()), 2)
     save(data_dir, prefs)
-    return (
-        f"{cat or 'Monthly'} budget set to {money(amount, prefs.get('currency') or '$')} a month."
-    )
+    made_of = f" ({', '.join(f'{money(v, cur)} {k}' for k, v in parts.items())})" if len(parts) > 1 else ""
+    return f"{cat or 'Monthly'} budget set to {money(budgets[key], cur)} a month{made_of}."
 
 
 # ------------------------------------------------------------------------------ months

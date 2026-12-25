@@ -40,6 +40,22 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def readable_on(fill: str, ink: Any) -> str:
+    """The colour words should have on ``fill`` when the one they have can't be read there, else "".
+    Live, 25 December: a budget's white headings were left on a pale band."""
+
+    def light(rgb: str) -> float:
+        parts = [int(rgb[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+        r, g, b = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    now = ink[-6:] if isinstance(ink, str) and re.fullmatch(r"[0-9A-Fa-f]{6,8}", ink) else "000000"
+    a, b = sorted((light(fill[-6:]), light(now)))
+    if (b + 0.05) / (a + 0.05) >= 2.6:
+        return ""
+    return "1F2937" if light(fill[-6:]) > 0.35 else "FFFFFF"
+
+
 def _hex(color: Any, what: str = "color") -> str:
     h = hex_color(color)
     if h is None:
@@ -649,6 +665,7 @@ class WorkbookExtras:
             first, _, last = new.partition(":")
             if new != _GONE and last and first != last:
                 ws.merge_cells(new)
+        self._sizes_follow(ws, columns, at, edge, delta)
         shift_formulas(self.wb, ws, axis, edge, delta)
         shift_ranges(self.wb, ws, axis, edge, delta)
 
@@ -661,6 +678,35 @@ class WorkbookExtras:
 
         for sheet in self.wb.worksheets:
             self._carry(sheet, known[id(sheet)], moved_to if sheet is ws else lambda r, c: (r, c))
+
+    @staticmethod
+    def _sizes_follow(ws, columns: bool, at: int, edge: int, delta: int) -> None:
+        """Heights and widths go with their rows and columns (openpyxl leaves them behind). Live, 25
+        December: one row put into a drawn budget, and its last line was left thinner than the rest."""
+        from openpyxl.utils import column_index_from_string
+
+        dims, sizes = (ws.column_dimensions if columns else ws.row_dimensions), {}
+        for key, d in list(dims.items()):
+            size = (d.width if d.customWidth else None) if columns else d.height
+            first, last = (d.min or column_index_from_string(key), d.max or column_index_from_string(key)) if columns else (key, key)
+            if size is None and not d.hidden:
+                continue
+            if last < at:
+                continue
+            for n in range(first, min(last, first + 200) + 1):
+                sizes[n] = (size, bool(d.hidden))
+            if first < at:  # one width given to a run of columns that starts before
+                d.max = at - 1
+                sizes = {n: v for n, v in sizes.items() if n >= at}
+            else:
+                del dims[key]
+        for n, (size, hidden) in sizes.items():
+            if n < edge and delta < 0:
+                continue  # it went with its row
+            to = dims[col_letter(n + delta) if columns else n + delta]
+            if size is not None:
+                setattr(to, "width" if columns else "height", size)
+            to.hidden = hidden
 
     def _results(self, ws) -> dict[tuple[int, int], Any]:
         """What each formula on a sheet is known to come to right now, by cell: stored by
@@ -696,6 +742,11 @@ class WorkbookExtras:
         return f"Inserted {_plural(count, 'column' if columns else 'row')} at {op.get('at')} on {ws.title}"
 
     def op_insert_rows(self, op: dict[str, Any]) -> str:
+        if op.get("rows"):
+            from pyxi.agents.ledger import _dated
+            from pyxi.agents.ledger_rows import fill_book
+
+            return fill_book(self, op, lambda bare: self._insert(bare, False), _dated)
         return self._insert(op, False)
 
     def op_insert_columns(self, op: dict[str, Any]) -> str:
@@ -804,6 +855,8 @@ class WorkbookExtras:
                 cell.font = self._font(cell.font, op)
             if fill:
                 cell.fill = PatternFill("solid", start_color=fill, end_color=fill)
+                if ink := readable_on(fill, cell.font.color.rgb if cell.font.color is not None else None):
+                    cell.font = self._font(cell.font, {"color": f"#{ink}"})
             if op.get("number_format"):
                 cell.number_format = str(op["number_format"])
             if aligned:
@@ -1031,7 +1084,17 @@ class WorkbookExtras:
             seen.add(key)
         for r in reversed(gone):
             self._move(ws, False, r, -1)
+        self.rows_gone = gone
         return f"Removed {_plural(len(gone), 'duplicate row')} on {ws.title}"
+
+    def _headings_used(self) -> bool:
+        """Does something in the workbook find a column by its heading (a table, a pivot, a
+        formula such as Sales[Amount])? Then the headings stay as they are."""
+        return any(
+            ws.tables or getattr(ws, "_pivots", None)
+            or any(isinstance(c.value, str) and c.value.startswith("=") and ("[" in c.value or "MATCH(" in c.value.upper() or "HLOOKUP(" in c.value.upper()) for c in ws._cells.values())
+            for ws in self.wb.worksheets
+        )
 
     def op_clean_table(self, op: dict[str, Any]) -> str:
         """Every row of the table cleaned by rule (sheet_clean.py)."""
@@ -1042,8 +1105,12 @@ class WorkbookExtras:
         if last <= head:
             raise LedgerError(f"{ws.title} has no rows under its header to clean.")
         rows = [[ws.cell(r, c).value for c in range(1, width + 1)] for r in range(head + 1, last + 1)]
+        heads = [ws.cell(head, c).value for c in range(1, width + 1)]
+        heads = [" ".join(h.split()) if isinstance(h, str) and not h.startswith("=") else h for h in heads]
+        if not self._headings_used():
+            heads = sheet_clean.one_way(heads)
         done = sheet_clean.clean(
-            [ws.cell(head, c).value for c in range(1, width + 1)], rows,
+            heads, rows,
             dates=str(op.get("dates") or "").lower(), keep_repeats=op.get("keep_repeats") is True,
         )  # fmt: skip
         for i, row in enumerate(done.rows):
@@ -1056,11 +1123,11 @@ class WorkbookExtras:
                 if type(ws.cell(r, c + 1).value) is not str and ws.cell(r, c + 1).number_format in ("General", "@", "mm-dd-yy", "yyyy-mm-dd h:mm:ss"):
                     ws.cell(r, c + 1).number_format = fmt
         for c in range(1, width + 1):
-            v = ws.cell(head, c).value
-            if isinstance(v, str) and not v.startswith("="):
-                ws.cell(head, c).value = " ".join(v.split())
+            if isinstance(heads[c - 1], str) and type(ws.cell(head, c)).__name__ != "MergedCell":
+                ws.cell(head, c).value = heads[c - 1]
         for i in reversed(done.gone):
             self._move(ws, False, head + 1 + i, -1)
+        self.rows_gone = [head + 1 + i for i in done.gone]
         self.cleaned = True
         return done.said(ws.title)
 

@@ -95,7 +95,7 @@ GROUPS: dict[str, Group] = {
         re.compile(
             r"\b(routines?|every (day|morning|evening|night|week|weekday|monday|tuesday|wednesday|"
             r"thursday|friday|saturday|sunday)|each (day|morning|week)|daily|weekly|schedul\w*|recurring|"
-            r"remind\w*|alarms?|deadlines?|due|wake me)\b",
+            r"remind\w*|alarms?|timers?|countdown|deadlines?|due|wake me)\b",
             _W,
         ),
         "routines: reminders and alarms, and anything done on a schedule (every morning, each week)",

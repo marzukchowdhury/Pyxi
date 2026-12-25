@@ -36,6 +36,7 @@ from otto.llm.base import ToolSpec
 
 from pyxi import plainwords
 from pyxi.agents.specialists import RUNNERS
+from pyxi.companion.noted import Worked
 
 if TYPE_CHECKING:
     from pyxi.agents.jobs import Job
@@ -361,6 +362,20 @@ TOOLS = {s.name for s in SPECS}
 INFO: set[str] = {"quiz", "ask_sheet"}  # tools whose result goes back to the model for another round
 
 
+_A_BUDGET_MADE = re.compile(
+    r"(?i)\b(?:make|create|build|design|draw up|put together|write|prepare|give)\b(?:\s+(?:me|us))?\s+"
+    r"(?:a|an|my|our|the)\s+(?:[\w-]+\s+){0,3}budget\b(?!\s+(?:of|limit|cap)\b)"
+)
+
+
+def asks_for_a_budget_file(said: str) -> bool:
+    """ "Make me a monthly budget with rent 1,400 and groceries 450" is a file to keep; "set my
+    budget to 1,200" and "make my grocery budget $400" are a limit to watch."""
+    if not (m := _A_BUDGET_MADE.search(said or "")):
+        return False
+    return not re.match(r"\s*(?:to|be|at|is)?\s*[$€£৳]?\d[\d,.]*\s*(?:a|per|each)?\s*(?:month|week)?\W*$", said[m.end():])
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name == "travel":
         return await _travel(brain, args)
@@ -531,18 +546,27 @@ async def _money(brain: Brain, args: dict[str, Any]) -> str:
     from pyxi.agents import penny
 
     action = str(args.get("action") or "summary")
+    if action == "budget" and asks_for_a_budget_file(brain._user_text or ""):
+        # Live, 25 December: "make me a monthly budget with rent fourteen hundred, ..." made a
+        # workbook once, and once only set three spending limits, with nothing to open.
+        return (
+            "money: not set. They asked you to MAKE a budget, which is a spreadsheet to open and "
+            "use: call edit_document now with their amounts and what they bring home, in this reply."
+        )
     if action == "budget":
         try:
             amount = float(args.get("amount") or 0)
         except (TypeError, ValueError):
             return "money: the budget needs an amount, as a number."
+        if re.search(r"(?i)\b(?:savings?|save|invest\w*)\b", str(args.get("category") or "")):
+            return "money: savings are not spending, so there's no limit to set or watch for them. Say so in a few words."
         said = penny.set_budget(brain.settings.data_dir, amount, str(args.get("category") or ""))
-        return f"money: {said} Say that in a few words."
+        return Worked(f"money: {said} Say that in a few words.")
     if action == "monthly_off":
         for r in [r for r in brain.routines.items if (r.key or "").startswith("penny:monthly")]:
             brain.routines.remove(r.id)
         await brain.hub.emit("routines", routines=brain.routines.public())
-        return "money: the monthly summary is off. Say so in a few words."
+        return Worked("money: the monthly summary is off. Say so in a few words.")
     if action in ("merchant", "top"):
         return await _money_long(brain, action, args)
     if not _share_google(brain):
@@ -655,7 +679,7 @@ async def _split(brain: Brain, args: dict[str, Any]) -> str:
         "split-bill", ok=True, title=got.title(), body=body, changes=got.card_lines(),
         notes=[got.note] if got.note else [], figure=amounts[-1] if amounts else "",
     )  # fmt: skip
-    return (
+    return Worked(
         f"split_bill: done, and the card shows each person's lines. {got.title()}. {body} Say "
         "that in one or two short sentences, with these exact amounts."
     )
@@ -989,7 +1013,7 @@ async def _study(brain: Brain, args: dict[str, Any]) -> str:
         await quizcard.close(brain, quizcard.board(brain))
         if quiz is None:
             return "quiz: there's no quiz going."
-        return f"quiz: quiz stopped at {quiz.score()}. Say so in a few words."
+        return Worked(f"quiz: quiz stopped at {quiz.score()}. Say so in a few words.")
     if action == "answer":
         if quiz is None or quiz.done:
             return "quiz: there's no question waiting. Offer a quiz."
@@ -1250,14 +1274,14 @@ async def _watch(brain: Brain, args: dict[str, Any]) -> str:
         brain.ditto_recorder = None
         if chip := getattr(brain, "ditto_job", None):
             await brain.jobs.settle(chip, ok=False, summary="Stopped watching.")
-        return "watch_me: stopped watching, nothing will be repeated. Say so in a few words."
+        return Worked("watch_me: stopped watching, nothing will be repeated. Say so in a few words.")
     if action == "undo":
         logs = sorted((out_dir / "undo").glob("ditto-*.json"))
         if not logs:
             return "watch_me: there's nothing of mine to undo."
         n = await asyncio.to_thread(ditto.undo_files, logs[-1])
         logs[-1].unlink(missing_ok=True)
-        return f"watch_me: put {n} files back the way they were. Say so in a few words."
+        return Worked(f"watch_me: put {n} files back the way they were. Say so in a few words.")
     if action == "stop":
         if rec is None:
             return "watch_me: I wasn't watching. Offer to watch them do it once (action start)."
