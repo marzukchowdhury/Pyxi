@@ -534,12 +534,10 @@ faster-whisper==1.2.1 \
     # via
     #   -c (the last full build)
     #   -r requirements/installer.wanted
-filelock==4.2.9 \
-    --hash=sha256:96530b7c538d4ea08493ab067247aab7948c54d8cd622cce711c97cccc5d9896 \
-    --hash=sha256:a379c50a729e5b68c8519a4d26489f755d9769960a236ecd838190e2a78db2e9
-    # via
-    #   -c (the last full build)
-    #   huggingface-hub
+filelock==4.7.0 \
+    --hash=sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b \
+    --hash=sha256:e8bd243a446fc6d5b72beaf66ea9c8fe861b9c9282cd22866c41e9899182c076
+    # via huggingface-hub
 flatbuffers==25.12.19 \
     --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4
     # via
@@ -1952,12 +1950,10 @@ pygments==2.21.0 \
     # via
     #   -c (the last full build)
     #   rich
-pypdf==7.0.0 \
-    --hash=sha256:061aa78dec270854c912dde80c6bc060486fa955399d643da27ea30afeb6571b \
-    --hash=sha256:112a2c7cbabefd8dfe498f7a13977e575e762d58cdb0d832acb8886922602c6f
-    # via
-    #   -c (the last full build)
-    #   -r requirements/installer.wanted
+pypdf==7.4.2 \
+    --hash=sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7 \
+    --hash=sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59
+    # via -r requirements/installer.wanted
 pypdfium2==5.16.0 \
     --hash=sha256:01e75d8135831372b9dbce0ca35800d9782771a1197778f74ccbc72a9084c552 \
     --hash=sha256:0e3db86fab2a61f32fee081bad893fd7935bf2ff48f1dadd4d38d53d27058e75 \

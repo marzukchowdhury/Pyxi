@@ -173,6 +173,7 @@ NEXT = ("0.1.27", "Ask it to book, and it books.", [
         "Diagrams have pictures for each step and a tidier layout, and pictures drawn in Paint have clear labels that point at the right part.",
         "Ask for one page and you get one page, with real lines to sign on.",
         "A Word file made into a PDF keeps its layout.",
+        "PDFs that are all text get smaller again when you ask for a smaller one.",
         "A post or caption Pyxi writes shows on a card, and is already copied for you to paste. It says what you said, with no details added.",
         "Files Pyxi made for you open without asking to search your folders.",
         "Ask for something else while Pyxi waits for your OK, and it gets on with that. Say no to a booking, and it stays no.",

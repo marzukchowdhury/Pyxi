@@ -386,7 +386,8 @@ def test_excel_to_pdf_shows_a_rate_as_a_rate(tmp_path, no_libreoffice):
         ("Paid", "1,200.5"),
         ("Due", "2026-03-05"),
     ):
-        assert cells[cells.index(label) + 1] == shown
+        # The value beside its label: on the same line, or (older pypdf) the next.
+        assert f"{label} {shown}" in cells or cells[cells.index(label) + 1] == shown
 
 
 def _one_cell_dimension(path: Path) -> Path:

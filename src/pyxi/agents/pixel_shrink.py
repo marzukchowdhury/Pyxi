@@ -164,9 +164,10 @@ def _compact(writer: Any) -> bytes:
     extra.write(f"/Root {root.idnum} 0 R ".encode())
     if writer._info is not None and writer._info.indirect_reference is not None:
         extra.write(f"/Info {writer._info.indirect_reference.idnum} 0 R ".encode())
-    if writer._ID:
+    # (pypdf 7 took "_ID" away for "_file_identifiers": every PDF was written the plain way.)
+    if ids := getattr(writer, "_ID", None) or getattr(writer, "_file_identifiers", None):
         extra.write(b"/ID ")
-        writer._ID.write_to_stream(extra)
+        ids.write_to_stream(extra)
         extra.write(b" ")
     out.write(
         f"{next_num} 0 obj\n<< /Type /XRef /Size {next_num + 1} /W [1 4 2] ".encode()
