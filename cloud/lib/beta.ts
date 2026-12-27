@@ -79,6 +79,7 @@ export interface Config {
 const DEFAULT_MODELS = [
   "anthropic/claude-haiku-5.5",
   "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-sonnet-5.6", // builds the 3D models, from 0.1.32
 ];
 // Hears Bengali far better than any Whisper model on the PC, for about $0.002 a minute.
 // 3.8 Flash from 0.1.27: 3.1 Flash Lite wrote a name from the screen for words it could not
