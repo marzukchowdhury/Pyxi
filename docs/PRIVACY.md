@@ -1,6 +1,6 @@
 # Pyxi privacy policy
 
-*Last updated 24 December 2026. It describes how the software works today.*
+*Last updated 27 December 2026. It describes how the software works today.*
 
 Pyxi is a desktop assistant that can see your screen, read the files you point it at and work in the accounts you connect, so privacy is the core of the product, not a footnote. This page says plainly what Pyxi looks at, what leaves your computer, what is kept, and how to delete it.
 
@@ -183,6 +183,7 @@ Everything lives in `%APPDATA%\Pyxi\.pyxi`:
 - Memory Palace history, if it's on (deleted after 72 hours);
 - Ditto's recordings, until you delete them;
 - short notes on how apps and websites work ("the PivotTable button is on the Insert tab"), which Pyxi writes after doing a task in one so the next task there is quicker. At most six per app or site, in `learned.json`. They are about the app, not about you: what you typed, your files, names and numbers are kept out. "Wipe everything" clears them, and you can open or delete the file yourself;
+- the 3D models Pyxi built for you (from version 0.1.32), so asking for the same one again shows it at once: the model, its narration and the words that name it. At most 80, for up to 90 days, in the `models3d` folder. "Wipe everything" clears them;
 - the email addresses you confirmed on the "is this the address you meant?" card, so Pyxi doesn't ask about the same one twice. Only the addresses (at most 500), in `confirmed_addresses.json`; nothing about what was sent. "Wipe everything" clears them, and you can open or delete the file yourself;
 - teammates' task records, flashcard decks and budgets;
 - a copy of each Google Sheet that Pyxi read to answer a question about it, in the `sheet-reads` folder, replaced the next time that sheet is read; you can delete the folder yourself;
@@ -206,7 +207,7 @@ Pyxi controls your mouse and keyboard only after you press **Allow** on its requ
 
 - **See it:** the Memory tab shows what Pyxi and the teammates remember. The activity log in the panel lists everything Pyxi did on your behalf, with the time and the teammate (emails sent, buttons pressed, files moved, scripts changed), and can undo what can be undone. Settings shows what's connected, which folders Pyxi may search and which "always allow" grants are active.
 - **Delete it:**
-  - "Wipe everything" in the Memory tab forgets every memory (what you told the welcome tour included), the Memory Palace, the conversations with their screenshots, and your booking details. It asks first.
+  - "Wipe everything" in the Memory tab forgets every memory (what you told the welcome tour included), the Memory Palace, the conversations with their screenshots, the 3D models it kept, and your booking details. It asks first.
   - "Forget …" removes a memory.
   - "Delete what I told the tour" in Settings removes the tour's three memories and the booking details it filled in, your postal code among them. You can also change or clear any booking detail in Settings, Booking details.
   - Disconnect an account in Settings to remove its tokens.

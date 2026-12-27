@@ -124,7 +124,11 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = None
+NEXT = ("0.1.32", "Turn a drawing round, and 3D that shows what you asked to see.", [
+    ("New", ["Ask to see a 3D drawing from the back, the side or above, and Pyxi redraws the same thing from there.", "Ask about your PC's memory and the card shows it, cached memory included, and says what is safe to leave alone."]),
+    ("Better", ["Cars in 3D look like a studio photo: deep paint, tinted glass and light along every curve. Ask for one in any colour.", "3D models Pyxi builds have far more detail: rows of compressor blades in a jet engine, not a plain tube.", "Ask for a 3D model you’ve seen before and it’s there at once. Say “a new one” and Pyxi builds it afresh.", "Ask to see inside something and it opens straight away.", "Scout searches and reads pages first for a “find me” request, and opens a browser only if that isn’t enough. Anything it can’t find, like a price, is marked as not published.", "3D animals and people move the way you asked: falling, turning and landing, with the camera on their side."]),
+    ("Fixed", ["A 3D model could open without its subject, such as a falling cat scene with no cat.", "Asked for the same 3D model a second time, Pyxi could say it was coming and show nothing. When it says it will show you something, it now does.", "A chart of worked-out numbers could open as a flat line at zero in some office apps. Every chart now carries its own numbers.", "Asked for “the minutes in my Docs folder”, Pyxi could look only for Word files and miss a text file. It now looks at every kind.", "When it finds nothing, it says so. It could stop at “looking for it”.", "A question asked in two breaths is answered once, not twice.", "Tables keep their rows and columns when Pyxi copies figures into a sheet, and an empty cell stays empty.", "Cards no longer sit on top of a 3D model."]),
+])
 
 CHANGES = [
     ("0.1.31", "25 December 2026", "It looks again when a trouble comes back.", [
