@@ -124,13 +124,14 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = ("0.1.33", "Ask it to go through your inbox, or a list of thousands.", [
-    ("New", ["Ask Pyxi to go through your unread email. In your own browser tab it opens them one after another, remembers what each one said, and puts a line for each on a card. It still asks before anything is sent or deleted.", "Ask it to go through all of a long list on a web page, even thousands of entries. It reads the whole list in the background and comes back with the ones that fit, with links.", "Say “open” and the name of something from your bookmarks, and Pyxi presses it on your bookmarks bar."]),
-    ("Better", ["Ask about your email before your browser is connected, and Pyxi offers to connect it there and then, and starts on what you asked once it is.", "Long jobs in a browser tab no longer stop after 25 steps while they are getting somewhere."]),
-    ("Fixed", ["“Go through my email” could be taken for writing one, and answered with “I can't read your mail from here”.", "Marks on a list could land on the row next to the right one.", "A card could drop a pick, run a bar through long names, or light up the smallest number as the best."]),
-])
+NEXT = None
 
 CHANGES = [
+    ("0.1.33", "27 December 2026", "Ask it to go through your inbox, or a list of thousands.", [
+        ("New", ["Ask Pyxi to go through your unread email. In your own browser tab it opens them one after another, remembers what each one said, and puts a line for each on a card. It still asks before anything is sent or deleted.", "Ask it to go through all of a long list on a web page, even thousands of entries. It reads the whole list in the background and comes back with the ones that fit, with links.", "Say “open” and the name of something from your bookmarks, and Pyxi presses it on your bookmarks bar."]),
+        ("Better", ["Ask about your email before your browser is connected, and Pyxi offers to connect it there and then, and starts on what you asked once it is.", "Long jobs in a browser tab no longer stop after 25 steps while they are getting somewhere."]),
+        ("Fixed", ["“Go through my email” could be taken for writing one, and answered with “I can't read your mail from here”.", "Marks on a list could land on the row next to the right one.", "A card could drop a pick, run a bar through long names, or light up the smallest number as the best."]),
+    ]),
     ("0.1.32", "27 December 2026", "Turn a drawing round, and 3D that shows what you asked to see.", [
         ("New", ["Ask to see a 3D drawing from the back, the side or above, and Pyxi redraws the same thing from there.", "Ask about your PC's memory and the card shows it, cached memory included, and says what is safe to leave alone."]),
         ("Better", ["Cars in 3D look like a studio photo: deep paint, tinted glass and light along every curve. Ask for one in any colour.", "3D models Pyxi builds have far more detail: rows of compressor blades in a jet engine, not a plain tube.", "Ask for a 3D model you’ve seen before and it’s there at once. Say “a new one” and Pyxi builds it afresh.", "Ask to see inside something and it opens straight away.", "Scout searches and reads pages first for a “find me” request, and opens a browser only if that isn’t enough. Anything it can’t find, like a price, is marked as not published.", "3D animals and people move the way you asked: falling, turning and landing, with the camera on their side."]),

@@ -1,5 +1,11 @@
 [
  {
+  "tag": "v0.1.33",
+  "name": "Pyxi 0.1.33 beta",
+  "published": "2026-12-27T20:06:06Z",
+  "notes": "Ask Pyxi to go through your inbox, or a list of thousands. It reads them all, remembers what each one said, and puts what matters on a card. Plus marks that land on the right row, bookmarks it can open, and an offer to connect your browser when you ask about your mail.\n\nInstall: run Pyxi-Setup.exe. During the beta Windows may warn about an unknown publisher: choose More info, then Run anyway. Already have Pyxi? It updates itself: look for \"Restart to update\" in the notch."
+ },
+ {
   "tag": "v0.1.32",
   "name": "Pyxi 0.1.32 beta",
   "published": "2026-12-27T18:53:13Z",
