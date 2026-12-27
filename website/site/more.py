@@ -124,7 +124,11 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = None
+NEXT = ("0.1.33", "Ask it to go through your inbox, or a list of thousands.", [
+    ("New", ["Ask Pyxi to go through your unread email. In your own browser tab it opens them one after another, remembers what each one said, and puts a line for each on a card. It still asks before anything is sent or deleted.", "Ask it to go through all of a long list on a web page, even thousands of entries. It reads the whole list in the background and comes back with the ones that fit, with links.", "Say “open” and the name of something from your bookmarks, and Pyxi presses it on your bookmarks bar."]),
+    ("Better", ["Ask about your email before your browser is connected, and Pyxi offers to connect it there and then, and starts on what you asked once it is.", "Long jobs in a browser tab no longer stop after 25 steps while they are getting somewhere."]),
+    ("Fixed", ["“Go through my email” could be taken for writing one, and answered with “I can't read your mail from here”.", "Marks on a list could land on the row next to the right one.", "A card could drop a pick, run a bar through long names, or light up the smallest number as the best."]),
+])
 
 CHANGES = [
     ("0.1.32", "27 December 2026", "Turn a drawing round, and 3D that shows what you asked to see.", [
@@ -222,7 +226,7 @@ CHANGES = [
         ("Better", ["Pyxi is quieter while it works: one short line, no running commentary."]),
     ]),
     ("0.1.7", "7 November 2026", "Pyxi speaks and hears Bengali.", [
-        ("New", ["Pyxi speaks and hears Bengali.", "An Activity tab with undo.", "Stop everything, with Ctrl + Alt + Pause."]),
+        ("New", ["Pyxi speaks and hears Bengali.", "An Activity tab with undo.", "Stop everything, with Ctrl + Alt + End."]),
         ("Better", ["Pyxi can't approve its own cards.", "Cards show exactly what will be sent.", "Private apps are never captured.", "Hourly limits on emails and posts."]),
         ("Fixed", ["Pyxi not opening after the 0.1.6 update."]),
     ]),

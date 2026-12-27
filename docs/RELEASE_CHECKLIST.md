@@ -33,7 +33,7 @@ python scripts/release.py 0.1.25-beta.1 "What to try." --preview
 - [ ] Install the new build on a clean Windows account. Check:
   - the brain starts and the notch connects;
   - an Allow card works;
-  - Stop everything (Ctrl+Alt+Pause) stops a running job.
+  - Stop everything (Ctrl+Alt+End) stops a running job.
 - [ ] New ways to send, write, click or buy since the last release each have a card, an hourly limit, an activity-log entry and a test, and appear in `docs/THREAT_MODEL.md`.
 - [ ] New places Pyxi reads from are fenced as untrusted (`pyxi/safety.py`) and counted for fresh cards.
 - [ ] Any new data Pyxi stores or sends is listed in `docs/PRIVACY.md` and `SECURITY.md`.

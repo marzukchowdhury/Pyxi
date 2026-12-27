@@ -118,7 +118,7 @@ def test_the_card_payload_is_a_title_a_figure_three_facts_named_sources_and_one_
     assert card is not None and card.kind == "answer"
     assert (card.title, card.figure) == ("Anker Soundcore Space A40", "about $50")
     assert card.note == "Price per RTINGS; shops vary"
-    assert len(card.facts) == 3 and card.facts[0] == "Best budget pick in RTINGS' tests"
+    assert len(card.facts) == 4 and card.facts[0] == "Best budget pick in RTINGS' tests"
     # Sources by name (the site's own when the model gave none), web links only.
     assert [(s.name, s.url) for s in card.sources] == [
         ("RTINGS", "https://www.rtings.com/headphones/reviews/best/cheap-wireless-earbuds"),
@@ -190,7 +190,7 @@ async def test_a_lookup_is_answered_in_the_same_turn_on_a_card_with_no_teammate(
     [shown] = rec.of("answer")  # with no picture to be had, the card ships without one
     card = shown["card"]
     assert card["title"] == "Anker Soundcore Space A40" and card["figure"] == "about $50"
-    assert len(card["facts"]) == 3 and len(card["sources"]) == 2 and card["image"] is None
+    assert len(card["facts"]) == 4 and len(card["sources"]) == 2 and card["image"] is None
     assert card["button"] == {"name": "Check on Amazon", "url": AMAZON}
     said = " ".join(e["text"] for e in rec.of("say"))
     assert "Space A40" in said and "RTINGS" in said

@@ -1453,6 +1453,11 @@ from pyxi.companion.shopper import SPEC as FIND_PRODUCTS  # noqa: E402
 
 COMPANION_TOOLS.append(FIND_PRODUCTS)
 
+# Every entry of a long list on a page, gone through in the background (companion/longlist.py).
+from pyxi.companion.longlist import SPEC as GO_THROUGH_LIST  # noqa: E402
+
+COMPANION_TOOLS.append(GO_THROUGH_LIST)
+
 # One certain book, in the edition they need, for the least (companion/bookshop.py).
 from pyxi.companion.bookshop import SPEC as FIND_BOOK  # noqa: E402
 

@@ -46,9 +46,47 @@ _SENDS_MAIL = re.compile(
 )
 
 
+# What a task says to leave alone is not what it is for. Live, 27 December: "go through my
+# email" was written up as "summarise the latest important messages. Do not send, reply, delete
+# or change anything", which was taken for a mail to be written: Pyxi said it couldn't read
+# their mail, opened Gmail and left them to it.
+_LEAVE_ALONE = re.compile(
+    r"(?i)\b(?:do\s+not|don['’]?t|never|without|no\s+need\s+to|not\s+to|nothing\s+(?:is|gets)(?:\s+to\s+be)?)\b"
+    r"(?!\s+(?:forget|fail|hesitate|wait|worry|delay|just)\b)[^.;!?\n]*"
+)
+
+
+_MAIL = re.compile(r"(?i)\b(?:e-?mails?|g-?mail|inbox|mailbox)\b")
+_THEIR_MAIL = re.compile(r"(?i)\bmy\s+(?:[\w-]+\s+){0,3}?(?:e-?mails?|g-?mail|mail|inbox|mailbox)\b")
+_MAIL_WINDOW = re.compile(r"(?i)\b(?:g-?mail|mail|inbox|outlook|thunderbird)\b")
+
+
+def names_mail(words: str) -> bool:
+    """Did they say it themselves: their email, their inbox?"""
+    return _MAIL.search(words or "") is not None
+
+
+def mail_not_in_front(words: str, title: str) -> bool:
+    """They ask about their own mail and something else is on the screen: that page is not
+    what "go through my email" is about."""
+    return _THEIR_MAIL.search(words or "") is not None and not _MAIL_WINDOW.search(title or "")
+
+
 def sends_mail(task: str) -> bool:
     """Does this task write, send, answer or forward a mail?"""
-    return _SENDS_MAIL.search(task or "") is not None
+    return _SENDS_MAIL.search(_LEAVE_ALONE.sub(" ", task or "")) is not None
+
+
+def card_is_up(browser: str) -> str:
+    """What the model is told in place of "there is no way in", when the card that connects
+    their browser has just gone up (browsersetup.for_job)."""
+    return (
+        "errand: kept, and it starts by itself as soon as their browser is connected. Pyxi does it in their own "
+        f"{browser} tab, signed in as them, and the card that connects it is on their screen now. All that is left "
+        "in this turn is one `say` of two short sentences: you'll do this in their own browser, and once they press "
+        "Allow on the card and it's connected you'll start on it by yourself. No other tool: not errand again, and "
+        "don't open Gmail. Don't say you can't, don't tell them to connect Google, and claim nothing was done."
+    )
 
 
 def place_for(task: str) -> tuple[str, str] | None:
@@ -305,9 +343,11 @@ def note(task: str, in_browser: bool, *, mail_only: bool = False, account: str |
 NO_MAILBOX = """
 
 Their mail (Google is connected for Calendar, Docs, Sheets and Slides, but NOT for Gmail): \
-you have no Gmail tools, and you can't search, read or send their mail yourself. Anything \
-with their email (send, reply, find a message, an attachment) is still an `errand`: it is \
-done in their own Gmail tab, and you'll be told how. `subscriptions`, `returns`, and Penny's \
+you have no Gmail tools, but their mail is still yours to work with, in their own Gmail tab. \
+Anything with their email (read it, go through it, what's new, who needs an answer, send, reply, \
+find a message, an attachment) is an `errand`, called FIRST, before you say a word about it: \
+you'll be told how it is done. Never say you can't read their mail, and never open Gmail \
+with `quick_action` in place of the errand: that leaves them to do it. `subscriptions`, `returns`, and Penny's \
 and Atlas's reading of receipts and bookings need the whole mailbox, so they aren't \
 available yet: say so in one short sentence, and never tell them to connect Google. \
 If they say the mail must go from another account, or that you are on the wrong account: \

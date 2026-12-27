@@ -1195,7 +1195,7 @@ async def _linked(brain: Brain, browser: Browser) -> None:
             break
         await asyncio.sleep(0.2)
     await _end_guide(brain, finished=True)
-    await brain.say_line(f"{browser.name} is connected. Ask me to do something in a tab.")
+    await _connected(brain, browser)
 
 
 async def _pair(brain: Brain, browser: Browser) -> None:
@@ -1220,7 +1220,70 @@ async def _when_connected(brain: Brain, browser: Browser, good_until: float) -> 
     while time.monotonic() < good_until and not brain.browser.connected:
         await asyncio.sleep(0.3)
     if brain.browser.connected and not getattr(brain, "_browser_setup", False):
+        await _connected(brain, browser)
+
+
+JOB_KEEPS_S = 1200.0  # what they asked for is started by itself this long after they asked
+
+
+async def _connected(brain: Brain, browser: Browser) -> None:
+    """It is connected: say so, and start on what they asked for when that is what it was for."""
+    words, asked = getattr(brain, "_browser_job", None) or ("", 0.0)
+    brain._browser_job = None
+    if not words or time.monotonic() - asked > JOB_KEEPS_S:
         await brain.say_line(f"{browser.name} is connected. Ask me to do something in a tab.")
+        return
+    await brain.say_line(f"{browser.name} is connected.")
+    brain._spawn(brain.turn(words))  # their own request again, this time with a way to do it
+
+
+def for_job(brain: Brain, words: str) -> str:
+    """They asked for something only their own signed-in browser can do (their mail), and it
+    isn't connected: the card that connects it goes up at once, and the job starts by itself
+    afterwards. The browser's name when the card is up; "" when it can't be (then it is said
+    in words): nobody asked just now, they said Don't before, what was read in this request
+    could be behind it, or there is no browser open that Pyxi can be set up in."""
+    from pyxi.companion import tabroute
+
+    link = getattr(brain, "browser", None)
+    if link is None or link.connected or not words.strip() or getattr(brain, "_synthetic", False):
+        return ""
+    if getattr(brain, "_browser_setup", False) or _state(brain).get("declined"):
+        return ""
+    # What was read in this request can't bring the card up; their own words can. Live, 27
+    # December: "go through my email now" had the page in front read first ("go through"), so
+    # the card never came, though nobody but them had asked for the mail. (The job that starts
+    # afterwards is their words again, never anything that was read.)
+    if getattr(brain, "_turn_reads", None) and not tabroute.names_mail(words):
+        return ""
+    try:
+        found = front()
+    except Exception:
+        found = None
+    if found is None:
+        return ""
+    browser, _ = found
+    showing, held = getattr(brain, "_job_card", None), getattr(brain, "_job_card_turn", None)
+    again = held is not None and held == getattr(brain, "_turn_id", None)  # asked twice in one request
+    if not again:
+        brain._browser_job = (words, time.monotonic())
+        brain._job_card_turn = getattr(brain, "_turn_id", None)
+    if not again and (showing is None or showing.done()):
+        brain._job_card = asyncio.ensure_future(_job_card(brain, browser))
+        brain._job_card.add_done_callback(_log_failure)
+    return browser.name
+
+
+async def _job_card(brain: Brain, browser: Browser) -> None:
+    if browser.kind == "firefox":
+        await firefox_addon()  # so that the card says what will really happen
+    ok = await _ask(brain, browser, 180, "\nThen Pyxi starts on what you just asked for.")
+    if ok:
+        start(brain, browser.key)
+        return
+    brain._browser_job = None
+    if ok is False:
+        _remember(brain, declined=time.time())
 
 
 # ---------------------------------------------------------------------- the card, and when they ask
