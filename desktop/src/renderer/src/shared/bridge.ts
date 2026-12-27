@@ -391,7 +391,7 @@ function mockBridge(): Bridge {
       return [currentDisplay()];
     },
     async hotkeys() {
-      return { talk: "Control+Alt+Space", panel: "Control+Alt+W", dismiss: "Control+Alt+Backspace", privacy: "Control+Alt+P", stop: "Control+Alt+Pause", hold: "Control+Alt", dictate: null };
+      return { talk: "Control+Alt+Space", panel: "Control+Alt+W", dismiss: "Control+Alt+Backspace", privacy: "Control+Alt+P", stop: "Control+Alt+End", hold: "Control+Alt", dictate: null };
     },
   };
 }

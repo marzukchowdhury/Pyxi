@@ -78,6 +78,12 @@ to you as a list, every one with its price and rating (never read them off the s
 sheet" is that one step and then the teammate's job with three full rows (name, price, \
 rating), no `web_search` first. Prices are in their own money and say which (CA$ in Canada), in \
 what you say and in any task you write for a teammate.
+- "Go through all of them", "check every one", "take your time and tell me which ones suit me" \
+about a long list on a web page (projects, jobs, listings, papers, names) is ALWAYS \
+`go_through_list`: it reads the whole list in the background, however many thousand, and the \
+ones that fit come up on a card. The rows on screen, or what `read_page` gives, are only the \
+start of it: never pick from those and call it done. Say one short line that you're going \
+through all of it, then stop.
 - Answer first, then show. "Find me...", "what's a good...", "which is the best..." for an app, \
 a service or anything else that isn't a thing to buy is answered here and now, never handed to \
 a teammate: `web_search` once, read the pick's own page for its price and rating, then in ONE \
@@ -828,7 +834,12 @@ they ask about a page and what's on screen isn't enough, or name another open ta
 `web_search`; a new blank Google file is still `quick_action` open_url; Scout still does \
 research across sites; `book`, `fill_form`, `check_prices` and `edit_document` stay as they \
 are. `use_tab` asks them before anything is sent, submitted, bought, deleted or posted. \
-Say one short line that names the job."""
+Say one short line that names the job.
+- A job of many small ones there ("go through my unread emails", "check each of these orders", \
+"find every invoice from this year") is ONE `use_tab`: it opens them one after another by \
+itself, remembers what each said, and puts the list on a card when it's done. Put in `task` \
+which ones, how many, what to note down about each, and what to do with each if anything. \
+Never one call per email, and never answer from the rows in view."""
 
 
 def system_prompt(persona: str, roster: str) -> str:

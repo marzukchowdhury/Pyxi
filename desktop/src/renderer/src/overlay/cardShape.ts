@@ -60,6 +60,17 @@ export function figureOf(text: string): Figure | null {
   if (money) {
     if (SCALE[word]) value *= SCALE[word];
   } else if (word === "%") unit = "%";
+  else if (SCALE[word]) {
+    // "5.2k stars", "1.4 million downloads": the count written short, and what it counts after it.
+    value *= SCALE[word];
+    const counted = /^\s*([a-z]{3,14})\b/i.exec(body.slice(m.index + m[0].length));
+    if (counted && !NOT_UNITS.has(counted[1].toLowerCase())) {
+      unit = counted[1].toLowerCase().replace(/s$/, "");
+      // "star" is a rating out of five everywhere here; thousands of them are a count.
+      if (unit === "star") unit = "starred";
+      return { label, figure, value, unit, rest: tidy(body.slice(m.index + m[0].length)) };
+    }
+  }
   else if (word && !NOT_UNITS.has(word) && !MONTHS.test(word)) unit = word.replace(/s$/, "");
   else if (word) {
     // "3 March", "4 of 5": the word belongs to the sentence, not to the number.
@@ -81,6 +92,11 @@ export interface Ranking {
   marked: number;
 }
 
+/** The longest name a bar is drawn behind. */
+const LONGEST_NAME = 44;
+/** Things there is no virtue in having the fewest of. */
+const COUNTS = new Set(["starred", "star", "download", "user", "follower", "review", "rating", "view", "install", "like", "vote", "fork", "member"]);
+
 /** Two or more lines that carry the same kind of figure are a ranking: each gets a bar to compare
  * by. null when there is nothing to compare (fewer than two, or apples and pears). */
 export function rankingOf(texts: string[], focus: number | null = null): Ranking | null {
@@ -98,9 +114,12 @@ export function rankingOf(texts: string[], focus: number | null = null): Ranking
   const values = at.map((i) => rows[i]!.value);
   const top = Math.max(...values);
   if (!(top > 0)) return null;
+  // A sentence is not a name to put on a bar: drawn over it, the words change colour half way.
+  if (at.some((i) => rows[i]!.label.length > LONGEST_NAME)) return null;
   const first = at[0];
   const lead = rows[first]!.value;
-  const extreme = lead === top || lead === Math.min(...values);
+  // The smallest can be the pick by its price or its time; the fewest stars or downloads never is.
+  const extreme = lead === top || (lead === Math.min(...values) && !COUNTS.has(unit));
   const marked = focus != null && rows[focus] ? focus : extreme ? first : at[values.indexOf(top)];
   return { rows, top, marked };
 }

@@ -80,6 +80,7 @@ from pyxi.companion import (
     guidemode,  # Pyxi shows and never does, until they say so
     instant,
     listening,  # meeting notes with no bot, and live captions
+    longlist,  # every entry of a long list, gone through in the background
     numbers,  # "show numbers", then "click 3"
     pages,  # if the answer lives on a page, Pyxi reads the page
     paperwork,
@@ -1946,6 +1947,9 @@ class Brain:
 
                 if theirs.suffix.lower() != ".exe":  # a file of theirs, not a program
                     return await paperwork.open_on_screen(self, theirs, "open_app")
+            value, kept_in = where_kept(value)
+            if (kept_in or where_kept(open_request(self._user_text or ""))[1]) == "bookmarks" and not getattr(self, "_synthetic", False):
+                return await self._open_bookmark(value)
             note = await open_app(value)
             if note.startswith(("Opened", "Brought")):
                 self._opened_app = (value, time.monotonic())  # what "it" is next (_opened_window)
@@ -1980,6 +1984,41 @@ class Brain:
             await self.hub.emit("action", kind="insert", value=value)
             return None
         return f"Unknown quick action {action}."
+
+    def _or_connect(self, route: str) -> str:
+        """The note for a job that belongs in their own browser tab. When it says there is no
+        way in because their browser isn't connected, the card that connects it goes up now."""
+        from pyxi.companion import browsersetup, tabroute
+
+        if '"connect my browser"' not in route:
+            return route
+        name = browsersetup.for_job(self, self._user_text or "")
+        return tabroute.card_is_up(name) if name else route
+
+    async def _open_bookmark(self, name: str) -> str | None:
+        """A bookmark they can see, pressed: "open Starwire from my bookmarks". Live, 27
+        December: it was pointed at, then looked for as a program in the Start menu, and the
+        answer was "Starwire didn't open. What is it called there?" with it in plain view."""
+        ctx = self._ctx
+        el = bookmark_named(ctx, name) if ctx is not None else None
+        if el is None:
+            return (
+                f"open_app: there's no bookmark called {name!r} on the bar in front of them. If you know "
+                "that site's address for sure, quick_action open_url with it; else say you can't see it "
+                "on their bookmarks bar, in one short line, and ask for the site's address."
+            )
+        from pyxi import hands
+        from pyxi.screen import press
+
+        done = await asyncio.to_thread(press.press, press.Target(el.hwnd or ctx.window.hwnd, el.role, el.name, el.rect))
+        hands.acted()
+        if done is None or not done.how:
+            return (
+                f"open_app: the bookmark {el.name!r} is on their bar, but the browser didn't take the press. "
+                "Open it with use_computer: click that bookmark, once."
+            )
+        self._opened_app = (el.name, time.monotonic())
+        return None
 
     async def _blank_notepad(self) -> None:
         """Notepad opened to write something in: make sure what is in front is an empty note.
@@ -4319,7 +4358,7 @@ class Brain:
         Chrome's icon and said "Double-click it to open"."""
         if getattr(self, "_synthetic", False) or self._guide is not None:
             return None
-        what = open_request(self._user_text or "")
+        what, _ = where_kept(open_request(self._user_text or ""))
         if not what:
             return None
         return (
@@ -5731,6 +5770,7 @@ class Brain:
                     *([self._carried] if getattr(self, "_carried", "") else []),
                     *([guidemode.NOTE] if self.guide_mode.on else []),
                     *self._app_notes(),
+                    *([] if state.get("round") else longlist.for_turn(self, cfg["user_text"])),
                     *pc_case.for_turn(self, cfg["user_text"]),
                     *([w] if not state.get("round") and (quiz := getattr(self, "study_quiz", None)) and (w := quiz.waiting()) else []),
                     *state.get("notes", []),
@@ -6637,6 +6677,8 @@ class Brain:
                     self._speak("I'm shopping around. The best ones come up here in a moment.")
                 elif any(c.get("tool") in dining.TOOLS for c in self._calls):
                     self._speak("I'm looking around. The best places come up here in a moment.")
+                elif any(c.get("tool") in longlist.TOOLS for c in self._calls):
+                    self._speak("I'm going through all of them. The ones that fit come up here when I'm done.")
                 elif any(c.get("tool") in _BACKGROUND_TOOLS for c in self._calls):
                     self._speak("On it.")  # started, not finished: "Done." then a failure misleads
                 elif any(
@@ -7470,7 +7512,7 @@ class Brain:
             link = getattr(self, "browser", None)
             route = tabroute.note(self._user_text or "", bool(link is not None and link.connected))
             if route:
-                return route.replace("errand:", f"{name}:", 1)
+                return self._or_connect(route).replace("errand:", f"{name}:", 1)
         if (connector_tool := self.connectors.find(name)) is not None:
             if name in ("sheets_read", "docs_read"):
                 # A Sheet or Doc of their own, named by its name or as "this one": when it is
@@ -7634,7 +7676,7 @@ class Brain:
 
                 link = getattr(self, "browser", None)
                 if route := tabroute.note(task, bool(link is not None and link.connected)):
-                    return route
+                    return self._or_connect(route)
             elif not any(n.startswith("gmail_") for n in names):
                 # Google is connected, but not for mail (connectors/google.py, AUDITED): the
                 # calendar and their files go the direct way, mail goes to their Gmail tab.
@@ -7647,7 +7689,7 @@ class Brain:
                     mail_only=True,
                     account=tabroute.account_of(self.connectors.google),
                 ):
-                    return route
+                    return self._or_connect(route)
             if not self.connectors.tools():
                 return "errand: no accounts are connected yet; tell the user to connect one in Settings."
             if self.turns.spent_today() >= self.settings.budget.daily_cost_usd:
@@ -7839,6 +7881,8 @@ class Brain:
             return await pricecheck.handle(self, name, args)
         if name in shopper.TOOLS:  # something to buy, found in the background: companion/shopper.py
             return await shopper.handle(self, name, args)
+        if name in longlist.TOOLS:  # every entry of a long list, in the background: companion/longlist.py
+            return await longlist.handle(self, name, args)
         if name in pc_check.TOOLS:  # what is wrong with their PC: companion/pc_check.py
             return await pc_check.handle(self, name, args)
         if name in pc_fix.TOOLS:  # mending it, from a list, asked and looked at again: companion/pc_fix.py
@@ -7977,7 +8021,11 @@ class Brain:
         hwnd = getattr(window, "hwnd", None)
         if not hwnd:
             return ""
+        from pyxi.companion import tabroute
         from pyxi.screen import pagetext
+
+        if tabroute.mail_not_in_front(user_text, window.title):
+            return ""  # "go through my email", with some other page open: that page isn't it
 
         try:
             text = await asyncio.wait_for(asyncio.to_thread(pagetext.read, hwnd, window.title), 3)
@@ -9553,6 +9601,7 @@ CAN_REFUSE = {
     "find_products",
     "find_book",
     "find_food",
+    "go_through_list",
     # "Opening a blank sheet on the left" waits for the windows too: a pane that would not
     # open is said as that, not as done and then taken back.
     "arrange_windows",
@@ -10859,6 +10908,54 @@ def open_request(words: str) -> str:
     m = _OPEN_REQUEST.match((words or "").strip())
     what = m.group("what").strip() if m else ""
     return "" if not what or _NOT_NAMED.search(what) else what
+
+
+_KEPT = re.compile(
+    r"(?i)\s+(?:from|in|on|off|under)\s+(?:my\s+|the\s+)?(?:(?P<marks>bookmarks?|favou?rites?)(?:\s+(?:bar|tab|toolbar|menu|list))?"
+    r"|desktop|start\s+menu|task\s?bar)\s*$"
+)
+
+
+def where_kept(what: str) -> tuple[str, str]:
+    """What to open, without where they keep it, and "bookmarks" when that is where: "Starwire
+    from my bookmarks" is ("Starwire", "bookmarks"), "Steam on my desktop" is ("Steam", "")."""
+    m = _KEPT.search(what or "")
+    if not m or not what[: m.start()].strip():
+        return what, ""
+    return re.sub(r"(?i)^(?:my|the)\s+", "", what[: m.start()].strip()), "bookmarks" if m["marks"] else ""
+
+
+def bookmark_named(ctx: ScreenContext, name: str) -> Any:
+    """The bookmark of that name on the browser's bar: a button, in the strip over the page,
+    called that (or near it: what was heard is not always how it is spelled). None when no
+    one bookmark is."""
+    from difflib import SequenceMatcher
+
+    def plain(s: str) -> str:
+        return re.sub(r"[\W_]+", "", s.lower())
+
+    want = plain(name)
+    _x, top, _w, _h = ctx.window.rect
+    if len(want) < 2:
+        return None
+    bar = [
+        e
+        for e in ctx.elements
+        if e.role in ("Button", "MenuItem", "Hyperlink", "ToolbarItem", "SplitButton")
+        and e.name.strip()
+        and 0 <= e.rect[1] - top <= 260  # (the browser's own strips; a page's links are under them)
+        and e.rect[3] <= 60
+    ]
+    for close in (
+        lambda n: n == want,
+        lambda n: len(want) >= 4 and n.startswith(want),
+        lambda n: len(want) >= 5 and SequenceMatcher(None, n, want).ratio() >= 0.8,
+    ):
+        hits = [e for e in bar if close(plain(e.name))]
+        if hits:
+            # The bar is one row: of two that are called that, the one in the fullest row.
+            return max(hits, key=lambda e: sum(abs(o.rect[1] - e.rect[1]) <= 4 for o in bar))
+    return None
 
 
 # The parts of a request that opening something does not do. Each is matched against the

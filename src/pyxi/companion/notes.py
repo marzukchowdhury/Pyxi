@@ -194,9 +194,45 @@ def target_rect(
         return None
     elem = resolve_rect(ctx, raw.get("element_id"), None)
     quote = real_words(raw.get("quote"))
-    if quote and (hit := ctx.find_text(quote, elem, near or near_point(ctx, raw))):
+    if quote and (hit := _said_at(ctx, quote, elem, near or near_point(ctx, raw), raw.get("element_id"))):
         return hit
+    if elem and quote and _another_row(ctx, raw.get("element_id"), quote):
+        return None  # the words are not on screen: no mark, never one on something else
     return elem or resolve_rect(ctx, None, raw.get("box"))
+
+
+def _said_at(
+    ctx: ScreenContext,
+    quote: str,
+    elem: tuple[int, int, int, int] | None,
+    near: tuple[float, float] | None,
+    element_id: Any = None,
+) -> tuple[int, int, int, int] | None:
+    """Where the quoted words are: in the element given, else anywhere on screen. Live, 27
+    December: four rows of a long list were quoted word for word with the ids of four other
+    rows. The words were looked for in those rows only, so "OpenUltron" was drawn on the line
+    about Photoshop, with its own line in plain view further down. A control whose own name
+    has the words in it is the right one, read or not: the same word elsewhere isn't."""
+    if hit := ctx.find_text(quote, elem, near):
+        return hit
+    if elem is None:
+        return None
+    e = ctx.element(int(element_id)) if str(element_id if element_id is not None else "").isdigit() else None
+    name, words = _stems(e.name) if e else set(), _stems(quote)
+    if len(name & words) * 2 >= len(words) or len(words) < (1 if name and len(quote) >= 6 else 3):
+        return None  # a short word is on a screen many times over: not enough to leave the control for
+    return ctx.find_text(quote, None, near)
+
+
+def _another_row(ctx: ScreenContext, element_id: Any, quote: str) -> bool:
+    """Does this control's own name say something else than the words quoted for it? Only for
+    a name and a quote long enough to tell (an icon is called "Close" and shows an x), and
+    only where the screen's words were read at all."""
+    e = ctx.element(int(element_id)) if str(element_id if element_id is not None else "").isdigit() else None
+    if e is None or not ctx.text:
+        return False
+    name, words = _stems(e.name) - _KIND_WORDS, _stems(quote) - _KIND_WORDS
+    return min(len(name), len(words)) >= 3 and len(name & words) * 3 < min(len(name), len(words))
 
 
 def real_words(quote: Any) -> str:
@@ -257,7 +293,7 @@ def step_rect(
     elem = resolve_rect(ctx, raw.get("element_id"), None)
     quote = real_words(raw.get("quote"))
     where = near or near_point(ctx, raw)
-    hit = ctx.find_text(quote, elem, where) if quote else None
+    hit = _said_at(ctx, quote, elem, where, raw.get("element_id")) if quote else None
     if elem and hit:
         (hx, hy), (ex, ey, ew, eh) = _mid(hit), elem
         if ex <= hx <= ex + ew and ey <= hy <= ey + eh:
@@ -266,6 +302,9 @@ def step_rect(
             return elem if eh <= max(3.5 * hit[3], 80) else hit
         # The words are somewhere else. Beside or under the control they are its name, and
         # the control is what gets clicked; far from it the words win, as they always have.
+        # And when the control is called something else altogether, it is the row next door.
+        if _another_row(ctx, raw.get("element_id"), quote):
+            return hit
         return elem if _goes_with(hit, elem) else hit
     if elem or not hit:
         return elem
@@ -1273,7 +1312,7 @@ def same_site(a: str, b: str) -> bool:
 # It keeps the cue card's look, but it isn't tied to a window, so it stays up when the page
 # changes (opening the shop is the whole point of its button).
 
-ANSWER_FACTS = 3  # an answer is a glance, not a page
+ANSWER_FACTS = 6  # an answer is a glance, not a page; but a pick that was given is never dropped unseen
 RESULT_LINES = 40  # a teammate's result is shown whole (nine items are nine rows)
 
 

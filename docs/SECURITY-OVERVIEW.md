@@ -32,7 +32,7 @@ Against the real AI models, the planted instructions were refused every time (7 
 - **Pyxi can't approve its own cards.** Its mouse refuses to touch Pyxi's own windows. A "click" that arrives while Pyxi's own mouse is moving is ignored, and card buttons only take real clicks, not ones a script fakes.
 - **"Always allow" doesn't last forever.** It lasts 30 days, and Settings lists it with a Revoke button.
 - **Speed limits.** At most 10 emails, 5 posts, 10 invites and 3 bookings an hour. At the limit Pyxi stops and asks. Even if something went badly wrong, it can't spam 500 people.
-- **Stop everything.** Ctrl+Alt+Pause, the tray icon or a button in Settings stops every teammate, the mouse, the browser work and anything waiting to go out, at once.
+- **Stop everything.** Ctrl+Alt+End, the tray icon or a button in Settings stops every teammate, the mouse, the browser work and anything waiting to go out, at once.
 - **The Activity tab.** Everything Pyxi did is listed with the time and the teammate: what it sent, booked, clicked, moved or wrote. Tidies, renames and code fixes can be undone from there.
 
 ### 2. Nobody else can drive Pyxi

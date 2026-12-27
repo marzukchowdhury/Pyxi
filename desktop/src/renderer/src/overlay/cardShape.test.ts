@@ -97,6 +97,14 @@ describe("figureOf: a line that carries a figure", () => {
 });
 
 describe("rankingOf: lines to compare by a bar", () => {
+  // Live, 27 December: a card of four projects with their stars drew a bar through each sentence, and lit the one with the fewest.
+  it("draws no bar through a sentence, and never lights the fewest of a count", () => {
+    expect(rankingOf(["OpenUltron: voice assistant that operates Windows and Android devices, 5.2k stars", "OpenSky: controls your computer by voice or text via ChatGPT or Gemini, 9.0k stars"])).toBeNull();
+    const r = rankingOf(["OpenUltron: 5.2k stars", "OpenSky: 9.0k stars", "Hush: 950 stars"].slice(0, 2))!;
+    expect(r.marked).toBe(1);
+    expect(r.rows.map((f) => f!.value)).toEqual([5200, 9000]);
+    expect(rankingOf(["Oakline Rise: $389", "Fjell Stand 2: $429"])!.marked).toBe(0); // the cheapest still can be
+  });
   const regions = ["West: $2,130 total", "East: $1,611", "North: $1,260", "South: $1,185, most units"];
   it("ranks lines that carry the same kind of figure, and marks the one the card leads with", () => {
     const r = rankingOf(regions)!;
