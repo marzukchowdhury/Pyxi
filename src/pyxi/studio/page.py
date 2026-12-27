@@ -91,6 +91,12 @@ class StudioPage:
         finished part itself."""
         return [(bool(moved), base64.b64decode(jpeg)) for moved, jpeg in await self._run("() => window.__steps()")]
 
+    async def turn(self, view: dict[str, float]) -> list[bytes] | None:
+        """The same 3D scene from another side: the moments of the walk round it, as JPEGs.
+        None when the picture is flat and has no other side."""
+        got = await self._run("view => window.__turn(view)", view)
+        return None if got is None else [base64.b64decode(j) for j in got]
+
     async def close(self) -> None:
         browser, pw, self._browser, self._pw, self._page = self._browser, self._pw, None, None, None
         for thing, end in ((browser, "close"), (pw, "stop")):

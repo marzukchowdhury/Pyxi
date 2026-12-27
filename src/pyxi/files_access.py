@@ -264,11 +264,47 @@ def elsewhere(said: str, paths: list[str], access: FileAccess) -> str:
     return where[0].name
 
 
+def other_kind(hits: list[Hit], kind: str) -> bool:
+    """None of these is of the kind asked for: search() found them by name among the others."""
+    kinds = _kinds(kind)
+    return bool(kinds and hits) and not any(Path(h.path).suffix.lower() in kinds for h in hits)
+
+
+def listed(said: str, access: FileAccess, limit: int = 12) -> tuple[str, list[str]]:
+    """The folder they named, one of the allowed ones or one inside them, and the names of the
+    newest files in it: what is there when no name fits the words. ("", []) when they named none."""
+    words = " ".join(re.findall(r"\w+", said.lower()))
+    named = [Path(f) for f in access.folders if (n := " ".join(re.findall(r"\w+", Path(f).name.lower()))) and re.search(rf"\b{re.escape(n)}\b", words)]
+    for folder in [*folders_called("", said, access.folders)[0], *named]:
+        files: list[tuple[float, str]] = []
+        try:
+            for e in os.scandir(folder):
+                if e.is_file() and not e.name.startswith((".", "~$")) and e.name.lower() != "desktop.ini":
+                    files.append((e.stat().st_mtime, e.name))
+        except OSError:
+            continue
+        if files:
+            return folder.name, [name for _, name in sorted(files, reverse=True)[:limit]]
+    return "", []
+
+
 def search(
     query: str, access: FileAccess, kind: str = "", limit: int = 15, use_index: bool = True, said: str = ""
 ) -> list[Hit]:
-    kinds = _kinds(kind) if kind else set()
+    """The files that fit. The kind is often the model's own guess: when no file of it fits, those
+    of any other kind with every word in their name (other_kind tells). Live, 25 December: "the
+    minutes in my Docs folder" was looked for as a Word file, and minutes.txt stood there."""
     where, left = folders_called(query, said, access.folders)
+    hits = _search(query, access, kind, limit, use_index, where, left)
+    if hits or not _kinds(kind):
+        return hits
+    wanted = [w for w in (_words(query), _words(left)) if w]
+    found = _search(query, access, "", limit * 3, use_index, where, left)
+    return [h for h in found if any(all(w in Path(h.path).name.lower() for w in words) for words in wanted)][:limit]
+
+
+def _search(query: str, access: FileAccess, kind: str, limit: int, use_index: bool, where: list[Path], left: str) -> list[Hit]:
+    kinds = _kinds(kind)
     if where:
         inside = [h for h in search_walk(left, [str(f) for f in where], limit, kinds=kinds or None) if allowed(Path(h.path), access)]
         if inside:

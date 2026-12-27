@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from pyxi.scenes.objects import ObjectScene, Part, shape_points
+from pyxi.scenes.objects import Motion, ObjectScene, Part, shape_points
 
 # Never judged: light, flows and tags are not matter, and a floor is under everything.
 _EFFECTS = {"arrow", "marker", "plane"}
@@ -172,14 +172,104 @@ def floating(scene: ObjectScene) -> list[Floater]:
     return out
 
 
+def seen_parts(parts: list[Part], motions: list[Motion], *, holders_only: bool = False) -> tuple[list[Part], list[str]]:
+    """The parts with nothing left out of sight that was built to be seen.
+
+    A part's children are only as visible as it is. A builder that gathers a cat's body, legs
+    and tail under one part to move them together, and marks that holder hidden (it is only a
+    holder), hides the cat. Live, 25 December: "how does a cat land on its feet" showed a
+    building, a pavement and an arrow for forty seconds while the voice explained the cat. A
+    holder is a ``marker`` instead: nothing to draw, everything it holds in sight. And a part
+    on its own that is hidden, or at no opacity with nothing to fade it in, is shown: nobody
+    models a thing for it not to be seen (hiding one is a change asked for later).
+    ``holders_only``: a model still arriving, whose motions (what fades in) aren't known yet."""
+    holds = {p.parent for p in parts if p.parent}
+    fades = {m.part for m in motions if any(k.opacity for k in m.keys)}
+    out: list[Part] = []
+    said: list[str] = []
+    for p in parts:
+        gone = p.hidden or (p.opacity <= 0.02 and p.id not in fades)
+        if not gone or p.shape == "marker":
+            out.append(p)
+        elif p.id in holds and not p.label:
+            out.append(p.model_copy(update={"shape": "marker", "hidden": False, "opacity": 1.0}))
+            said.append(f"{p.id} only holds other parts and was hidden, which hid them all: they show now")
+        elif holders_only:
+            out.append(p)
+        else:
+            out.append(p.model_copy(update={"hidden": False, "opacity": 0.0 if p.id in fades else 1.0}))
+            said.append(f"{p.id} was built and hidden: it shows now")
+    return out, said
+
+
+def stray_twins(scene: ObjectScene) -> tuple[ObjectScene, list[str]]:
+    """A mirrored part whose twin came out in the air. Twins are made left to right (across x),
+    for a body that faces +z. A horse built sideways, along x, got its second ear and eye behind
+    its tail (25 December). Its left and right are across z: the twin goes there when that puts
+    it on the body, and goes altogether when nothing does."""
+    found = boxes(scene)
+    by_id = {p.id: p for p in scene.parts}
+    near = 0.04 * _extent(found)
+    pairs = {i for q in found if q.endswith("_twin") for i in (q, q.removesuffix("_twin"))}
+
+    def turned(p: Part) -> bool:
+        while p.parent and p.parent in by_id:
+            p = by_id[p.parent]
+            if any(p.rotation):
+                return True
+        return False
+
+    def gap(box: Box, but: set[str]) -> float:
+        return min((_gap(box, b) for i, b in found.items() if i not in but and b.part.shape not in _EFFECTS), default=0.0)
+
+    swap: dict[str, Part | None] = {}
+    for p in scene.parts:
+        first = by_id.get(p.id.removesuffix("_twin")) if p.id.endswith("_twin") else None
+        if first is None or p.shape in _EFFECTS or p.parent != first.parent or turned(p):
+            continue
+        # Judged against what is there once only: an ear and an eye astray hang together, and an
+        # engine is on its own wing, on both sides.
+        size = max(found[p.id].hi[i] - found[p.id].lo[i] for i in range(3))
+        if gap(found[p.id], pairs) <= max(near, size) or gap(found[first.id], pairs) > near:
+            continue
+        back = lambda v: [v[0], v[1], -v[2], *v[3:]]  # noqa: E731
+        other = first.model_copy(
+            update={
+                "id": p.id, "label": None, "note": None, "position": back(first.position),
+                "rotation": [-first.rotation[0], -first.rotation[1], first.rotation[2]],
+                "path": [back(v) for v in first.path] if first.path else None,
+                "lumps": [back(v) for v in first.lumps] if first.lumps else None,
+            }
+        )
+        there = boxes(scene.model_copy(update={"parts": [other if q.id == p.id else q for q in scene.parts]}))[p.id]
+        fits = abs(first.position[2]) > 1e-6 and gap(there, pairs) <= near
+        swap[p.id] = other if fits else None
+    if not swap:
+        return scene, []
+    gone = {i for i, q in swap.items() if q is None}
+    parts = [swap.get(p.id, p) for p in scene.parts if p.id not in gone and p.parent not in gone]
+    kept = {p.id for p in parts}
+    done = [f"{i} was in the air: {'left out' if i in gone else 'put on the other side of the body'}" for i in swap]
+    motions = [m for m in scene.motions if m.part in kept]
+    beats = [b.model_copy(update={"focus": [f for f in b.focus if f in kept]}) for b in scene.beats]
+    return scene.model_copy(update={"parts": parts, "motions": motions, "beats": beats, "notes": [*scene.notes, *done]}), done
+
+
 def tidy(scene: ObjectScene, *, open_up: bool = True) -> tuple[ObjectScene, list[str]]:
     """Mend what has one right answer. Returns the model (the same one if nothing was wrong)
     and what was done, in words. ``open_up`` False: a solid part that hides a labelled one is
     left solid (a model built from a photo is the outside of the thing, and a button set into
     a controller's top is not "sealed inside" it)."""
+    parts, done = seen_parts(scene.parts, scene.motions)
+    if done:
+        # A step that points at a holder points at what it holds: there is nothing else to look at.
+        held = {p.id: [c.id for c in parts if c.parent == p.id] for p in parts if p.shape == "marker" and not p.label}
+        beats = [b.model_copy(update={"focus": list(dict.fromkeys(i for f in b.focus for i in held.get(f) or [f]))}) for b in scene.beats]
+        scene = scene.model_copy(update={"parts": parts, "beats": beats, "notes": [*scene.notes, *done]})
+    scene, stray = stray_twins(scene)
+    done += stray
     found = boxes(scene)
     extent = _extent(found)
-    done: list[str] = []
     moving = {m.part for m in scene.motions}
     parents = {p.parent for p in scene.parts if p.parent}
 

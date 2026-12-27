@@ -9,7 +9,8 @@ corner to corner once per look can't draw. So:
 * each part runs in a private page on this PC as soon as it is written (page.py), and the picture
   so far goes onto the canvas (canvas.py): they see it sketched and painted (reveal.py), a few
   seconds after asking;
-* the program is kept, so "make the roof red" rewrites one part and draws it again.
+* the program is kept, so "make the roof red" rewrites one part and draws it again, and "turn
+  it so I can see the top" walks round the same scene (``turned``), with no model at all.
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ and always for a cross-section or the inside of something with its parts named (
 3D kit (y is up, units are yours, angles in radians):
 stage({{mood, size, camera:[x,y,z], look:[x,y,z], fov, floor, bg, sun:[x,y,z], power, exposure}}) first, \
 always. mood: day, studio, warm, sunset, night, white. size: about how wide the subject is. floor: a \
-colour, a material or false. Put the camera a little above, turned to a three-quarter view; the \
+colour, a material or false. Put the camera a little above, turned to a three-quarter view, and well above (35 to 45 degrees) when what matters \
+lies on top (a board, a set table, a room, a city, a keyboard), so all of it shows; the \
 distance is adjusted for you so the subject fills the frame (fit:false for a view from inside a room or across a landscape). \
 Backgrounds are light or mid-toned unless it is night or they ask for dark.
 mat(colour or texture, {{rough, metal, clear, glass, opacity, glow, flat, double}}) gives a material. \
@@ -123,6 +125,12 @@ class Drawing:
     what: str
     parts: dict[str, str] = field(default_factory=dict)  # name -> code, in order
     png: bytes = b""
+    view: dict[str, float] = field(default_factory=dict)  # where it is seen from, when they moved it
+
+    @property
+    def solid(self) -> bool:
+        """A 3D scene, which has other sides; a painting has none."""
+        return any(re.search(r"\bstage\s*\(", body) for body in self.parts.values())
 
     def code(self) -> str:
         return "\n".join(f"//// {name}\n{body}" for name, body in self.parts.items())
@@ -144,6 +152,47 @@ def split(text: str, *, whole: bool) -> list[tuple[str, str]]:
     return out
 
 
+def moved(before: dict[str, float], by: dict[str, float]) -> dict[str, float]:
+    """One view after another: turns add up, a height replaces the one before."""
+    out = {"turn": (before.get("turn", 0.0) + by.get("turn", 0.0)) % 360, "closer": before.get("closer", 1.0) * by.get("closer", 1.0)}
+    out["closer"] = min(3.0, max(0.4, out["closer"]))
+    if (height := by.get("height", before.get("height"))) is not None:
+        out["height"] = height
+    return out
+
+
+async def turned(last: Drawing, by: dict[str, float], show: Shown, *, step: Step | None = None) -> Drawing | None:
+    """A 3D picture drawn before, seen from somewhere else. Its own parts, drawn as they were, and
+    the camera walked round them: nothing in it changes. None when it has no other side.
+
+    Live, 25 December: "can you rotate it properly so I can see it properly, the angle is not
+    correct", about a chess table in 3D. Paint's Rotate tilted the flat picture by ten degrees and
+    then back, and it was called level."""
+    if not last.solid:
+        return None
+    t0 = time.monotonic()
+    page = await StudioPage().open()
+    try:
+        for name, body in last.parts.items():
+            if why := await page.part(body):
+                log.info("studio: the part %r failed: %s", name, why)
+        if last.view and await page.turn(last.view) is None:
+            return None
+        there = moved(last.view, by)
+        # From where it is seen now, not from where it was first drawn: they watch it turn.
+        walk = await page.turn({**by, "closer": there["closer"]})
+        if walk is None:
+            return None
+        for jpeg in walk if step else []:
+            await step(jpeg, True)
+        pic = Drawing(last.what, dict(last.parts), await page.frame(), there)
+        await show(pic.png, "")
+        log.info("studio: %r turned in %.1f s: %s", last.what[:60], time.monotonic() - t0, there)
+        return pic
+    finally:
+        await page.close()
+
+
 Shown = Callable[[bytes, str], Awaitable[None]]
 Step = Callable[[bytes, bool], Awaitable[None]]
 
@@ -160,7 +209,7 @@ async def draw(llm: Any, what: str, show: Shown, *, change: str = "", last: Draw
     t0 = time.monotonic()
     asked = f"{what}. Then: {change}" if change else ""
     opening = asyncio.create_task(StudioPage().open())
-    pic = Drawing(what, dict(last.parts) if last and change else {})
+    pic = Drawing(what, dict(last.parts) if last and change else {}, view=dict(last.view) if last and change else {})
     queue: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
     failed: dict[str, str] = {}
     sent = 0
@@ -220,9 +269,15 @@ async def draw(llm: Any, what: str, show: Shown, *, change: str = "", last: Draw
         pic.parts = {k: v for k, v in pic.parts.items() if v}
         if not pic.parts:
             raise StudioError("nothing was written")
+
+        async def stand() -> None:
+            if pic.view:  # they turned it before: a change to it doesn't turn it back
+                await page.turn(pic.view)
+
         if change:
             for name, body in pic.parts.items():
                 await run(page, name, body)
+            await stand()
 
         async def again(messages: list[Any]) -> bool:
             """Some parts written anew, then the whole picture drawn from a clean page."""
@@ -239,6 +294,7 @@ async def draw(llm: Any, what: str, show: Shown, *, change: str = "", last: Draw
             failed.clear()
             for name, body in pic.parts.items():
                 await run(page, name, body)
+            await stand()
             return True
 
         if failed:
@@ -251,7 +307,7 @@ async def draw(llm: Any, what: str, show: Shown, *, change: str = "", last: Draw
         await show(pic.png, "")
         if look:
             # The picture is on the canvas already; a look at it finds the chimney that floats.
-            kept, bad = Drawing(what, dict(pic.parts), pic.png), len(failed)
+            kept, bad = Drawing(what, dict(pic.parts), pic.png, dict(pic.view)), len(failed)
             try:
                 request = Message(
                     "user",

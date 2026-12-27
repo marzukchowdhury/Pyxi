@@ -1127,7 +1127,7 @@ class Workbook(WorkbookExtras):
             if cell.data_type == "f"
         ]
         if not cells:
-            return 0
+            return write_results(out, {}, self.wb)  # its charts still hold their numbers
         held = self._untouched()
 
         def stored(ws, r: int, c: int) -> Any:
@@ -1164,7 +1164,7 @@ class Workbook(WorkbookExtras):
                 results = simple_results(self.wb, stored)
         if not results:
             log.info("ledger: %s is saved without its formulas' results (not known)", out.name)
-            return 0
+            return write_results(out, {}, self.wb)  # a chart of typed numbers holds them all the same
         return write_results(out, results, self.wb)
 
 

@@ -6,19 +6,23 @@ office suites) showed every formula as 0, and a chart of them as a row of empty 
 
 Two parts, both plain functions:
 
-``write_results`` puts known results into a saved .xlsx as the ``<v>`` of each formula cell.
-Only the worksheet parts change, and in them only those cells: everything else in the file is
-the bytes openpyxl wrote. The new file replaces the old one only once it is whole and opens.
+``write_results`` puts known results into a saved .xlsx as the ``<v>`` of each formula cell,
+and the numbers and labels of every chart into the chart itself: openpyxl saves a chart as the
+ranges it reads and nothing of what is in them, and an app that draws from what a chart holds
+drew "Savings growth" as a flat line at $0 over cells that were right (live, 27 December).
+Only those cells and those charts change: everything else in the file is the bytes openpyxl
+wrote. The new file replaces the old one only once it is whole and opens.
 
 ``simple_results`` works the simplest formulas out with no office app at all, for when
-LibreOffice isn't installed: a product, sum or difference of two cells or numbers, SUM over
-plain ranges, and SUMIFS with one plain "equals" condition. It is not a formula evaluator and
+LibreOffice isn't installed: another cell as it is (=D2, a balance carried down), a product,
+sum or difference of two cells or numbers, SUM over plain ranges, and SUMIFS with one plain "equals" condition. It is not a formula evaluator and
 must not become one: anything else is left unknown.
 """
 
 from __future__ import annotations
 
 import copy
+import html
 import logging
 import math
 import os
@@ -26,6 +30,7 @@ import re
 import tempfile
 import zipfile
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -133,10 +138,128 @@ def _formulas(wb: Any) -> dict[str, dict[tuple[int, int], str]]:
     }
 
 
+# ---------------------------------------------------------------------------- into its charts
+_CHART_PART = re.compile(r"xl/charts/chart[^/]*\.xml")
+# What a chart reads, inside the element that reads it: <val><numRef><f>'Savings'!$D$2:$D$13</f>
+# and after the range, maybe, the values it had the last time an app stored them.
+_READS = re.compile(
+    rb"<((?:c:)?)(tx|cat|val|xVal|yVal|bubbleSize)>\s*<\1(numRef|strRef)>\s*<\1f>([^<]*)</\1f>"
+    rb"(?:(?!</\1(?:numRef|strRef)>).)*</\1\3>\s*</\1\2>",
+    re.S,
+)
+
+
+def _line_of_cells(wb: Any, ref: str) -> list[tuple[Any, int, int]] | None:
+    """The cells of a chart's range in order, or None for one that isn't a plain row or column
+    of a sheet here. A hidden row isn't drawn, so a range with one is left to the app too."""
+    from openpyxl.utils import get_column_letter
+
+    try:
+        ws, r1, c1, r2, c2 = _Simple(wb).span(None, ref)
+    except _Unknown:
+        return None
+    if ws is None or (r1 != r2 and c1 != c2):
+        return None
+    if any(ws.row_dimensions[r].hidden for r in range(r1, r2 + 1) if r in ws.row_dimensions):
+        return None
+    letters = (get_column_letter(c) for c in range(c1, c2 + 1))
+    if any(ws.column_dimensions[x].hidden for x in letters if x in ws.column_dimensions):
+        return None
+    return [(ws, r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)]
+
+
+def _plain(value: Any) -> str:
+    return f"{value:.15g}" if isinstance(value, float) else str(value)
+
+
+def fill_chart(xml: bytes, wb: Any, results: dict[str, dict[str, Any]]) -> tuple[bytes, int]:
+    """One chart part with what is in the ranges it reads stored beside them: the new part, and
+    how many ranges were filled. ``results``: what the formulas come to; one that isn't among
+    them is worked out here when it is simple (a chart needs only its own cells, not the whole
+    workbook). A range with a formula that stays unknown is left as it is: no number is made up."""
+    from openpyxl.utils import get_column_letter
+
+    filled = 0
+    work = _Simple(wb, lambda ws, r, c: results.get(ws.title, {}).get(f"{get_column_letter(c)}{r}"))
+
+    def reads(m: re.Match[bytes]) -> bytes:
+        nonlocal filled
+        pre, role, kind, ref = m[1], m[2], m[3], m[4]
+        cells = _line_of_cells(wb, html.unescape(ref.decode("utf-8")))
+        if cells is None:
+            return m[0]
+        got: list[Any] = []
+        shape = ""
+        for ws, r, c in cells:
+            cell = ws._cells.get((r, c))
+            value = None if cell is None else cell.value
+            if cell is not None and cell.data_type == "f":
+                try:
+                    value = work.at(ws, r, c)
+                except (_Unknown, RecursionError):
+                    return m[0]
+            elif cell is not None and cell.data_type == "e":
+                value = ErrorValue(value)
+            if isinstance(value, Decimal):
+                value = float(value)
+            if value is not None and not shape:
+                shape = cell.number_format or ""
+            got.append(None if value == "" or isinstance(value, ErrorValue) else value)
+        # Labels that are words are text to the chart, whatever openpyxl called the range
+        # (it calls every one numbers); a label beside them that is a number is its text.
+        words = role in (b"tx", b"cat", b"xVal") and (kind == b"strRef" or any(isinstance(v, str) for v in got))
+        points = b""
+        for i, value in enumerate(got):
+            if words:
+                if value is None:
+                    continue
+                if not isinstance(value, str | int | float) or (isinstance(value, str) and _NOT_XML.search(value)):
+                    return m[0]  # a date among words: how it reads is the app's to say
+                text = _text(_plain(value))
+            else:
+                stored = cached(value, getattr(wb, "epoch", None))
+                if stored is None or stored[0] not in (b"", b"b"):
+                    continue  # a blank, an error, a word among the numbers: nothing to draw
+                text = stored[1]
+            points += b'<%spt idx="%d"><%sv>%s</%sv></%spt>' % (pre, i, pre, text, pre, pre)
+        count = b'<%sptCount val="%d"/>' % (pre, len(got))
+        code = b"" if words else b"<%sformatCode>%s</%sformatCode>" % (pre, _text(shape or "General"), pre)
+        name, cache = (b"strRef", b"strCache") if words else (b"numRef", b"numCache")
+        filled += 1
+        return (
+            b"<%s%s><%s%s><%sf>%s</%sf>" % (pre, role, pre, name, pre, ref, pre)
+            + b"<%s%s>" % (pre, cache) + code + count + points + b"</%s%s>" % (pre, cache)
+            + b"</%s%s></%s%s>" % (pre, name, pre, role)
+        )  # fmt: skip
+
+    return _READS.sub(reads, xml), filled
+
+
+def _charts(zin: zipfile.ZipFile, wb: Any, results: dict[str, dict[str, Any]]) -> dict[str, bytes]:
+    """The chart parts of a saved workbook with their values in them. One that can't be done, or
+    that openpyxl wouldn't read back, is left out: it stays as saved."""
+    from openpyxl.chart.chartspace import ChartSpace
+    from openpyxl.xml.functions import fromstring
+
+    done = {}
+    for part in zin.namelist():
+        if not _CHART_PART.fullmatch(part):
+            continue
+        try:
+            new, n = fill_chart(zin.read(part), wb, results)
+            if n:
+                ChartSpace.from_tree(fromstring(new))
+                done[part] = new
+        except Exception:
+            log.info("ledger: %s keeps no values", part, exc_info=True)
+    return done
+
+
 def write_results(path: Path, results: dict[str, dict[str, Any]], like: Any = None) -> int:
     """Write formula results ({sheet: {"F2": 419.88}}) into the saved workbook at ``path``,
     and say how many cells got one. ``like``: the workbook as openpyxl holds it, whose
-    formulas the new file must still have, every one.
+    formulas the new file must still have, every one. With it the charts get their values too,
+    also when there is no formula at all and ``results`` is empty.
 
     The file is never lost: the new one is written beside it, opened both ways (formulas and
     values), and only then put in its place. On any failure the file stays as it was saved
@@ -158,6 +281,8 @@ def write_results(path: Path, results: dict[str, dict[str, Any]], like: Any = No
                 new, n = fill_sheet(zin.read(part), cells, epoch)
                 if n:
                     changed[part], total = new, total + n
+            if like is not None:
+                changed |= _charts(zin, like, results)
             if not changed:
                 return 0
             # Beside the file (so putting it in place is one rename, on the same drive), and
@@ -207,6 +332,7 @@ _SPAN_REF = re.compile(_SPAN)
 # One side of =A2*B2, as a whole: a number or a cell (the same as _ONE, kept in one piece).
 _SIDE = rf"(?:{_NUMBER}|(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?\$?[A-Za-z]{{1,3}}\$?[0-9]{{1,7}})"
 _TWO = re.compile(rf"=\s*({_SIDE})\s*([*+\-/])\s*({_SIDE})\s*")
+_SAME = re.compile(rf"=\s*{_ONE}\s*")
 _SUM = re.compile(r"=\s*SUM\s*\((.*)\)\s*", re.I | re.S)
 _SUMIFS = re.compile(r"=\s*SUMIFS\s*\((.*)\)\s*", re.I | re.S)
 _TEXT = re.compile(r'"([^"]*)"')
@@ -313,6 +439,11 @@ class _Simple:
         return math.fsum(nums)
 
     def formula(self, ws: Any, text: str) -> Any:
+        if _SAME.fullmatch(text):
+            got = self.cells(self.span(ws, text.strip()[1:]))[0]
+            if isinstance(got, ErrorValue):
+                raise _Unknown
+            return 0 if got is None else got  # an empty cell read by a formula is 0
         if m := _TWO.fullmatch(text):
             a, b = self.number(ws, m[1]), self.number(ws, m[3])
             if m[2] == "/":

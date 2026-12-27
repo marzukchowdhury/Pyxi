@@ -15,6 +15,7 @@ import asyncio
 import html
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -128,8 +129,32 @@ def on_topic(query: str, hits: list, share: float = 0.5) -> list:
     return kept
 
 
+# "best plumber Vancouver": Bing takes the first word for the shop and answers with ten Best Buy
+# pages. Live, 25 December, five searches out of five. Asked without it, it answers the question.
+_LEADING = re.compile(r"(?i)^(?:(?:the|top|best|good|great|cheap|cheapest|new|\d{1,3})\s+)+(?=\S+\s+\S)")
+KEEP_S = 900.0  # the same search again within a quarter of an hour is not asked again
+REST_S = 120.0  # an engine that said "too many" is left alone this long
+_kept: dict[str, tuple[float, list[Hit]]] = {}
+_resting: dict[str, float] = {}
+_shut: list[float] = []  # when a search last came back empty with an engine turning us away
+
+
+def turned_away() -> bool:
+    """The last search found nothing because the search sites are refusing this PC for now, not
+    because there is nothing to find."""
+    return bool(_shut) and time.monotonic() - _shut[0] < REST_S
+
+
 async def search(query: str, max_results: int = 6) -> list[Hit]:
-    """Web results for a query. Never raises: an empty list if every engine fails."""
+    """Web results for a query. Never raises: an empty list if every engine fails.
+
+    What was found is kept a while, and an engine that turns us away (DuckDuckGo answers 202
+    and no results after a few quick searches) is left alone for a bit, so the next search
+    goes straight to the other one instead of making it worse."""
+    key = " ".join(query.lower().split())
+    now = time.monotonic()
+    if (was := _kept.get(key)) and now - was[0] < KEEP_S:
+        return was[1][:max_results]
     async with shared("web", headers=HEADERS, timeout=TIMEOUT, follow_redirects=True) as c:
         for name, fetch, parse in (
             (
@@ -139,12 +164,17 @@ async def search(query: str, max_results: int = 6) -> list[Hit]:
             ),
             (
                 "bing",
-                lambda: c.get("https://www.bing.com/search", params={"q": query, "setlang": "en"}),
+                lambda: c.get("https://www.bing.com/search", params={"q": _LEADING.sub("", query), "setlang": "en"}),
                 _bing,
             ),
         ):
+            if _resting.get(name, 0.0) > now:
+                continue
             try:
                 r = await fetch()
+                if r.status_code in (202, 429):
+                    log.warning("%s is turning searches away; leaving it alone for %.0f s", name, REST_S)
+                    _resting[name] = now + REST_S
                 hits = parse(r.text) if r.status_code == 200 else []
                 if name == "bing":
                     hits = on_topic(query, hits)
@@ -152,7 +182,13 @@ async def search(query: str, max_results: int = 6) -> list[Hit]:
                 log.info("%s search failed: %s", name, exc)
                 hits = []
             if hits:
+                if len(_kept) > 200:
+                    _kept.clear()
+                _kept[key] = (now, hits)
+                _shut.clear()
                 return hits[:max_results]
+    if any(until > now for until in _resting.values()):
+        _shut[:] = [now]
     return []
 
 
@@ -182,20 +218,108 @@ _CELL = re.compile(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", re.S | re.I)
 _ROW_MARK = "\x00"  # a table row made into one line: kept whole, however short
 
 
+_CELL_TAG = re.compile(r"<(t[hd])\b([^>]*)>(.*?)</t[hd]>", re.S | re.I)
+_SPAN = re.compile(r"(?i)\b(row|col)span\s*=\s*[\"']?\s*(\d+)")
+_TABLE_TAG = re.compile(r"<(/?)table\b[^>]*>", re.I)
+BLANK = "-"  # a cell with nothing in it: its column is kept
+
+
+def grid(table: str) -> list[tuple[int, list[str]] | None]:
+    """One entry for each ``<tr>`` of a table: (how many cells of its own have words, the row
+    with every cell under its own heading), or None for a row that is not a row of figures.
+
+    A blank cell stays, as "-", and a cell drawn over several rows or columns stands in each
+    of them. Live, 25 December: a footballer's stats page leaves the assists it doesn't know
+    empty. The empty cells were dropped, every figure after them moved to the left, and the
+    penalties column went into their sheet as assists: "2019-20, 5" where the page says 20."""
+    rows: list[list[str]] = []
+    own: list[int] = []
+    heads: list[bool] = []
+    down: dict[int, tuple[int, str]] = {}  # column -> (rows still to fill, the words)
+    for m in _ROW.finditer(table):
+        row: list[str] = []
+        filled = 0
+        found = _CELL_TAG.findall(m.group(1))
+
+        def carried(row: list[str] = row) -> None:
+            while len(row) in down:
+                left, words = down[len(row)]
+                if left > 1:
+                    down[len(row)] = (left - 1, words)
+                else:
+                    del down[len(row)]
+                row.append(words)
+
+        carried()
+        for _, attrs, inner in found:
+            words = _text(inner)
+            span = {k.lower(): int(n[:4]) for k, n in _SPAN.findall(attrs)}
+            filled += bool(words)
+            wide = min(max(span.get("col", 1), 1), 40)
+            tall = min(max(span.get("row", 1), 1), 500)
+            if wide > 1 and len(found) == 1:
+                wide = 1  # a title across the whole table is one cell, not twelve
+            for _ in range(wide):
+                if tall > 1:
+                    down[len(row)] = (tall - 1, words)
+                row.append(words)
+            carried()
+        rows.append(row)
+        own.append(filled)
+        heads.append(bool(found) and all(tag.lower() == "th" for tag, _, _ in found))
+    # Headings in two or three rows ("League" over "Apps" and "Goals") as one: "League Apps".
+    top = next((i for i, n in enumerate(own) if n >= 2), 0)
+    last = top
+    while last + 1 < len(rows) and last - top < 2 and heads[top] and heads[last + 1] and own[last + 1] >= 2:
+        last += 1
+    if last > top and last + 1 < len(rows):
+        width = max(len(rows[i]) for i in range(top, last + 1))
+        rows[last] = [
+            " ".join(dict.fromkeys(rows[i][k] for i in range(top, last + 1) if k < len(rows[i]) and rows[i][k])) for k in range(width)
+        ]
+        for i in range(top, last):
+            rows[i], own[i] = [], 0
+    # A column empty from top to bottom only spaces the page out.
+    used = {k for r, n in zip(rows, own, strict=True) if n >= 2 for k, c in enumerate(r) if c}
+    out: list[tuple[int, list[str]] | None] = []
+    for r, n in zip(rows, own, strict=True):
+        out.append((n, [c or BLANK for k, c in enumerate(r) if k in used]) if n >= 2 else (0, []) if not r and last > top else None)
+    return out
+
+
 def _flat_rows(page: str) -> str:
     """Each table row as one line, its cells joined by " | ". Live, 6 December: a leaderboard
     held each model's name in a <div> of its own inside the row's first cell, so the page
     came apart at that <div>, the two-word name was thrown away as a button, and the scores
     came through without their names: the sheet got "Unnamed model (90.9)" ten times."""
+    page = _join_side_by_side(page)
 
-    def one(m: re.Match[str]) -> str:
-        cells = [_text(c) for c in _CELL.findall(m.group(1))]
-        cells = [c for c in cells if c]
-        if len(cells) < 2:
-            return m.group(0)
+    def line(cells: list[str]) -> str:
         return f"<p>{_ROW_MARK}{html.escape(' | '.join(cells))}</p>"
 
-    return _ROW.sub(one, _join_side_by_side(page))
+    def lone(m: re.Match[str]) -> str:
+        cells = [c for c in (_text(c) for c in _CELL.findall(m.group(1))) if c]
+        return line(cells) if len(cells) >= 2 else m.group(0)
+
+    # The tables with no table inside them: those hold the figures, the ones round them the layout.
+    out, pos, start = [], 0, None
+    for tag in _TABLE_TAG.finditer(page):
+        if not tag.group(1):
+            start = tag.start()
+            continue
+        if start is None:
+            continue
+        table = page[start : tag.end()]
+        got = iter(grid(table))
+
+        def kept(m: re.Match[str], got: Any = got) -> str:
+            row = next(got)
+            return m.group(0) if row is None else line(row[1]) if row[1] else ""
+
+        out += [_ROW.sub(lone, page[pos:start]), _ROW.sub(kept, table)]
+        pos, start = tag.end(), None
+    out.append(_ROW.sub(lone, page[pos:]))
+    return "".join(out)
 
 
 _TABLE = re.compile(r"<table\b.*?</table>", re.S | re.I)

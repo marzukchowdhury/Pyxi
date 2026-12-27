@@ -208,7 +208,7 @@ def build_llm(brain: Brain) -> Any:
     comparison stay at the usual effort, which keeps the whole thing near half a minute."""
     from pyxi.stream_llm import StreamingChat
 
-    base = brain._builder_llm()
+    base = brain._studio_llm()
     if not isinstance(base, StreamingChat):
         return base  # some other provider (or a test's stand-in): as it is
     if getattr(brain, "_photo_llm", None) is None:
@@ -294,7 +294,7 @@ async def _run(brain: Brain, picture: photo.Picture, want: str, show: str, key: 
     earlier = asked.seen[2] if asked.seen and asked.seen[:2] == (picture.digest, want.lower()) else None
     try:
         result = await photo.model_from_picture(
-            brain._builder_llm(), picture, want=want, show=show, seen=earlier, on_seen=read, on_parts=assembling, build_llm=build_llm(brain)
+            brain._studio_llm(), picture, want=want, show=show, seen=earlier, on_seen=read, on_parts=assembling, build_llm=build_llm(brain)
         )
     except Exception as exc:
         log.exception("photo to 3D failed")

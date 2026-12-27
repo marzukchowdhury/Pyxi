@@ -1025,8 +1025,8 @@ export type BrainEvent =
   | { type: "state"; state: BrainState }
   | { type: "user"; text: string; turn_id: string }
   | { type: "transcript"; text: string; seconds: number }
-  | { type: "say"; agent: string; index: number; total: number; text: string; audio: string | null; duration_s: number; annotations: Annotation[]; notes?: number[] }
-  | { type: "notes"; card: NoteCard }
+  | { type: "say"; agent: string; index: number; total: number; text: string; audio: string | null; duration_s: number; annotations: Annotation[]; notes?: number[]; turn?: string }
+  | { type: "notes"; card: NoteCard; turn?: string }
   | { type: "answer"; card: AnswerCard; again?: boolean }
   | { type: "answer_gone"; id: string }
   | { type: "places"; card: PlacesCard; again?: boolean }

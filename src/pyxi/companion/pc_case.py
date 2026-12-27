@@ -63,7 +63,7 @@ def open_now(brain: Brain) -> Case | None:
 # one evening in one ticket, because each came within half an hour of the last.
 _FAMILIES = [
     {"network", "browser", "clock", "office", "sync", "access", "error"}, {"sound", "microphone", "camera", "bluetooth"}, {"printer", "devices", "network"}, {"keyboard", "bluetooth", "devices"},
-    {"slow", "hot", "frozen_app", "startup", "app", "office", "history", "crashes", "updates", "battery", "storage", "error"}, {"display", "devices", "updates", "crashes"}, {"deleted", "sync", "storage"}, {"security", "browser", "app"},
+    {"slow", "hot", "frozen_app", "startup", "app", "office", "history", "crashes", "updates", "battery", "storage", "error"}, {"memory", "slow", "hot", "frozen_app", "startup", "app"}, {"display", "devices", "updates", "crashes"}, {"deleted", "sync", "storage"}, {"security", "browser", "app"},
 ]  # fmt: skip
 _GOES_ON = re.compile(r"(?i)^\W*(?:and|also|still|yes|no\b|ok|now|then|it\b|that|again|same|plus)\b|\b(?:still|as well|again|since (?:then|that))\b|\btoo\s*(?:[.!?,;]|$)|এখনো|আবার|তারপরও")
 

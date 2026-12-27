@@ -328,16 +328,16 @@ def styled(path):
     return wb
 
 
-def test_only_the_formula_cells_change_in_the_file(tmp_path):
-    """Everything else is the bytes openpyxl wrote: the styles, the chart, the other sheet,
-    and in the sheet itself every cell that isn't a formula."""
+def test_only_the_formula_cells_and_the_chart_change_in_the_file(tmp_path):
+    """Everything else is the bytes openpyxl wrote: the styles, the other sheet, and in the
+    sheet itself every cell that isn't a formula."""
     path = tmp_path / "s.xlsx"
     wb = styled(path)
     before = parts(path)
     assert write_results(path, {"Data": {"D2": 7.5, "D3": 9, "D4": 16.5, "A2": "not a formula"}, "Gone": {"A1": 1}}, wb) == 3
     after = parts(path)
     assert list(after) == list(before)  # the same parts, in the same order
-    assert {n for n in before if before[n] != after[n]} == {"xl/worksheets/sheet1.xml"}
+    assert {n for n in before if before[n] != after[n]} == {"xl/worksheets/sheet1.xml", "xl/charts/chart1.xml"}
     old, new = before["xl/worksheets/sheet1.xml"].decode(), after["xl/worksheets/sheet1.xml"].decode()
     for at, v in (("D2", "7.5"), ("D3", "9"), ("D4", "16.5")):
         formula = old.split(f'<c r="{at}"')[1].split("</c>")[0]
@@ -411,6 +411,7 @@ def test_only_the_simplest_formulas_are_worked_out_without_libreoffice():
         got = simple_results(wb)
         return None if got is None else got["By Region"]["B1"]
 
+    assert comes_to("=Data!C2") == 1.5 and comes_to("= $A$1") == "South" and comes_to("=Data!C4") == 0
     assert comes_to("=Data!B2*Data!C2") == 3.0 and comes_to("=Data!$B$3-1.5") == 1.5
     assert comes_to("= 'Data'!B2 + 'Data'!C4") == 2  # an empty cell is 0
     assert comes_to("=Data!B2/Data!C2") == pytest.approx(4 / 3)  # but nothing is divided by one

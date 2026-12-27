@@ -285,7 +285,7 @@ export const MATERIALS: Record<Material, Preset> = {
   plastic: { color: "#dde1e7", metalness: 0, roughness: 0.38, clearcoat: 0.35 },
   rubber: { color: "#2a2d33", metalness: 0, roughness: 0.88, sheen: 0.4 },
   glass: { color: "#d3e8ff", metalness: 0.1, roughness: 0.04, clearcoat: 1, opacity: 0.42 },
-  painted: { color: "#9aa5b2", metalness: 0.25, roughness: 0.3, clearcoat: 0.85 },
+  painted: { color: "#9aa5b2", metalness: 0.35, roughness: 0.36, clearcoat: 1 },
   fabric: { color: "#8b8f7a", metalness: 0, roughness: 0.95, sheen: 1 },
   wood: { color: "#a4743f", metalness: 0, roughness: 0.64, clearcoat: 0.15 },
   ceramic: { color: "#f2f0ea", metalness: 0, roughness: 0.18, clearcoat: 0.7 },
@@ -311,12 +311,12 @@ const rgb = (c: THREE.Color): [number, number, number] => {
  * shared program, no extra pass), so it costs next to nothing.
  */
 const RIM = new THREE.Color("#9ecbff");
-function addRim(m: THREE.MeshStandardMaterial, strength: number) {
+function addRim(m: THREE.MeshStandardMaterial, strength: number, tint: THREE.Color = RIM) {
   const rim = { value: strength };
   m.userData.rim = rim;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.rimStrength = rim;
-    shader.uniforms.rimColor = { value: RIM };
+    shader.uniforms.rimColor = { value: tint };
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform float rimStrength;\nuniform vec3 rimColor;")
       .replace(
@@ -332,13 +332,41 @@ function addRim(m: THREE.MeshStandardMaterial, strength: number) {
   m.customProgramCacheKey = () => "pyxi-rim";
 }
 
+/** Car paint, by the name its maker gave it ("Paint 1 Carmine"). */
+export const isPaint = (m: THREE.Material): boolean => /\bpaint\b/i.test(m.name);
+
+/** Does this real model wear paint (a car)? Then its windows are car windows. */
+export function wearsPaint(scene: THREE.Object3D): boolean {
+  let found = false;
+  scene.traverse((o) => {
+    const mat = (o as THREE.Mesh).material;
+    if (mat) found ||= (Array.isArray(mat) ? mat : [mat]).some(isPaint);
+  });
+  return found;
+}
+
+/** Lacquer over colour, as on a new car: a smooth clear coat that mirrors the lights sharply,
+ * and under it only a whisper of the metal flake. At full strength the flake, seen from a few
+ * metres, was sandpaper. */
+function lacquer(m: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
+  const p = (m as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial
+    ? (m as THREE.MeshPhysicalMaterial)
+    : new THREE.MeshPhysicalMaterial().copy(m as THREE.MeshPhysicalMaterial);
+  p.clearcoat = 1;
+  p.clearcoatRoughness = 0.03;
+  p.metalness = Math.min(p.metalness, 0.72);
+  p.roughness = Math.max(p.roughness, 0.34);
+  p.normalScale.multiplyScalar(0.16);
+  return p;
+}
+
 /**
  * A real model's own material, made ready for the stage: its own copy (so this part can fade,
  * ghost and glow by itself), the same edge light as everything else, and a note of what it was
  * (see-through glass stays see-through; its own glow is kept).
  */
-export function prepareAssetMaterial(src: THREE.Material, style: string): THREE.MeshStandardMaterial {
-  const base = (src as THREE.MeshStandardMaterial).isMeshStandardMaterial
+export function prepareAssetMaterial(src: THREE.Material, style: string, painted = false, colour?: string | null): THREE.MeshStandardMaterial {
+  let base = (src as THREE.MeshStandardMaterial).isMeshStandardMaterial
     ? (src as THREE.MeshStandardMaterial).clone()
     : new THREE.MeshStandardMaterial({ color: (src as THREE.MeshBasicMaterial).color ?? new THREE.Color("#c9ced6"), map: (src as THREE.MeshBasicMaterial).map ?? null });
   // Transmission glass (a bulb, a clock face, a visor) needs a render pass of what's behind it,
@@ -350,7 +378,20 @@ export function prepareAssetMaterial(src: THREE.Material, style: string): THREE.
     phys.opacity = Math.min(phys.opacity, 0.32);
     phys.roughness = Math.min(phys.roughness, 0.15);
     phys.depthWrite = false;
+    if (painted) {
+      // A car's windows are tinted: dark, with the lights on them. White glass over a dark
+      // cabin was a milky veil.
+      phys.color.set("#0a0f14");
+      phys.opacity = 0.5;
+      phys.roughness = 0.02;
+      phys.clearcoat = 1;
+      phys.clearcoatRoughness = 0.02;
+    }
   }
+  const paint = isPaint(src) && style !== "blueprint" && style !== "xray";
+  if (paint) base = lacquer(base);
+  // The body colour they asked for. "Paint 2" is the trim (a dark bonnet panel): it stays.
+  if (isPaint(src) && style !== "blueprint" && colour && !/\b2\b/.test(src.name)) base.color.set(colour);
   base.userData = {
     factor: base.transparent ? base.opacity : 1,
     baseTransparent: base.transparent,
@@ -362,8 +403,10 @@ export function prepareAssetMaterial(src: THREE.Material, style: string): THREE.
     base.metalness = 0;
     base.roughness = 1;
   }
-  base.envMapIntensity = 1;
-  addRim(base, style === "blueprint" ? 0.9 : style === "xray" ? 0.7 : 0.16);
+  base.envMapIntensity = paint ? 1.25 : 1;
+  // The cool edge light turns red paint purple: on paint the edge is the paint's own colour.
+  if (paint) addRim(base, 0.1, base.color.clone().lerp(new THREE.Color("#ffffff"), 0.25));
+  else addRim(base, style === "blueprint" ? 0.9 : style === "xray" ? 0.7 : 0.16);
   if (style === "xray") base.userData.factor *= 0.28;
   return base;
 }
@@ -376,7 +419,7 @@ export function makeMaterial(p: Part, style: string): THREE.MeshPhysicalMaterial
     metalness: preset.metalness,
     roughness: preset.roughness,
     clearcoat: preset.clearcoat ?? 0,
-    clearcoatRoughness: 0.12,
+    clearcoatRoughness: p.material === "painted" ? 0.04 : 0.12,
     sheen: preset.sheen ?? 0,
     sheenRoughness: 0.6,
     sheenColor: color.clone().lerp(new THREE.Color("#ffffff"), 0.4),
@@ -405,7 +448,10 @@ export function makeMaterial(p: Part, style: string): THREE.MeshPhysicalMaterial
     }
   }
   // Flows and glowing parts are light already; everything else gets the edge light.
-  if (!preset.emissive && p.shape !== "arrow") addRim(m, style === "blueprint" ? 0.9 : style === "xray" ? 0.7 : preset.metalness > 0.5 ? 0.28 : 0.2);
+  if (!preset.emissive && p.shape !== "arrow") {
+    if (p.material === "painted" && style !== "blueprint" && style !== "xray") addRim(m, 0.14, color.clone().lerp(new THREE.Color("#ffffff"), 0.3));
+    else addRim(m, style === "blueprint" ? 0.9 : style === "xray" ? 0.7 : preset.metalness > 0.5 ? 0.28 : 0.2);
+  }
   // The part's own opacity (and its motions) multiply this: glass stays glassy when it fades.
   m.userData.factor = (preset.opacity ?? 1) * (style === "xray" ? 0.28 : style === "blueprint" ? 0.55 : 1);
   m.userData.baseEmissive = m.emissiveIntensity;

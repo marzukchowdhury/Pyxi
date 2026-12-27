@@ -107,12 +107,17 @@ export type SideCard = keyof typeof SIDE_WIDTHS;
 const SIDE_ORDER: SideCard[] = ["places", "products", "dining", "booking", "answer", "worked", "offer"];
 
 /** The left edge of `card` when the cards in `up` are on screen: the first stands 24 px from the
- * right edge, each next one to its left with a gap; one that would leave the screen stays on it. */
-export function sideSpot(card: SideCard, up: SideCard[], view: View, gap = 18): number {
+ * right edge, each next one to its left with a gap; one that would leave the screen stays on it.
+ * `stage` is where a 3D model or scene is playing: a card steps to the left of it when there is
+ * room there. Live, a teammate's result came up on the model it was running beside, and neither
+ * could be made out. */
+export function sideSpot(card: SideCard, up: SideCard[], view: View, stage: { x: number; w: number } | null = null, gap = 18): number {
   let right = view.w - 24;
   for (const c of SIDE_ORDER) {
     if (!up.includes(c) && c !== card) continue;
     const w = SIDE_WIDTHS[c](view);
+    const on = stage && right - w < stage.x + stage.w + gap && right > stage.x - gap;
+    if (on && stage.x - gap - w >= 12) right = stage.x - gap;
     if (c === card) return Math.max(12, right - w);
     right -= w + gap;
   }

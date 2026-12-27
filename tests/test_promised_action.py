@@ -203,3 +203,32 @@ async def test_a_question_gets_no_extra_rounds(settings):
     await brain.turn("What is the tallest tower in the world?")
     await asyncio.sleep(0.05)
     assert len(llm.prompts) <= 6 and not any("still not done" in p for p in llm.prompts)
+
+
+SAY = [{"tool": "say", "arguments": {}}]
+
+
+def test_the_thing_itself_promised_and_never_made():
+    """Live, 27 December: "Show me the Perseverance Mars rover in 3D", asked a second time, got
+    the words of the first answer ("Perseverance coming up...") and no model at all."""
+    for ask, line in (
+        ("Show me the Perseverance Mars rover in 3D.", "Perseverance coming up, Sam. It's a car-sized rover, out collecting rocks."),
+        ("Show me how AI chips work", "Building a 3D model of one now."),
+        ("How does a jet engine work, in 3D?", "Jet engine coming up."),
+        ("Sketch Einstein for me", "Sketching Albert Einstein now, watch Paint."),
+        ("play some jazz", "Some jazz, coming right up."),
+    ):  # fmt: skip
+        assert undone_promise([line], SAY, ask) is not None, line
+        assert undone_promise([line], [*SAY, {"tool": "build_3d_model", "arguments": {}}], ask) is None, line
+
+
+def test_what_is_coming_up_in_their_day_is_no_promise():
+    for ask, line in (
+        ("Show me my week", "You have an exam coming up on Tuesday."),
+        ("Give me the news", "There's a sale coming up."),
+        ("What's on my calendar?", "Sam's birthday coming up."),
+        ("get me the tracking", "Your parcel is on its way."),
+        ("Show me a rover in 3D", "It's already up in 3D, floating over your screen."),
+        ("how do I draw a cat?", "Start with a circle."),
+    ):
+        assert undone_promise([line], SAY, ask) is None, line

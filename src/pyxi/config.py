@@ -180,10 +180,18 @@ class PyxiSettings(BaseSettings):
         "time each is needed (PYXI_LIBRARY_URL). Empty: only models already on disk.",
     )
     model_3d: str | None = Field(
-        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-sonnet-5.6",
         description="Model that builds 3D models (PYXI_MODEL_3D). A stronger modeller makes far "
-        "better shapes (about 15 s and $0.04-0.05 a model with Sonnet 5.5 at low effort); "
+        "better shapes (about 25 s and $0.04-0.07 a model with Sonnet 5.6 at low effort, nearly "
+        "twice the parts Sonnet 5.5 gave for the same words, 27 December); "
         "empty means the chat model builds them itself.",
+    )
+    model_studio: str | None = Field(
+        "anthropic/claude-sonnet-5.5",
+        description="Model for the careful work beside building a model from words: labels and "
+        "narration on a real library model, a model made from a photo, a picture drawn, the "
+        "final choice among products (PYXI_MODEL_STUDIO). Tried and priced with this one, so a "
+        "change of 3D builder never changes them. Empty: the 3D builder.",
     )
     effort_3d: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     thinking: Literal["off", "low", "medium", "high", "default"] = Field(

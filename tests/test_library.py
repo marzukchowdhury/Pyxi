@@ -251,3 +251,29 @@ def test_an_explanation_never_fakes_parts_onto_a_real_model():
     kept = {p.id: p for p in _effects_only(car, added)}
     assert set(kept) == {"air", "flame", "person", "stand"}  # no blocks posing as car parts
     assert max(kept["air"].size) <= 10 / 3 + 1e-6  # and no beam bigger than the car
+
+
+def _painted(edit):
+    from pyxi.scenes.objects import ObjectEdit, apply_edit
+
+    car = library.get("concept_car").scene()
+    return {p.color for p in apply_edit(car, ObjectEdit.model_validate(edit)).parts if p.shape == "asset"}
+
+
+def test_a_real_car_painted_is_that_colour_all_over():
+    assert _painted({"update": [{"id": "body", "color": "#0b3d91"}]}) == {"#0b3d91"}
+    assert _painted({"update": [{"id": "body", "label": "Body"}]}) == {None}  # its own paint
+
+
+@pytest.mark.parametrize("model, colour", [("concept_car", "#0b3d91"), ("saturn_v", None)])
+async def test_the_explanation_may_paint_a_car_and_nothing_else(model, colour):
+    from pyxi.scenes.builder import explain_library_model
+    from test_organic_models import Modeller
+
+    m = library.get(model)
+    assert ("any colour" in m.summary()) is (colour is not None)
+    part = m.parts[0].id
+    llm = Modeller(("explain_on_model", {"update": [{"id": part, "color": "#0b3d91", "size": [9, 9, 9]}]}))
+    out = (await explain_library_model(llm, m.scene(), m.summary(), "a blue one")).model
+    first = next(p for p in out.parts if p.id == part)
+    assert first.color == colour and first.size == m.scene().parts[0].size

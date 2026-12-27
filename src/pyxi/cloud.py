@@ -26,10 +26,10 @@ log = logging.getLogger(__name__)
 DEFAULT_URL = "https://api.heypyxi.com"
 BETA_MODEL = "anthropic/claude-haiku-5.5"
 # What the beta server lets through (cloud/lib/beta.ts DEFAULT_MODELS).
-BETA_MODELS = ("anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5")
+BETA_MODELS = ("anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-sonnet-5.6")
 # Per-feature model overrides: in the beta, anything the server wouldn't allow falls back to the
 # chat model (empty), so nothing quietly bills a key of their own.
-MODEL_VARS = ("PYXI_JOB_MODEL", "PYXI_MODEL_3D", "PYXI_MODEL_HANDS", "PYXI_MODEL_HANDS_STRONG", "PYXI_MODEL_AIM", "PYXI_MODEL_DICTATION", "PYXI_MODEL_LISTEN")
+MODEL_VARS = ("PYXI_JOB_MODEL", "PYXI_MODEL_3D", "PYXI_MODEL_STUDIO", "PYXI_MODEL_HANDS", "PYXI_MODEL_HANDS_STRONG", "PYXI_MODEL_AIM", "PYXI_MODEL_DICTATION", "PYXI_MODEL_LISTEN")
 FILE = "cloud.json"
 
 

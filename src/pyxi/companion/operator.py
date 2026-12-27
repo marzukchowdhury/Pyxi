@@ -392,7 +392,10 @@ even if the task said a new sheet and the dialog offers none: never ask_user abo
 went, say where it is in `done`. After you format a selection (a colour, bold, a fill), its own \
 highlight can hide the change: click an empty cell and look again before you judge it, and \
 take a status line like "Applied to the current selection" as done. Never press ctrl+z on \
-your own step unless the task asks for an undo.
+your own step unless the task asks for an undo or the look shows the step made things worse. \
+Then undo it with ctrl+z, never with a second change the other way (a picture turned back is \
+not the picture it was), and say in `done` that it could not be done and is as it was: a step \
+taken back is never reported as the job done.
 - Editing apps (photos, video, design, drawing, CAD, 3D, game engines: Lightroom, Photoshop, \
 Premiere, CapCut, AutoCAD, Blender, Unity, Unreal and the like) draw most of their panels \
 themselves, so few controls have ids. There:
@@ -609,6 +612,7 @@ class Operator:
         """``window``: the one they were in. With ``come_back``, it's put back in front when the
         task is done (music playing behind it, a file saved), so they carry on where they were."""
         self._task = task
+        self._undo_refused = False
         self._closes_ok = 0  # closes still covered by the OK given in this job
         self._where_at.clear()
         self._shown.clear()
@@ -1436,15 +1440,22 @@ class Operator:
             keys = str(a.get("text") or "")
             if keys.lower().replace(" ", "") == "ctrl+z" and not _ASKS_UNDO.search(
                 getattr(self, "_task", "")
-            ):
+            ) and getattr(self, "_undo_refused", None) is not True:
                 # Live: the headings were made red, undone, made red and undone again for a
-                # minute, because the selection's own highlight hid the colour.
+                # minute, because the selection's own highlight hid the colour. So it is held
+                # back once. Pressed again, it goes: live, 25 December, a picture had been
+                # tilted by mistake, undo was refused, and it was "put right" by turning it 350
+                # degrees more, which left it off its page and was reported as done.
+                self._undo_refused = True
                 return (
                     f"press {keys}",
                     "not pressed: that would undo your own step, and nobody asked for an undo. "
                     "If you can't see that it worked, click an empty cell so the selection's "
-                    "highlight is gone and look again; if it did, you are done",
+                    "highlight is gone and look again; if it did, you are done. If you can see your "
+                    "step made it worse, press ctrl+z again now and it goes through",
                 )
+            if keys.lower().replace(" ", "") == "ctrl+z":
+                self._undo_refused = False  # one step back each time it is asked for twice
             combo = keys.lower().replace(" ", "")
             closing = combo in CLOSING_KEYS
             ask = f"Press {keys}" + (f" ({label})" if label.strip() else "")

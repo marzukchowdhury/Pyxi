@@ -368,7 +368,9 @@
 
   /** Names for the parts of a picture: labels([["Aorta", [x, y]], ...]), or [x, y, z] in 3D. Each
    * name stands in a column at the side its part is on, and its line ends on the very point given. */
+  let turning = false, named = null; // the names written on a 3D picture, and what was under them
   function labels(list, k = {}) {
+    if (scene && !turning) named = { list: Array.isArray(list) ? list : [], k, under: still() };
     const size = num(k.size, Math.round(H / 32)), pad = size * 0.55, tall = size * 1.75, edge = size * 0.9;
     c.save();
     c.globalAlpha = 1; c.globalCompositeOperation = "source-over"; c.shadowBlur = 0; c.shadowColor = "transparent"; c.setTransform(1, 0, 0, 1, 0, 0);
@@ -413,21 +415,30 @@
 
   for (const [name, get] of [["scene", () => scene], ["camera", () => camera], ["sun", () => sun]]) Object.defineProperty(window, name, { get, set() {}, configurable: true });
 
-  // The whole subject in the picture and filling it, wherever the camera was put: moved along its
-  // own line of sight and aimed at the middle. Not when it stands inside the scene (a room).
-  function fit() {
-    if (!view || !view.fit) return;
-    scene.updateMatrixWorld(true);
-    const pts = [], b = new THREE.Box3(), all = new THREE.Box3();
+  /** What the picture is of: its box and corners, without the scenery (a floor, a wall, hills). */
+  function subject() {
+    const pts = [], b = new THREE.Box3(), all = new THREE.Box3(), scenery = [];
     const near = view.size * 1.3, mid = new THREE.Vector3(...view.look);
     scene.traverse((q) => {
       if (!q.isMesh || q.userData.backdrop || !q.visible) return;
       b.setFromObject(q);
       const s = b.getSize(new THREE.Vector3());
-      if (Math.max(s.x, s.y, s.z) > view.size * 1.6 || b.getCenter(new THREE.Vector3()).distanceTo(mid) > near) return; // scenery
+      if (Math.max(s.x, s.y, s.z) > view.size * 1.6 || b.getCenter(new THREE.Vector3()).distanceTo(mid) > near) { scenery.push(q); return; }
       all.union(b);
-      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) pts.push(new THREE.Vector3(x, y, z));
+      // Its own points, not its box's corners: a round rug's box has four that are not there,
+      // and the subject came out small and off the middle.
+      const at = q.geometry.attributes.position, step = Math.max(1, Math.floor(at.count / 60));
+      for (let i = 0; i < at.count; i += step) pts.push(new THREE.Vector3().fromBufferAttribute(at, i).applyMatrix4(q.matrixWorld));
     });
+    return { pts, all, scenery };
+  }
+
+  // The whole subject in the picture and filling it, wherever the camera was put: moved along its
+  // own line of sight and aimed at the middle. Not when it stands inside the scene (a room).
+  function fit() {
+    if (!view || !view.fit) return;
+    scene.updateMatrixWorld(true);
+    const { pts, all } = subject();
     if (pts.length < 8 || all.containsPoint(camera.position)) return;
     const dir = camera.getWorldDirection(new THREE.Vector3()), home = camera.position.clone();
     for (let i = 0; i < 12; i++) {
@@ -551,5 +562,57 @@
     if (scene && camera && more) fit(); // here, so a picture drawn again is framed the same way
     return failed;
   };
+  /** The same scene seen from elsewhere: walked round by `turn` degrees (to the right), from
+   * `height` degrees above level (0 level, 88 straight down), `closer` times as near. Gives the
+   * moments of the walk, or null when there is no 3D scene to walk round. */
+  window.__turn = ({ turn = 0, height = null, closer = 1 }) => {
+    if (!scene || !camera || !view) return null;
+    scene.updateMatrixWorld(true);
+    const { pts, all, scenery } = subject(), inside = view.fit === false || pts.length < 8 || all.containsPoint(camera.position);
+    const mid = inside ? new THREE.Vector3(...view.look) : all.getCenter(new THREE.Vector3());
+    const from = eye(), off = camera.position.clone().sub(mid), far = off.length() || view.size * 2;
+    const az = Math.atan2(off.x, off.z), up = Math.asin(Math.min(1, Math.max(-1, off.y / far)));
+    const want = height === null ? up : (Math.min(88, Math.max(-20, height)) * Math.PI) / 180;
+    const stand = (t) => {
+      const a = az + (turn * Math.PI * t) / 180, e = up + (want - up) * t;
+      camera.position.set(mid.x + far * Math.cos(e) * Math.sin(a), mid.y + far * Math.sin(e), mid.z + far * Math.cos(e) * Math.cos(a));
+      camera.lookAt(mid); camera.updateMatrixWorld(true);
+      if (!inside) fit();
+    };
+    stand(1);
+    if (closer !== 1) { const d = camera.getWorldDirection(new THREE.Vector3()), gone = camera.position.distanceTo(mid); camera.position.addScaledVector(d, gone * (1 - 1 / closer)); camera.updateMatrixWorld(true); }
+    // A wall that stood behind the subject may now stand in front of it.
+    const ray = new THREE.Raycaster(), b = new THREE.Box3();
+    if (!inside) for (const q of scenery) {
+      b.setFromObject(q);
+      const hit = [mid, ...pts.filter((_, i) => i % Math.max(1, Math.floor(pts.length / 40)) === 0)].some((p) => {
+        const d = p.clone().sub(camera.position), l = d.length();
+        ray.set(camera.position, d.normalize()); ray.near = 0; ray.far = l * 0.98;
+        return ray.intersectObject(q, false).length > 0;
+      });
+      if (hit && !b.isEmpty() && q.geometry && !flatUnder(b, all)) q.visible = false;
+    }
+    // A name whose part is now behind something is left out: its line would end on the wrong thing.
+    const solids = []; scene.traverse((q) => { if (q.isMesh && q.visible && q.geometry) solids.push(q); });
+    const seen = (it) => {
+      const p = Array.isArray(it) ? it[1] : it && (it.at || it.point);
+      if (!Array.isArray(p) || p.length < 3) return true;
+      const d = new THREE.Vector3(...p).sub(camera.position), l = d.length();
+      ray.set(camera.position, d.normalize()); ray.near = 0; ray.far = Math.max(0.01, l - view.size * 0.08);
+      return !ray.intersectObjects(solids, false).some((h) => h.object.visible && !h.object.material.transparent);
+    };
+    // The names were placed for the old view: the same names, at the same parts, for this one.
+    if (named) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = "source-over"; c.shadowBlur = 0; c.clearRect(0, 0, W, H); c.drawImage(named.under, 0, 0); c.restore(); turning = true; labels(named.list.filter(seen), named.k); turning = false; }
+    const to = eye(), got = [];
+    // The walk itself, a few moments of it, without the names.
+    if (from.p.distanceTo(to.p) > 1e-4) {
+      for (const t of [0.25, 0.5, 0.75]) { stand(t); got.push(quick(named ? named.under : flat)); }
+      camera.position.copy(to.p); camera.quaternion.copy(to.q); camera.updateMatrixWorld(true);
+    }
+    shown = { scene, ...eye() };
+    return got;
+  };
+  /** A floor, a rug, a table top under the subject: seen through from below only. */
+  const flatUnder = (b, all) => b.max.y <= all.min.y + (all.max.y - all.min.y) * 0.1;
   window.__frame = () => compose(flat).toDataURL("image/png").slice(22);
 })();

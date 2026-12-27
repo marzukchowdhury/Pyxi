@@ -765,6 +765,7 @@ def create_app(
             brain._prefetch = None
             brain._release_hands()  # they let go without a word: the mouse work carries on
             await brain.set_state("idle")
+            brain._spawn(brain.nothing_more())  # and so does a request cut off for it
         elif kind == "interrupt":
             brain.interrupt()
         elif kind == "object_closed":

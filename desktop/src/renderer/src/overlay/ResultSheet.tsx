@@ -25,6 +25,7 @@ const LINGER_MS = 120_000; // a breakdown is read, and often asked about
 export function ResultSheet() {
   const worked = useOverlay((s) => s.worked);
   const close = useOverlay((s) => s.closeWorked);
+  const stage = useOverlay((s) => s.stage);
   const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.dining ? "dining" : null, s.booking ? "booking" : null, s.answerCard ? "answer" : null].filter(Boolean).join(","));
   const life = useCardLife(worked?.job_id ? `${worked.job_id}:${worked.title}` : undefined, LINGER_MS, close);
   const [ask, setAsk] = useState("");
@@ -45,7 +46,7 @@ export function ResultSheet() {
   return (
     <Interactive
       className={`pc-card pc-answer pc-worked ${life.leaving && !typing ? "leaving" : ""}`}
-      style={{ left: sideSpot("worked", others.split(",").filter(Boolean) as SideCard[], view), top: TOP_STRIP, width: SIDE_WIDTHS.worked(view), maxHeight: view.h - TOP_STRIP - 24 }}
+      style={{ left: sideSpot("worked", others.split(",").filter(Boolean) as SideCard[], view, stage), top: TOP_STRIP, width: SIDE_WIDTHS.worked(view), maxHeight: view.h - TOP_STRIP - 24 }}
       onEnter={life.onEnter}
       onLeave={life.onLeave}
     >
