@@ -37,6 +37,27 @@ export function isFlat(span: [number, number, number]): boolean {
   return span[1] > 0 && span[1] < 0.3 * Math.min(span[0], span[2]);
 }
 
+export type Extent = { min: [number, number, number]; max: [number, number, number] };
+
+/**
+ * How wide and deep the subject is, for a view from its side: a thin slab under everything (grass,
+ * a floor, a road) is not the subject. A horse on a long strip of grass was seen end-on, because
+ * the strip was longer than the horse and lay the other way (live, 25 December).
+ */
+export function subjectSpan(parts: Extent[]): [number, number, number] {
+  const spanOf = (of: Extent[]): [number, number, number] =>
+    [0, 1, 2].map((i) => Math.max(...of.map((p) => p.max[i])) - Math.min(...of.map((p) => p.min[i]))) as [number, number, number];
+  if (!parts.length) return [1, 1, 1];
+  const whole = spanOf(parts);
+  const bottom = Math.min(...parts.map((p) => p.min[1]));
+  const rest = parts.filter((p) => {
+    const [w, h, d] = spanOf([p]);
+    const under = p.max[1] - bottom < 0.15 * whole[1];
+    return !(under && h < 0.15 * Math.min(w, d) && Math.max(w / whole[0], d / whole[2]) > 0.6);
+  });
+  return rest.length ? spanOf(rest) : whole;
+}
+
 /** From in front, to one side, and well above: the top face and two edges all show. */
 export const THREE_QUARTER: [number, number, number] = [0.7, 0.85, 1.1];
 

@@ -121,3 +121,17 @@ describe("boardBox: the drawing board, large enough to read", () => {
     expect(overlap({ x: b.left, y: b.top, w: b.width, h: b.height + ask.chrome }, anchor)).toBe(false);
   });
 });
+
+describe("sideSpot beside a 3D model", () => {
+  const stage = { x: 1390, w: 520 };
+  it("steps to the left of it, and the next card beside that one", () => {
+    const sheet = sideSpot("worked", [], FHD, stage);
+    expect(sheet + 460).toBeLessThanOrEqual(stage.x);
+    const answer = sideSpot("answer", ["worked"], FHD, stage);
+    expect(sideSpot("worked", ["answer"], FHD, stage) + 460).toBeLessThanOrEqual(answer);
+  });
+  it("stays where it was when the model is elsewhere, or leaves no room", () => {
+    expect(sideSpot("worked", [], FHD, { x: 200, w: 780 })).toBe(sideSpot("worked", [], FHD));
+    expect(sideSpot("worked", [], FHD, { x: 100, w: 1800 })).toBe(sideSpot("worked", [], FHD));
+  });
+});

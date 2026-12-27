@@ -100,6 +100,19 @@ def place(hwnd: int, x: int, y: int, w: int, h: int) -> None:
     )
 
 
+def maximized(hwnd: int) -> bool:
+    return bool(available() and _user32().IsZoomed(hwnd))
+
+
+def covers_screen(hwnd: int) -> bool:
+    """In full screen: over the whole of its screen, the taskbar too, and not just maximized."""
+    if not available() or maximized(hwnd):
+        return False
+    r = rect_of(hwnd)
+    s = screen_of(r, screens()) if r else None
+    return bool(r and s and r[2] >= s["rect"][2] - 2 and r[3] >= s["rect"][3] - 2)
+
+
 def snap(hwnd: int, where: str) -> None:
     u = _user32()
     if where == "maximize":

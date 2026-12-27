@@ -580,6 +580,7 @@
   },
   {
    "id": "concept_car",
+   "paint": true,
    "title": "Sports car",
    "file": "concept_car_v2.glb",
    "bytes": 6060200,

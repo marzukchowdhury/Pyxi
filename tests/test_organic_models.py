@@ -109,7 +109,12 @@ def test_the_worked_examples_are_sound():
         assert not done and not floating(fixed), m.title
     cat = ObjectScene.model_validate(CAT)
     assert {"front_leg_twin", "hind_leg_twin", "ear_twin", "eye_twin"} <= {p.id for p in cat.parts}
-    assert all(p.organic for p in cat.parts if p.shape != "arrow")
+    assert all(p.organic for p in cat.parts if p.id not in {"cat", "ground", "ledge", "whisker", "whisker_twin"})
+    # What it is an example of really happens: it falls, turns over, and ends on the ground.
+    by = {(m.part, m.kind): m.keys for m in cat.motions}
+    fall, front = by["cat", "keyframes"], by["front", "keyframes"]
+    assert fall[0].position[1] > 9 and fall[-1].position[1] < 2.5
+    assert front[0].rotation[2] == 180 and front[-1].rotation[2] == 0
 
 
 def test_living_subjects_get_living_examples():

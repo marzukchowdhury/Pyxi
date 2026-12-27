@@ -172,13 +172,16 @@ def listed(names: list[str], most: int = 4) -> str:
 
 # ------------------------------------------------------------------------------ the judging
 # Kept apart from the asking, so each rule can be tried on numbers from any PC.
-def judge_memory(used: float, total: float, top: list[tuple[str, float]]) -> Row:
+def judge_memory(used: float, total: float, top: list[tuple[str, float]], cached: float = 0) -> Row:
     share = 100 * used / max(total, 1)
     small = total < 8.6 * GB
     state = "bad" if share >= 93 else "look" if share >= 85 or (small and share >= 78) else "good"
     note = "Most used by " + listed([f"{n} ({size(b)})" for n, b in top], 4)
     if small and state != "good":
         note += f". {size(total)} in all is little for many tabs and a call at once"
+    if cached >= GB:
+        # Live, 25 December: "why does my RAM show 41.9 GB cache" was answered without the figure.
+        note += f". {size(cached)} is cache: copies of files used lately, kept in memory nobody needs yet, and handed over the moment an app asks"
     return Row("Memory", f"{share:.0f}% used of {size(total)}", state, note, fill=round(share))
 
 
@@ -301,6 +304,24 @@ def _own(_now: int = 0) -> frozenset[int]:
     return frozenset(mine)
 
 
+def _cached() -> float:
+    """What Task Manager calls Cached, in bytes (0 when Windows won't say)."""
+    import ctypes
+
+    size_t = ctypes.c_size_t
+
+    class Info(ctypes.Structure):
+        _fields_ = [("cb", ctypes.c_uint32), *((n, size_t) for n in ("commit", "limit", "peak", "total", "free", "cache", "ktotal", "kpaged", "knon", "page")), *((n, ctypes.c_uint32) for n in ("handles", "processes", "threads"))]
+
+    info = Info()
+    info.cb = ctypes.sizeof(info)
+    try:
+        ok = ctypes.WinDLL("psapi").GetPerformanceInfo(ctypes.byref(info), info.cb)
+    except (AttributeError, OSError):
+        return 0.0
+    return float(info.cache * info.page) if ok else 0.0
+
+
 def p_memory() -> list[Row]:
     import psutil
 
@@ -310,7 +331,7 @@ def p_memory() -> list[Row]:
         mem = p.info.get("memory_info")
         if mem and p.info.get("name"):
             by[_named(p.info["pid"], p.info["name"])] += mem.rss
-    return [judge_memory(m.total - m.available, m.total, by.most_common(4))]
+    return [judge_memory(m.total - m.available, m.total, by.most_common(4), _cached())]
 
 
 def _working() -> tuple[float, list[tuple[str, float]]]:
@@ -1114,6 +1135,7 @@ def _more(name: str) -> Callable[[], list[Row]]:
 AREAS: dict[str, tuple[str, list[Callable[[], list[Row]]]]] = {
     "checkup": ("Your PC, checked over", [p_space, p_memory, p_cpu, p_disk, p_uptime, p_restart, p_updates, p_startup, p_security, p_crashes, p_devices, p_power]),
     "slow": ("Why it's slow", [p_cpu, p_memory, p_space, p_disk, p_uptime, p_restart, p_startup, p_power, p_hung]),
+    "memory": ("Your memory", [p_memory, p_uptime]),
     "hot": ("Heat and fan noise", [p_heat, p_power, p_uptime, p_updates]),
     "frozen_app": ("What has frozen", [p_hung, p_memory, p_cpu]),
     "storage": ("What's using your space", [p_space, p_disk, p_filling]),
@@ -1161,6 +1183,7 @@ _RULES = (
 GUIDES: dict[str, str] = {
     "checkup": "Say how it stands overall in one sentence, then the one or two things most worth doing, worst first. All good is a fine answer: don't invent a problem.",
     "slow": "In order: 1. one app using most of the processor or memory: close it (they save first). 2. A restart waiting, or a week without one: Restart, not Shut down. 3. System drive nearly full: check_pc storage. 4. Many startup apps: Settings, Apps, Startup, turn off what isn't needed daily (not the touchpad, sound, graphics or virus protection ones). 5. Power saver plan, or running on battery: plug in, Power mode Best performance. 6. An old-style hard disk, or 8 GB or less of memory that is always full: an upgrade is the honest answer. If everything is fine now, say so and ALWAYS ask WHEN it is slow and in which app, and check again while it happens. Never suggest 'PC cleaner' or 'registry cleaner' apps.",
+    "memory": "Answer the question they asked first, with their own figure in it. Cache is not used up: it is copies of files that are safe on the drive, so clearing it loses nothing, and it makes the PC no faster: Windows fills it again, and until then things open slower. Never offer to clear it, nor a 'RAM cleaner' app. Not much memory left: name the app using the most and say to close it, saving first.",
     "hot": "Days since the last restart don't make heat: a restart is only something to try. Something busy: name it, say it is what makes the heat. An app they would know by its name: suggest closing it, saving first. A name they may not know (Python, Node, a server, a service): ask what they have running, never say to close it. Pyxi's own part is small and rests when it isn't asked anything. Nothing busy: air. On a table, not a bed or a lap; vents clear; dust blown out with it switched off; a laptop raised at the back. Virus scans, Windows updates and photo sorting run for a while and stop by themselves. Quieter at once: Settings, Power, Power mode, Best power efficiency. Shuts itself off, or too hot to touch: switch it off and have the fan looked at. A swollen battery: stop using it. This check can't read the processor's own temperature: never name one.",
     "frozen_app": "The whole PC freezes solid, the mouse too, and they hold the power button: the sudden power-offs on record are that button, not the cause. Most likely, in order: the graphics driver (update it), heat (vents, fans), then memory or the drive wearing out. First the driver through Windows Update; still freezing: Windows' own memory test, then a repair shop. Named as not responding: wait half a minute first if it was saving or opening something big. Then offer to close it: it loses what wasn't saved, so say that, then fix_pc end_app. Office apps often offer the lost file again when reopened (AutoRecover). Taskbar, Start or desktop gone or frozen: fix_pc restart_desktop. The whole PC frozen: Windows+Ctrl+Shift+B restarts the graphics; last of all hold the power button 10 seconds.",
     "storage": "Asked if the drive is failing or if anything is wrong with it: answer that from its health and the room left, and leave the tidying out. Asked for room: say what takes the most and what is safest to clear. Safe: temporary files, update leftovers, Windows' old copy (it means no going back to the last version) and thumbnails, all in Settings, System, Storage, Temporary files: untick Downloads there, it empties their Downloads folder. Downloads, Desktop, Documents, Pictures and Videos are THEIR files: never call one safe to clear, or give its size as room to win back; at most suggest looking through it, biggest first. Name what fills the drive that is short of room, not the other one. Then the Recycle Bin after a look inside, then big apps they don't use, then moving videos and photos to another drive or the cloud. 'Apps' own data' (AppData) is never deleted by hand. Never delete anything of theirs without them choosing it.",
@@ -1215,7 +1238,7 @@ SPEC = ToolSpec(
     "or a question about it: slow, laggy, hot or loud; an app frozen; disk full or what takes the "
     "space; no sound; the mic or camera not working in a call; Wi-Fi slow or dropping; printer; a "
     "second screen; Bluetooth; keyboard typing the wrong letters, mouse or touchpad; Windows Update; blue screens, crashes, restarting by itself; battery; "
-    "what opens at startup; a virus warning or scam pop-up, is it safe; a file deleted by accident; which PC, how much memory; "
+    "what opens at startup; a virus warning or scam pop-up, is it safe; a file deleted by accident; which PC; memory (RAM), what uses it, its cache (memory); "
     "one app that crashes or won't open; Outlook, Teams or Office trouble; websites or certificate warnings; files not syncing, or are they backed up; "
     "access denied, blocked by an administrator, account locked; an error code (error); trouble 'since Tuesday' or more than one at once (history); "
     "'check my PC over'. It answers with what it found and how to fix it. Not for a phone or a Mac, one app's own "
@@ -1363,6 +1386,10 @@ def needless(brain: Brain, args: dict[str, Any]) -> bool:
     return any(re.search(_PAGES[p], value, re.I) for p in fine if p in _PAGES)
 
 
+_MEMORY = re.compile(r"(?i)\bram\b|\bmemory\b(?! (?:card|stick))")
+_DRIVE = re.compile(r"(?i)\b(?:disk|drive|ssd|storage|space|[a-z]:)(?!\w)")
+
+
 async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     if name != SPEC.name:
         return None
@@ -1375,6 +1402,9 @@ async def handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
     codes = pc_codes.find(" ".join(f"{c}" for c in (args.get("code") or "", said)))
     if (code := str(args.get("code") or "").strip()[:60]) and not codes:
         codes = [f"vpn {code}" if re.fullmatch(r"\d{3}", code) and re.search(r"(?i)\bvpn\b", said) else code]
+    if _MEMORY.search(said) and "memory" not in areas and asked:
+        # Their memory was asked about, and the card said "What's using your space".
+        areas = ["memory", *(a for a in areas if a != "storage" or _DRIVE.search(said))][:3]
     if codes and "error" not in areas:
         areas.append("error")
     elif "error" in areas and not codes:

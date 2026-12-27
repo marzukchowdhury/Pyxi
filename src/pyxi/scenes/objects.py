@@ -282,7 +282,10 @@ class Part(BaseModel):
     )
     profile: list[list[float]] | None = Field(
         None,
-        description="extrude: [[x,y], ...] outline in the x-y plane, extruded along z by size[2]. "
+        description="extrude: [[a,b], ...] the outline, given its thickness along `axis` (always "
+        "write axis for an extrude): axis z, the outline is [x,y], seen from the front, "
+        "thickness size[2]; axis y, it is [x,z], seen from above, thickness size[1]; axis x, it "
+        "is [z,y], seen from the side, thickness size[0]. "
         "lathe: [[along, radius], ...] from one end to the other, spun round `axis` (a fuselage, "
         "rocket, bottle, piston, nose cone, vase: anything round in cross-section).",
     )
@@ -532,6 +535,22 @@ class Beat(BaseModel):
     cutaway: bool | None = Field(None, description="Hide casing parts during this beat.")
 
 
+def _drawn_along(p: Part) -> str | None:
+    """Which way an extrude's outline faces when the builder left ``axis`` out and its size says
+    it is not the usual y: an upright mane, 2.6 by 1.8 and 0.1 thick in z, was laid flat like a
+    shelf in front of the horse (27 December). None: as written, or nothing to go by."""
+    if {"axis"} & p.model_fields_set or "size" not in p.model_fields_set or not p.profile:
+        return None
+    span = [max(pt[i] for pt in p.profile) - min(pt[i] for pt in p.profile) for i in range(2)]
+    x, y, z = p.size
+    # Facing y, the outline fills x and z: a side far thinner than the outline can't be that.
+    if z * 3 < span[1] and z * 3 <= min(x, y):
+        return "z"
+    if x * 3 < span[0] and x * 3 <= min(y, z):
+        return "x"
+    return None
+
+
 class ObjectScene(BaseModel):
     id: str = Field(default_factory=lambda: "obj_" + uuid.uuid4().hex[:8])
     title: str
@@ -580,6 +599,8 @@ class ObjectScene(BaseModel):
         notes: list[str] = []
         seen: dict[str, str] = {}
         parts: list[Part] = []
+        twins: dict[str, str] = {}
+        anchors = {p.parent for p in self.parts if p.parent} | {m.part for m in self.motions}
         for i, p in enumerate(self.parts[:MAX_PARTS]):
             pid = _ID.sub("_", p.id) or f"p{i}"
             if pid in seen.values():
@@ -602,9 +623,13 @@ class ObjectScene(BaseModel):
                 notes.append(f"{pid}: loft without sections became a rounded box")
                 p = p.model_copy(update={"shape": "rounded_box"})
             if p.shape in ("limb", "blob"):
-                p = _fit_box(p)
+                # What hangs on it and how it moves are written from its own origin: that stays.
+                p = _fit_box(p, stay=p.id in anchors)
             if p.shape == "loft":
                 p = _fit_loft(p)
+            if p.shape == "extrude" and p.profile and (way := _drawn_along(p)):
+                notes.append(f"{pid}: its outline faces {way}, going by its size")
+                p = p.model_copy(update={"axis": way})
             if p.organic and p.shape == "extrude" and p.profile:
                 # A fin, an ear, a leaf, a wing: an outline with almost no thickness. Written
                 # as thick as it is wide, it is a block of wood stuck on a fish.
@@ -638,7 +663,9 @@ class ObjectScene(BaseModel):
                 parts[-1].mirror = False
                 twin = _twin(parts[-1], {q.id for q in parts})
                 if twin is not None:
+                    twins[pid] = twin.id
                     parts.append(twin)
+        _twin_what_hangs_on(parts, twins, seen)
         if len(self.parts) > MAX_PARTS or len(parts) > MAX_PARTS:
             notes.append(f"trimmed to {MAX_PARTS} parts")
             parts = parts[:MAX_PARTS]
@@ -650,8 +677,13 @@ class ObjectScene(BaseModel):
                     notes.append(f"dropped unknown parent of {p.id!r}")
                     p.parent = None
         _break_cycles(parts, notes)
+        written = [m for m in self.motions[:MAX_MOTIONS]]
+        moved = {m.part for m in written}
+        for m in list(written):  # the left leg steps when the right one does
+            if (other := twins.get(seen.get(m.part, m.part))) and other not in moved:
+                written.append(_twin_motion(m, other))
         motions = []
-        for m in self.motions[:MAX_MOTIONS]:
+        for m in written:
             m.part = seen.get(m.part, m.part)
             if m.part not in ids:
                 notes.append(f"dropped motion for unknown part {m.part!r}")
@@ -691,10 +723,12 @@ def shape_points(p: Part) -> list[tuple[list[float], list[float]]]:
     return out
 
 
-def _fit_box(p: Part) -> Part:
+def _fit_box(p: Part, stay: bool = False) -> Part:
     """A limb or blob is drawn from its spine and lumps, so its `size` is worked out from them:
     everything that reads a part's box (the camera, the checks, the labels) then sees where it
-    really is. Unrotated parts are also re-centred on their box."""
+    really is. Unrotated parts are also re-centred on their box, unless they must ``stay``: other
+    parts hang on them or a motion turns them. Live, 25 December: a cat's body was re-centred
+    and its head, legs and tail were not, and it looked like a hand."""
     pts = shape_points(p)
     if not pts:
         return p
@@ -702,7 +736,7 @@ def _fit_box(p: Part) -> Part:
     hi = [max(c[i] + r[i] for c, r in pts) for i in range(3)]
     size = [max(0.005, hi[i] - lo[i]) for i in range(3)]
     mid = [(lo[i] + hi[i]) / 2 for i in range(3)]
-    if any(p.rotation) or all(abs(m) < 1e-6 for m in mid):
+    if stay or any(p.rotation) or all(abs(m) < 1e-6 for m in mid):
         return p.model_copy(update={"size": size})
     shift = lambda v: [v[i] - mid[i] for i in range(3)]  # noqa: E731
     return p.model_copy(
@@ -812,11 +846,62 @@ def _ring(p: Part, count: int, taken: set[str]) -> list[Part]:
     return out
 
 
-def _twin(p: Part, taken: set[str]) -> Part | None:
-    """The same part on the other side: mirrored across x (left and right)."""
-    if p.shape in ("asset", "kit", "gear", "spring", "wedge"):
+def _twin_what_hangs_on(parts: list[Part], twins: dict[str, str], seen: dict[str, str]) -> None:
+    """A paw on a mirrored leg is on both legs: what hangs on a mirrored part is mirrored with
+    it and hangs on its twin. (It used to stay behind, or float where the middle of the leg's
+    own space happened to be.)"""
+    by_id = {p.id: p for p in parts}
+    made = set(twins.values())
+    again = True
+    while again and len(parts) < MAX_PARTS:
+        again = False
+        for p in list(parts):
+            on = seen.get(p.parent, p.parent) if p.parent else None
+            if p.id in made or on not in twins:
+                continue
+            if p.id in twins:
+                if by_id[twins[p.id]].parent != twins[on]:
+                    by_id[twins[p.id]].parent = twins[on]
+                    again = True
+                continue
+            twin = _twin(p, set(by_id), hangs=True)
+            if twin is None:
+                continue
+            twin.parent = twins[on]
+            twins[p.id] = twin.id
+            made.add(twin.id)
+            by_id[twin.id] = twin
+            parts.append(twin)
+            again = True
+
+
+def _twin_motion(m: Motion, part: str) -> Motion:
+    """The same motion for the part on the other side: mirrored across x."""
+    if m.kind == "keyframes":
+        keys = [
+            k.model_copy(
+                update={
+                    "position": [-k.position[0], *k.position[1:]] if k.position else None,
+                    "rotation": [k.rotation[0], -k.rotation[1], -k.rotation[2]] if k.rotation else None,
+                }
+            )
+            for k in m.keys
+        ]
+        return m.model_copy(update={"part": part, "keys": keys})
+    update: dict[str, Any] = {"part": part}
+    if m.kind == "spin" and m.axis != "x":
+        update["speed"] = -m.speed
+    if m.kind == "oscillate" and ((m.prop == "rotation" and m.axis != "x") or (m.prop == "position" and m.axis == "x")):
+        update["amount"] = -m.amount
+    return m.model_copy(update=update)
+
+
+def _twin(p: Part, taken: set[str], hangs: bool = False) -> Part | None:
+    """The same part on the other side: mirrored across x (left and right). ``hangs``: it goes
+    with the part it hangs on, wherever on that part it is."""
+    if p.shape in ("asset", "kit", "gear", "spring", "wedge") and not hangs:
         return None  # a ready-made piece is not mirrored
-    if abs(p.position[0]) < 1e-6 and not p.path and not p.lumps:
+    if not hangs and abs(p.position[0]) < 1e-6 and not p.path and not p.lumps:
         return None  # on the middle line it is its own twin
     tid = f"{p.id}_twin"
     if tid in taken:
@@ -906,6 +991,11 @@ def apply_edit(scene: ObjectScene, edit: ObjectEdit) -> ObjectScene:
     for patch in edit.update:
         if patch.id in by_id:
             by_id[patch.id].update(patch.model_dump(exclude_none=True, exclude={"id"}))
+            if patch.color and by_id[patch.id]["shape"] == "asset":
+                # One body colour: a real car painted blue is blue all over, not on one door.
+                for p in parts:
+                    if p["asset"] == by_id[patch.id]["asset"]:
+                        p["color"] = patch.color
     parts += [p.model_dump() for p in edit.add_parts]
     motions = [] if edit.clear_motions else data["motions"]
     motions = [m for m in motions if m["part"] not in set(edit.remove)]

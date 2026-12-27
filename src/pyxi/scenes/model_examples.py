@@ -348,83 +348,54 @@ HEART = {
     ],
 }
 
-_FUR = {"organic": True, "material": "fabric", "color": "#d8903c"}
-
+# It does what its title says: hangs upside down, turns head, front, then back, and stands on
+# the ground. (Until 25 December this example only wobbled, and so did what was built from it.)
+_FUR = {"organic": True, "material": "fabric", "color": "#d98a3d"}
+_DARK = {"organic": True, "material": "fabric", "color": "#a85f22"}
+_PALE = {"organic": True, "material": "fabric", "color": "#f6e7d2"}
+_STRIPE = [[-0.62, 0.0, 0.0], [-0.42, 0.44, 0.0], [0.0, 0.62, 0.0], [0.42, 0.44, 0.0], [0.62, 0.0, 0.0]]
 CAT = {
     "title": "How a cat lands on its feet",
     "parts": [
-        {
-            "id": "body",
-            "shape": "blob",
-            "position": [0, 3, 0],
-            "lumps": [[0, 0, 1.4, 1.1, 1.2, 1.4], [0, -0.1, -0.2, 1.15, 1.15, 1.6], [0, 0.05, -1.8, 1.05, 1.15, 1.2]],
-            "path": [[0, 0.6, 2.2], [0, 1.3, 3.0]],
-            "radii": [0.75, 0.6],
-            **_FUR,
-            "label": "Flexible spine",
-        },
-        {
-            "id": "head",
-            "shape": "blob",
-            "position": [0, 4.7, 3.5],
-            "lumps": [[0, 0, 0, 0.95, 0.85, 0.9], [0, -0.3, 0.75, 0.45, 0.35, 0.4], [0.45, -0.25, 0.45, 0.4, 0.35, 0.4], [-0.45, -0.25, 0.45, 0.4, 0.35, 0.4]],
-            **_FUR,
-            "label": "Inner ear",
-        },
-        {"id": "ear", "shape": "cone", "size": [0.5, 0.7, 0.25], "position": [0.5, 5.6, 3.3], "mirror": True, **_FUR},
-        {
-            "id": "eye",
-            "shape": "sphere",
-            "size": 0.22,
-            "position": [0.38, 4.85, 4.25],
-            "mirror": True,
-            "organic": True,
-            "material": "ceramic",
-            "color": "#9bd24a",
-        },
-        {
-            "id": "front_leg",
-            "shape": "limb",
-            "position": [0.6, 1.5, 1.6],
-            "path": [[0, 1.3, 0], [0, 0.2, 0.1], [0, -1.2, 0], [0, -1.4, 0.3]],
-            "radii": [0.5, 0.3, 0.24, 0.28],
-            "mirror": True,
-            **_FUR,
-            "label": "Front legs",
-        },
-        {
-            "id": "hind_leg",
-            "shape": "limb",
-            "position": [0.7, 1.5, -1.9],
-            "path": [[0, 1.4, 0.2], [0, 0.4, 0.5], [0, -0.3, -0.2], [0, -1.2, 0], [0, -1.4, 0.35]],
-            "radii": [0.75, 0.5, 0.28, 0.24, 0.28],
-            "mirror": True,
-            **_FUR,
-        },
-        {
-            "id": "tail",
-            "shape": "limb",
-            "position": [0, 3.4, -2.9],
-            "path": [[0, 0, 0], [0, 0.6, -1.2], [0, 1.8, -1.8], [0, 2.9, -1.4]],
-            "radii": [0.3, 0.24, 0.2, 0.14],
-            **_FUR,
-            "label": "Tail",
-        },
-        {
-            "id": "twist",
-            "shape": "arrow",
-            "path": [[1.6, 3.4, 1.4], [0, 5.0, 0], [-1.6, 3.4, -1.4]],
-            "size": [0.3, 3, 0.3],
-        },
+        {"id": "ground", "shape": "rounded_box", "size": [7, 0.25, 9], "position": [0, -0.12, 0], "color": "#5d6570"},
+        {"id": "ledge", "shape": "rounded_box", "size": [3.4, 0.5, 2.6], "position": [0, 9.2, -5.2], "color": "#9a8f86", "label": "Third floor"},
+        # Nothing to draw: it does the falling, and both halves hang on it.
+        {"id": "cat", "shape": "marker", "position": [0, 2.35, 0]},
+        {"id": "front", "shape": "blob", "parent": "cat", "position": [0, 0, 0.9],
+         "lumps": [[0, 0, 0.55, 0.66, 0.78, 0.8], [0, -0.02, -0.45, 0.62, 0.68, 0.85]],
+         "path": [[0, 0.25, 0.9], [0, 0.75, 1.55]], "radii": [0.5, 0.4], **_FUR, "label": "Front half"},
+        {"id": "back", "shape": "blob", "parent": "cat", "position": [0, 0, -0.9],
+         "lumps": [[0, 0, 0.45, 0.62, 0.68, 0.85], [0, 0.04, -0.6, 0.68, 0.76, 0.8]], **_FUR, "label": "Back half"},
+        {"id": "head", "shape": "blob", "parent": "front", "position": [0, 1.0, 1.75],
+         "lumps": [[0, 0, 0, 0.72, 0.64, 0.62], [0.34, -0.14, 0.18, 0.34, 0.3, 0.34], [-0.34, -0.14, 0.18, 0.34, 0.3, 0.34]], "blend": 0.4, **_FUR, "label": "Head and inner ear"},
+        {"id": "muzzle", "shape": "blob", "parent": "head", "position": [0, -0.2, 0.56], "lumps": [[0.13, 0, 0, 0.19, 0.16, 0.18], [-0.13, 0, 0, 0.19, 0.16, 0.18], [0, -0.13, -0.04, 0.16, 0.12, 0.15]], **_PALE},
+        {"id": "nose", "shape": "sphere", "parent": "head", "size": [0.16, 0.11, 0.1], "position": [0, -0.07, 0.75], "organic": True, "color": "#d9707a"},
+        {"id": "ear", "shape": "cone", "parent": "head", "size": [0.46, 0.68, 0.2], "position": [0.42, 0.72, -0.05], "rotation": [0, 0, -14], "mirror": True, **_FUR},
+        {"id": "ear_in", "shape": "cone", "parent": "head", "size": [0.28, 0.46, 0.12], "position": [0.42, 0.69, 0.04], "rotation": [0, 0, -14], "mirror": True, "organic": True, "color": "#e9a49a"},
+        {"id": "eye", "shape": "sphere", "parent": "head", "size": [0.25, 0.27, 0.12], "position": [0.29, 0.1, 0.56], "mirror": True, "organic": True, "material": "ceramic", "color": "#a8d84e"},
+        {"id": "pupil", "shape": "sphere", "parent": "head", "size": [0.08, 0.22, 0.06], "position": [0.29, 0.1, 0.61], "mirror": True, "organic": True, "color": "#15171a"},
+        {"id": "whisker", "shape": "tube", "parent": "head", "path": [[0.18, -0.2, 0.62], [0.6, -0.14, 0.62], [1.0, -0.2, 0.5]], "radius": 0.014, "mirror": True, "color": "#ffffff"},
+        {"id": "front_leg", "shape": "limb", "parent": "front", "position": [0.36, -0.3, 0.6], "path": [[0, 0, 0], [0, -0.75, -0.12], [0, -1.55, 0.04], [0, -1.86, 0.2]], "radii": [0.34, 0.22, 0.16, 0.19], "mirror": True, **_FUR, "label": "Front legs"},
+        {"id": "front_paw", "shape": "sphere", "parent": "front_leg", "size": [0.4, 0.28, 0.52], "position": [0, -1.88, 0.24], "mirror": True, **_PALE},
+        {"id": "hind_leg", "shape": "limb", "parent": "back", "position": [0.4, -0.1, -0.65], "path": [[0, 0, 0], [0, -0.7, 0.28], [0, -1.25, -0.3], [0, -1.95, -0.05], [0, -2.06, 0.15]], "radii": [0.52, 0.36, 0.18, 0.15, 0.19], "mirror": True, **_FUR},
+        {"id": "hind_paw", "shape": "sphere", "parent": "hind_leg", "size": [0.4, 0.28, 0.56], "position": [0, -2.08, 0.17], "mirror": True, **_PALE},
+        {"id": "tail", "shape": "limb", "parent": "back", "position": [0, 0.35, -1.25], "path": [[0, 0, 0], [0, 0.25, -0.8], [0, 1.0, -1.45], [0, 1.9, -1.5], [0, 2.4, -1.15]], "radii": [0.22, 0.19, 0.18, 0.17, 0.12], **_FUR, "label": "Tail"},
+        {"id": "stripe_1", "shape": "tube", "parent": "front", "position": [0, 0.06, -0.25], "path": _STRIPE, "radius": 0.075, **_DARK},
+        {"id": "stripe_2", "shape": "tube", "parent": "back", "position": [0, 0.06, 0.35], "path": _STRIPE, "radius": 0.075, **_DARK},
+        {"id": "stripe_3", "shape": "tube", "parent": "back", "position": [0, 0.1, -0.45], "path": [[x * 1.08, y * 1.08, z] for x, y, z in _STRIPE], "radius": 0.075, **_DARK},
     ],
     "motions": [
-        {"part": "tail", "kind": "oscillate", "prop": "rotation", "axis": "y", "amount": 14, "period": 2.4},
-        {"part": "body", "kind": "oscillate", "prop": "scale", "amount": 0.02, "period": 3},
+        {"part": "cat", "kind": "keyframes", "keys": [{"t": 0, "position": [0, 9.4, 0]}, {"t": 3, "position": [0, 7.6, 0]}, {"t": 6, "position": [0, 5.2, 0]}, {"t": 8.4, "position": [0, 2.35, 0]}, {"t": 8.9, "position": [0, 1.95, 0]}, {"t": 9.6, "position": [0, 2.35, 0]}]},
+        {"part": "front", "kind": "keyframes", "keys": [{"t": 0, "rotation": [0, 0, 180]}, {"t": 2.6, "rotation": [0, 0, 180]}, {"t": 5, "rotation": [0, 0, 0]}]},
+        {"part": "back", "kind": "keyframes", "keys": [{"t": 0, "rotation": [0, 0, 180]}, {"t": 2.6, "rotation": [0, 0, 180]}, {"t": 5, "rotation": [0, 0, 215]}, {"t": 7.4, "rotation": [0, 0, 360]}]},
+        {"part": "head", "kind": "keyframes", "keys": [{"t": 1.4, "rotation": [0, 0, 0]}, {"t": 2.8, "rotation": [0, 0, -110]}, {"t": 5, "rotation": [0, 0, 0]}]},
+        {"part": "tail", "kind": "oscillate", "prop": "rotation", "axis": "z", "amount": 28, "period": 1.2, "start": 2.5, "end": 8},
     ],
     "beats": [
-        {"title": "A falling cat", "narration": "...", "at": 0, "camera": "side"},
+        {"title": "Upside down", "narration": "...", "at": 0, "camera": "side", "focus": ["front", "back"]},
         {"title": "Head first", "narration": "...", "at": 2, "camera": "iso", "focus": ["head"]},
-        {"title": "Then the spine", "narration": "...", "at": 4, "camera": "side", "focus": ["body", "twist", "tail"]},
+        {"title": "Front, then back", "narration": "...", "at": 4, "camera": "iso", "focus": ["front", "back", "tail"]},
+        {"title": "Paws down", "narration": "...", "at": 7.5, "camera": "side", "focus": ["front_leg", "hind_leg"]},
     ],
 }
 

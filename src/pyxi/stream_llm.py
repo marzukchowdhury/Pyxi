@@ -50,12 +50,17 @@ def cache_for(model: str) -> str:
 class StreamingChat:
     """OpenRouter chat completions, streamed, with the system prompt cached."""
 
-    def __init__(self, model: str, reasoning: dict[str, Any] | None = None, cache_ttl: str = "") -> None:
+    def __init__(
+        self, model: str, reasoning: dict[str, Any] | None = None, cache_ttl: str = "", fallback: str = ""
+    ) -> None:
         """``reasoning``: OpenRouter's reasoning setting, e.g. {"effort": "low"} (models that
         always think, like the 3D builder's, otherwise think at length before answering).
         ``cache_ttl``: "1h" keeps the cached tools and system prompt for an hour, not the
-        usual five minutes (Claude models only; see ``cache_for``)."""
+        usual five minutes (Claude models only; see ``cache_for``).
+        ``fallback``: asked instead, from then on, when Pyxi's server doesn't let ``model``
+        through (an app newer than the server, or a server with its own list)."""
         self.model = model
+        self.fallback = fallback
         self.reasoning = reasoning
         self.cache_ttl = cache_ttl
         self.client = openai.AsyncOpenAI(
@@ -76,7 +81,16 @@ class StreamingChat:
         on_call: OnCall | None = None,
         on_partial: OnPartial | None = None,
         on_text: Callable[[str], Awaitable[None]] | None = None,  # the words so far
+        shared: int = 0,
     ) -> LLMResponse:
+        """``shared``: the first so many characters of ``system`` are the same in other asks
+        too (the 3D builder's rules, whose worked examples change with the subject). They are
+        cached on their own, so an ask with a different ending still finds them. Measured on
+        the 3D builder, 27 December: 7,982 of 12,196 tokens read back for another kind of
+        subject, $0.011 of reading where it had been $0.028."""
+        ttl = getattr(self, "cache_ttl", "")
+        keep = {"type": "ephemeral", **({"ttl": ttl} if ttl else {})}
+        pieces = [system[:shared], system[shared:]] if 0 < shared < len(system) else [system]
         req: dict[str, Any] = {
             "model": self.model,
             "stream": True,
@@ -86,14 +100,7 @@ class StreamingChat:
                 {
                     "role": "system",
                     "content": [
-                        {
-                            "type": "text",
-                            "text": system,
-                            "cache_control": {
-                                "type": "ephemeral",
-                                **({"ttl": ttl} if (ttl := getattr(self, "cache_ttl", "")) else {}),
-                            },
-                        }
+                        {"type": "text", "text": piece, "cache_control": keep} for piece in pieces
                     ],
                 },
                 *[_to_openai(m) for m in messages],
@@ -133,7 +140,15 @@ class StreamingChat:
                 fired.add(i)
                 await on_call(call)
 
-        stream = await self.client.chat.completions.create(**req)
+        try:
+            stream = await self.client.chat.completions.create(**req)
+        except openai.BadRequestError as exc:
+            other = getattr(self, "fallback", "")
+            if not other or other == self.model or "part of the beta" not in str(exc):
+                raise
+            log.warning("the server doesn't offer %s; using %s", self.model, other)
+            self.model = req["model"] = other
+            stream = await self.client.chat.completions.create(**req)
         async for chunk in stream:
             if chunk.usage:
                 usage = _usage(chunk.usage)

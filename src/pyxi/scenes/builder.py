@@ -20,8 +20,8 @@ from otto.llm.base import ImagePart, LLMProvider, Message, ToolSpec
 from pydantic import ValidationError
 
 from pyxi.partial_json import complete_items, partial_string
-from pyxi.scenes.check import apart_on_purpose, describe, floating, tidy
-from pyxi.scenes.library import few_labels
+from pyxi.scenes.check import apart_on_purpose, describe, floating, seen_parts, tidy
+from pyxi.scenes.library import can_paint, few_labels
 from pyxi.scenes.model_examples import ELECTRONIC_EXAMPLES, EXAMPLES, LIVING_EXAMPLES
 from pyxi.scenes.objects import (
     Beat,
@@ -67,7 +67,7 @@ feather) are an `extrude` of their true outline, a few hundredths thick, set int
 edge-on the way they grow (a tail fin stands upright in line with the body). Lump and limb \
 numbers are radii, half the width: check each against the whole (a shoulder is no wider \
 than the chest it sits on). Whatever comes in pairs (legs, ears, eyes, \
-wings, lungs) is modelled once on the +x side with mirror=true. Limbs start inside the body \
+wings, lungs) is modelled once on the +x side with mirror=true, on a body that faces +z (nose at +z, tail at -z), never one lying along x. Limbs start inside the body \
 they grow from. Label a spot on a blob with a `marker`.
 - Scale and proportion: the whole thing 8-12 units across, centred near the origin, y up. Think \
 of the real dimensions first (an F-16 is 15 m long with a 10 m span; a piston is about as tall \
@@ -102,7 +102,11 @@ and access panels). `density` 2 is finer, 0.5 coarser.
 - Inside and outside: outer shells get casing=true and the model gets cutaway=true when the \
 inside is the point, so the shell becomes a see-through ghost and the workings show. Better \
 still for a product: leave the model's cutaway off and set cutaway=true on the second beat, so \
-it is first seen whole and real, then opens.
+it is first seen whole and real, then opens. But when they asked to see inside it, it is open \
+(cutaway=true) from the first beat: labels on parts behind a closed shell point at nothing.
+- What sits on a body follows it: a lamp, a grille or a badge is sunk into the surface where it \
+is, never a flat plate laid on top, and a car's roof is the top of its cabin (one loft, tall in \
+the middle), never a separate slab above the windows. A `wheel` comes with its disc and spokes.
 - The thing itself is always there. Explaining how an appliance, vehicle or device works (a \
 refrigerator, a washing machine, a car, a phone), build its recognisable outside first, in its \
 real proportions (the fridge cabinet with its door, the car body, the phone body), as \
@@ -112,7 +116,21 @@ sit. A compressor, a coil and some pipes hanging in the air are not a refrigerat
 the order they come off, each clear of the next with even gaps, and keep the casing (cabinet, \
 body, housing) as one of the parts, drawn solid (casing=false, cutaway=false) so the thing is \
 still recognisable.
-- 16-36 parts: enough to be convincing, each one meaningful. Group assemblies with `parent`.
+- 16-36 parts: enough to be convincing, each one meaningful. Group assemblies with `parent`: \
+hang the rest on the biggest piece (a body), never on a hidden one, since hiding a part hides all it holds.
+- What was asked about is the biggest thing in view: a cat falling off a building is a big cat \
+beside a low edge of wall and a strip of ground, not a whole building with a speck beside it. A place is only hinted at. A \
+building with a number of floors has that many rows of windows: `density` is floors / 6.
+- What happens has to happen: when the ask is how something moves, falls, lands, turns over, \
+opens or is thrown, the thing really does it, with `keyframes` that run through the beats from where it \
+starts to where it ends (a falling cat starts upside down, high up, and ends on its feet ON the ground, \
+its paws touching it). A small `oscillate` is not a fall or a turn; what walks, runs or swims swings its legs or tail as it goes. One body is one family: everything on it (head, legs, tail) has the body as \
+`parent`, so it all goes along; a body whose halves turn differently is a front half and a back half with their own legs, both \
+children of a `marker` in the middle that does the falling.
+- What repeats is short: a gait, a wingbeat, a swimming tail, a crank, breathing is an \
+`oscillate` per moving part, `phase` setting them off in turn (a gallop: hips and shoulders \
+swing on rotation, each leg a little after the last), or ONE cycle of 3-5 keys with `loop` \
+true. Never write the same cycle out again and again, never more than 6 keys on one part.
 - Alive: fans, rotors, turbines, wheels and gears spin; beating or pumping parts oscillate on \
 scale; latches, pistons, triggers and slides move with keyframes; whatever travels (air, \
 blood, fuel, water, current, data) gets `arrow` parts along its route.
@@ -178,6 +196,19 @@ def examples_for(text: str) -> tuple[dict[str, Any], ...]:
     if is_electronic(text):
         return ELECTRONIC_EXAMPLES
     return LIVING_EXAMPLES if is_living(text) else EXAMPLES
+
+
+# The rules are the same for every subject and the examples are not: this much of the prompt is
+# shared by all three kinds (made, living, electronic), and is cached on its own.
+_RULES = len(SYSTEM.split("{examples}")[0].format())
+# A detailed model is 3,500 to 5,000 tokens. The one that ran to 10,200 (a horse, 27 December)
+# wrote its gallop out stride by stride, 204 keyframes, for twice the price and a minute's wait.
+MOST_TOKENS = 9000
+TOO_LONG = (
+    "Your last attempt was too long and was cut off. Send the whole model again, shorter: at "
+    "most 25 parts, no more than 5 keyframes on any part, and `oscillate` or `loop` for "
+    "anything that repeats."
+)
 
 
 @dataclass
@@ -322,6 +353,7 @@ class PartialModel:
             ids.add(part.id)
         if not parts or len(parts) <= self.shown:
             return None
+        parts, _ = seen_parts(parts, [], holders_only=True)
         title = partial_string(raw, "title")
         try:
             scene = ObjectScene(
@@ -377,9 +409,10 @@ async def build_model(
     scene_id = ObjectScene(title="x", parts=[Part(id="x")]).id
     params = inspect.signature(llm.complete).parameters
     streams = on_parts is not None and "on_partial" in params
+    shares = {"shared": _RULES} if "shared" in params else {}
     for _ in range(2):
         result.attempts += 1
-        extra: dict[str, Any] = {}
+        extra: dict[str, Any] = dict(shares)
         if streams:
             partial = PartialModel(scene_id, brief.split(".")[0][:60] or "Model")
 
@@ -389,10 +422,19 @@ async def build_model(
 
             extra["on_partial"] = as_it_streams
         response = await llm.complete(
-            system=system, messages=messages, tools=[builder_tool()], max_tokens=12000, **extra
+            system=system,
+            messages=messages,
+            tools=[builder_tool()],
+            # A photo is built with more thought first, and the thinking counts.
+            max_tokens=12000 if pictures else MOST_TOKENS,
+            **extra,
         )
         result.cost_usd += response.usage.cost_usd
         call = next((c for c in response.tool_calls if c.name == "build_3d_model"), None)
+        if call is not None and "__unparseable__" in call.arguments:
+            result.errors.append("cut off")
+            messages = [Message.user(f"{ask}\n\n{TOO_LONG}", *pictures)]
+            continue
         if call is None:
             result.errors.append("no tool call")
             messages = [Message.user(ask + "\n\nCall build_3d_model now.", *pictures)]
@@ -511,10 +553,12 @@ async def explain_library_model(
             edit = ObjectEdit.model_validate(dict(call.arguments))
             # The real model's parts are never removed or reshaped by the explanation.
             edit.remove = []
-            real = {p.id for p in model.parts if p.shape == "asset"}
+            real = {p.id: p.asset for p in model.parts if p.shape == "asset"}
             for patch in edit.update:
                 if patch.id in real:
-                    patch.size = patch.material = patch.color = None
+                    patch.size = patch.material = None
+                    if not can_paint(real[patch.id]):
+                        patch.color = None
             edit.add_parts = _effects_only(model, edit.add_parts)
             result.model = few_labels(apply_edit(model, edit))
             break

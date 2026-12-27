@@ -427,7 +427,10 @@ async def test_a_long_task_reaches_the_hands_whole_and_a_huge_one_is_refused_in_
         got.append(task)
         return "the job"
 
-    me = SimpleNamespace(_operator=None, _ctx=None, _turn_reads=[], _drive=drive, _spawn=lambda job: None)
+    me = SimpleNamespace(
+        _operator=None, _ctx=None, _turn_reads=[], _drive=drive, _spawn=lambda job: None,
+        _user_text="", _cleared_by_ledger=lambda task: None,
+    )
     long = "In GenOffice, on the sheet General Journal, enter these twelve rows. " + "Row: 1 March, Rent, 1200. " * 40
     assert 600 < len(long) <= brain_mod.HANDS_TASK_CHARS
     assert await brain_mod.Brain._use_computer(me, {"task": long}) is None

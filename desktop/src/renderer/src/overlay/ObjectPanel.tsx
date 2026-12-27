@@ -16,7 +16,7 @@ import { Interactive } from "./Interactive";
 import "./objectPanel.css";
 import { useLinger } from "./linger";
 import { photoAngle, safePhoto } from "./objectPhoto";
-import { useOverlay, voice } from "./store";
+import { useOverlay, useStage, voice } from "./store";
 
 const STAGE = { w: 780, h: 560 };
 const CAPTION = 52; // the slim step bar under the model, in CSS px
@@ -127,6 +127,11 @@ export function ObjectPanel() {
   // While they are comparing it with the photo it stays: that is them looking at it.
   const linger = useLinger(((finished && playing) || stalled) && !comparing, tidyAway, finished && playing ? 2500 : 15000);
 
+  // Where the brain found the emptiest stretch of screen; failing that, centred a little left.
+  const place = object?.place ? rectToLocal(object.place) : null;
+  const width = place ? Math.round(place.w) : STAGE.w;
+  const left = place ? Math.round(place.x) : Math.max(16, Math.round((innerWidth - STAGE.w) / 2 - Math.min(160, innerWidth * 0.08)));
+  useStage(!!object, left, width);
   if (!object || !spec) return null;
   const photo = safePhoto(spec.photo);
   const current = spec.beats[Math.min(beat, spec.beats.length - 1)];
@@ -158,11 +163,7 @@ export function ObjectPanel() {
     brain.send({ type: "text", text: `In the ${spec.title} model, tell me more about the ${name}.` });
   };
 
-  // Where the brain found the emptiest stretch of screen; failing that, centred a little left.
-  const place = object.place ? rectToLocal(object.place) : null;
-  const width = place ? Math.round(place.w) : STAGE.w;
   const height = place ? Math.max(220, Math.round(place.h - CAPTION)) : STAGE.h;
-  const left = place ? Math.round(place.x) : Math.max(16, Math.round((innerWidth - STAGE.w) / 2 - Math.min(160, innerWidth * 0.08)));
   // Never let the caption run off the bottom of the screen.
   const top = place ? Math.max(8, Math.min(Math.round(place.y), innerHeight - height - CAPTION - 8)) : Math.max(70, (innerHeight - STAGE.h - 120) / 2);
   return (

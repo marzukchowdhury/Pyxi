@@ -1,5 +1,6 @@
 // Overlay state. Every overlay window (one per display) receives every brain event; only the
 // primary display's overlay plays audio and records the microphone, so nothing doubles up.
+import { useEffect } from "react";
 import { type PlanStep, planSteps } from "./jobPlan";
 import { create } from "zustand";
 import { AudioQueue, RemoteVoice, type Voice } from "../shared/audio";
@@ -37,7 +38,7 @@ if (isPrimary) {
   });
 }
 // Lines the main screen is saying, kept here until it starts each one (to reveal points in sync).
-const pendingSays = new Map<string, { notes?: number[]; annotations: Annotation[] }>();
+const pendingSays = new Map<string, { notes?: number[]; turn?: string; annotations: Annotation[] }>();
 const sayKey = (e: { index: number; total: number; text: string }) => `${e.index}/${e.total}:${e.text.slice(0, 60)}`;
 if (!isPrimary) {
   bridge.onSayStarted((key) => {
@@ -45,7 +46,7 @@ if (!isPrimary) {
     if (!e) return;
     pendingSays.delete(key);
     addAnnotations(e.annotations);
-    reveal(e.notes);
+    reveal(e.notes, e.turn);
   });
 }
 
@@ -131,6 +132,8 @@ interface OverlayState {
   palace: { snapshotId: number; timeline: TimelineMoment[] } | null;
   /** A model built from parts. `audioKey` changes when the narration does; `version` on every edit. */
   sketch: { board: Sketchboard; audioKey: string; place: [number, number, number, number] | null } | null;
+  /** Where a 3D model or scene is playing (the left edge and width), so cards keep off it. */
+  stage: { x: number; w: number } | null;
   object: { spec: ObjectScene; audioKey: string; version: number; restart: boolean; place: [number, number, number, number] | null } | null;
   sceneAudio: Record<string, Record<number, Clip>>;
   walkthrough: { walk: Walkthrough; step: number; playing: boolean } | null;
@@ -158,7 +161,7 @@ interface OverlayState {
   /** A hands-free session: the microphone stays open between turns, with no key. */
   handsFree: boolean;
   /** The note card on screen; `revealed` holds the point numbers written so far. */
-  notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number; past?: boolean } | null;
+  notes: { card: NoteCard; revealed: number[]; markers: boolean; at: number; past?: boolean; turn?: string } | null;
   /** The answer card (a pick, or a teammate's result). Not tied to a window: it stays when the page changes. */
   answerCard: AnswerCard | null;
   /** The places card (where to go and what to get). `said` holds the spoken sentences started so
@@ -214,8 +217,20 @@ interface OverlayState {
   dismissAll(): void;
 }
 
+/** A 3D panel says where it stands while it is up; the cards at the side read it (cardPlace.ts). */
+export function useStage(up: boolean, x: number, w: number): void {
+  useEffect(() => {
+    if (!up) return;
+    const mine = { x, w };
+    useOverlay.setState({ stage: mine });
+    return () => useOverlay.setState((s) => (s.stage === mine ? { stage: null } : {}));
+  }, [up, x, w]);
+}
+
 export const useOverlay = create<OverlayState>((set, get) => ({
-  connected: false,
+  // What the socket really is: a store made again under a live one (a hot reload in dev) said
+  // "Can't reach Pyxi's brain" for as long as the brain answered.
+  connected: !!brain.connected,
   state: "idle",
   paused: false,
   watching: false,
@@ -225,6 +240,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   flyTo: null,
   scene: null,
   palace: null,
+  stage: null,
   object: null,
   sketch: null,
   sceneAudio: {},
@@ -365,6 +381,7 @@ export function prettyApp(app: string): string {
 // Pyxi starts talking before the cue card has finished arriving: points named in a sentence
 // that's already playing are remembered and shown the moment the card lands.
 let earlyNotes: number[] = [];
+let earlyTurn: string | undefined;
 
 /** Clear the spoken caption once Pyxi has really finished talking (not at a fixed moment, which
  * left it stuck on screen whenever audio was still playing then). */
@@ -385,9 +402,14 @@ function clearCaptionWhenQuiet(): void {
   check();
 }
 
-function reveal(numbers: number[] | undefined): void {
+/** `turn`: the answer the spoken line belongs to. The last lines of one answer can still be
+ *  playing when the next one's card is up: its point 3 is not this card's point 3. */
+function reveal(numbers: number[] | undefined, turn?: string): void {
   const n = useOverlay.getState().notes;
+  if (n?.turn && turn && n.turn !== turn) return;
   if (!n) {
+    if (turn !== earlyTurn) earlyNotes = [];
+    earlyTurn = turn;
     if (numbers?.length) earlyNotes = [...new Set([...earlyNotes, ...numbers])];
     return;
   }
@@ -519,12 +541,12 @@ brain.on((e: BrainEvent) => {
           onStart: () => {
             useOverlay.setState({ caption: { text: e.text, agent: e.agent, at: performance.now(), ms: e.duration_s * 1000 } });
             addAnnotations(e.annotations);
-            reveal(e.notes);
+            reveal(e.notes, e.turn);
             saidSentence(e.index);
             bridge.sayStarted(sayKey(e)); // other monitors reveal their points now too
           },
         });
-      } else pendingSays.set(sayKey(e), { notes: e.notes, annotations: e.annotations });
+      } else pendingSays.set(sayKey(e), { notes: e.notes, turn: e.turn, annotations: e.annotations });
       break;
     case "stop_audio":
       voice.stop(); // every window: the main screen's player, and anything queued from here
@@ -659,9 +681,9 @@ brain.on((e: BrainEvent) => {
         if (mine) useOverlay.setState({ notes: { ...cur, card: e.card, past: false } });
         break;
       }
-      const early = earlyNotes.filter((x) => e.card.items.some((i: { n: number }) => i.n === x));
+      const early = (earlyTurn && e.turn && earlyTurn !== e.turn ? [] : earlyNotes).filter((x) => e.card.items.some((i: { n: number }) => i.n === x));
       earlyNotes = [];
-      if (mine) useOverlay.setState({ notes: { card: e.card, revealed: early, markers: early.length > 0, at: performance.now() } });
+      if (mine) useOverlay.setState({ notes: { card: e.card, revealed: early, markers: early.length > 0, at: performance.now(), turn: e.turn } });
       break;
     }
     case "answer":

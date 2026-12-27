@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { fromOrbit, nearestAngle, orbitSpring, smoothDamp, stepOrbit, toOrbit } from "./camera";
+import { fromOrbit, nearestAngle, orbitSpring, smoothDamp, stepOrbit, subjectSpan, toOrbit } from "./camera";
+
+describe("which way a thing is longest", () => {
+  const grass = { min: [-5, -0.2, -2.5], max: [5, 0, 2.5] } as const;
+  const horse = { min: [-0.7, 0, -3.3], max: [0.7, 5.8, 3.7] } as const;
+  const e = (p: { min: readonly number[]; max: readonly number[] }) => p as unknown as Parameters<typeof subjectSpan>[0][number];
+
+  it("does not count the ground it stands on", () => {
+    const [w, , d] = subjectSpan([e(grass), e(horse)]);
+    expect(d).toBeGreaterThan(w);
+  });
+
+  it("counts a thing that is only a slab, and copes with nothing", () => {
+    expect(subjectSpan([e(grass)])[0]).toBe(10);
+    expect(subjectSpan([])).toEqual([1, 1, 1]);
+  });
+});
 
 describe("camera moves", () => {
   it("smoothDamp reaches the target without overshooting", () => {

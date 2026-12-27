@@ -74,27 +74,42 @@ function fit(layers: KitLayer[], size: [number, number, number]): KitLayer[] {
 }
 
 function wheel(axis: Axis): KitLayer[] {
-  // Built with the axle along y, then turned onto the axis.
-  const tyre = new THREE.LatheGeometry(
-    [[0.36, -0.17], [0.44, -0.18], [0.49, -0.13], [0.5, 0], [0.49, 0.13], [0.44, 0.18], [0.36, 0.17]].map(([r, y]) => new THREE.Vector2(r, y)),
-    64,
-  );
+  // Built with the axle along y, then turned onto the axis. Both faces are finished: the left
+  // and the right wheels of a car are the same piece, and each shows a different side.
+  const lathe = (pts: number[][]) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), 72);
+  const tyre = lathe([[0.385, -0.155], [0.44, -0.178], [0.478, -0.165], [0.496, -0.12], [0.5, 0], [0.496, 0.12], [0.478, 0.165], [0.44, 0.178], [0.385, 0.155]]);
+  // A road tyre: low blocks, close together, leaning opposite ways on its two halves. Tall
+  // square ones made every car, and a sports car most of all, look like a tractor.
   const tread: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 36; i++) {
-    const a = (i / 36) * TAU;
-    tread.push(box(0.035, 0.3, 0.05).rotateY(-a).translate(Math.cos(a) * 0.5, 0, Math.sin(a) * 0.5));
+  for (let i = 0; i < 60; i++) {
+    const a = (i / 60) * TAU;
+    for (const side of [-1, 1])
+      tread.push(box(0.012, 0.12, 0.036).rotateX(side * 0.45).translate(0.497, side * 0.068, 0).rotateY(-a - side * 0.02));
   }
-  const rim = [cyl(0.37, 0.37, 0.24, 48).translate(0, 0, 0), cyl(0.09, 0.09, 0.3, 24)];
-  const spokes: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * TAU;
-    spokes.push(box(0.29, 0.05, 0.07).translate(0.18, 0.13, 0).rotateY(a));
+  // The deep dark barrel the spokes stand in front of, and the brake disc behind them.
+  const ring = new THREE.Shape().absarc(0, 0, 0.392, 0, TAU, false);
+  ring.holes.push(new THREE.Path().absarc(0, 0, 0.372, 0, TAU, true));
+  const barrel = new THREE.ExtrudeGeometry(ring, { depth: 0.29, bevelEnabled: false, curveSegments: 48 }).translate(0, 0, -0.145).rotateX(Math.PI / 2);
+  const disc = cyl(0.275, 0.275, 0.03, 48);
+  // Five pairs of thin spokes, dished in towards the hub, a bright lip and a centre cap.
+  const bright: THREE.BufferGeometry[] = [cyl(0.07, 0.07, 0.2, 32), cyl(0.036, 0.042, 0.235, 24)];
+  const nuts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    bright.push(new THREE.TorusGeometry(0.386, 0.011, 10, 72).rotateX(Math.PI / 2).translate(0, side * 0.15, 0));
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU;
+      for (const pair of [-1, 1])
+        bright.push(
+          box(0.335, 0.036, 0.046, 0, 0, 0, 0.01).rotateZ(side * 0.14).rotateY(pair * 0.13).translate(0.218, side * 0.115, pair * -0.032).rotateY(a),
+        );
+      nuts.push(cyl(0.011, 0.011, 0.02, 6).translate(Math.cos(a + 0.6) * 0.053, side * 0.106, Math.sin(a + 0.6) * 0.053));
+    }
   }
-  const nuts = Array.from({ length: 5 }, (_, i) => cyl(0.018, 0.018, 0.04, 6).translate(Math.cos((i / 5) * TAU + 0.6) * 0.055, 0.16, Math.sin((i / 5) * TAU + 0.6) * 0.055));
   return [
     { geometry: onAxis(merge([tyre, ...tread]), axis), material: "rubber" },
-    { geometry: onAxis(merge([rim[0].scale(1, 0.3, 1).translate(0, 0.08, 0), rim[1], ...spokes]), axis), material: "brushed_metal", main: true },
-    { geometry: onAxis(merge(nuts), axis), material: "metal" },
+    { geometry: onAxis(merge(bright), axis), material: "brushed_metal", main: true },
+    { geometry: onAxis(merge([barrel, ...nuts]), axis), material: "anodized" },
+    { geometry: onAxis(merge([disc]), axis), material: "metal" },
   ];
 }
 

@@ -50,6 +50,7 @@ class LibraryModel:
     license: str
     source: str
     parts: tuple[LibraryPart, ...]
+    paint: bool = False  # its body colour can be changed (a car)
 
     def scene(self) -> ObjectScene:
         """The model at rest: every part in place, labelled, one quiet beat."""
@@ -85,6 +86,12 @@ class LibraryModel:
             name = f" '{p.label}'" if p.label else ""
             note = f" ({p.note})" if p.note else ""
             lines.append(f"- {p.id}{name}{note}: [{c}], size [{s}]" + (" (outer shell)" if p.casing else ""))
+        if self.paint:
+            lines.append(
+                "Its paint can be any colour: when they name one, or the car they mean is known for one "
+                "(papaya for a McLaren), update any body part's `color` with that hex and the whole "
+                "car takes it. Otherwise leave colour out."
+            )
         return "\n".join(lines)
 
 
@@ -120,6 +127,7 @@ def models() -> dict[str, LibraryModel]:
             license=m.get("license", ""),
             source=m.get("source", ""),
             parts=parts,
+            paint=bool(m.get("paint")),
         )
     return out
 
@@ -147,6 +155,11 @@ def _words(text: str) -> set[str]:
         if len(w) > 1 and w not in _LOOSE:
             out |= {w, w.removesuffix("s")}
     return out
+
+
+def can_paint(asset: str | None) -> bool:
+    model = models().get(asset or "")
+    return model is not None and model.paint
 
 
 def fits(model: LibraryModel, *said: str) -> bool:

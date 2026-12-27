@@ -65,7 +65,7 @@ SAY = _tool(
 BUILD_BRIEF = _tool(
     "build_3d_model",
     "Have a real-looking 3D model built and shown floating on screen, with sticky-note callouts and "
-    "narrated, animated beats (about 15 seconds to build). Use it for 'draw it in 3D', 'show me inside X', "
+    "narrated, animated beats (about 25 seconds to build; one they asked for before is up at once). Use it for 'draw it in 3D', 'show me inside X', "
     "'show me how to attach/assemble X', for any physical thing (a jet, a heart, a lock, a camera). "
     "Describe exactly what to build; in the same reply, `say` one short line while it builds (the verdict "
     "and a hook), and never describe the model's parts in speech: its own narration does that.",

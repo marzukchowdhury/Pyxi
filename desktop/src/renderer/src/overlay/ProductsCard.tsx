@@ -25,6 +25,7 @@ const LINGER_MS = 180_000; // they are busy with something else: time to come to
 export function ProductsCard() {
   const card = useOverlay((s) => s.products);
   const close = useOverlay((s) => s.closeProducts);
+  const stage = useOverlay((s) => s.stage);
   const placesUp = useOverlay((s) => !!s.places);
   const life = useCardLife(card?.id, LINGER_MS, close);
   // Under the app's own top strip when there is room, and higher up when all three need it.
@@ -49,7 +50,7 @@ export function ProductsCard() {
   return (
     <Interactive
       className={`pd-side ${view.h < 860 ? "short" : ""} ${life.leaving ? "leaving" : ""}`}
-      style={{ left: sideSpot("products", up, view), top, width: SIDE_WIDTHS.products(view), maxHeight: view.h - top - 8 }}
+      style={{ left: sideSpot("products", up, view, stage), top, width: SIDE_WIDTHS.products(view), maxHeight: view.h - top - 8 }}
       onEnter={life.onEnter}
       onLeave={life.onLeave}
     >

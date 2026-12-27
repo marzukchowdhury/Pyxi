@@ -91,9 +91,9 @@ async def main() -> None:
         del args[i : i + 2]
     out = Path(args[0])
     settings = PyxiSettings()
-    llm = StreamingChat(settings.model_3d or settings.model, reasoning={"effort": settings.effort_3d})
+    llm = StreamingChat(settings.model_studio or settings.model_3d or settings.model, reasoning={"effort": settings.effort_3d})
     if effort:
-        BUILD["llm"] = StreamingChat(settings.model_3d or settings.model, reasoning={"effort": effort})
+        BUILD["llm"] = StreamingChat(settings.model_studio or settings.model_3d or settings.model, reasoning={"effort": effort})
     rows = []
     for p in args[1:]:
         try:

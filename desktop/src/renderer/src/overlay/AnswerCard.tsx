@@ -18,6 +18,7 @@ import "./notesCard.css";
 import { useOverlay, voice } from "./store";
 
 export function AnswerCard() {
+  const stage = useOverlay((s) => s.stage);
   const card = useOverlay((s) => s.answerCard);
   const close = useOverlay((s) => s.closeAnswer);
   const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.dining ? "dining" : null, s.booking ? "booking" : null].filter(Boolean).join(","));
@@ -63,7 +64,7 @@ export function AnswerCard() {
   return (
     <Interactive
       className={`pc-card pc-answer answer-card kind-${card.kind} ${card.ok ? "" : "failed"} ${image ? "has-picture" : ""} ${leaving ? "leaving" : ""}`}
-      style={{ left: sideSpot("answer", others.split(",").filter(Boolean) as SideCard[], view), top: TOP_STRIP, width: SIDE_WIDTHS.answer(view), maxHeight: innerHeight - TOP_STRIP - 24 }}
+      style={{ left: sideSpot("answer", others.split(",").filter(Boolean) as SideCard[], view, stage), top: TOP_STRIP, width: SIDE_WIDTHS.answer(view), maxHeight: innerHeight - TOP_STRIP - 24 }}
       onEnter={() => setReading(true)}
       onLeave={() => setReading(false)}
     >

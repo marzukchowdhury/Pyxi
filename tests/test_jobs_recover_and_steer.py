@@ -50,14 +50,14 @@ class _Otto:
         return out
 
 
-async def _scout(settings, monkeypatch, *outcomes, kind: str = "task") -> tuple[Job, list]:
+async def _scout(settings, monkeypatch, *outcomes, kind: str = "task", start_url="https://shop.example.com/") -> tuple[Job, list]:
     brain, _ = make_brain(settings)
     monkeypatch.setattr(jobs_mod, "Otto", _Otto)
     monkeypatch.setattr(_Otto, "outcomes", list(outcomes))
     monkeypatch.setattr(_Otto, "calls", [])
     agent = brain.registry.get("scout")
     job = Job(agent_id=agent.id, agent_name=agent.name, role=agent.role, task="Find the price.", kind=kind)
-    job.start_url = "https://shop.example.com/"
+    job.start_url = start_url
     await brain.jobs._run_browser(job, agent)
     return job, _Otto.calls
 

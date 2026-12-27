@@ -20,6 +20,8 @@ import logging
 import re
 from typing import Any
 
+from pyxi import web
+
 log = logging.getLogger(__name__)
 
 API = "https://en.wikipedia.org/w/api.php"
@@ -42,7 +44,7 @@ _STAT_WORDS = re.compile(
     r"demographics|grand|slams?|head|to|medals?|championships)\b",
     re.I,
 )
-PER_PAGE = 7000
+PER_PAGE = 9000  # each row names its club, and each column its competition
 # A request for a person's, team's or place's figures. Narrow on purpose: every search that
 # matches waits two or three seconds more, and a price or a product is read from its page.
 ASKS_FIGURES = re.compile(
@@ -101,6 +103,30 @@ def _plain(wikitext: str) -> str:
     return "\n".join(x for x in out if len(x) < 600)
 
 
+_NOISE = re.compile(
+    r"<(style|script|sup)\b.*?</\1>|<span[^>]*class=\"[^\"]*mw-editsection\b[^\"]*\".*?</span>\s*</span>|<(div|ol)[^>]*class=\"[^\"]*(?:reflist|references|hatnote|navbox)\b[^\"]*\".*?</\2>",
+    re.S | re.I,
+)
+_PIECE = re.compile(r"</?(?:p|div|li|dt|dd|ul|ol|table|tbody|caption|tr|h[1-6])\b[^>]*>", re.I)
+
+
+def _read_html(page: str) -> str:
+    """A section as Wikipedia draws it: headings, lists, and every table with each figure under
+    its own heading (web.grid). Its source has one cell for a dash drawn over two columns, and
+    names a club once for all its seasons: read cell by cell, the columns slid."""
+    t = _NOISE.sub(" ", page)
+    t = re.sub(r"(?is)<h([2-6])\b[^>]*>(.*?)</h\1>", lambda m: f"<p>{'=' * int(m.group(1))} {web._text(m.group(2))} {'=' * int(m.group(1))}</p>", t)
+    t = re.sub(r"(?i)<li\b[^>]*>", lambda m: m.group(0) + "* ", web._flat_rows(t))
+    lines = [web._text(b).lstrip(web._ROW_MARK).strip() for b in _PIECE.split(t)]
+    return "\n".join(ln for ln in lines if ln and ln != "*" and len(ln) < 600 and not ln.startswith("Cite error"))
+
+
+def _section(got: dict[str, Any]) -> str:
+    parse = got.get("parse") or {}
+    drawn = str(parse.get("text") or "")
+    return (_read_html(drawn) if drawn else "") or _plain(str(parse.get("wikitext") or ""))
+
+
 async def _page(client: Any, title: str) -> str:
     data = await _get(client, action="parse", page=title, prop="sections", redirects="1")
     parse = data.get("parse") or {}
@@ -116,14 +142,14 @@ async def _page(client: Any, title: str) -> str:
         if not any(str(s.get("number", "")).startswith(str(t.get("number", "")) + ".") for t in tops):
             tops.append(s)
     texts = await asyncio.gather(
-        *(_get(client, action="parse", page=parse.get("title") or title, prop="wikitext", section=str(s["index"])) for s in tops[:4]),
+        *(_get(client, action="parse", page=parse.get("title") or title, prop="text", disableeditsection="1", section=str(s["index"])) for s in tops[:4]),
         return_exceptions=True,
     )
     lead = await _get(client, action="query", prop="extracts", exintro="1", explaintext="1", titles=parse.get("title") or title)
     pages = (lead.get("query") or {}).get("pages") or [{}]
     intro = str(pages[0].get("extract") or "")[:900]
     body = "\n\n".join(
-        _plain(str((t.get("parse") or {}).get("wikitext") or "")) for t in texts if isinstance(t, dict)
+        _section(t) for t in texts if isinstance(t, dict)
     )
     name = parse.get("title") or title
     return f"## {name} (Wikipedia, https://en.wikipedia.org/wiki/{str(name).replace(' ', '_')})\n{intro}\n\n{body}"[:PER_PAGE]

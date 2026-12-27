@@ -372,3 +372,72 @@ def test_the_talk_key_does_not_send_a_stop_before_it_listens():
     assert len(starts) == 3  # the toggle key, the hold keys, and keep listening's follow-up
     for i in starts:
         assert not any('type: "interrupt"' in ln for ln in lines[i - 4 : i])
+
+
+# ------------------------------------------------------------------ pressed again before it began
+class Ears:
+    """Each recording's words after a while, as the listener gives them."""
+
+    def __init__(self, *said: tuple[str, float]) -> None:
+        self.said, self.hints, self.on_this_pc = list(said), [], False
+
+    def warm(self, *a) -> None: ...
+
+    async def transcribe(self, audio, language="en"):
+        words, after = self.said.pop(0)
+        await asyncio.sleep(after)
+        return words, after, "en"
+
+
+async def test_pressed_again_while_the_first_half_is_written_down(settings):
+    """Live, 25 December: "do you agree or disagree?", talk pressed again at once, "and if you
+    disagree show me why" was answered twice, the second card up while the first was read out."""
+    llm = Slow([("say", {"text": "Both."})], [("say", {"text": "Twice."})])
+    brain, rec = make_brain(settings, llm=llm)
+    brain.stt = Ears((FIRST, 0.3), (SECOND, 0.1))
+    brain.begin_listening()
+    first = asyncio.create_task(brain.hear(b"1"))
+    await asyncio.sleep(0.05)
+    brain.begin_listening()  # the key is down again; the first half isn't words yet
+    await asyncio.sleep(0.6)
+    assert not llm.prompts  # nothing asked, nothing said, while they go on
+    await brain.hear(b"2")
+    await first
+    await asyncio.sleep(0.05)
+    assert asked(llm) == f"{FIRST} {SECOND}" and len(llm.prompts) == 1
+    assert [s["text"] for s in rec.of("say")] == ["Both."]
+
+
+async def test_a_short_second_half_written_down_first_still_comes_second(settings):
+    llm = Slow([("say", {"text": "Both."})], [("say", {"text": "Twice."})])
+    brain, _ = make_brain(settings, llm=llm)
+    brain.stt = Ears((FIRST, 0.5), (SECOND, 0.0))
+    brain.begin_listening()
+    first = asyncio.create_task(brain.hear(b"1"))
+    await asyncio.sleep(0.02)
+    brain.begin_listening()
+    second = asyncio.create_task(brain.hear(b"2"))
+    await asyncio.gather(first, second)
+    assert f"{FIRST} {SECOND}" in asked(llm)
+
+
+async def test_a_press_with_nothing_said_loses_nothing(settings):
+    for empty_clip in (False, True):
+        llm = Slow([("say", {"text": "The answer."})], [("say", {"text": "Again."})])
+        brain, rec = make_brain(settings, llm=llm)
+        brain.stt = Ears((FIRST, 0.2), ("", 0.05))
+        brain.begin_listening()
+        first = asyncio.create_task(brain.hear(b"1"))
+        await asyncio.sleep(0.05)
+        brain.begin_listening()
+        await asyncio.sleep(0.4)
+        await (brain.hear(b"2") if empty_clip else brain.nothing_more())
+        await first
+        await asyncio.sleep(0.05)
+        assert [s["text"] for s in rec.of("say")] == ["The answer."]
+
+
+async def test_a_card_and_its_lines_say_which_answer_they_belong_to(settings):
+    brain, rec = make_brain(settings, llm=Slow([("say", {"text": "Hello there."})]))
+    await brain.turn("say hello to my friend Sam")
+    assert rec.of("say")[0]["turn"] == rec.of("turn_done")[0]["turn_id"]

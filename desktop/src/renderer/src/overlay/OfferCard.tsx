@@ -56,6 +56,7 @@ if (isPrimary)
 
 export function OfferCard() {
   const showing = useTastes((s) => s.showing);
+  const stage = useOverlay((s) => s.stage);
   const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.dining ? "dining" : null, s.booking ? "booking" : null, s.answerCard ? "answer" : null, s.worked ? "worked" : null].filter(Boolean).join(","));
   const [leaving, setLeaving] = useState(false);
   const over = useRef(false);
@@ -116,7 +117,7 @@ export function OfferCard() {
   return (
     <Interactive
       className={`pc-card pc-offer offer-${kind} ${leaving ? "leaving" : ""}`}
-      style={{ left: sideSpot("offer", others.split(",").filter(Boolean) as SideCard[], view), top: TOP_STRIP, width: SIDE_WIDTHS.offer(view), maxHeight: view.h - TOP_STRIP - 24 }}
+      style={{ left: sideSpot("offer", others.split(",").filter(Boolean) as SideCard[], view, stage), top: TOP_STRIP, width: SIDE_WIDTHS.offer(view), maxHeight: view.h - TOP_STRIP - 24 }}
       onEnter={() => { over.current = true; }}
       onLeave={() => { over.current = false; }}
     >

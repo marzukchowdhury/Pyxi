@@ -20,6 +20,7 @@ import { useOverlay } from "./store";
 const LINGER_MS = 600_000; // Pyxi is waiting for their choice: it does not leave while they think
 
 export function BookingCard() {
+  const stage = useOverlay((s) => s.stage);
   const card = useOverlay((s) => s.booking);
   const close = useOverlay((s) => s.closeBooking);
   const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null, s.dining ? "dining" : null].filter(Boolean).join(","));
@@ -44,7 +45,7 @@ export function BookingCard() {
   return (
     <Interactive
       className={`pd-side dn-side bk-side ${view.h < 860 ? "short" : ""} ${life.leaving ? "leaving" : ""}`}
-      style={{ left: sideSpot("booking", others.split(",").filter(Boolean) as SideCard[], view), top, width: SIDE_WIDTHS.booking(view), maxHeight: view.h - top - 8 }}
+      style={{ left: sideSpot("booking", others.split(",").filter(Boolean) as SideCard[], view, stage), top, width: SIDE_WIDTHS.booking(view), maxHeight: view.h - top - 8 }}
       onEnter={life.onEnter}
       onLeave={life.onLeave}
     >

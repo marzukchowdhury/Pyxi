@@ -1152,6 +1152,22 @@ def _dropped_columns(brain: Brain, task: str, tool: str) -> str | None:
     )
 
 
+_SAMPLE = re.compile(
+    r"(?i)\b(?:sample|(?<!for )example|dummy|fake|mock|made[- ]up|placeholder|pretend|imaginary)\b"
+    r"|\b(?:test|demo|random) (?:data|numbers?|figures?|values?|rows?|table|sheet)\b"
+)
+
+
+def _made_up_wanted(brain: Brain) -> bool:
+    """They asked for sample data: its figures are meant to be invented. Not when a page was
+    looked up for it now ("sample data on two players' real careers"). Live, 25 December: "give
+    me a sample sales data" was sent back as guesses, twelve seconds went by, and they were told
+    about a table that was "already building"."""
+    if not _SAMPLE.search(str(getattr(brain, "_user_text", "") or "")):
+        return False
+    return not any(c.get("tool") in ("web_search", "read_page") for c in getattr(brain, "_calls", None) or [])
+
+
 def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_document") -> str | None:
     """A doc or sheet task whose figures were guessed, not read: sent back once a turn.
 
@@ -1163,7 +1179,7 @@ def _guessed_figures(brain: Brain, task: str, read_now: str, tool: str = "edit_d
     Live, 19 December: a footballer's goals by calendar year. Wikipedia gives them by season, so
     the task carried "2010 ~44, 2011 ~54 ..." and "2008 club goals 14 (... use 16)", passed
     the older check (it had figures, just not read ones), and went into their doc."""
-    if not _ADDS_CONTENT.search(task):
+    if not _ADDS_CONTENT.search(task) or _made_up_wanted(brain):
         return None
     calls = getattr(brain, "_calls", None)
     if calls is not None and getattr(brain, "_guess_sent_back", None) is calls:
@@ -1755,10 +1771,12 @@ async def _handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
 
             ours = made_by_pyxi(brain)
             if name == "search_files" and sum(c.get("tool") == name for c in getattr(brain, "_calls", None) or []) < 2:
-                hits = files_access.among(ours, str(args.get("query") or ""), str(args.get("kind") or ""))
+                kind = str(args.get("kind") or "")
+                hits = files_access.among(ours, str(args.get("query") or ""), kind) or files_access.among(ours, str(args.get("query") or ""))
                 if hits:
                     return (
                         "search_files: files Pyxi made for them, newest first:\n"
+                        + _not_that_kind(hits, kind)
                         + "\n".join(f"- {h.line()}" for h in hits)
                         + "\nIf one is what they mean, use it now with one short `say` (to open it on "
                         "their screen: show_file with its path). If they mean a file of their own, call "
@@ -1769,16 +1787,23 @@ async def _handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
         if isinstance(access, str):
             return f"{name}: {access}"
         if name == "search_files":
-            query = str(args.get("query") or "").strip()
-            hits = await asyncio.to_thread(
-                files_access.search, query, access, str(args.get("kind") or ""), said=str(getattr(brain, "_user_text", "") or "")
-            )
+            query, kind = str(args.get("query") or "").strip(), str(args.get("kind") or "")
+            theirs = str(getattr(brain, "_user_text", "") or "")
+            hits = await asyncio.to_thread(files_access.search, query, access, kind, said=theirs)
             if not hits:
-                return f"search_files: nothing matching {query!r} in {', '.join(Path(f).name for f in access.folders)}."
+                nothing = f"search_files: nothing matching {query!r} in {', '.join(Path(f).name for f in access.folders)}."
+                where, names = await asyncio.to_thread(files_access.listed, theirs, access)
+                if names:  # a name in other words: "meeting notes" for minutes.txt
+                    nothing += (
+                        f"\nThe newest files right in {where}, the folder they named:\n" + "\n".join(f"- {n}" for n in names)
+                        + "\nIf one of these is clearly what they mean, search_files for its name and go on. If not, tell them it isn't there."
+                    )
+                return nothing
             away = await asyncio.to_thread(files_access.elsewhere, str(getattr(brain, "_user_text", "") or ""), [h.path for h in hits], access)
             return (
                 "search_files: in the folders they allowed (their real files), newest first:\n"
                 + (f"(NOTHING like it is in {away}, where they said it is. Say that, and which folder these are in, in your first line.)\n" if away else "")
+                + _not_that_kind(hits, kind)
                 + "\n".join(f"- {h.line()}" for h in hits)
                 + "\nIf one clearly fits, hand it over now with one short `say`; don't mention "
                 "the search. If several fit, ask which. To open one on their screen: show_file with its path."
@@ -1801,6 +1826,12 @@ async def _handle(brain: Brain, name: str, args: dict[str, Any]) -> str | None:
             )
         return f"read_file {path.name}:\n{text}"
     return None
+
+
+def _not_that_kind(hits: list[Any], kind: str) -> str:
+    if not files_access.other_kind(hits, kind):
+        return ""
+    return f"(None of them is of the kind you asked for, {kind}. Did they say that kind themselves? Then tell them what this file really is. If it was your guess, just use the file.)\n"
 
 
 def guessed_table(brain: Brain, rows: Any) -> str | None:

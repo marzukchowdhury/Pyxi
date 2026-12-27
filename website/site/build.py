@@ -346,7 +346,7 @@ def page(name, p):
 <header class="nav wrap">
   <a class="logo" href="/" aria-label="Pyxi, home">{FLY}Pyxi</a>
   <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
-  <nav id="menu" aria-label="Main">{links}<button class="lights" type="button" aria-pressed="false"><i aria-hidden="true"></i>Lights off</button><a class="get" href="/download"{cur if name == "download" else ""}>Download</a></nav>
+  <nav id="menu" aria-label="Main">{links}<button class="lights" type="button" aria-pressed="false"><i aria-hidden="true"></i>Lights off</button><!--if:accountPage--><a href="/account"{cur if name == "account" else ""}>Sign in</a><!--end--><a class="get" href="/download"{cur if name == "download" else ""}>Download</a></nav>
 </header>
 <main id="main" class="wrap">
 {keys(p['html']).strip()}

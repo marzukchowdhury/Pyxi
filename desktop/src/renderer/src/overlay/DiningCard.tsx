@@ -28,6 +28,7 @@ const LINGER_MS = 240_000; // choosing where to eat takes a minute, often with s
 export function DiningCard() {
   const card = useOverlay((s) => s.dining);
   const close = useOverlay((s) => s.closeDining);
+  const stage = useOverlay((s) => s.stage);
   const others = useOverlay((s) => [s.places ? "places" : null, s.products ? "products" : null].filter(Boolean).join(","));
   const life = useCardLife(card?.id, LINGER_MS, close);
   const inner = useRef<HTMLDivElement>(null);
@@ -53,7 +54,7 @@ export function DiningCard() {
   return (
     <Interactive
       className={`pd-side dn-side ${view.h < 860 ? "short" : ""} ${life.leaving ? "leaving" : ""}`}
-      style={{ left: sideSpot("dining", up, view), top, width: SIDE_WIDTHS.dining(view), maxHeight: view.h - top - 8 }}
+      style={{ left: sideSpot("dining", up, view, stage), top, width: SIDE_WIDTHS.dining(view), maxHeight: view.h - top - 8 }}
       onEnter={life.onEnter}
       onLeave={life.onLeave}
     >

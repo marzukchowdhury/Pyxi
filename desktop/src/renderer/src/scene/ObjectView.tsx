@@ -14,12 +14,12 @@ import { type MutableRefObject, Suspense, useEffect, useMemo, useRef, useState }
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type { Beat, ObjectScene, Part } from "../shared/protocol";
-import { flatView, fromOrbit, orbitSpring, type OrbitSpring, photoAngle as cleanAngle, photoDirection, smoothDamp, stepOrbit, toOrbit } from "./camera";
+import { type Extent, flatView, fromOrbit, orbitSpring, type OrbitSpring, photoAngle as cleanAngle, photoDirection, smoothDamp, stepOrbit, subjectSpan, toOrbit } from "./camera";
 import { children, evaluate } from "./motion";
 import { usePace } from "./pace";
 import { useAsset } from "./assets";
 import { buildKit } from "./kit";
-import { buildGeometry, makeMaterial, prepareAssetMaterial, surfaceOf } from "./parts";
+import { buildGeometry, makeMaterial, prepareAssetMaterial, wearsPaint, surfaceOf } from "./parts";
 
 export interface Clock {
   story: number;
@@ -109,8 +109,10 @@ export function ObjectView({ scene, clock, beat, beatIndex, cutaway, width, heig
         camera={{ fov: FOV, near: 0.02, far: 500, position: [0, 2, 14] }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
-          gl.toneMapping = THREE.ACESFilmicToneMapping;
-          gl.toneMappingExposure = 1.05;
+          // Neutral, not the film curve: a red car stays red in its highlights (it went salmon),
+          // grass stays green and a blue arrow blue.
+          gl.toneMapping = THREE.NeutralToneMapping;
+          gl.toneMappingExposure = 0.88;
         }}
         style={{ background: "transparent" }}
       >
@@ -209,12 +211,18 @@ function Studio({ style, bounds, sceneId, shadows }: { style: ObjectScene["style
       <hemisphereLight args={["#eef4ff", "#1a1d24", style === "blueprint" ? 0 : 0.35]} />
       <directionalLight ref={key} position={[4, 8, 6]} intensity={1.9} castShadow={shadows} shadow-mapSize={[1024, 1024]} shadow-radius={4} />
       <directionalLight position={[-6, 3, -4]} intensity={0.55} color="#cfe0ff" />
-      <Environment resolution={256} frames={1} environmentIntensity={0.95}>
+      <Environment resolution={512} frames={1} environmentIntensity={0.95}>
         <Lightformer form="rect" intensity={2.4} position={[0, 7, 1]} rotation-x={Math.PI / 2} scale={[12, 7, 1]} />
         <Lightformer form="rect" intensity={2.6} position={[-6.5, 1.5, 2]} rotation-y={Math.PI / 2.4} scale={[1.6, 9, 1]} />
         <Lightformer form="rect" intensity={1.6} position={[6.5, 1.5, 2]} rotation-y={-Math.PI / 2.4} scale={[1.2, 9, 1]} />
         <Lightformer form="rect" intensity={0.9} color="#ffe6c4" position={[4, 0.5, 6]} rotation-y={-Math.PI / 5} scale={[4, 3, 1]} />
         <Lightformer form="ring" intensity={2.2} color="#9ecbff" position={[0, 2, -7]} scale={4.5} />
+        {/* The long thin tubes of a car studio: a crisp streak along every curve and shoulder. */}
+        <Lightformer form="rect" intensity={9} position={[-1.6, 6, 0]} rotation-x={Math.PI / 2} scale={[0.35, 13, 1]} />
+        <Lightformer form="rect" intensity={9} position={[1.6, 6, 0]} rotation-x={Math.PI / 2} scale={[0.35, 13, 1]} />
+        <Lightformer form="rect" intensity={5} position={[7, 2.6, 0]} rotation-y={-Math.PI / 2} scale={[13, 0.45, 1]} />
+        <Lightformer form="rect" intensity={5} position={[-7, 2.6, 0]} rotation-y={Math.PI / 2} scale={[13, 0.45, 1]} />
+        <Lightformer form="rect" intensity={3.5} position={[0, 2.4, 7.5]} rotation-y={Math.PI} scale={[9, 0.35, 1]} />
         <Lightformer form="rect" intensity={0.35} color="#d8dde6" position={[0, -4, 0]} rotation-x={-Math.PI / 2} scale={[14, 14, 1]} />
       </Environment>
     </>
@@ -517,16 +525,17 @@ function AssetPiece({ part, style, onLayers, onClick, onHover }: {
     copy.scale.set(1, 1, 1);
     copy.updateMatrixWorld(true);
     const layers: Layer[] = [];
+    const painted = wearsPaint(gltf.scene);
     copy.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
-      m.material = prepareAssetMaterial(m.material as THREE.MeshStandardMaterial, style);
+      m.material = prepareAssetMaterial(m.material as THREE.MeshStandardMaterial, style, painted, part.color);
       m.castShadow = true;
       m.receiveShadow = true;
       layers.push({ mesh: m, mat: m.material as THREE.MeshStandardMaterial });
     });
     return { copy, layers };
-  }, [gltf, part.node, part.id, part.asset, style]);
+  }, [gltf, part.node, part.id, part.asset, part.color, style]);
   useEffect(() => {
     onLayers(piece?.layers ?? null);
     return () => piece?.layers.forEach((l) => l.mat.dispose()); // the geometry is the file's, shared
@@ -536,6 +545,17 @@ function AssetPiece({ part, style, onLayers, onClick, onHover }: {
 }
 
 /** World-space bounds of the visible parts (or just the focus), recomputed every frame. */
+/** Every part's own box, as it stands now. */
+function extentsOf(registry: Map<string, Registered>): Extent[] {
+  const out: Extent[] = [];
+  const box = new THREE.Box3();
+  for (const id of registry.keys()) {
+    boundsOf(registry, new Set([id]), box);
+    if (!box.isEmpty()) out.push({ min: box.min.toArray(), max: box.max.toArray() });
+  }
+  return out;
+}
+
 function boundsOf(registry: Map<string, Registered>, ids: Set<string> | null, out: THREE.Box3): THREE.Box3 {
   out.makeEmpty();
   const box = new THREE.Box3();
@@ -675,7 +695,8 @@ function Rig({ registry, beat, beatIndex, sceneId, photoView, photoHeld }: { reg
     let view = flatView(beat.camera, [span.x, span.y, span.z], beatIndex === 0) ?? VIEWS[beat.camera];
     if (beat.camera === "side" || beat.camera === "left") {
       const sign = beat.camera === "side" ? 1 : -1;
-      view = span.x >= span.z ? [0, 0.16, sign] : [sign, 0.16, 0.02];
+      const [wide, , deep] = subjectSpan(extentsOf(registry.current));
+      view = wide >= deep ? [0, 0.16, sign] : [sign, 0.16, 0.02];
     }
     // A model built from a photo opens from the photo's own angle (and is held there while
     // the two are being compared), so the first thing seen is the thing in the picture.
@@ -873,8 +894,8 @@ function Shadow({ bounds, sceneId, style }: { bounds: MutableRefObject<Measured 
   const pos: [number, number, number] = [m.center.x, m.floor - 0.01, m.center.z];
   return (
     <>
-      <ContactShadows key={`${sceneId}-wide`} position={pos} scale={m.footprint * 1.6} far={Math.max(0.3, m.height * 0.5)} blur={3.2} opacity={0.3} resolution={256} color="#0b1020" />
-      <ContactShadows key={`${sceneId}-core`} position={[pos[0], pos[1] + 0.005, pos[2]]} scale={m.footprint * 1.25} far={Math.max(0.12, m.height * 0.1)} blur={1.1} opacity={0.42} resolution={256} color="#05070c" />
+      <ContactShadows key={`${sceneId}-wide`} position={pos} scale={m.footprint * 1.6} far={Math.max(0.3, m.height * 0.5)} blur={2.6} opacity={0.6} resolution={256} color="#0b1020" />
+      <ContactShadows key={`${sceneId}-core`} position={[pos[0], pos[1] + 0.005, pos[2]]} scale={m.footprint * 1.25} far={Math.max(0.12, m.height * 0.1)} blur={1.1} opacity={0.62} resolution={256} color="#05070c" />
     </>
   );
 }

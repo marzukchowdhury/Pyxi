@@ -192,18 +192,21 @@ def _read_columns(sources: str) -> list[_Column]:
     cols: list[_Column] = []
     for block in _blocks(text):
         rows = pivoted(block)
+        # The periods are the first column, or the one after a name that stands in every row
+        # ("Barcelona | 2004-05 | La Liga | 7 | 1").
+        by = 0 if any(period(r[0]) for r in rows) else max(_label_col(rows), 0)
         # The head row: the last row before the first row labelled with a period.
-        at = next((i for i, r in enumerate(rows) if period(r[0])), -1)
+        at = next((i for i, r in enumerate(rows) if by < len(r) and period(r[by])), -1)
         if at < 1:
             continue
         head = rows[at - 1]
         title = head[0]
-        for k in range(1, len(head)):
+        for k in range(by + 1, len(head)):
             if not _stat(head[k]):
                 continue
             values: dict[str, str] = {}
             for r in rows[at:]:
-                p = period(r[0]) if r else ""
+                p = period(r[by]) if by < len(r) else ""
                 if not p or k >= len(r) or not _NUMBER.match(r[k]):
                     continue
                 if p in values and values[p] != r[k]:

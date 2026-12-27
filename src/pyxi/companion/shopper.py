@@ -503,7 +503,7 @@ def _buyer(brain: Brain) -> Any:
     settings = brain.settings
     if settings.local_mode or not settings.model_3d:
         return brain.llm
-    return StreamingChat(settings.model_3d, reasoning={"effort": "low"})
+    return StreamingChat(settings.model_studio or settings.model_3d, reasoning={"effort": "low"})
 
 
 async def _ask(llm: Any, system: str, text: str, spent: list[float]) -> Any:
