@@ -217,14 +217,16 @@ async def test_when_the_server_cant_speak_the_voice_here_does_and_says_why(studi
     used_up = "You've used your trial's allowance. Choose a plan to keep going."
     _Server(monkeypatch, 429, {"code": "trial_allowance_used", "message": used_up})
     speech = await studio.synthesize("Here it is.")
-    assert speech.wav == b"RIFF" and studio.calls[-1]["voice"] == "af_heart"  # spoken all the same
+    assert speech.wav == b"RIFF" and studio.calls[-1]["voice"] == "am_michael"  # spoken all the same
     assert studio.last_error == f"{used_up} Pyxi's own voice is speaking for now."
     _Server(monkeypatch, 502, {"code": "voice_failed", "message": "The cloud voice didn't answer."})
+    studio._rest_until = 0.0  # (a while later)
     await studio.synthesize("And again.")
     assert studio.last_error == "The cloud voice didn't answer, so Pyxi's own voice is speaking for now. Try again in a minute."
     assert studio.available()["gemini"] is True  # a bad minute doesn't take the voice away
     # a server with no voice at all: it stops being offered
     _Server(monkeypatch, 503, {"code": "voice_off", "message": "The cloud voice isn't switched on."})
+    studio._rest_until = 0.0
     await studio.synthesize("Once more.")
     assert "isn't available right now" in studio.last_error
     assert studio.available()["gemini"] is False
@@ -371,3 +373,68 @@ def test_removing_their_own_google_key_goes_back_to_what_pyxi_starts_with(studio
     studio.update(engine="gemini", voice="Kore")
     studio.forget_key("gemini")
     assert studio.speaking() == ("gemini", "Kore")
+
+
+DAY_IS_USED_UP = (
+    'HTTP 429: {"error":{"message":"Rate limit exceeded for model gemini-3.8-flash-tts (limit: 100 '
+    'requests per day on Tier 1). Please retry in 7h12m3.5s."}}'
+)
+
+
+async def test_a_voice_that_ran_out_is_not_heard_in_turns_with_another(studio, monkeypatch):
+    """Live, 27 December: Google's voice reached its 100 lines a day in the middle of a talk. It
+    was asked again for every sentence, some went through, and two people spoke by turns."""
+    import asyncio
+    import time
+
+    assert studio.keys.save("gemini", "made-up-key-0123456789") == ""
+    studio.update(engine="gemini", voice="Sadachbia")
+    asked, answers = [], []
+
+    async def gemini(voice, text, tone, speed):
+        asked.append(text)
+        slow, ok = answers.pop(0)
+        await asyncio.sleep(slow)
+        if not ok:
+            raise RuntimeError(DAY_IS_USED_UP)
+        return studio_speech(text)
+
+    def studio_speech(text):
+        from pyxi.voice.tts import Speech
+
+        return Speech(text=text, wav=b"CLOUD", duration_s=1.0)
+
+    monkeypatch.setattr(studio, "_gemini", gemini)
+    # Sentences are asked for side by side. The first is still on its way when the second is
+    # refused: both are said by the voice on this PC, and a man's voice stays a man's.
+    answers[:] = [(0.05, True), (0.0, False)]
+    said = await asyncio.gather(studio.synthesize("One."), studio.synthesize("Two."))
+    assert [s.wav for s in said] == [b"RIFF", b"RIFF"]
+    assert {c["voice"] for c in studio.calls} == {"am_michael"}
+    # Not asked again until it says it can be, however many lines there are.
+    answers[:] = [(0.0, True)] * 5
+    for _ in range(5):
+        assert (await studio.synthesize("More.")).wav == b"RIFF"
+    assert asked == ["One.", "Two."]
+    left = studio._rest_until - time.monotonic()
+    assert left > 5.9 * 3600 and left <= 6 * 3600  # it said seven hours: six at most
+    # Another voice they pick is asked at once.
+    studio.update(voice="Kore")
+    assert (await studio.synthesize("Hello.")).wav == b"CLOUD"
+
+
+def test_when_a_voice_says_to_come_back():
+    from pyxi.voice.studio import _retry_in
+
+    assert _retry_in(DAY_IS_USED_UP) == 25923.5  # 7 h, 12 min and 3.5 s
+    assert _retry_in("Please retry in 38.2s.") == 38.2 and _retry_in("Please retry in 7m") == 420
+    assert _retry_in("quota_exceeded") == 0
+
+
+def test_who_stands_in_sounds_like_them(studio):
+    from pyxi.voice.studio import GEMINI_CATALOG, GEMINI_MEN, KOKORO_CATALOG
+
+    here = {v.id: v.gender for v in KOKORO_CATALOG}
+    assert {v.id for v in GEMINI_CATALOG} >= GEMINI_MEN
+    for v in GEMINI_CATALOG:
+        assert here[studio.stands_in("gemini", v.id)] == ("m" if v.id in GEMINI_MEN else "f"), v.id

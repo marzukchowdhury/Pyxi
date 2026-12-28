@@ -148,6 +148,32 @@ def _no_real_windows_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hands(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """No test moves the real mouse, presses a real key or starts an app on this PC. One that
+    gets that far is stopped, and fails, so that it is given pretend hands: the people working
+    on Pyxi use the PC while the tests run, and a stray ctrl+n opens a window over their page."""
+    import ctypes
+    import os
+
+    from pyxi import hands
+
+    reached: list[str] = []
+    send = hands.Hands._send
+
+    def _send(self: Any, *inputs: Any) -> None:
+        if inputs and isinstance(getattr(self, "_u", None), getattr(ctypes, "WinDLL", ())):
+            reached.append(f"{len(inputs)} key or mouse inputs")
+            raise hands.Interrupted
+        send(self, *inputs)
+
+    monkeypatch.setattr(hands.Hands, "_send", _send)
+    if hasattr(os, "startfile"):
+        monkeypatch.setattr(os, "startfile", lambda what, *a, **k: reached.append(f"started {what}"))
+    yield
+    assert not reached, f"this test reached the real PC: {reached}"
+
+
+@pytest.fixture(autouse=True)
 def _no_real_listening(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test listens to this PC's speakers or microphone, starts Windows Live Captions or
     asks Windows what is playing: the real capture refuses to open (tests of the listening

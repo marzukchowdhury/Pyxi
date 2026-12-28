@@ -166,7 +166,12 @@ MODEL_FROM_PHOTO = _tool(
 
 COMPANION_TOOLS: list[ToolSpec] = [
     SAY,
-    _tool("point", "Fly over and point at something on screen.", {**_TARGET, **_LABEL}),
+    _tool(
+        "point",
+        "Fly over and point at something on screen. With press, it is clicked for them too: for 'go to', "
+        "'open' or 'click' one thing you can see (their profile, a link, an email, a tab).",
+        {**_TARGET, **_LABEL, "press": {"type": "boolean", "description": "True when they asked you to go to it, open it or click it."}},
+    ),
     _tool("circle", "Draw a hand-drawn circle around something.", {**_BOX, **_LABEL}),
     _tool("highlight", "Draw a glowing box around an area.", {**_BOX, **_LABEL}),
     _tool(

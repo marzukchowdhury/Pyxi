@@ -66,6 +66,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from pyxi.browserlink import BrowserError, host_of, site_of
+from pyxi.companion.prompts import GETTING_AROUND
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ can't switch tabs, can't work in a minimised or covered window and can't type in
 text boxes (a mail body); for those, say so in one line and that Settings has "Connect your \
 browser". Scout still does research across sites; `book`, `fill_form`, `check_prices` and \
 `edit_document` stay as they are. It asks them before anything is sent, submitted, bought, \
-deleted or posted. Say one short line that names the job."""
+deleted or posted. Say one short line that names the job.""" + GETTING_AROUND
 
 _EXTENSION_WORDS = "through Pyxi's browser extension"
 _SCREEN_WORDS = (

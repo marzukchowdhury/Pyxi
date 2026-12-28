@@ -141,7 +141,11 @@ async def test_a_finished_turn_keeps_its_tools_in_the_history(settings, monkeypa
         return None if name == "quick_action" else await act(name, args)
 
     monkeypatch.setattr(brain, "_act", acting)
+    opened = []
+    # The instant route opens it without asking the model: here, only on paper.
+    monkeypatch.setattr("os.startfile", opened.append)
     await brain.turn("open Firefox")
+    assert opened == ["firefox.exe"]
     assert brain.history[-1][1].lower().endswith("(did: quick_action open_app firefox)")  # (the instant route)
 
 

@@ -89,10 +89,11 @@ def _studio(tmp_path, engine):
     s.prefs.engine, s.prefs.voice, s.prefs.chosen = engine, "v", True
     asked: list[str] = []
 
-    async def speak_as(engine, voice, text, **kw):
+    async def speak(engine, voice, text, **kw):
         asked.append(engine)
+        return None, engine == "kokoro"
 
-    s.speak_as = speak_as
+    s._speak = speak
     return s, asked
 
 
