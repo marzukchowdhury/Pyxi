@@ -124,13 +124,14 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = ("0.1.34", "Say “go to my profile”, and Pyxi goes.", [
-    ("New", ["Ask Pyxi to get around the sites you’re signed in to: “go to settings, then privacy”, “open my profile, then go back home”. It takes the stops in order, in your own browser tab.", "Ask for help making a page, a group or an event, and Pyxi fills in the form with you. It asks before pressing the button that creates it."]),
-    ("Better", ["Pyxi asks before it follows, joins, connects or changes who can see you on a site. Just looking around asks nothing extra."]),
-    ("Fixed", ["Asked to go to or open something on your screen, Pyxi could point at it, say it was clicking, and not click. Now it clicks, and says so if it couldn’t.", "Asked for settings, Pyxi could stop at the menu they’re in. It now goes on until the page is open.", "If a window opens over the page while Pyxi is about to click, it looks again instead of clicking what’s there now.", "Pyxi could switch between two voices in the middle of a talk when the one you picked reached its daily limit. One voice now carries on, close to the one you picked.", "In some sites’ forms, Pyxi couldn’t tell which text box was which."]),
-])
+NEXT = None
 
 CHANGES = [
+    ("0.1.34", "27 December 2026", "Say “go to my profile”, and Pyxi goes.", [
+        ("New", ["Ask Pyxi to get around the sites you’re signed in to: “go to settings, then privacy”, “open my profile, then go back home”. It takes the stops in order, in your own browser tab.", "Ask for help making a page, a group or an event, and Pyxi fills in the form with you. It asks before pressing the button that creates it."]),
+        ("Better", ["Pyxi asks before it follows, joins, connects or changes who can see you on a site. Just looking around asks nothing extra."]),
+        ("Fixed", ["Asked to go to or open something on your screen, Pyxi could point at it, say it was clicking, and not click. Now it clicks, and says so if it couldn’t.", "Asked for settings, Pyxi could stop at the menu they’re in. It now goes on until the page is open.", "If a window opens over the page while Pyxi is about to click, it looks again instead of clicking what’s there now.", "Pyxi could switch between two voices in the middle of a talk when the one you picked reached its daily limit. One voice now carries on, close to the one you picked.", "In some sites’ forms, Pyxi couldn’t tell which text box was which."]),
+    ]),
     ("0.1.33", "27 December 2026", "Ask it to go through your inbox, or a list of thousands.", [
         ("New", ["Ask Pyxi to go through your unread email. In your own browser tab it opens them one after another, remembers what each one said, and puts a line for each on a card. It still asks before anything is sent or deleted.", "Ask it to go through all of a long list on a web page, even thousands of entries. It reads the whole list in the background and comes back with the ones that fit, with links.", "Say “open” and the name of something from your bookmarks, and Pyxi presses it on your bookmarks bar."]),
         ("Better", ["Ask about your email before your browser is connected, and Pyxi offers to connect it there and then, and starts on what you asked once it is.", "Long jobs in a browser tab no longer stop after 25 steps while they are getting somewhere."]),
