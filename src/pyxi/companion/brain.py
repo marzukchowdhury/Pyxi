@@ -89,6 +89,7 @@ from pyxi.companion import (
     pc_fix,  # the few repairs Pyxi may do itself, from a list
     photomodel,  # a photo made into a 3D model
     places,  # where to go and what to get there, on one card
+    pressit,  # "go to my profile": pressed, not only pointed at
     pricecheck,
     prompts,
     quizcard,  # the quiz on screen
@@ -6818,7 +6819,7 @@ class Brain:
             self._speak(text)
             return None
         if name in {"point", "circle", "highlight"}:
-            if name == "point" and (no := self._open_not_shown("point")) is not None:
+            if name == "point" and not pressit.opens(self, args, ctx) and (no := self._open_not_shown("point")) is not None:
                 return no  # "open Chrome" is done, not pointed at (Live, 3 December)
             if name == "point":
                 at = resolve_point(
@@ -6845,6 +6846,7 @@ class Brain:
                 # The look this was read from is seconds old by now (it is taken when they
                 # press talk). Live, the words pointed at were in a notification that had
                 # gone by the time the ring was drawn. So the words are read again first.
+                seen = ann.rect
                 there, now = await self._as_it_is_now(ctx, args, ann.rect)
                 if not there:
                     return (
@@ -6859,6 +6861,11 @@ class Brain:
             if ann is None:
                 return f"{name}: couldn't find that on screen."
             await self.hub.emit("annotate", annotations=[ann.model_dump()])
+            if name == "point" and ctx is not None and ann.rect and pressit.meant(self, args, _SCREEN_MARKS, INFO_TOOLS):
+                self._watch_window()
+                return await pressit.press(self, ctx, args, ann.rect, seen)  # "go to my profile": done, not shown
+            if name == "point" and args.get("press") and (no := pressit.not_again(self)):
+                return no
             self._follow([ann.model_dump()], ctx)
             self._watch_window()
             return None
@@ -10257,6 +10264,10 @@ def undone_promise(
     call (a teammate, an errand, a drawing, the mouse) counts as carrying it out."""
     did = [c for c in calls if c.get("tool") != "say" and c.get("tool") not in INFO_TOOLS]
     opened = bool(did)
+    if did and all(c.get("tool") in _SCREEN_MARKS for c in did):
+        # A mark on it is not a click. Live, 27 December: "Clicking it for you", over a pointer.
+        line = "" if _SHOW_WHERE.search(user_text) or any(map(_SAYS_CANT.search, said)) else pressit.says(said)
+        return (line, False) if line else None
     if did and all(c.get("tool") == "arrange_windows" for c in did):
         # Windows were only moved about. A line that says something is being opened ("Opening
         # a blank sheet on the left") is true only if a pane was opened by that call.

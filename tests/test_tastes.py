@@ -771,10 +771,13 @@ async def test_a_real_fault_of_the_cloud_voice_still_says_why(voice):
     await voice.studio.synthesize("Here it is.")
     assert "didn't answer" in voice.studio.last_error and voice.rec.of("taste") == []
     assert voice.here == [{"text": "Here it is.", "voice": "af_heart"}]
-    # The server answered, so the next line asks it again.
+    # The rest of that reply is in the same voice; the next one asks the server again.
     voice.server.fault = False
+    await voice.studio.synthesize("Still the same reply.")
+    assert len(voice.server.asked) == 1 and len(voice.here) == 2
+    voice.studio._rest_until = 0.0
     assert (await voice.studio.synthesize("And again.")).wav[:4] == b"RIFF"
-    assert len(voice.server.asked) == 2 and len(voice.here) == 1
+    assert len(voice.server.asked) == 2 and len(voice.here) == 2
 
 
 async def test_a_sentence_is_previewed_in_the_voice_asked_for(voice):

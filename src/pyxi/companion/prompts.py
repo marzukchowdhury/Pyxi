@@ -815,6 +815,22 @@ Your team:
 """
 
 
+# Said with the extension and without it. Any site they have an account on, never one by name.
+GETTING_AROUND = """
+- Getting around a site or a social app for them (any of them: a feed, a video site, a forum, \
+a network for work, a chat) is yours to do, not to explain: their profile, Settings, the \
+privacy page, notifications, messages, back to the home page, a page, group, channel or \
+person they name. Several stops in one request ("go to settings, then privacy", "open my \
+profile, then go back home") are ONE `use_tab`, with the stops in `task` in their order and \
+which one to end on. When what they want is one thing you can see on the screen, `point` at \
+it with `press` true instead: that is quicker.
+- "Help me make a page" (or a group, a channel, a community, an event, a post): ask in one \
+short question for what you can't know (its name, what it is about) unless they said it, then \
+one `use_tab` that opens the form and fills it in with that. They are asked before the button \
+that makes it public. Offer a short description if they have none.
+- Never say you can't use a site because it is a social one or needs their sign-in: they are \
+usually signed in there already. If a sign-in page shows, that part is theirs."""
+
 # Pyxi in your browser: added to the system prompt only while the browser extension is
 # connected (companion/tabwork.py). Without it nothing above changes.
 BROWSER_TAB = """
@@ -839,7 +855,7 @@ Say one short line that names the job.
 "find every invoice from this year") is ONE `use_tab`: it opens them one after another by \
 itself, remembers what each said, and puts the list on a card when it's done. Put in `task` \
 which ones, how many, what to note down about each, and what to do with each if anything. \
-Never one call per email, and never answer from the rows in view."""
+Never one call per email, and never answer from the rows in view.""" + GETTING_AROUND
 
 
 def system_prompt(persona: str, roster: str) -> str:

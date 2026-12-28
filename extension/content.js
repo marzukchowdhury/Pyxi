@@ -245,17 +245,24 @@
     return "";
   }
 
+  /** The words of the elements it says it is named by. Inside a component those are looked up
+   * in the component first: an id means nothing outside the shadow root it is in. Not the
+   * element's own words, which for a text box are what somebody wrote in it. */
+  function namedBy(el) {
+    const root = el.getRootNode();
+    const words = (el.getAttribute("aria-labelledby") || "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => root.getElementById?.(id) || el.ownerDocument.getElementById(id))
+      .map((by) => (by && by !== el ? by.textContent : ""));
+    return clean(words.join(" "));
+  }
+
   function labelOf(el) {
     const aria = el.getAttribute("aria-label");
     if (aria && aria.trim()) return clean(aria);
-    const by = el.getAttribute("aria-labelledby");
-    if (by) {
-      const text = by
-        .split(/\s+/)
-        .map((id) => el.ownerDocument.getElementById(id)?.textContent || "")
-        .join(" ");
-      if (text.trim()) return clean(text);
-    }
+    const named = namedBy(el);
+    if (named) return named;
     const label = fieldLabel(el);
     if (label) return label;
     const tag = el.tagName;
@@ -396,7 +403,7 @@
     } else if (el.isContentEditable) {
       // Its own text is what's in it, not what it's called.
       item.label = clean(
-        el.getAttribute("aria-label") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || "text box",
+        el.getAttribute("aria-label") || namedBy(el) || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || "text box",
       );
       const text = clean(el.textContent, 120);
       if (text) item.value = hideNumbers(text);

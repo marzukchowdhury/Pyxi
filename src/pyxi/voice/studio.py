@@ -29,6 +29,7 @@ chosen, and falls back to Mitali, never to an English voice reading Bengali.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import logging
@@ -85,11 +86,25 @@ REFUSED_FOR_S = 600.0
 # Pyxi's server could not be reached, or took too long: the voice on this PC speaks for this
 # long before the server is tried again, so an outage is not a long wait before every line.
 UNREACHED_FOR_S = 60.0
+# It answered that it couldn't (a bad minute at the other end): about as long as one reply, so that
+# the reply is said by one voice, and the next asks for theirs again.
+FAULTY_FOR_S = 20.0
+# A voice whose allowance is used up says when to come back ("retry in 7h12m"): not asked again
+# before then, and never left alone longer than this.
+REST_AT_MOST_S = 6 * 3600.0
 PREVIEW_MAX = 300  # letters of a sentence the app asks to hear as a preview
 # The Google voice a signed-in person hears until they pick one: Sulafat, the one Google
 # itself calls "Warm". It is in the server's list (cloud/lib/speak.ts VOICES).
 GOOGLE_DEFAULT_VOICE = "Sulafat"
 LOCAL_DEFAULT_VOICE = "af_heart"
+# Who on this PC speaks for a cloud voice that can't: somebody who sounds as near to it as there
+# is. Live, 27 December: a man's voice ran out of its day's lines in the middle of a talk and a
+# woman's voice went on. Google's men (the rest of its list are women, for whom Heart speaks):
+GEMINI_MEN = frozenset(
+    ("Puck", "Fenrir", "Charon", "Achird", "Sadachbia", "Umbriel", "Algieba", "Enceladus", "Zubenelgenubi", "Algenib", "Iapetus", "Orus", "Sadaltager")
+)
+STANDS_IN = {"Puck": "am_puck", "Fenrir": "am_fenrir", "Aoede": "af_aoede", "Kore": "af_kore"}
+LOCAL_MAN = "am_michael"
 
 
 class VoiceInfo(BaseModel):
@@ -427,8 +442,9 @@ class VoiceStudio:
         # here reads them now (the voices come with every plan, and nothing is counted).
         self.voice_access: Callable[[], str] = lambda: ""
         self.on_voice_refused: Callable[[str, Any], Awaitable[None]] | None = None
-        # Pyxi's server is not asked to speak before this (it was unreachable a moment ago,
-        # or it is an older one that refused): the voice on this PC speaks until then.
+        # The cloud voice in use is not asked to speak before this (it was unreachable a moment
+        # ago, it refused, or its allowance is used up): the voice on this PC speaks until
+        # then, every line of it, so that one reply is not said by two people in turns.
         self._rest_until = 0.0
 
     # ------------------------------------------------------------------ language
@@ -469,7 +485,7 @@ class VoiceStudio:
         """A question is coming: load the voice that will answer it, in the background."""
         if self.wants_bengali():
             self.prepare_bengali()
-        elif (engine := self.speaking()[0]) == "kokoro" or not self.available().get(engine):
+        elif (engine := self.speaking()[0]) == "kokoro" or self._resting() or not self.available().get(engine):
             self.kokoro.warm()
 
     def release_idle(self, idle_s: float) -> list[str]:
@@ -524,6 +540,7 @@ class VoiceStudio:
             # theirs), and it is their choice from here on.
             data["engine"], data["voice"] = self.speaking()
             data["chosen"] = True
+            self._rest_until = 0.0  # another voice: it is asked
         data.update(changes)
         if "engine" in changes and "voice" not in changes:
             data["voice"] = self.default_voice(data["engine"])
@@ -558,7 +575,7 @@ class VoiceStudio:
         if problem := self.keys.save(engine, key):
             return False, problem
         name = KEY_NAMES[engine]
-        self.last_error = None
+        self.last_error, self._rest_until = None, 0.0
         if engine == "elevenlabs":
             self._eleven_voices = None
             voices = await self._eleven_catalog()
@@ -645,20 +662,47 @@ class VoiceStudio:
                 return await self._bengali(text, self.prefs.speed)
             return await self.kokoro.synthesize(text, voice)
         engine, own = self.speaking()
-        if engine == "gemini" and not self.keys.get("gemini") and time.monotonic() < self._rest_until:
-            # Pyxi's server is being left alone for a moment (see ``_rest_until``): the voice
-            # on this PC says the line at once, with nothing more shown.
+        if engine != "kokoro" and self._resting():
+            # It is being left alone (see ``_rest_until``): the voice on this PC says the line
+            # at once, with nothing more shown.
             if is_bengali(text):
                 return await self._bengali(text, self.prefs.speed * SPEED_BY_TONE.get(tone, 1.0))
-            engine, own = "kokoro", LOCAL_DEFAULT_VOICE
+            engine, own = "kokoro", self.stands_in(engine, own)
         if self.own_key_voice(engine) and privacy.google_data_recent():
             # A voice service on a key of their own has its own terms, which may let it train
             # on what it is sent. While what Pyxi says may carry their mail, calendar or
             # files, the voice on this PC says it (see pyxi.privacy).
             if is_bengali(text):
                 return await self._bengali(text, self.prefs.speed * SPEED_BY_TONE.get(tone, 1.0))
-            engine, own = "kokoro", LOCAL_DEFAULT_VOICE
-        return await self.speak_as(engine, own, text, tone=tone)
+            engine, own = "kokoro", self.stands_in(engine, own)
+        speech, here = await self._speak(engine, own, text, tone=tone)
+        if engine != "kokoro" and not here and self._resting() and not is_bengali(text):
+            # The next sentence, asked for at the same time, was refused while this one was on
+            # its way, and the voice on this PC says it: then it says this one too.
+            speech, _ = await self._speak("kokoro", self.stands_in(engine, own), text, tone=tone)
+        return speech
+
+    def _resting(self) -> bool:
+        return time.monotonic() < self._rest_until
+
+    def stands_in(self, engine: str, voice: str) -> str:
+        """The voice on this PC that speaks when this cloud voice can't."""
+        if engine == "gemini":
+            return STANDS_IN.get(voice) or (LOCAL_MAN if voice in GEMINI_MEN else LOCAL_DEFAULT_VOICE)
+        man = any(v.id == voice and v.gender == "m" for v in self._eleven_voices or [])
+        return LOCAL_MAN if man else LOCAL_DEFAULT_VOICE
+
+    def _leave_alone(self, engine: str, exc: Exception) -> None:
+        """The voice in use didn't answer: how long before it is asked again."""
+        if engine != self.speaking()[0]:
+            return  # a sample of another voice: nothing to do with the one that speaks
+        if isinstance(exc, PyxiVoiceError):
+            wait = REFUSED_FOR_S if exc.code == TASTE_USED else FAULTY_FOR_S
+        elif _kind(exc) in ("quota", "key"):
+            wait = min(max(_retry_in(str(exc)) or REFUSED_FOR_S, UNREACHED_FOR_S), REST_AT_MOST_S)
+        else:
+            wait = UNREACHED_FOR_S if _kind(exc) == "net" else FAULTY_FOR_S
+        self._rest_until = max(self._rest_until, time.monotonic() + wait)
 
     def own_key_voice(self, engine: str) -> bool:
         """Is this engine reached on a key of the user's own, outside Pyxi's no-training
@@ -675,28 +719,32 @@ class VoiceStudio:
         tone: Tone = "neutral",
         speed: float | None = None,
     ) -> Speech:
+        return (await self._speak(engine, voice, text, tone=tone, speed=speed))[0]
+
+    async def _speak(
+        self, engine: str, voice: str, text: str, *, tone: Tone = "neutral", speed: float | None = None
+    ) -> tuple[Speech, bool]:
+        """The line, and whether the voice on this PC said it."""
         speed = (speed or self.prefs.speed) * SPEED_BY_TONE.get(tone, 1.0)
         lang = self.prefs.language if self.prefs.language != "auto" else self.detected_language
         bengali = is_bengali(text)
         if bengali and (engine == "kokoro" or not self.available().get(engine)):
-            return await self._bengali(text, speed)
+            return await self._bengali(text, speed), True
         try:
             if engine == "elevenlabs":
-                return await self._eleven(voice, text, speed)
+                return await self._eleven(voice, text, speed), False
             if engine == "gemini":
-                return await self._gemini(voice, text, tone, speed)
+                return await self._gemini(voice, text, tone, speed), False
         except Exception as exc:
             # The panel shows this: why in plain words and what to check, not the raw reply
             # (it used to read "elevenlabs voice failed (HTTP 401: {"detail": ...").
             name = {"elevenlabs": "ElevenLabs", "gemini": "Gemini"}.get(engine, engine)
+            self._leave_alone(engine, exc)
             if isinstance(exc, PyxiVoiceError) and exc.code == TASTE_USED:
                 # An older server, which still counts lines: not a fault and nothing to show.
                 # The voice on this PC says the line, and that server is left alone a while.
-                self._rest_until = time.monotonic() + REFUSED_FOR_S
                 log.info("an older server refused a spoken line: the voice on this PC is speaking")
             else:
-                if engine == "gemini" and not self.keys.get("gemini") and _unreached(exc):
-                    self._rest_until = time.monotonic() + UNREACHED_FOR_S
                 msg = (
                     exc.said()
                     if isinstance(exc, PyxiVoiceError)
@@ -706,10 +754,10 @@ class VoiceStudio:
                 if msg != self.last_error:
                     log.warning("%s voice failed: %s", name, _short(exc))
                 self.last_error = msg
-            voice = self.kokoro.config.voice
             if bengali:
-                return await self._bengali(text, speed)
-        return await self._kokoro(voice if engine == "kokoro" else LOCAL_DEFAULT_VOICE, text, speed, lang)
+                return await self._bengali(text, speed), True
+        own = voice if engine == "kokoro" else self.stands_in(engine, voice)
+        return await self._kokoro(own, text, speed, lang), True
 
     async def _kokoro(self, voice: str, text: str, speed: float, lang: str) -> Speech:
         if voice == BENGALI_VOICE:  # Mitali chosen, but this line isn't Bengali
@@ -749,7 +797,7 @@ class VoiceStudio:
                 json=body,
             )
             if r.status_code >= 400:
-                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:160]}")
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:600]}")
         audio = r.content
         return Speech(text=clean, wav=audio, duration_s=len(audio) / 16000)  # 128 kbps mp3
 
@@ -790,7 +838,7 @@ class VoiceStudio:
         async with httpx.AsyncClient(timeout=40) as client:
             r = await client.post(GEMINI_URL, headers={"x-goog-api-key": key}, json=body)
             if r.status_code >= 400:
-                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:160]}")
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:600]}")
         import base64
 
         audio = None
@@ -905,11 +953,15 @@ class PyxiVoiceError(RuntimeError):
         return f"The cloud voice didn't answer, so {tail} Try again in a minute."
 
 
-def _unreached(exc: Exception) -> bool:
-    """Did the line never get an answer (no internet, the server down, too slow)?"""
-    import httpx
-
-    return isinstance(exc, httpx.TransportError)
+def _retry_in(said: str) -> float:
+    """The seconds in "Please retry in 7h12m3.5s" (0 when it doesn't say)."""
+    m = re.search(r"(?i)\bretry in ((?:[\d.]+\s*(?:h|ms|m|s)\s*)+)", said)
+    if not m:
+        return 0.0
+    each = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+    with contextlib.suppress(ValueError):
+        return sum(float(n) * each[u.lower()] for n, u in re.findall(r"(?i)([\d.]+)\s*(ms|h|m|s)", m.group(1)))
+    return 0.0
 
 
 def _kind(exc: Exception) -> str:
