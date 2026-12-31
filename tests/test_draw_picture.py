@@ -261,6 +261,8 @@ def brain(tmp_path, monkeypatch):
         async def track(self, agent, task):
             return SimpleNamespace(id="1", task=task)
 
+        def stops_with(self, job, end=None): ...
+
         async def settle(self, job, **k):
             settled.append(k)
 

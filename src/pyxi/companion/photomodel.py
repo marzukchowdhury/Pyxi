@@ -269,6 +269,7 @@ async def handle(brain: Brain, args: dict[str, Any]) -> str | None:
 async def _run(brain: Brain, picture: photo.Picture, want: str, show: str, key: str) -> None:
     asked = state(brain)
     job = await brain.jobs.track("Pyxi", "Making a 3D model from the picture", role="model")
+    brain.jobs.stops_with(job)
     await brain.hub.emit("job_event", job_id=job.id, agent="Pyxi", event="status", data={"message": "is looking at the picture"})
     shown_partial = False
     scene_id = ""

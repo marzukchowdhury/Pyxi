@@ -796,7 +796,14 @@ def create_app(
                 return
             hub.resolve(msg.get("request_id", ""), msg.get("value"))
         elif kind == "job_control":
-            brain.jobs.control(msg.get("job_id", ""), msg.get("action", ""), msg.get("text", ""))
+            job = brain.jobs.jobs.get(msg.get("job_id", ""))
+            if not brain.jobs.control(msg.get("job_id", ""), msg.get("action", ""), msg.get("text", "")) and job is not None:
+                # Never a button that does nothing: the pill is put right, or they are told.
+                if job.status in ("queued", "running"):
+                    what = "be stopped now" if msg.get("action") == "stop" else "take changes while it works"
+                    await hub.emit("notice", message=f"{job.agent_name} can't {what}. It finishes on its own in a moment.")
+                else:
+                    await hub.emit("job", job=job.model_dump(mode="json"))
         elif kind == "show_scene":
             name = msg.get("name", "pyxi")
             if name in OBJECT_GALLERY:

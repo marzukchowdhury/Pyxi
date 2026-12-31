@@ -322,6 +322,7 @@ async def _draw(
     job = await brain.jobs.track(
         "Pyxi", f"Show the picture {seen}" if view is not None and not change else f"Change the picture: {change}" if change else f"Draw {what}"
     )
+    brain.jobs.stops_with(job)
     path: Path | None = None
     easel: canvas.Easel | None = None
     opening: asyncio.Future[bool] | None = None

@@ -163,20 +163,61 @@ def convert_image(
     if key not in IMAGE_FORMATS:
         raise PixelError(f"I can save images as {', '.join(sorted(set(IMAGE_FORMATS)))}, not {to}.")
     fmt, ext = IMAGE_FORMATS[key]
-    outputs = []
+    outputs, still = [], []
     for p in files:
-        img = open_image(p)
-        if fmt in ("JPEG", "BMP"):
-            img = flat_rgb(img)
-        target = unique_path(out or out_dir_for(p), p.stem + ext)
-        kw: dict[str, Any] = {"quality": quality} if fmt in ("JPEG", "WEBP") else {}
-        img.save(target, fmt, **kw)
-        outputs.append(target)
+        imgs = image_pages(p)  # a scanner's TIFF: every page, each its own picture (only page 1 came out)
+        if moving(p):
+            if fmt in ("GIF", "WEBP"):
+                target = unique_path(out or out_dir_for(p), p.stem + ext)
+                save_moving(every_frame(p), target)
+                outputs.append(target)
+                continue
+            still.append(p.name)
+        for i, img in enumerate(imgs, 1):
+            if fmt in ("JPEG", "BMP"):
+                img = flat_rgb(img)
+            target = unique_path(out or out_dir_for(p), p.stem + (f" page {i}" if len(imgs) > 1 else "") + ext)
+            kw: dict[str, Any] = {"quality": quality} if fmt in ("JPEG", "WEBP") else {}
+            img.save(target, fmt, **kw)
+            outputs.append(target)
     n = len(outputs)
     return PixelResult(
         outputs,
-        f"Saved {n} image{'s' if n != 1 else ''} as {key.upper()}: {', '.join(o.name for o in outputs[:3])}.",
+        f"Saved {n} image{'s' if n != 1 else ''} as {key.upper()}: {', '.join(o.name for o in outputs[:3])}."
+        + (f" {', '.join(still)} moves; this is its first picture." if still else ""),
     )
+
+
+def moving(p: Path) -> bool:
+    """An animation: a GIF (or WebP) of more than one picture."""
+    from PIL import Image
+
+    if p.suffix.lower() not in (".gif", ".webp"):
+        return False
+    with Image.open(p) as img:
+        return getattr(img, "n_frames", 1) > 1
+
+
+def save_moving(frames: list[Any], target: Path) -> None:
+    times = [int(f.info.get("duration") or 100) for f in frames]
+    extra = {"disposal": 2} if target.suffix.lower() == ".gif" else {}
+    frames[0].save(target, save_all=True, append_images=frames[1:], duration=times, loop=frames[0].info.get("loop", 0), **extra)
+
+
+def every_frame(p: Path) -> list[Any]:
+    from PIL import Image, ImageSequence
+
+    if not moving(p):
+        return image_pages(p)
+    frames = []
+    with Image.open(p) as img:
+        for f in ImageSequence.Iterator(img):
+            frame = f.convert("RGBA")
+            frame.info = dict(f.info)
+            frames.append(frame)
+            if len(frames) * img.width * img.height > 600_000_000:
+                raise PixelError(f"{p.name} is too long an animation for me to resize.")
+    return frames
 
 
 def resize_image(
@@ -195,7 +236,8 @@ def resize_image(
         raise PixelError("The new size has to be bigger than zero.")
     outputs, sizes = [], []
     for p in files:
-        img = open_image(p)
+        frames = every_frame(p)
+        img = frames[0]
         w0, h0 = img.size
         if percent:
             w, h = round(w0 * percent / 100), round(h0 * percent / 100)
@@ -209,12 +251,23 @@ def resize_image(
         w, h = max(1, w), max(1, h)
         if w * h > 150_000_000:  # past ~12000 x 12000 Pillow runs out of memory
             raise PixelError(f"{w}x{h} is too big for a picture. Try a smaller size.")
+        if w * h * len(frames) > 600_000_000:
+            raise PixelError(f"{p.name} has {len(frames)} pictures in it: too much at {w}x{h}. Try a smaller size.")
         small = img.resize((w, h), Image.LANCZOS)
         suffix = ".jpg" if p.suffix.lower() in (".heic", ".heif") else p.suffix
         target = unique_path(out or out_dir_for(p), f"{p.stem} ({w}x{h}){suffix}")
         if target.suffix.lower() in (".jpg", ".jpeg"):
             small = flat_rgb(small)
-        small.save(target)
+        if len(frames) > 1:  # every page of a scan, every frame of a moving picture
+            sized = [small, *(f.resize((w, h), Image.LANCZOS) for f in frames[1:])]
+            if moving(p):
+                for f, was in zip(sized, frames, strict=True):
+                    f.info = was.info
+                save_moving(sized, target)
+            else:
+                small.save(target, save_all=True, append_images=sized[1:])
+        else:
+            small.save(target)
         outputs.append(target)
         sizes.append(f"{w0}x{h0} to {w}x{h}")
     return PixelResult(outputs, f"Resized {', '.join(sizes)}.")
@@ -232,6 +285,9 @@ def compress_image(
     lines, before_all, after_all = [], 0, 0
     for p in files:
         before = p.stat().st_size
+        if moving(p) or len(image_pages(p)) > 1:
+            lines.append(f"{p.name} holds more than one picture, so I left it as it is")
+            continue
         img = open_image(p)
         if (
             before < 100_000
@@ -552,7 +608,9 @@ def pdf_to_images(
             folder.mkdir(parents=True)
         outputs = []
         for i in wanted:
-            img = doc[i - 1].render(scale=dpi / 72).to_pil()
+            wide, high = doc[i - 1].get_size()  # past about 100 million pixels a page takes minutes, or all the memory
+            scale = min(max(dpi, 20) / 72, (100_000_000 / max(1.0, wide * high)) ** 0.5)
+            img = doc[i - 1].render(scale=scale).to_pil()
             if pil_fmt == "JPEG":
                 img = flat_rgb(img)
             target = unique_path(folder, f"{src.stem} page {i}{ext}")
@@ -701,6 +759,7 @@ def read_csv(src: Path) -> list[list[str]]:
 
 def csv_to_excel(files: list[Path], out: Path | None = None) -> PixelResult:
     from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
     from openpyxl.styles import Font
 
     files = need(files, {".csv", ".tsv", ".txt"}, "CSV file", many=True)
@@ -713,7 +772,8 @@ def csv_to_excel(files: list[Path], out: Path | None = None) -> PixelResult:
         ws = wb.active
         ws.title = re.sub(r"[\[\]:*?/\\]", "_", src.stem)[:31] or "Sheet1"
         for r in rows:
-            ws.append([_cell(v) for v in r])
+            # Excel takes no control characters (a stray one from an old system stopped it all).
+            ws.append([_cell(ILLEGAL_CHARACTERS_RE.sub("", v)) for v in r])
         if rows:
             for c in ws[1]:
                 c.font = Font(bold=True)
@@ -742,6 +802,41 @@ def _csv_value(v: Any) -> Any:
     return v
 
 
+class _missing_results:
+    """The result of a formula the workbook holds no result for. One that Pyxi (or another
+    program) wrote and Excel never opened has none, and every total came out blank. Worked out
+    here where it can be (sheet_calc.py), counted where it can't. Opens the workbook a second
+    time only once a cell with nothing in it turns up."""
+
+    def __init__(self, src: Path, sheet: str) -> None:
+        self.src, self.sheet, self.unknown = src, sheet, 0
+        self.calc: Any = None
+
+    def __call__(self, r: int, c: int) -> Any:
+        from openpyxl import load_workbook
+
+        from pyxi.agents import sheet_calc
+
+        if self.calc is None:
+            wb = load_workbook(self.src)
+            self.ws, self.calc = wb[self.sheet], sheet_calc.Calc(wb)
+            self.wanting = {
+                (cell.row, cell.column) for row in self.ws.iter_rows() for cell in row if cell.data_type == "f"
+            }
+        if (r, c) not in self.wanting:
+            return None
+        try:
+            v = self.calc.value(self.ws, r, c)
+            if not isinstance(v, (str, int, float, bool, type(None))) and not hasattr(v, "isoformat"):
+                raise sheet_calc.Unknown("an array")
+            return v
+        except sheet_calc.CellError as exc:
+            return str(exc)
+        except Exception:
+            self.unknown += 1
+            return None
+
+
 def excel_to_csv(files: list[Path], sheet: str = "", out: Path | None = None) -> PixelResult:
     from openpyxl import load_workbook
 
@@ -753,7 +848,7 @@ def excel_to_csv(files: list[Path], sheet: str = "", out: Path | None = None) ->
                 f"There's no sheet called {sheet!r}; it has {', '.join(wb.sheetnames)}."
             )
         names = [sheet] if sheet else wb.sheetnames[:1]
-        outputs = []
+        outputs, blank = [], ""
         for name in names:
             label = src.stem if len(wb.sheetnames) == 1 else f"{src.stem} ({name})"
             target = unique_path(out or out_dir_for(src), f"{label}.csv")
@@ -761,16 +856,20 @@ def excel_to_csv(files: list[Path], sheet: str = "", out: Path | None = None) ->
             # Some exports say the sheet is one cell big (<dimension ref="A1"/>); believed,
             # the CSV had that one cell. Reading the rows themselves finds them all.
             ws.reset_dimensions()
+            work_out = _missing_results(src, name)
             with target.open("w", newline="", encoding="utf-8-sig") as fh:
                 w = csv.writer(fh)
-                for row in ws.iter_rows(values_only=True):
-                    w.writerow([_csv_value(v) for v in row])
+                for r, row in enumerate(ws.iter_rows(values_only=True), 1):
+                    w.writerow([_csv_value(work_out(r, c) if v is None else v) for c, v in enumerate(row, 1)])
             outputs.append(target)
+            if work_out.unknown:
+                n = work_out.unknown
+                blank = f" {n} formula{'s are' if n != 1 else ' is'} blank in it: open the workbook in Excel, save it, and ask me again."
         count = len(wb.sheetnames)
     finally:
         wb.close()
     extra = f" (sheet {names[0]}; it has {count})" if count > 1 else ""
-    return PixelResult(outputs, f"Made {outputs[0].name}{extra}.")
+    return PixelResult(outputs, f"Made {outputs[0].name}{extra}.{blank}")
 
 
 # ---------------------------------------------------------------------------- one entry point
@@ -842,6 +941,14 @@ def _run_one(
         if v in (None, ""):
             return None
         try:
+            if isinstance(v, str):  # "50%", "800px", "30 %": how people write them
+                m = re.fullmatch(r"\s*(-?[\d.,]+)\s*(%|percent|px|pixels?|dpi)?\s*", v, re.I)
+                share = m is not None and (m[2] or "").lower() in ("%", "percent")
+                if m is None or (share and key in ("width", "height", "dpi", "max_side", "start")):
+                    raise ValueError(v)
+                v = float(re.sub(r",(?=\d{3}\b)", "", m[1]).replace(",", "."))
+                if share and key == "opacity":
+                    v /= 100
             return float(v) if key in ("percent", "opacity") else int(float(v))
         except (TypeError, ValueError):
             raise PixelError(f"{key} should be a number, not {v!r}.") from None

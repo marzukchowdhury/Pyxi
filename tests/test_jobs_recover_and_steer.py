@@ -131,5 +131,5 @@ async def test_a_job_that_cant_be_steered_says_so_but_can_be_stopped(settings):
     brain.jobs.jobs[job.id] = job
     assert "can't take changes" in brain._tell_job({"job": "Ledger", "message": "make it bold too"})
     stopped = []
-    brain.jobs._tasks[job.id] = types.SimpleNamespace(cancel=lambda: stopped.append(True))
+    brain.jobs._tasks[job.id] = types.SimpleNamespace(cancel=lambda: stopped.append(True), done=lambda: False)
     assert brain._tell_job({"job": "Ledger", "action": "stop"}).startswith("Told") and stopped

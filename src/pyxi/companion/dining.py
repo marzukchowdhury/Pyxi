@@ -165,6 +165,9 @@ async def _where(brain: Brain, near: str) -> tuple[str, bool]:
         # "Vancouver" for "near me", filled in from what Pyxi knows, is their own town: their
         # district says it better.
         home = {str(saved.get("city") or "").strip().lower().split(",")[0]}
+        bare = lambda s: re.sub(r"[\s-]", "", str(s or "")).lower()  # noqa: E731
+        if len(bare(near)) > 4 and bare(near.partition(",")[0]) == bare(saved.get("postal_code")):
+            home.add(near.lower().split(",")[0].strip())  # their own whole code: its district is enough
         if near.lower().split(",")[0].strip() not in home - {""} or near.lower().split(",")[0].strip() in (getattr(brain, "_user_text", "") or "").lower():
             return near, True
     city, code = str(saved.get("city") or "").strip(), str(saved.get("postal_code") or "").strip().upper()
@@ -180,6 +183,17 @@ async def _where(brain: Brain, near: str) -> tuple[str, bool]:
 
 
 _spots: dict[str, dict[str, Any]] = {}
+# Whose code it is can be told from its shape. Asked of the whole world, a Vancouver district
+# ("V6B") was a block of flats in Romania, and a Los Angeles code a village in Ukraine.
+_CODES = ((re.compile(r"(?i)[a-z]\d[a-z](?:[ -]?\d[a-z]\d)?"), "ca"), (re.compile(r"(?i)[a-z]{1,2}\d[a-z\d]?(?: ?\d[a-z]{2})?"), "gb"), (re.compile(r"\d{4,6}(?:-\d{3,4})?"), ""))
+
+
+def code_country(area: str, cc: str) -> str | None:
+    """The country to look a postal code up in; None for the name of a place."""
+    first = area.partition(",")[0].strip()
+    if cc == "gb" and _CODES[1][0].fullmatch(first):
+        return cc  # "W1A" has a Canadian code's shape as well
+    return next((of or cc for shape, of in _CODES if shape.fullmatch(first)), None)
 
 
 async def spot(area: str, cc: str) -> dict[str, Any] | None:
@@ -187,8 +201,16 @@ async def spot(area: str, cc: str) -> dict[str, Any] | None:
     if area in _spots:
         return _spots[area]
     country = {"uk": "gb"}.get(cc, cc)
+    town = area.partition(",")[2].strip()
+    asks = [{"q": area, "countrycodes": country}, {"q": area}, {"q": town}]
+    if (of := code_country(area, country)) is not None:
+        asks = [{"q": area, "countrycodes": of}, {"q": town, "countrycodes": of}, {"q": town}]
+        if of == "ca" and len(area.partition(",")[0].strip()) == 3:
+            asks = asks[1:]  # the map knows no Canadian district by its half code: the town at once
+        elif not town and re.fullmatch(r"\d{5}(?:-\d{4})?", area.strip()) and of != "us":
+            asks.append({"q": area, "countrycodes": "us"})
     async with httpx.AsyncClient(headers=AGENT, timeout=10) as c:
-        for ask in ({"q": area, "countrycodes": country}, {"q": area}, {"q": area.partition(",")[2].strip()}):
+        for ask in asks:
             if not ask["q"]:
                 continue
             try:
@@ -773,6 +795,13 @@ async def research(brain: Brain, wish: dict[str, Any], status: Any, spent: list[
     if not area:
         return "I don't know where you are yet. Tell me your area or city and I'll look around there."
     here = await spot(area, answers.country())
+    cc = {"uk": "gb"}.get(answers.country(), answers.country())
+    if here is None and code_country(area, cc) == cc:
+        # A code too new for the map: their own town, which is where a bare code of theirs is.
+        # Live, 27 December: "I couldn't find it on the map", with the town saved in Settings.
+        town, _ = await _where(brain, "")
+        town = town.rpartition(",")[2].strip()
+        here = await spot(town, answers.country()) if town and town != area else None
     if here is None:
         return f"I couldn't find {area} on the map. Which city is that in?"
     city = here["city"]

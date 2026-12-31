@@ -766,8 +766,6 @@ class Brain:
             return f"cancel_routine: {len(hits)} timers match, none stopped yet: " + "; ".join(j.task for j in hits) + ". Ask which, or call it again with all=true."
         for j in hits:
             self.jobs.control(j.id, "stop")
-            j.status, j.summary, j.ended_at = "stopped", "Cancelled.", time.time()
-            await self.jobs._update(j)
         return "Stopped: " + "; ".join(j.task for j in hits) + "."
 
     async def _set_timer(self, timer: alarms.Timer, *, say: bool = True) -> None:
@@ -785,7 +783,8 @@ class Brain:
             await self.jobs.settle(job, ok=True, summary=done)
             await self.ring(timer.label or f"{span} timer", alarm=False, reminder=timer.reminder)
 
-        self.jobs._tasks[job.id] = asyncio.create_task(wait_and_ring())
+        ringing = self.jobs._tasks[job.id] = asyncio.create_task(wait_and_ring())
+        self.jobs.stops_with(job, ringing.cancel)
         self._calls.append(
             {"round": 1, "tool": "timer", "arguments": {"seconds": timer.seconds}, "instant": True}
         )
@@ -1196,6 +1195,12 @@ class Brain:
                 return
         job = await self.jobs.track("Pyxi", task)
 
+        def hands_off() -> None:
+            if self._operator is not None:
+                self._operator.cancelled = True
+
+        self.jobs.stops_with(job, hands_off)
+
         async def report(doing: str, step: int) -> None:
             log.info("hands step %d: %s", step, doing)
             self.audit.add("clicked", doing, agent="Pyxi (mouse and keyboard)", detail=task)
@@ -1518,6 +1523,7 @@ class Brain:
         job = await self.jobs.track("Pyxi", f"Playing {query}")
 
         async def go() -> None:
+            self.jobs.stops_with(job)
             try:
                 app = str(args.get("app") or "youtube_music")
                 played = None
@@ -3297,6 +3303,7 @@ class Brain:
         ):
             return
         job = await self.jobs.track("Pyxi", f"Building {subject} in 3D", role="model")
+        self.jobs.stops_with(job)
         await self.hub.emit(
             "job_event",
             job_id=job.id,
@@ -3399,6 +3406,7 @@ class Brain:
             explain.cancel()
             return False
         job = await self.jobs.track("Pyxi", f"Explaining {subject} in 3D", role="model")
+        self.jobs.stops_with(job)
         # The real thing, straight away, still and silent while its explanation is written
         # (paused: with nothing to tell it would count as finished and tidy itself away).
         await self.show_object(
@@ -3440,6 +3448,7 @@ class Brain:
     ) -> None:
         """Do it quietly, then tell the user once, in the notch."""
         job = await self.jobs.track("Pyxi", task)
+        self.jobs.stops_with(job)
         # A newer request for the same thing takes this one's place (live: "it's Shad, not
         # Shah" started a second draft while the first one's card was still up; "press Don't
         # on both of those cards", and two emails went out, one of them with the wrong name).
@@ -3566,6 +3575,7 @@ class Brain:
     # ------------------------------------------------------------------ money in their mail
     async def _scan(self, what: str, query: str, n: int) -> tuple[Any, list[dict[str, Any]]]:
         job = await self.jobs.track("Penny", what)
+        self.jobs.stops_with(job)
         await self.hub.emit(
             "job_event", job_id=job.id, agent="Penny", event="status", data={"message": what}
         )
@@ -3627,6 +3637,7 @@ class Brain:
 
         sub = match_subscription(self.mailwatch.subscriptions(), service)
         job = await self.jobs.track("Penny", f"Cancel page for {service}")
+        self.jobs.stops_with(job)
         if sub is None:
             msg = (
                 f"I didn't find {service} in your receipts. "
@@ -6764,7 +6775,8 @@ class Brain:
                 f"tell_job: {job.agent_name} can't take changes while it works; it finishes on "
                 "its own in a moment. Say so in a few words, and make the change once it's done."
             )
-        self.jobs.control(job.id, action, message)
+        if not self.jobs.control(job.id, action, message):
+            return f"tell_job: that didn't reach {job.agent_name}: it is just finishing. Say so in a few words."
         self.audit.add("steered", f"Told {job.agent_name} ({job.id}): {action} {message}".strip())
         done = {
             "message": f"{job.agent_name} has it and changes course at its next step",
@@ -8561,18 +8573,29 @@ class Brain:
         )
         if job.then and job.status == "done":
             return  # the next teammate takes it from here
+        await self._give_result(job)
+
+    async def _give_result(self, job: Job) -> None:
+        """What came of a job, put in front of them: the notice, the card, the spoken line."""
         if job.status == "failed" and job.summary:
             # One gate before anything of a failure is shown, said or kept for later turns.
             # Live, 1 December: "Ledger couldn't finish that. Google said 400: This operation
             # is not supported for this document..." was on the card and read out. The
             # provider's own words go to the log (plainwords.for_person).
             job.summary = plainwords.for_person(job.summary)
-        before = self.jobs.jobs.get(job.parent) if job.parent and job.status == "failed" else None
+        before = self.jobs.jobs.get(job.parent) if job.parent and job.status in ("failed", "stopped") else None
         if before is not None and before.then is not None and before.outputs and before.status == "done":
             # The second step failed, the first one's work is there: they get that, after this
-            # card. Live, 24 December: an essay was written and nobody was given it.
+            # card. Live, 24 December: an essay was written and nobody was given it. Stopped,
+            # the same, but without a word: they had just asked for quiet.
             before.then = None
-            self._spawn(self._job_done(before))
+            if job.status == "stopped":
+                self.__dict__.setdefault("_told_jobs", set()).add(before.id)
+            self._spawn(self._give_result(before))
+        if job.status == "stopped" and self.jobs.they_stopped(job):
+            # They pressed Stop: "Quill couldn't finish" on a card is not news to them.
+            self.history = [*self.history[-11:], (f"(job {job.id}: {job.shown()})", "(they stopped it before it was done)")]
+            return
         # Background work never talks over you, but it is never missed either: a notification
         # with the result and the files, one short spoken line once nobody is talking, and the
         # whole result on a card when the notification can't hold it (_announce).

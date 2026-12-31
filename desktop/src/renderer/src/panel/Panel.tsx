@@ -296,6 +296,7 @@ function NewAgent({ onDone }: { onDone: () => void }) {
 function JobCard({ job, frame, log }: { job: Job; frame?: string; log: string[] }) {
   const [message, setMessage] = useState("");
   const running = job.status === "running";
+  const live = running || job.status === "queued";
   const draft = (job.data as { draft?: string } | null)?.draft;
   return (
     <div className={`job ${job.status}`}>
@@ -308,11 +309,12 @@ function JobCard({ job, frame, log }: { job: Job; frame?: string; log: string[] 
       {running && log.length > 0 && <div className="job-log">{log.slice(-4).map((l, i) => <div key={i}>{l}</div>)}</div>}
       {job.summary && !running && <div className="job-summary">{draft ? <pre>{draft}</pre> : job.summary}</div>}
       <div className="job-actions">
-        {running && (
+        {live && <button onClick={() => brain.send({ type: "job_control", job_id: job.id, action: "stop" })}>Stop</button>}
+        {running && job.role === "browser" && (
+          /* Only a browser job reads anything new while it works: elsewhere these did nothing. */
           <>
             <button onClick={() => brain.send({ type: "job_control", job_id: job.id, action: "pause" })}>Pause</button>
             <button onClick={() => brain.send({ type: "job_control", job_id: job.id, action: "resume" })}>Resume</button>
-            <button onClick={() => brain.send({ type: "job_control", job_id: job.id, action: "stop" })}>Stop</button>
             <form onSubmit={(e) => { e.preventDefault(); brain.send({ type: "job_control", job_id: job.id, action: "message", text: message }); setMessage(""); }}>
               <input value={message} onChange={(e) => setMessage(e.target.value)} placeholder={`Tell ${job.agent_name}…`} />
             </form>

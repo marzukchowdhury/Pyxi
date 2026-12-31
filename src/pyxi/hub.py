@@ -29,6 +29,7 @@ class Hub:
         self._clients: dict[str, Sender] = {}
         self._pending: dict[str, asyncio.Future[Any]] = {}
         self._asked_by: dict[str, str] = {}  # each open card: the turn waiting on it, if one is
+        self._job_of: dict[str, str] = {}  # each open card: the job it belongs to, if it has one
         self.history: list[dict[str, Any]] = []  # recent non-bulky events, replayed to new clients
         # The lines sent out to be spoken, with when: (monotonic time, words, seconds long).
         # The stop listener (companion/stopear.py) knows Pyxi's own voice by them.
@@ -92,6 +93,7 @@ class Hub:
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[rid] = future
         self._asked_by[rid] = TURN.get() if type == "confirm" and not data.get("job_id") else ""
+        self._job_of[rid] = str(data.get("job_id") or "")
         await self.emit(type, request_id=rid, **data)
         try:
             return await asyncio.wait_for(future, timeout)
@@ -100,6 +102,7 @@ class Hub:
         finally:
             self._pending.pop(rid, None)
             self._asked_by.pop(rid, None)
+            self._job_of.pop(rid, None)
             # Answered here, in another window, or timed out: every screen drops the card.
             await self.emit("request_closed", request_id=rid)
 
@@ -113,6 +116,10 @@ class Hub:
     def cards_of(self, turn_id: str) -> list[str]:
         """The open Allow cards that this turn itself is waiting on (not a teammate's)."""
         return [r for r, turn in self._asked_by.items() if turn and turn == turn_id]
+
+    def cancel_job(self, job_id: str) -> int:
+        """That job was stopped: its open cards answer "no" and come down."""
+        return sum(self.resolve(r, None) for r, job in list(self._job_of.items()) if job and job == job_id)
 
     def cancel_all(self) -> None:
         for future in self._pending.values():

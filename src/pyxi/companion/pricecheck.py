@@ -268,6 +268,7 @@ async def run_check(
     job = await brain.jobs.track(
         "Scout", f"Price check: {(label or 'this item')[:60]}", role="shopping"
     )
+    brain.jobs.stops_with(job)
 
     async def status(line: str) -> None:
         await brain.hub.emit(
@@ -434,7 +435,12 @@ async def on_window(brain: Brain, app: str) -> None:
         return
     st["seen"][key] = now
     st["busy"] = True
+    check = asyncio.ensure_future(run_check(brain, {"name": ""}, key, auto=True))
     try:
-        await run_check(brain, {"name": ""}, key, auto=True)
+        # A task of its own: Stop on its pill ends this check, not the looking out for prices.
+        await asyncio.wait({check})
+        if not check.cancelled() and (exc := check.exception()):
+            raise exc
     finally:
+        check.cancel()
         st["busy"] = False
