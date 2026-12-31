@@ -124,12 +124,13 @@ RECEIPT = """
 # (version, date, headline, [(group or "", [lines])])
 # The next public release's words, written before it goes out (scripts/release.py stops without them):
 # (version, headline, groups), or None. scripts/whats_new.py moves them into CHANGES when it is out.
-NEXT = ("0.1.35", "Stop stops everyone on the team.", [
-    ("Better", ["Ditto does every sheet of your spreadsheet, not just the first. When there’s more than it does in one go, its card tells you how much is left.", "If you stop a two-part job halfway, you still get the part that was done.", "Looking for food near a postal code stays in the right country, and sends only the first half of your own code."]),
-    ("Fixed", ["Ditto kept recording your steps after Stop everything, and while Pyxi was paused. Now it stops at once and throws away what it recorded.", "Stop did nothing on some jobs, like timers, drawings, 3D models, price checks and work with your mouse. Now it works on every job, even one still waiting its turn.", "Stopping a job yourself no longer brings up a card saying it couldn’t finish.", "Pixel kept only the first page of a multi-page scan, and stopped a GIF from moving when it changed its size.", "Some totals came out blank when Pixel turned an Excel file into a CSV.", "Scribe could lose the end of a very long meeting."]),
-])
+NEXT = None
 
 CHANGES = [
+    ("0.1.35", "30 December 2026", "Stop stops everyone on the team.", [
+        ("Better", ["Ditto does every sheet of your spreadsheet, not just the first. When there’s more than it does in one go, its card tells you how much is left.", "If you stop a two-part job halfway, you still get the part that was done.", "Looking for food near a postal code stays in the right country, and sends only the first half of your own code."]),
+        ("Fixed", ["Ditto kept recording your steps after Stop everything, and while Pyxi was paused. Now it stops at once and throws away what it recorded.", "Stop did nothing on some jobs, like timers, drawings, 3D models, price checks and work with your mouse. Now it works on every job, even one still waiting its turn.", "Stopping a job yourself no longer brings up a card saying it couldn’t finish.", "Pixel kept only the first page of a multi-page scan, and stopped a GIF from moving when it changed its size.", "Some totals came out blank when Pixel turned an Excel file into a CSV.", "Scribe could lose the end of a very long meeting."]),
+    ]),
     ("0.1.34", "27 December 2026", "Say “go to my profile”, and Pyxi goes.", [
         ("New", ["Ask Pyxi to get around the sites you’re signed in to: “go to settings, then privacy”, “open my profile, then go back home”. It takes the stops in order, in your own browser tab.", "Ask for help making a page, a group or an event, and Pyxi fills in the form with you. It asks before pressing the button that creates it."]),
         ("Better", ["Pyxi asks before it follows, joins, connects or changes who can see you on a site. Just looking around asks nothing extra."]),
