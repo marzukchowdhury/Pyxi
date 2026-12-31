@@ -1257,23 +1257,34 @@ async def _watch(brain: Brain, args: dict[str, Any]) -> str:
             out_dir=out_dir,
             snap=snap,
             log=log_step,
-            excluded=lambda app, title: bool(brain.screen.is_excluded(_window(app, title))),
+            # Paused ("stop looking at my screen") is paused for Ditto too.
+            excluded=lambda app, title: brain.screen.paused or bool(brain.screen.is_excluded(_window(app, title))),
         )
         rec.start()
         brain.ditto_recorder = rec
         brain.ditto_job = await brain.jobs.track(
             "Ditto", watching_task(rec.rec.task), role="watching"
         )
+
+        def look_away() -> None:
+            """Stop on the pill, and Stop everything. Live, 29 December: both said it had
+            stopped, and it went on writing down every step."""
+            rec.drop()
+            if getattr(brain, "ditto_recorder", None) is rec:
+                brain.ditto_recorder = None
+
+        brain.jobs.stops_with(brain.ditto_job, look_away)
+        await brain.jobs._status(brain.ditto_job, "watching you do one")
         # Not a "watch_me:" note: those go back to the model for another round, and the reply
         # that started this already told them to go ahead.
         return "Watching now. They do one item the normal way and say 'done'."
     if action == "cancel":
         if rec is None:
             return "watch_me: nothing is being watched."
-        await rec.stop()
+        rec.drop()
         brain.ditto_recorder = None
         if chip := getattr(brain, "ditto_job", None):
-            await brain.jobs.settle(chip, ok=False, summary="Stopped watching.")
+            brain.jobs.control(chip.id, "stop")
         return Worked("watch_me: stopped watching, nothing will be repeated. Say so in a few words.")
     if action == "undo":
         logs = sorted((out_dir / "undo").glob("ditto-*.json"))
@@ -1356,12 +1367,18 @@ async def after_repeat(brain: Brain, job: Job) -> str:
         f"{it['item']}  ->  {it['to']}" if it.get("to") else it["item"] for it in plan.items[:6]
     )
     more = f"\n... and {len(plan.items) - 6} more" if len(plan.items) > 6 else ""
+    # What one go can't take is said before they agree, not left for them to find.
+    now, left = len(plan.items), int(data.get("left") or 0)
+    if plan.route == "mouse" and now > ditto.MAX_MOUSE_ITEMS:
+        left, now = left + now - ditto.MAX_MOUSE_ITEMS, ditto.MAX_MOUSE_ITEMS
+    if left:
+        more += f"\n\nThis does {now} now. The other {left} are left: ask me again for those."
     ok = await brain.hub.request(
         "confirm",
         timeout=1800,
         job_id=job.id,
         agent=job.agent_name,
-        action=f"Do the other {len(plan.items)} the same way?",
+        action=f"Do the next {now} the same way?" if left else f"Do the other {now} the same way?",
         reason=f"{plan.summary}\n{ROUTE_NOTE[plan.route]}\n\n{preview}{more}",
     )
     if not ok:
@@ -1416,7 +1433,9 @@ async def after_repeat(brain: Brain, job: Job) -> str:
         target = [
             str(folder / i) for i in items if (folder / i).suffix.lower() in (".xlsx", ".xlsm")
         ]
-        await brain.jobs.start("ledger", plan.sheet_task or plan.summary, files=target[:1])
+        # Every sheet they were shown on the card, one after another (only the first was done).
+        each = [{"files": [t]} for t in target] or [{"files": []}]
+        brain._spawn(in_turn(brain, "ledger", [(plan.sheet_task or plan.summary, kw) for kw in each], 1))
         return "sheet"
     steps = "\n".join(f"{n + 1}. {s}" for n, s in enumerate(plan.steps))
     if plan.route == "web":
@@ -1439,24 +1458,29 @@ async def after_repeat(brain: Brain, job: Job) -> str:
 
 async def scouts_in_turn(brain: Brain, tasks: list[str], url: str | None) -> int:
     """Ditto's web route: Scout does the items a few at a time, not all at once (sixty items
-    were sixty browsers started together). "Stop everything" ends the ones still waiting
-    too. Returns how many were started."""
+    were sixty browsers started together)."""
     from pyxi.agents import ditto
 
-    gate = asyncio.Semaphore(ditto.SCOUTS_AT_ONCE)
+    return await in_turn(brain, "scout", [(t, {"start_url": url}) for t in tasks], ditto.SCOUTS_AT_ONCE)
+
+
+async def in_turn(brain: Brain, agent: str, tasks: list[tuple[str, dict[str, Any]]], at_once: int) -> int:
+    """One teammate's jobs, so many at a time. "Stop everything" ends the ones still waiting
+    too, and so does stopping one of them. Returns how many were started."""
+    gate = asyncio.Semaphore(at_once)
     state = {"started": 0, "stopped": False}
 
-    async def one(task: str) -> None:
+    async def one(task: str, kw: dict[str, Any]) -> None:
         async with gate:
             if state["stopped"]:
                 return
-            job = await brain.jobs.start("scout", task, start_url=url)
+            job = await brain.jobs.start(agent, task, **kw)
             state["started"] += 1
             done = await brain.jobs.wait(job.id)
             if done.status == "stopped":  # they stopped it: the rest don't start
                 state["stopped"] = True
 
-    await asyncio.gather(*(one(t) for t in tasks))
+    await asyncio.gather(*(one(t, kw) for t, kw in tasks))
     return state["started"]
 
 

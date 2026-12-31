@@ -79,6 +79,8 @@ class FakeJobs:
     async def track(self, agent_name, task, role="errand"):
         return SimpleNamespace(id="job_1")
 
+    def stops_with(self, job, end=None): ...
+
     async def settle(self, job, *, ok, summary, data=None, cost=0.0):
         self.settled.append((ok, summary))
 

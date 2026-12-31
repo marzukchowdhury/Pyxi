@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -229,6 +230,7 @@ class Recorder:
         self._last: Focus | None = None
         self._window: tuple[str, str] | None = None
         self._task: asyncio.Task[None] | None = None
+        self.dropped = False
         self.own_apps = {"pyxi.exe", "electron.exe"}  # Pyxi's own overlay isn't part of the task
 
     def start(self) -> None:
@@ -256,7 +258,7 @@ class Recorder:
 
     async def tick(self) -> None:
         f = await asyncio.to_thread(self.reader)
-        if f is None or f.app.lower() in self.own_apps or self.excluded(f.app, f.title):
+        if self.dropped or f is None or f.app.lower() in self.own_apps or self.excluded(f.app, f.title):
             return
         last = self._last
         # What they left in the field they were in (read now that they've moved on).
@@ -274,7 +276,7 @@ class Recorder:
             if self.snap:
                 try:
                     img = await self.snap()
-                    if img is not None:
+                    if img is not None and not self.dropped:
                         p = self.out_dir / self.rec.id / f"step{len(self.rec.steps) + 1}.jpg"
                         p.parent.mkdir(parents=True, exist_ok=True)
                         img.convert("RGB").save(p, quality=60)
@@ -286,6 +288,14 @@ class Recorder:
         if moved and (f.name or f.role in FILLED):
             self._add(Step(time.time(), "focus", f.app, f.title, f.name, f.role))
         self._last = f
+
+    def drop(self) -> None:
+        """Stopped for good (Stop on its pill, Stop everything, "cancel"): it sees nothing from
+        this moment, and what it saw is not kept."""
+        if self._task:
+            self._task.cancel()
+        self.dropped = True
+        shutil.rmtree(self.out_dir / self.rec.id, ignore_errors=True)  # its own screenshots
 
     async def stop(self) -> Recording:
         if self._task:
@@ -370,7 +380,7 @@ def remaining(rec: Recording, items: list[str] | None = None) -> list[str]:
     """The items still to do: given ones, or the files in their folder they didn't touch yet
     (same kind of file as the ones they worked on)."""
     if items:
-        return [str(i).strip() for i in items if str(i).strip()][:MAX_ITEMS]
+        return [str(i).strip() for i in items if str(i).strip()]
     if not rec.folder or not Path(rec.folder).is_dir():
         return []
     folder = Path(rec.folder)
@@ -407,7 +417,7 @@ def remaining(rec: Recording, items: list[str] | None = None) -> list[str]:
         if any((folder / (p.stem + k)).exists() for k in new_kinds):
             continue  # already has its new file beside it
         out.append(p.name)
-    return out[:MAX_ITEMS]
+    return out
 
 
 def check_files(plan: Plan, folder: Path) -> list[tuple[Path, Path]]:
@@ -492,6 +502,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         )
         return
     items = remaining(rec, job.params.get("items"))
+    left, items = max(0, len(items) - MAX_ITEMS), items[:MAX_ITEMS]  # said on the card
     if not rec.steps:
         stop("Nothing to repeat", "I didn't see anything happen while I was watching.")
         return
@@ -589,5 +600,6 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         "plan": asdict(plan),
         "folder": rec.folder,
         "recording": rec.id,
+        "left": left,
     }
     job.status = "done"

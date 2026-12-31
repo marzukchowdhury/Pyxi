@@ -246,10 +246,16 @@ class AgentRegistry:
                 "CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, profile TEXT NOT NULL)"
             )
             for agent in DEFAULT_ROSTER:
-                c.execute(
-                    "INSERT OR IGNORE INTO agents (id, profile) VALUES (?, ?)",
-                    (agent.id, agent.model_dump_json()),
-                )
+                # Pyxi's own teammates are as this version has them (nothing in the app changes
+                # one). Kept as first seen, an early user's Pixel and Ledger never learned to
+                # say what they had since been taught, and Pyxi itself had its first character.
+                row = c.execute("SELECT profile FROM agents WHERE id = ?", (agent.id,)).fetchone()
+                if row is not None:
+                    try:
+                        agent = agent.model_copy(update={"created_at": float(json.loads(row[0])["created_at"])})
+                    except (ValueError, KeyError, TypeError):
+                        pass
+                c.execute("INSERT OR REPLACE INTO agents (id, profile) VALUES (?, ?)", (agent.id, agent.model_dump_json()))
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:

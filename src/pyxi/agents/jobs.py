@@ -647,6 +647,9 @@ def refusal(text: str, task: str = "") -> str:
     return re.split(r"(?<=[.!?])\s|\n", text, maxsplit=1)[0][:240]
 
 
+STOPPED = ("Stopped.", "Stopped, as you asked.")  # said of work that was ended, not of work that went wrong
+
+
 class JobManager:
     def __init__(
         self,
@@ -669,6 +672,11 @@ class JobManager:
         self.jobs: dict[str, Job] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._controls: dict[str, RunControls] = {}
+        self._ends: dict[str, Callable[[], Any]] = {}  # how to end work the brain runs itself (stops_with)
+        self._stopped: set[str] = set()  # the ones they stopped themselves
+        self._started: set[str] = set()  # a teammate's own jobs (start), not tracked ones
+        self._logged: set[str] = set()
+        self._telling: set[asyncio.Task[Any]] = set()
         self.memory = MemoryStore(settings.db_path)
         self.their_words: Callable[[], str] = str  # what they said this turn (brain.py)
         # Teammates work out of sight so nothing pops up over what you're doing; the task tray shows
@@ -720,11 +728,13 @@ class JobManager:
             job.params["said"] = self.their_words()[:3000]
         self.jobs[job.id] = job
         await self._update(job)
+        self._started.add(job.id)
         self._tasks[job.id] = asyncio.create_task(self._run(job, agent))
         return job
 
     async def track(self, agent_name: str, task: str, role: str = "errand", data: Any = None) -> Job:
-        """A job record for work the brain runs itself (errands), so it shows up like any other."""
+        """A job record for work the brain runs itself (errands), so it shows up like any other.
+        Its pill has a Stop: say what that ends with ``stops_with``, unless it settles at once."""
         job = Job(
             agent_id=agent_name.lower(),
             agent_name=agent_name,
@@ -738,11 +748,28 @@ class JobManager:
         await self._update(job)
         return job
 
+    def stops_with(self, job: Job, end: Callable[[], Any] | None = None) -> None:
+        """What Stop on this tracked job ends: the task running it now, or ``end``, for work
+        that has a gentler way out or is only one part of what its task does. Live, 29 December:
+        most of what the brain ran itself had a Stop that did nothing."""
+        if end is None:
+            me = asyncio.current_task()
+            if me is None:
+                return
+            end = me.cancel
+        self._ends[job.id] = end
+
     async def settle(
         self, job: Job, *, ok: bool, summary: str, data: Any = None, cost: float = 0.0
     ) -> None:
+        self._ends.pop(job.id, None)
+        if job.id in self._stopped:
+            # They stopped it, and it stays stopped, whatever the work had to say on its way out.
+            job.cost_usd = cost or job.cost_usd
+            await self._update(job)
+            return
         job.status, job.summary, job.data, job.cost_usd = (
-            ("done" if ok else "failed"),
+            ("done" if ok else "stopped" if summary.strip() in STOPPED else "failed"),
             summary,
             data,
             cost,
@@ -773,17 +800,62 @@ class JobManager:
         """A job that reads new instructions while it runs (a browser job, through Otto)."""
         return job_id in self._controls
 
+    def they_stopped(self, job: Job) -> bool:
+        """Did they stop this one themselves? Then it is no news to them."""
+        return job.id in self._stopped
+
     def control(self, job_id: str, action: str, text: str = "") -> bool:
-        c = self._controls.get(job_id)
-        if c is None:
-            if action == "stop" and (task := self._tasks.get(job_id)):
-                task.cancel()
-                return True
+        """Stop, pause or tell a running job something. False when nothing came of it: the job
+        is over, or it can't take that while it works."""
+        job = self.jobs.get(job_id)
+        if job is None or job.status not in ("queued", "running"):
             return False
-        {"pause": c.pause, "resume": c.resume, "stop": c.stop}.get(
-            action, lambda: c.send_message(text)
-        )()
+        c = self._controls.get(job_id)
+        if action == "stop":
+            return self._stop(job, c)
+        if c is None:
+            return False
+        {"pause": c.pause, "resume": c.resume}.get(action, lambda: c.send_message(text))()
         return True
+
+    def _stop(self, job: Job, c: RunControls | None = None) -> bool:
+        end, task = self._ends.pop(job.id, None), self._tasks.get(job.id)
+        if c is None and end is None and (task is None or task.done()):
+            return False
+        self._stopped.add(job.id)
+        self.hub.cancel_job(job.id)  # a card of its own that is still up would hold it open
+        if c is not None:
+            c.stop()  # Otto finishes the step in hand and closes its browser
+            self._tell(self._status(job, "Stopping"))
+            return True
+        begun = job.status == "running"
+        if end is not None or not begun or job.id not in self._started:
+            # Work the brain runs, or a job that hadn't begun: nothing further on will say so.
+            self._mark_stopped(job)
+            self._tell(self._over(job) if job.id in self._started else self._update(job))
+        try:
+            if end is not None:
+                end()
+            elif task is not None:
+                task.cancel()
+        except Exception:
+            log.exception("stopping %s", job.id)
+        return True
+
+    def _mark_stopped(self, job: Job) -> None:
+        job.status, job.summary, job.ended_at = "stopped", job.summary or "Stopped, as you asked.", time.time()
+        self._stopped.add(job.id)
+
+    def _tell(self, news: Any) -> None:
+        task = asyncio.ensure_future(news)
+        self._telling.add(task)
+        task.add_done_callback(self._telling.discard)
+
+    async def _over(self, job: Job) -> None:
+        """A job that was stopped before its first step: the rest of Pyxi hears of it too."""
+        await self._update(job)
+        if self.on_done:
+            await self.on_done(job)
 
     async def _keep_open(self, browser: Any) -> None:
         """A window left to them stays until they close it: the last three, and until Pyxi quits."""
@@ -804,22 +876,21 @@ class JobManager:
     async def stop_all(self) -> int:
         """Stop every teammate at once (the "Stop everything" hotkey): Otto's browsers are told to
         stop and their tasks cancelled, and every unfinished job shows as stopped."""
-        stopped = 0
-        for job_id, c in list(self._controls.items()):
+        going = [j for j in self.jobs.values() if j.status in ("queued", "running")]
+        for job in going:
+            self._mark_stopped(job)
+        for job_id, end in [*((i, c.stop) for i, c in self._controls.items()), *self._ends.items()]:
             try:
-                c.stop()
+                end()
             except Exception:
                 log.exception("stopping %s", job_id)
+        self._ends.clear()
         for task in list(self._tasks.values()):
             if not task.done():
                 task.cancel()
-        for job in list(self.jobs.values()):
-            if job.status in ("queued", "running"):
-                job.status = "stopped"
-                job.summary = job.summary or "Stopped, as you asked."
-                stopped += 1
-                await self._update(job)
-        return stopped
+        for job in going:
+            await self._update(job)
+        return len(going)
 
     async def wait(self, job_id: str) -> Job:
         task = self._tasks.get(job_id)
@@ -842,7 +913,8 @@ class JobManager:
             # provider's own words ("Google said 400: ..."), whichever teammate wrote them.
             job.summary = plainwords.for_person(job.summary)
         await self.hub.emit("job", job=job.model_dump(mode="json"))
-        if job.status in ("done", "failed", "stopped"):
+        if job.status in ("done", "failed", "stopped") and job.id not in self._logged:
+            self._logged.add(job.id)  # (one line for each job, however often its record is sent)
             self._log_finished(job)
 
     def _log_finished(self, job: Job) -> None:

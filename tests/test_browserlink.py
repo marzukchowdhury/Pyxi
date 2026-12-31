@@ -1406,7 +1406,7 @@ async def test_esc_in_the_tab_stops_it(settings, quick):
         act({"do": "click", "ref": "e12"}),
     )
     assert [a["ref"] for n, a in browser.acted() if n == "click"] == ["e12", "e8"]  # nothing after Esc
-    assert job.status == "failed" and job.summary == "Stopped, as you asked." and brain.said == ["Stopped, as you asked."]
+    assert job.status == "stopped" and job.summary == "Stopped, as you asked." and brain.said == ["Stopped, as you asked."]
     markers = [m["args"]["on"] for m in browser.sent if m.get("name") == "marker"]
     assert markers == [True, False]  # the marker went on, and came off
     # The click that was under way when Esc was pressed is in the activity log all the same.

@@ -142,6 +142,30 @@ def parse_notes(raw: str) -> Notes | None:
     )
 
 
+def _as_json(notes: list[Notes]) -> str:
+    return json.dumps([n.__dict__ for n in notes], ensure_ascii=False)
+
+
+def groups(notes: list[Notes], size: int = PART_CHARS * 2) -> list[list[Notes]]:
+    """The notes of a long recording's parts, in order, as many together as one call can read
+    (two at least). They used to be cut at a length, in the middle of a sentence, and the end
+    of a day-long recording was in nobody's notes."""
+    out: list[list[Notes]] = []
+    for n in notes:
+        if out and (len(out[-1]) < 2 or len(_as_json([*out[-1], n])) <= size):
+            out[-1].append(n)
+        else:
+            out.append([n])
+    return out
+
+
+def side_by_side(notes: list[Notes]) -> Notes:
+    """The parts' notes one after another, for when putting them together didn't come out."""
+    every = lambda k: [x for n in notes for x in getattr(n, k)]  # noqa: E731
+    mail = next((n for n in reversed(notes) if n.body), notes[-1])
+    return Notes(notes[0].title, every("summary"), every("decisions"), every("actions"), mail.subject, mail.body, every("questions"))
+
+
 def parts(lines: list[str], size: int = PART_CHARS) -> list[str]:
     out, cur, n = [], [], 0
     for line in lines:
@@ -262,6 +286,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         context += f" The user says it's about: {job.params['about']}."
     chunks = parts(lines)
     notes, problem = None, "The notes didn't come out right."
+    missed: list[int] = []  # the parts of a long recording whose notes didn't come out
     try:
         if len(chunks) == 1:
             notes = await ask(SYSTEM, f"{context}\n\nTranscript:\n{chunks[0]}")
@@ -270,8 +295,14 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
                 await ask(SYSTEM, f"{context} Part {i + 1} of {len(chunks)}.\n\nTranscript:\n{c}")
                 for i, c in enumerate(chunks)
             ]
-            merged = json.dumps([n.__dict__ for n in found if n], ensure_ascii=False)
-            notes = await ask(SYSTEM + "\n\n" + MERGE, merged[: PART_CHARS * 2])
+            missed = [i + 1 for i, n in enumerate(found) if n is None]
+            some = [n for n in found if n]
+            while len(some) > 1:  # a long day's notes: a few at a time, never cut short
+                some = [
+                    (await ask(SYSTEM + "\n\n" + MERGE, _as_json(g)) or side_by_side(g)) if len(g) > 1 else g[0]
+                    for g in groups(some)
+                ]
+            notes = some[0] if some else None
     except Exception as exc:  # the transcript is kept, and they're told why there are no notes
         from pyxi.agents.jobs import describe_failure
 
@@ -303,6 +334,11 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
         f"{minutes} min. {n_d} decision{'s' if n_d != 1 else ''}, "
         f"{n_a} action item{'s' if n_a != 1 else ''}."
     )
+    gap = ""
+    if missed:
+        which = f"part {missed[0]}" if len(missed) == 1 else "parts " + ", ".join(map(str, missed))
+        gap = f" The notes for {which} of {len(chunks)} didn't come out, so look at the transcript for that stretch."
+        body += gap
     if notes.body:
         body += " The follow-up email is a draft: nothing is sent unless you allow it."
     sections = [{"heading": "Summary", "lines": notes.summary[:4]}]
@@ -325,6 +361,7 @@ async def run(manager: JobManager, job: Job, agent: AgentProfile) -> None:
             if notes.actions
             else ""
         )
+        + gap
     )
     job.data = {
         "title": f"Notes: {notes.title}"[:70],
